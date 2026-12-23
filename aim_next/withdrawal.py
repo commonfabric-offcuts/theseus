@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Asker-only withdrawal, separate from words, replies and cover waits (item 366)."""
+"""Asker withdrawal and system retirement of a replaced scheduled Wiki Ask."""
 
 import json
 
@@ -20,7 +20,23 @@ WITHDRAWAL_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_withdrawals)"
 
 def withdrawn(db, message_id):
     row = db.execute("SELECT by,at_ms FROM message_withdrawals WHERE message_id=?", (message_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    values = {message_id: dict(row)}
+    _mark_replaced(db, values)
+    return values[message_id]
+
+
+def _mark_replaced(db, values):
+    # No lookup for ordinary withdrawals. Batch the system receipts for a page.
+    from .health import HEALTH_ACTOR
+    system = [mid for mid, value in values.items() if value["by"] == HEALTH_ACTOR]
+    if system:
+        from .wiki_done import PREFIX
+        keys = json.dumps([PREFIX + mid for mid in system])
+        for key, in db.execute("SELECT key FROM metadata WHERE key IN (SELECT value FROM json_each(?)) "
+                               "AND json_extract(value,'$.scheduled')=1", (keys,)):
+            values[key[len(PREFIX):]]["note"] = "Replaced by the newer run"
 
 
 class Withdrawal:
@@ -39,10 +55,13 @@ class Withdrawal:
         if ask["intent"] != "ask" or ask["private_to"] is not None:
             raise Refusal("NOT_A_QUESTION", "Only a question can be withdrawn")
         existing = withdrawn(db, ask["id"])
-        result = {"message_id": ask["id"], "topic_id": ask["topic_id"], "withdrawal": existing, "changed": False}
         if existing is not None:
-            return result, []
+            return dict(message_id=ask["id"], topic_id=ask["topic_id"], withdrawal=existing, changed=False), []
         topic = self._topic(db, actor, ask["topic_id"])
+        return self._record_withdrawal(db, actor, topic, ask)
+
+    def _record_withdrawal(self, db, actor, topic, ask):
+        """Apply an authorized withdrawal, including every linked wait and projection."""
         value = {"by": actor, "at_ms": _now_ms()}
         db.execute("INSERT INTO message_withdrawals VALUES (?,?,?)", (ask["id"], actor, value["at_ms"]))
         members = [member for member in json.loads(ask["addressees"]) if member != actor]
@@ -62,7 +81,8 @@ class Withdrawal:
             self._change(db, "actor", reader, "withdrawal", ask["id"], 1)
         for member in members:
             self._change(db, "actor", member, "waiting", topic["id"], version)
-        return dict(result, withdrawal=value, changed=True), affected + [{"kind": "topic", "id": topic["id"], "version": version}]
+        result = dict(message_id=ask["id"], topic_id=ask["topic_id"], withdrawal=value, changed=True)
+        return result, affected + [{"kind": "topic", "id": topic["id"], "version": version}]
 
     def _withdrawal_fields(self, db, items):
         ids = [item["id"] for item in items]
@@ -70,5 +90,6 @@ class Withdrawal:
             return
         values = {row["message_id"]: {"by": row["by"], "at_ms": row["at_ms"]} for row in db.execute(
             "SELECT * FROM message_withdrawals WHERE message_id IN (%s)" % ",".join("?" * len(ids)), ids)}
+        _mark_replaced(db, values)
         for item in items:
             item["withdrawal"] = values.get(item["id"])

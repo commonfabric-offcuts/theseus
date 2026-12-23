@@ -8,6 +8,7 @@ import { railDrawer } from '../web/rail-drawer.mjs';
 
 // Only the selectors the drawer uses; any other is a mistake in the check.
 const SIMPLE = {
+  'a[data-href]': e => e.tag === 'a' && 'data-href' in e.attrs,
   'a[href]': e => e.tag === 'a' && 'href' in e.attrs,
   '.nav-item': e => e.classes.includes('nav-item'),
   '#new-topic': e => e.id === 'new-topic',

@@ -40,7 +40,7 @@ async function seed(actor, n) {
     const source = await control({ method: 'agent_view', actor, name: 'source', args: { source_ref: { kind: 'message', id: message } } });
     await act(message, 'stack.aside', { through: source.seq });
   }
-  if (n >= 7) for (const text of ['Duplicate handout', 'First map sketch']) {
+  if (n) for (const text of ['Duplicate handout', 'First map sketch']) {
     await act(await post(text), 'stack.trash', { trashed: true });
   }
   for (const title of ['Signage at Oak Hill', 'River crossing', 'First aid kits', 'Ranger handover']) await post(title);
@@ -109,7 +109,7 @@ async function check(browser, origin, width, look, scheme, n) {
     await rail.locator('.dock-heading').waitFor();
     if (!before && n) await archive.locator('.ol-footer-count').filter({ hasText: new RegExp('^' + n + '$') }).waitFor();
     else if (n) await replicas.first().waitFor();
-    else await trash.waitFor(); // An empty topic has no visible archive badge to wait for.
+    else await shelf.waitFor({ state: 'attached' });
     await pause();
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
   };
@@ -145,47 +145,29 @@ async function check(browser, origin, width, look, scheme, n) {
     assert.equal(await rail.locator('.dock-heading > svg, .archive-trash > summary, .shelf-views').count(), 0);
     assert.equal(await archive.locator('[data-glyph=archive]').count(), 1);
     assert.equal(await trash.locator('[data-glyph=trash]').count(), 1);
-    assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
+    assert.equal(await trash.locator('.ol-footer-count').textContent(), n ? '2' : '');
     await expanded(false, false);
     assert.equal(await head.locator('.shelf-topics-done-toggle').isVisible(), false);
     const size = phone ? 44 : 30;
-    for (const control of n ? [archive, trash] : [trash]) {
+    for (const control of n ? [archive, trash] : []) {
       const button = await measure(control);
       assert.ok(button.width >= size && button.height >= size, JSON.stringify(button));
       assert.equal(button.glyph, phone ? 20 : 17);
       assert.equal(button.tooltip, null);
     }
     if (phone) assert.ok(await rail.evaluate(el => getComputedStyle(el).minHeight === getComputedStyle(el).maxHeight));
-    await position();
     if (!n) {
       assert.equal(await archive.isVisible(), false);
-      assert.equal(await archive.locator('.ol-footer-count').textContent(), '');
-      result.trash = await measure(trash);
-      await press(trash);
-      await bin.getByText('Trash is empty.').waitFor();
-      assert.equal(await trash.locator('.ol-footer-count').textContent(), '');
-      await expanded(false, true);
-      await position();
-      await press(trash);
-      await expanded(false, false);
-      await position();
-      await settle();
-      assert.equal(trashReads.length, 1, 'opening and closing Trash issued more than one read');
-      await press(trash);
-      await bin.getByText('Trash is empty.').waitFor();
-      await expanded(false, true);
-      await position();
-      await settle();
-      assert.equal(trashReads.length, 2, 'reopening Trash must read once more');
+      assert.equal(await trash.isVisible(), false);
+      assert.equal(await shelf.isVisible(), false);
       await reload();
       await ready();
-      await bin.getByText('Trash is empty.').waitFor();
-      await expanded(false, true);
-      await settle();
-      assert.equal(trashReads.length, 3, 'the restored Trash fold must read once');
+      assert.equal(await shelf.isVisible(), false);
+      assert.equal(trashReads.length, 0);
       result.passed = true;
       return;
     }
+    await position();
     result.rest = await measure(archive);
     if (n === 7) await shot('folded');
     if (!phone) {
@@ -255,9 +237,8 @@ async function check(browser, origin, width, look, scheme, n) {
     await head.click({ position: { x: 150, y: 10 } });
     assert.equal(await menu.count(), 0);
     await press(trash);
-    if (n >= 7) await bin.locator('li').nth(1).waitFor();
-    else await bin.getByText('Trash is empty.').waitFor();
-    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '');
+    await bin.locator('li').nth(1).waitFor();
+    assert.equal(await trash.locator('.ol-footer-count').textContent(), '2');
     await expanded(true, true);
     await position();
     if (n === 7) await shot('both');
@@ -275,9 +256,9 @@ async function check(browser, origin, width, look, scheme, n) {
     await ready();
     await expanded(true, true);
     await replicas.first().waitFor();
-    if (n >= 7) await bin.locator('li').nth(1).waitFor();
+    await bin.locator('li').nth(1).waitFor();
     assert.equal(await shelf.getAttribute('data-view'), 'grid');
-    assert.equal(await trash.locator('.ol-footer-count').textContent(), n >= 7 ? '2' : '');
+    assert.equal(await trash.locator('.ol-footer-count').textContent(), '2');
     await press(trigger);
     await press(items.first());
     assert.equal(await shelf.getAttribute('data-view'), n > 18 ? 'list' : 'grid');

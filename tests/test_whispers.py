@@ -1034,6 +1034,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "id_links": "the prefix query selects IDs only. A unique message goes through _message_access before returning any link or title",
     "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
     "role_stations": "outcome membership before eligible Team holder IDs and hosted flags, with no message or whisper references",
@@ -1078,6 +1079,11 @@ VIEW_PATHS = {
     "topic": "summaries, waits and participation are untouched by a whisper; the message that reopened or started it through redact_topic",
     "workspace_topics": "summaries, activity, order and waits are untouched by a whisper; each topic's reopening and source through redact_topic; latest_message reads only the public summary message with private_to IS NULL",
     "workspaces": "per-reader delivery counts",
+    "people": "shared people, the reader's own private topics, visible waits and their own pending deliveries",
+    "person": "bounded author windows that project only currently readable topics and visible messages and roots; "
+              "open Ask sources and the reader's own unread marks, with other people's Snooze timers omitted",
+    "person_shared": "bounded reader-visible author windows and public writing, excluding private topics; "
+                     "only the reader's own counts and readable shared places and dossier roots",
     "outcome_light": "reads asks and summaries, which a whisper never writes",
     "source_topics": "_message_access applies visible()",
     "reactions": "visible() on the message before its reactions",
@@ -1133,6 +1139,13 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
+                                      "then check the setter's dossier root before triggering", 2),
+    "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
+                           "IDs and the scan boundary; message rows require READABLE and VISIBLE, previews use "
+                           "those admitted IDs and VISIBLE again for their visible roots, and unread probes use "
+                           "only admitted page IDs. Shared topics use VISIBLE for author rows, READABLE for their "
+                           "topics and a public, available reader-writing probe.", 7),
     "aim_next/image_stars.py": ("_topic admits the reader, then visible() checks each current message before its "
                                 "picture, removal or star can be returned or changed", 1),
     "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "

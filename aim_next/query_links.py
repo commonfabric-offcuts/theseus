@@ -27,6 +27,15 @@ _TRAILING = frozenset(".,;:!?*_~")
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 _REVISION = re.compile(r"[1-9][0-9]{0,17}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}\Z")
+_ID_TARGETS = {
+    "m": ("message", "messages"),
+    "t": ("topic", "topics"),
+    "n": ("page", "memory_items"),
+    "wiki": ("wiki", "knowledge_wikis"),
+    "kp": ("wiki_page", "knowledge_pages"),
+    "k": ("fact", "knowledge_facts"),
+}
+_ID_LINK = re.compile(r"([a-z]{1,4})-([0-9a-f]{8,32})")
 _TOPIC_ID = re.compile(r"t-[0-9a-f]{32}\Z")
 _CARD_ID = re.compile(r"c-[0-9a-f]{32}\Z")
 _SPELLING = ("Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE, or a link printed by "
@@ -68,7 +77,35 @@ def _bare_ends(line, start, escaped):
     return trimmed, end
 
 
-def _line_targets(line):
+def bare_address_spans(line):
+    """Bare HTTP(S) spans in a preview line after written links become labels."""
+    escaped = {match.start(1) for match in _ESCAPE.finditer(line)}
+    end = 0
+    for scheme in _SCHEME.finditer(line):
+        start = scheme.start()
+        if start < end or _word_before(line, start):
+            continue
+        stop, end = _bare_ends(line, start, escaped)
+        if _usable_web_target(line[start:stop]):
+            yield start, stop
+
+
+def _usable_web_target(target):
+    # The reader leaves malformed web links literal. Reuse the browser host
+    # rules without imposing a saved workspace link's path or length limits.
+    from .workspace_links import _host
+    try:
+        parts = urlsplit(target)
+        # Older urlsplit accepts signed ports and ignores junk after IPv6.
+        authority = parts.netloc.rpartition("@")[2]
+        if not re.fullmatch(r"(?:\[[0-9a-fA-F]*:[0-9a-fA-F:.]*\]|[^:\[\]]+)(?::[0-9]*)?", authority):
+            return False
+        return bool(_origin(parts) and _host(parts.hostname))
+    except ValueError:
+        return False
+
+
+def _line_targets(line, *, named_only=False):
     """Raw spans of named and bare links, skipping escapes and inline code."""
     ticks = {match.start(): match.end() for match in _RUN.finditer(line)}
     next_run, code_end = {}, {}
@@ -115,7 +152,8 @@ def _line_targets(line):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if (target.startswith(("?", "/?")) or _SCHEME.match(target)
+                    if (target.startswith(("?", "/?"))
+                            or (_SCHEME.match(target) and (not named_only or _usable_web_target(target)))
                             or (angled and target.lower().startswith(("/", "~", "file:")))):
                         named[opening] = (start, stop, angled, end)
                         last_link_end = end
@@ -132,13 +170,14 @@ def _line_targets(line):
             n = code_end[n] or ticks[n]
         elif line[n] in "hH" and _SCHEME.match(line, n) and not _word_before(line, n):
             stop, end = _bare_ends(line, n, escaped)
-            yield n, stop, False
+            if not named_only:
+                yield n, stop, False
             n = end
         else:
             n += 1
 
 
-def _written_targets(body):
+def _written_targets(body, *, named_only=False):
     """The raw destination spans outside fenced code blocks."""
     offset, fence = 0, None
     lines = body.splitlines(keepends=True)
@@ -151,11 +190,16 @@ def _written_targets(body):
             following = lines[index + 1].rstrip("\r\n") if index + 1 < len(lines) else ""
             marker = _fence_open(line, following)
             if marker is None:
-                for start, end, angled in _line_targets(line):
+                for start, end, angled in _line_targets(line, named_only=named_only):
                     yield offset + start, offset + end, angled
             else:
                 fence = marker or None
         offset += len(raw)
+
+
+def named_link_overhead(body):
+    """Code points hidden by named links, including [](), and <> when present."""
+    return sum(end - start + 4 + 2 * angled for start, end, angled in _written_targets(body, named_only=True))
 
 
 def _might_link(body, start):
@@ -392,6 +436,37 @@ class InternalLinks:
                 raise Refusal("FORBIDDEN", "No readable pipeline item")
             return query_link({kind: ident}), workspace["title"]
         return "?", "Outcomes"
+
+    def _view_id_links(self, db, actor, args):
+        targets = []
+        for ident in args["ids"]:
+            match = _ID_LINK.fullmatch(ident)
+            if not match or match[1] not in _ID_TARGETS:
+                raise Refusal("INVALID_ARGUMENT", "Give a Theseus ID with 8 to 32 lowercase hex digits")
+            targets.append((ident, *_ID_TARGETS[match[1]], len(match[2]) == 32))
+
+        items = []
+        for ident, kind, table, full in targets:
+            full_id = ident
+            if not full:
+                # The final ASCII hex digit always has a successor in SQLite's binary order.
+                upper = ident[:-1] + chr(ord(ident[-1]) + 1)
+                rows = db.execute(f"SELECT id FROM {table} WHERE id >= ? AND id < ? LIMIT 2",
+                                  (ident, upper)).fetchall()
+                # Count all matches before checking access, even if only one is readable.
+                if len(rows) != 1:
+                    continue
+                full_id = rows[0][0]
+                if not re.fullmatch(r"[0-9a-f]{32}", full_id.partition("-")[2]):
+                    continue
+            try:
+                link, title = self._link_destination(db, actor, kind, full_id)
+            except Refusal as error:
+                if error.code != "FORBIDDEN":
+                    raise
+                continue
+            items.append({"id": ident, "full_id": full_id, "kind": kind, "link": link, "title": title})
+        return {"instance_id": self.instance_id, "items": items}
 
     def _view_internal_link(self, db, actor, args):
         kind, ident, revision = args.get("kind"), _identifier(args.get("id")), args.get("revision")

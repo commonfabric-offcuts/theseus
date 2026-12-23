@@ -138,9 +138,30 @@ Check **Ask before recording** with `aim-next wiki show WIKI`.
    creates a sourced task where direct recording is appropriate. Use
    `know propose --task` for work the person needs to approve.
 
+### For a Wiki that learns a subject
+
+1. Run `aim-next know research WIKI` to read Home and get the IDs of the
+   opening questions. Follow any continuation for the open questions.
+2. Write each answer and its supporting facts in plain English for the
+   reader. Start with a one-sentence answer of at most 160 characters.
+   When direct recording is allowed, use
+   `aim-next know add TOPIC --subject SUBJECT --sources JSON --answers QUESTION WORDS`
+   and file the returned revision with `fact place`. For a batch, give each
+   answer fact `"answers": "QUESTION_ID"` in `wiki build`.
+   When **Ask before recording** is on, use `know propose`.
+   Include `--answers QUESTION` in the offer and leave Record to the person.
+3. Run `aim-next wiki check PAGE` using Home's page ID. Verify each linked
+   answer and source.
+4. Run `aim-next wiki ran WIKI` to record the run. It reports any unanswered
+   opening questions without blocking completion. Mention those gaps and
+   include `--wiki-done WIKI` when reporting completion.
+
+### Notebook material
+
 To convert Notebook material, read the saved entry with
 `aim-next note read ITEM`. Check the destination Wiki as above and preserve
-the original entry. For direct recording follow steps 2 and 3 for each claim,
+the original entry. For direct recording follow steps 2 and 3 in
+[Make a Wiki from a plain request](#make-a-wiki-from-a-plain-request) for each claim,
 using `--sources '[{"kind":"page","ref":"ITEM"}]'` to cite the entry.
 For approval use `aim-next know propose WIKI TOPIC --note ITEM
 --quote QUOTE --subject SUBJECT --words WORDS --page PAGE --section SECTION
@@ -354,8 +375,7 @@ People can opt into **Detailed** for up to **1,500 characters**. Apply the
 strictest preference among the people addressed. If anyone uses Brief, keep
 the whole message Brief.
 
-Follow these limits as writing guidance even before Core enforces them.
-Where the CLI supports it, use `--long REASON` for a single message only
+Core checks the limit when you send or edit. Use `--long REASON` once
 when the detail must appear inline. Explain why a link won’t work. Health
 tracks each use.
 
@@ -484,9 +504,10 @@ or reply-target override. It refuses missing or unreadable targets without
 posting. Answer a whisper with `whisper`, never `reply` or `post`.
 See [the command contract](agent-replies.md).
 
-Label each reply with the exchange it advances (`--exchange`). Keep a label
-stable for the life of the exchange. Use `--continues MESSAGE` when you carry
-an exchange into another dossier, naming a message in the earlier exchange.
+Once a dossier has four public replies, use `--exchange LABEL` or explain a
+one-off with `--no-exchange REASON`. Keep a label stable for the life of the
+exchange. Use `--continues MESSAGE` when you carry an exchange into another
+dossier, naming a message in the earlier exchange.
 
 When a piece you are building, or the release being put together, truly
 cannot go on until the answer comes, say which with `--blocks`:

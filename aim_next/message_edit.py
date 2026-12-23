@@ -841,12 +841,15 @@ class MessageEdit:
             raise Refusal("TYPED_CARD_UPDATE_REQUIRED", "Update this release through its typed release-card writer")
         return message
 
-    def _command_message_edit(self, db, actor, envelope):
+    def _command_message_edit(self, db, actor, envelope, *, completion_question=None):
+        from . import agent_prose
+        from .health import HEALTH_ACTOR
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks"}:
+        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks", "long_reason"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
+        override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         # 2-4. Reach, the author (a person or an agent, item 614), an outcome not reached.
         message = self._editable(db, actor, target["message_id"], people=False)
         # 5. Fenced on the revision the editor started from.
@@ -854,25 +857,33 @@ class MessageEdit:
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
         protected = keep_on_edit(db, message["id"], body)
+        authored = body[protected:]
         if body != now_words:
             body = self._checked_edited_links(db, actor, message, body, protected)
         # 6-7. Words or an attachment, and words that differ.
-        stored, workspace_id = db.execute(
-            "SELECT m.attachments,t.workspace_id FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+        stored, workspace_id, addressed = db.execute(
+            "SELECT m.attachments,t.workspace_id,m.addressees FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
             (message["id"],)).fetchone()
         attachments = json.loads(stored)
         added_images = (self._edit_images(db, actor, args["attachments"], attachments, workspace_id)
                         if "attachments" in args else [])
         if not body.strip() and not (attachments or added_images):
             raise Refusal("EMPTY_MESSAGE", EMPTY)
+        # Two scheduled runs can have identical wall times. The new counted
+        # receipt and its choices still need their own revision fence.
         if body == now_words:
-            if not added_images:
+            if not added_images and completion_question is None:
                 raise Refusal("INVALID_ARGUMENT", UNCHANGED)
         asked = self._asked_by_edit(db, actor, message, now_words, body, args["asks"]) if "asks" in args else []
         if added_images:
             self._append_message_images(db, message, attachments, added_images)
         from . import delivery
         number, edited_ms = current + 1, delivery._now_ms()
+        # Only the author can edit. A person editing a previous delegated send
+        # writes as themselves, independently of the original agent writer.
+        if actor != HEALTH_ACTOR and self._actor_kind(db, actor) == "agent":
+            private = message["private_to"]
+            agent_prose.enforce(db, [private] if private else json.loads(addressed), authored, override, edited_ms)
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
@@ -881,7 +892,7 @@ class MessageEdit:
         if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
-        linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
+        linked_cover = self._revise_linked_ask(db, actor, message["id"], number, completion_question)
         # The holder's Save ends the edit session and releases the hold before any correction is queued, so released
         # deliveries are pending again when the corrections run. Any other Save leaves the session as it is.
         session = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()

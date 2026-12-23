@@ -22,7 +22,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization, request_trace, runner_faults
+from . import agent_prose, initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, operation_fingerprint, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -130,7 +130,7 @@ from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
-SCHEMA_VERSION = "107"
+SCHEMA_VERSION = "108"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -241,7 +241,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
                               DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
-                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP):
+                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP + PEOPLE_SCHEMA):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -285,9 +285,10 @@ from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
 from .team_calendar import TeamCalendar
 from .team import Team
+from .people import PEOPLE_SCHEMA, PEOPLE_WORKSPACE, People, reader_title
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, OutcomePulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews, WikiBuild):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -776,7 +777,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                           if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
@@ -949,6 +951,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
     def _command_workspace_create(self, db, actor, envelope):
         args = envelope.get("args", {})
         workspace_id = _identifier(args.get("id") or "w-" + uuid.uuid4().hex)
+        if workspace_id == PEOPLE_WORKSPACE:
+            raise Refusal("INVALID_ARGUMENT", "This outcome ID is reserved for private topics")
         existing = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         expected = envelope.get("expected", {}).get("workspace_revision", 0)
         if existing is not None:
@@ -1096,6 +1100,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 folder_counts[workspace] = rollup
                 room -= encoded_size
         return answer
+
+    def _command_person_prose_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own message length preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"mode"} or args["mode"] not in ("brief", "detailed"):
+            raise Refusal("INVALID_ARGUMENT", "Choose brief or detailed for yourself")
+        mode = args["mode"]
+        if agent_prose.preference(db, actor) == mode:
+            return {"prose": mode, "changed": False}, []
+        key = agent_prose.PREFIX + actor
+        if mode == "brief":
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+        else:
+            db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, mode))
+        version = self._commit_seq(db) + 1
+        self._change(db, "actor", actor, "prose", actor, version)
+        return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
@@ -1530,6 +1552,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         work = work_by_topic(db, waits, actor)
         cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids, snoozed=rail.timers.active)
         for item in items:
+            item["title"] = reader_title(db, actor, item["workspace_id"], item["id"], item["title"])
             item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])
             item.update(rail.topic(item["id"]))

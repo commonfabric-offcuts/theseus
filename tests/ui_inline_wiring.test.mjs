@@ -330,7 +330,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
-  const scope = { ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     headerNote: get('phone-note'),
     performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
@@ -1606,16 +1606,17 @@ test('updates refused for the session say so, reconnect by themselves, and retry
   let before = requests();
   answers.push('renewed');
   f.updateStatus({ kind: 'reconnect' }); await drain();
-  assert.equal(f.get('updates-message').textContent, 'Reconnecting to Theseus. Your writing is kept. ');
-  assert.equal(f.get('updates-retry').textContent, 'Reconnect');
+  assert.equal(f.get('updates-message').textContent, '');
+  assert.equal(f.runObservation("releaseToasts.warnings.get('updates').text"), 'Reconnecting to Theseus');
+  assert.equal(f.runObservation('releaseToasts.updateAction.textContent'), 'Retry updates');
   assert.equal(requests() - before, 1, 'the stopped updates are tried again');
   // Refused again with the same session: not tried again by itself.
   before = requests(); answers.push('current');
   f.updateStatus({ kind: 'reconnect' }); await drain();
   assert.equal(requests() - before, 0);
-  // The Reconnect button tries again on demand.
+  // The panel's retry uses the same reconnect handler.
   before = requests(); answers.push('current');
-  await f.get('updates-retry').onclick(); await drain();
+  await f.runObservation('releaseToasts.updateAction.onclick()'); await drain();
   assert.equal(requests() - before, 1);
   // Once updates have run again, a later refusal of the same session is tried again once.
   f.updateStatus({ kind: 'current' });
@@ -1778,8 +1779,9 @@ test('the page begins its run of the shell as it starts, with its own way to ope
   assert.equal(begun.length, 1, 'once, as the page starts');
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
-  assert.deepEqual(Object.keys(begun[0]).sort(), ['open', 'refused', 'retire', 'updated']);
-  assert.ok(begun.every(page => ['open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
+  assert.equal(begun[0].connectionNotice('Opening'), false, 'startup retains its own notice until the dot exists');
+  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'updated']);
+  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
 });
 
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
@@ -9494,6 +9496,91 @@ test('931 the pill names the actual refused difference and opens with it first',
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(f.get('review-content').children[0].children.at(-1).textContent, 'The different saved words');
 });
+test('1684 an unconfirmed closed copy keeps guarded Resume and Check confirmation together', async () => {
+  for (const localVersion of [0, 1]) {
+    const { f, row } = review931(), saved = row();
+    f.editor.localVersion = localVersion;
+    Object.assign(saved.snapshot, {
+      context: f.editor.context,
+      submissions: [{ id: 'reply', status: 'prepared', sendOperationId: 'send' }],
+      attempts: [{ submissionId: 'reply', dispatched: true, envelope: { kind: 'message.send', operation_id: 'send' } }],
+    });
+    f.registry.sessionFor = () => ({ attempts: [], uploads: { current: () => [] } });
+    f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [saved], nextCursor: null }, false);
+    f.get('version-review').showModal = function() { this.open = true; };
+    await f.showVersions(f.editor, f.get('opener'), f.p);
+    const walk = node => [node, ...node.children.flatMap(walk)];
+    const nodes = walk(f.get('review-content'));
+    const resume = nodes.find(node => node.textContent === 'Resume interrupted work');
+    assert.ok(resume, 'Resume must remain available for reconciliation');
+    assert.equal(Boolean(resume.disabled), Boolean(localVersion));
+    assert.ok(resume.parent.children.some(node => node.textContent === 'Check confirmation'));
+    assert.ok(!nodes.some(node => node.textContent === 'Discard this copy'));
+    assert.equal(f.get('review-discard-all').hidden, true);
+  }
+});
+test('1684 clear only the confirmed record, never the private version or pending reply', async () => {
+  const { f } = review931(), editor = f.editor;
+  const confirmed = { id: 'sent', status: 'confirmed' }, pending = { id: 'pending', status: 'prepared' };
+  editor.submissions = [confirmed, pending];
+  editor.authorityRecovery = { authority: {}, remote: { ...editor.draft, body: 'Saved privately' } };
+  const entries = editor.uploadState.entries = editor.submissions.map(({ id }) => ({
+    selection_id: id, owner: { kind: 'submission', id }, attempts: [], file: { name: id + '.jpg' },
+    bytes_ref: id === 'pending' ? 'retained' : null,
+  }));
+  const uploads = { editor, running: new Map(), status: () => 'Uploaded', transition: async fn => { fn(); editor.uploadState.revision++; } };
+  f.registry.sessionFor = () => ({ attempts: [], uploads, retryAuthority: async () => {} });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [], nextCursor: null }, false);
+  const review = f.get('version-review');
+  review.showModal = () => { review.open = true; };
+  review.close = () => { review.open = false; };
+  await f.showVersions(editor, f.get('opener'), f.p);
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const named = label => walk(f.get('review-content')).filter(el => el.textContent === label);
+  assert.equal(named('Saved privately').length, 1);
+  assert.equal(named('Discard this copy').length, 0);
+  assert.equal(named('The reply stays sent.').length, 1);
+  assert.equal(named('Discard retained file').length, 0);
+  assert.equal(named('Check confirmation').length, 1);
+  assert.equal(named('Clear from this list').length, 1);
+  assert.equal(f.get('review-discard-all').hidden, true);
+  const [clear] = named('Clear from this list');
+  await clear.onclick();
+  assert.equal(clear.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(clear.parent.hidden, false);
+  assert.equal(entries.length, 2);
+  // A detached card must stay hidden through a refresh, even while the
+  // candidate page is still outstanding. The footer must keep a live Undo.
+  await clear.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => {
+    await slow;
+    shown({ items: [], nextCursor: null }, false);
+  };
+  const refreshing = f.get('review-retry').onclick();
+  await drain();
+  const [refreshed] = named('Clear from this list');
+  assert.notEqual(refreshed, clear);
+  assert.equal(f.get('review-undo').hidden, false);
+  assert.equal(refreshed.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(refreshed.parent.hidden, false);
+  release();
+  await refreshing;
+  await refreshed.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  await f.get('review-retry').onclick();
+  assert.equal(named('Clear from this list')[0].parent.hidden, true);
+  f.get('review-keep').onclick();
+  await drain();
+  assert.deepEqual(editor.uploadState.entries.map(entry => entry.selection_id), ['pending']);
+  assert.deepEqual(editor.submissions, [confirmed, pending]);
+  assert.equal(editor.authorityRecovery.remote.body, 'Saved privately');
+});
+
 test('931 runtime recovery retains its action without claiming a known version difference', () => {
   const { f, needs } = review931(); f.editor.authorityRecovery = { phase: 'parked' };
   assert.equal(needs(), false); const state = f.runObservation('reviewState(registry.inline.editors.reply)');
@@ -9808,24 +9895,25 @@ test('1544 background health reads keep the update controls, newer writing and f
   assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
   assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
-  f.runObservation('releaseToasts.start(false); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  f.runObservation('releaseToasts.start(true, true); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 0);
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0].children[0].children[0].textContent, 'Theseus is updating…');
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
   f.runObservation('releaseToasts.recovered()');
-  const toast = notices()[0], [, reload, dismiss] = toast.children;
-  assert.equal(toast.children[0].children[0].textContent, 'Theseus is updated.');
-  assert.equal(linksIn(toast).length, 0);
+  const info = f.runObservation('releaseToasts.info'), reload = info.querySelector('button');
+  assert.equal(linksIn(info).length, 0);
   assert.equal(reload.textContent, 'Reload');
-  assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss update notice');
+  assert.equal(notices().length, 0);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
   assert.equal(f.runObservation('releaseToasts.release.dossier'), release.dossier);
-  assert.equal(notices()[0], toast);
-  assert.equal(linksIn(toast).length, 0);
-  assert.equal(toast.children[1], reload); assert.equal(toast.children[2], dismiss);
+  assert.equal(f.runObservation('releaseToasts.info'), info);
+  assert.equal(linksIn(info).length, 0);
+  assert.equal(info.querySelector('button'), reload);
+  assert.equal(notices().length, 0);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
   f.runObservation('releaseToasts.dispose()');

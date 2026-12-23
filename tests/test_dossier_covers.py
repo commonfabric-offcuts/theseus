@@ -546,7 +546,8 @@ class PositionCase(CoverCase):
 
     def test_every_message_of_a_dossier_carries_its_cover_so_a_page_of_replies_alone_shows_it(self):
         root, answer, note = self.dossier()
-        newest = [self.post("Reply %d" % n, actor="agent-a", reply_to=root) for n in range(3)]
+        newest = [self.post("Reply %d" % n, actor="agent-a", reply_to=root, exchange="Weekend plans")
+                  for n in range(3)]
         self.committed(self.cover(root, {"stands": "Answered: the second weekend", "payload": self.payload(answer)}))
         for reader in ("owner", "agent-b"):
             held, read = self.placed(newest[-1], reader, limit=2)

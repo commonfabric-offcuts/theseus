@@ -34,7 +34,7 @@ export async function endOperatorGrant(api, bootstrap, grant) {
 export function operatorWriting(host, { api, bootstrap, topic, writerName, current, refresh }) {
   host.querySelector('.operator-writing-button')?.remove();
   host.querySelector('.operator-writing')?.remove();
-  if (!bootstrap.operator_delegation || topic.owner_id === bootstrap.actor || topic.archived) return;
+  if (!bootstrap.operator_delegation || topic.workspace_id === 'w-people' || topic.owner_id === bootstrap.actor || topic.archived) return;
 
   const doc = host.ownerDocument, trigger = doc.createElement('button'), dialog = doc.createElement('dialog');
   trigger.type = 'button';

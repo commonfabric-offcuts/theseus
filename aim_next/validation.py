@@ -120,6 +120,7 @@ COMMANDS = {
     "submission.set_aside": "_command_submission_set_aside",
     "reply_draft_history.clear": "_command_reply_draft_history_clear",
     "reply_draft_history.restore": "_command_reply_draft_history_restore",
+    "dm.open": "_command_dm_open",
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
@@ -197,6 +198,7 @@ COMMANDS = {
     "outline.order_set": "_command_outline_order_set",
     "rail.dimming_set": "_command_rail_dimming_set",
     "outcome.unfollow_set": "_command_outcome_unfollow_set",
+    "person.prose_set": "_command_person_prose_set",
     "dossier_order.set": "_command_dossier_order_set",
     "stack.clear_new": "_command_stack_clear_new",
     "message.star": "_command_message_star", "message.deal": "_command_message_deal", "message.fold": "_command_message_fold",
@@ -205,6 +207,7 @@ COMMANDS = {
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
+    "action.schedule": "_command_action_schedule",
     "action.run": "_command_action_run", "action.result": "_command_action_result",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "cover_trial.set": "_command_cover_trial_set",
@@ -217,6 +220,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "note.save": {"note_revision"}, "topic_pin.set": set(), "image.star": {"star_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.resolve": set(), "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
+            "dm.open": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
             "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
@@ -277,6 +281,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "outline.order_set": {"order_revision"},
             "rail.dimming_set": {"dim_revision"},
             "outcome.unfollow_set": {"unfollow_revision"},
+            "person.prose_set": set(),
             "dossier_order.set": {"order_revision"},
             "stack.clear_new": set(),
             "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
@@ -284,7 +289,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
             "stack.batch_undo": set(), "stack.hide": set(),
-            "action.run": {"cover_revision"}, "action.result": set(),
+            "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
@@ -396,7 +401,7 @@ REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
-REQUIRED_EXPECTED["action.run"] = "cover_revision"
+REQUIRED_EXPECTED["action.schedule"] = REQUIRED_EXPECTED["action.run"] = "cover_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
@@ -469,6 +474,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
@@ -483,6 +489,9 @@ VIEWS = {
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
+    "people": set(),
+    "person": {"person_id", "part", "cursor"},
+    "person_shared": {"person_id"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
@@ -653,6 +662,19 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "id_links":
+        # Collapse duplicates before Store opens the read transaction.
+        ids = args.get("ids")
+        if not isinstance(ids, list):
+            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
+        distinct = {}
+        for ident in ids:
+            if not isinstance(ident, str):
+                raise Refusal("INVALID_ARGUMENT", "Each Theseus ID must be a string")
+            distinct[ident] = None
+            if len(distinct) > LIMITS["id_links"]:
+                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+        args = {"ids": list(distinct)}
     if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
             and args["fold"] not in ("done", "archived")):
         raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")

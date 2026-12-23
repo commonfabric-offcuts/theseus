@@ -11,14 +11,14 @@ const page = { id, name: pin.title, kind: pin.page_kind, state: 'current', works
 const answer = { page, items: [{ section: 'Walks', words: 'Meet at the landing.' }], next_cursor: null };
 const link = '?topic=t2&wiki=wiki-current&page=' + id;
 
-async function setup(t) {
+async function setup(t, pinnedPage = pin) {
   const doc = miniDocument(), host = doc.byId('pins');
   host.ownerDocument = doc;
   const create = doc.createElement;
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
   doc.defaultView = new EventTarget();
   doc.visibilityState = 'visible';
-  const state = { reads: [], writes: [], opened: [], summary: [pin], page: answer, link };
+  const state = { reads: [], writes: [], opened: [], summary: [pinnedPage], page: answer, link };
   const pins = new TopicPins({ host, workspaceId: workspace, topicId: topic, bootstrap: { instance_id: 'test' },
     current: () => true, run: job => job(), openWikiPage: route => state.opened.push(route),
     read: async (name, args) => {
@@ -29,7 +29,7 @@ async function setup(t) {
     },
     send: async (target, args) => {
       state.writes.push([target, args]);
-      state.summary = args.pinned ? [pin] : [];
+      state.summary = args.pinned ? [pinnedPage] : [];
       return { status: 'committed' };
     },
   });
@@ -56,6 +56,47 @@ test('the wiki header and popped-out Notes identify the wiki page, ordinary Note
   assert.deepEqual(pins.wikiPageItems(id, 'elsewhere'), []);
   context.page = null;
   assert.deepEqual(header().map(item => item.label), ['Copy link']);
+});
+
+test('Research Home toggles its wiki page in the topic strip and keeps the wiki actions', async t => {
+  const { pins, state } = await setup(t, { ...pin, page_kind: 'home' });
+  const header = Object.assign(Object.create(WikiHeaderActions.prototype), {
+    frame: { wiki: { id: 'wiki-pier', purpose: 'learns', home_page_id: id } },
+    page: null, canManage: true,
+    writing: { workspaceId: workspace, wikiPagePinItems: (...args) => pins.wikiPageItems(...args) },
+    links: { items: () => [{ label: 'Copy link' }] },
+  });
+  const labels = () => header.items(false).map(item => item.label);
+  const wikiActions = ['Copy link', 'Rename…', 'Wiki settings…', 'Archive wiki…'];
+  assert.deepEqual(labels(), ['Unpin', ...wikiActions]);
+  await header.items(false)[0].act();
+  assert.equal(pins.rows.size, 0);
+  assert.deepEqual(labels(), ['Pin to top', ...wikiActions]);
+  await header.items(true)[0].act();
+  assert.equal(pins.rows.size, 1);
+  assert.deepEqual(labels(), ['Unpin', ...wikiActions]);
+  assert.deepEqual(state.writes, [false, true].map(pinned => [{ topic_id: topic, page_id: id }, { kind: 'wiki_page', pinned }]));
+
+  header.page = { ...page, id: 'kp-subpage', can_edit: true };
+  assert.deepEqual(labels(), ['Pin to top', 'Copy link', 'Add a line…', 'Rename…', 'Delete page…']);
+});
+
+test('only a current Research Home with a topic strip offers the overview pin', async t => {
+  const { pins } = await setup(t);
+  const context = { page: null, wiki: { purpose: 'learns', home_page_id: null },
+    writing: { workspaceId: workspace, wikiPagePinItems: (...args) => pins.wikiPageItems(...args) },
+    links: { items: () => [{ label: 'Copy link' }] } };
+  const labels = () => WikiHeaderActions.prototype.items.call(context, false).map(item => item.label);
+  assert.deepEqual(labels(), ['Copy link']);
+  context.wiki.home_page_id = id;
+  assert.deepEqual(labels(), ['Unpin', 'Copy link']);
+  context.wiki.purpose = 'keeps';
+  assert.deepEqual(labels(), ['Copy link']);
+  context.wiki.purpose = 'learns';
+  context.writing.workspaceId = 'elsewhere';
+  assert.deepEqual(labels(), ['Copy link']);
+  context.writing = { workspaceId: workspace };
+  assert.deepEqual(labels(), ['Copy link']);
 });
 
 test('wiki captions distinguish Home from named kinds on the same tile and its accessible label', async t => {

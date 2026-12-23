@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import action_schedules, delegation
 from .contract import Refusal, _identifier
 from .cover_values import stored_value
 from .delivery import _now_ms
@@ -15,7 +16,7 @@ from .stacks import StackRoots
 
 
 RETRY_MS = 3_600_000
-RUN_HISTORY = 10
+RUN_HISTORY = action_schedules.HISTORY
 
 
 class CoverRuns:
@@ -60,15 +61,34 @@ class CoverRuns:
         affected.append({"kind": "acts", "id": root["topic_id"], "version": version})
         return dict(result, root_id=root["id"], action_id=action["id"], cover_revision=revision + 1), affected
 
+    def _command_action_schedule(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"action_id", "schedule"}:
+            raise Refusal("INVALID_ARGUMENT", "Name a cover action and its schedule or null")
+        if self._actor_kind(db, actor) != "human" or delegation.writer_for(actor):
+            raise Refusal("FORBIDDEN", "Only a person may schedule a cover action")
+        root, topic, revision, _, action, _ = self._action_context(db, actor, envelope)
+        if not self._may_say(db, topic, actor):
+            raise Refusal("FORBIDDEN", "Only a writer in this topic may schedule a cover action")
+        if root["private_to"] and args["schedule"] is not None:
+            raise Refusal("WHISPER_SHAPE", "Theseus cannot post a scheduled run inside a private exchange")
+        schedule = action_schedules.configure(db, actor, root, action, args["schedule"], _now_ms())
+        affected = action_schedules.notify(self, db, root)
+        return dict(root_id=root["id"], action_id=action["id"], cover_revision=revision, schedule=schedule), affected
+
     def _command_action_run(self, db, actor, envelope):
         if set(envelope["args"]) != {"action_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name the cover action to run")
-        root, topic, revision, before, action, credit = self._action_context(db, actor, envelope)
-        if not self._may_say(db, topic, actor):
+        context = self._action_context(db, actor, envelope)
+        if not self._may_say(db, context[1], actor):
             raise Refusal("FORBIDDEN", "Only a writer in this topic can run a cover action")
+        return self._start_action_run(db, actor, envelope["operation_id"], context,
+                                      credit={"by": actor}, now=_now_ms())
+
+    def _start_action_run(self, db, actor, operation, context, *, credit, now, schedule=None):
+        root, topic, revision, before, action, cover_credit = context
         if outside_record(db, action["owner"]) is not None:
             raise Refusal("INVALID_RECIPIENT", "Outside agents cannot record action results")
-        now = _now_ms()
         previous = action.get("open")
         if previous:
             if now - previous["at_ms"] < RETRY_MS:
@@ -76,15 +96,23 @@ class CoverRuns:
             # Retain only outstanding IDs for late replies, scoped to this
             # definition's lifetime. A removed and reintroduced ID starts fresh.
             action["superseded"] = (action.get("superseded", []) + [previous["run_message_id"]])[-RUN_HISTORY:]
+            details = dict(action.get("superseded_runs", {}))
+            details[previous["run_message_id"]] = previous
+            action["superseded_runs"] = {key: details[key] for key in action["superseded"] if key in details}
         private = root["private_to"] is not None
+        name = "Scheduled" if credit == "scheduled" else self._actor(db, actor)["name"] + " ran"
         snapshot = self._writing({"reply_to": root["id"], "addressees": [action["owner"]],
-                                  "body": "%s ran: %s" % (self._actor(db, actor)["name"], action["text"]),
+                                  "body": "%s: %s" % (name, action["text"]),
                                   "intent": None if private else "tell", "whisper": private})
-        receipt, affected = self._publish(db, actor, envelope["operation_id"], topic["id"], snapshot,
+        receipt, affected = self._publish(db, actor, operation, topic["id"], snapshot,
                                           topic=topic, record_only=True, addressed_only=True,
                                           fold_answered=False, run_notice=True)
-        action["open"] = {"run_message_id": receipt["message_id"], "by": actor, "at_ms": now}
-        return self._record_action(db, actor, root, revision, before, action, credit,
+        action["open"] = {"run_message_id": receipt["message_id"], "by": actor, "at_ms": now, "credit": credit}
+        if schedule is not None:
+            # A once schedule is gone by the time its owner reports back.
+            action["open"].update(set_by=schedule["set_by"], tell_when_done=schedule["tell_when_done"])
+        action_schedules.started(db, root, action["id"], previous, now, schedule)
+        return self._record_action(db, actor, root, revision, before, action, cover_credit,
                                    dict(receipt, **action["open"]), affected)
 
     def _command_action_result(self, db, actor, envelope):
@@ -97,8 +125,14 @@ class CoverRuns:
         run = _identifier(args["run_message_id"], "run_message_id")
         reply = _identifier(args["reply_message_id"], "reply_message_id")
         if (action.get("open") or {}).get("run_message_id") == run:
-            action["open"] = None
+            active, action["open"] = action["open"], None
         elif run in action.get("superseded", ()):
+            details = dict(action.get("superseded_runs", {}))
+            active = details.pop(run, None)
+            if details:
+                action["superseded_runs"] = details
+            else:
+                action.pop("superseded_runs", None)
             remaining = [mid for mid in action["superseded"] if mid != run]
             if remaining:
                 action["superseded"] = remaining
@@ -119,5 +153,8 @@ class CoverRuns:
                 raise Refusal("INVALID_ARGUMENT", "Name your direct reply to this run in the same dossier")
         result = dict(run_message_id=run, reply_message_id=reply, outcome=args["outcome"], at_ms=_now_ms(),
                       reply_source={"kind": "message", "id": reply})
+        if active:
+            result.update(started_ms=active["at_ms"], credit=active.get("credit", {"by": active["by"]}))
+            action_schedules.completed(db, root["id"], action["id"], result)
         action["runs"] = (action.get("runs", []) + [result])[-RUN_HISTORY:]
         return self._record_action(db, actor, root, revision, before, action, credit, result, [])

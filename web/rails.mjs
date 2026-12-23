@@ -26,7 +26,7 @@ shell.extend((doc, win) => {
     // Health moved into Settings. It retains the same Key menu as the
     // non-outline rail links, on each freshly mounted dialog.
     const keyMenu = host => menuDoor(host,target=>{
-      const row=target.closest?.('a[href]');
+      const row=target.closest?.('a[href], a[data-href]');
       return row && !row.closest('#outline') && hotkeys.describe(row) ? row : null;
     },(row,at)=>{
       const items=hotkeys.menuItems(row);
