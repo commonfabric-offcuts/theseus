@@ -87,15 +87,34 @@ def opening(text, *, limit=OPENING_CHARS, first_line=False):
         line = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", line)
         line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
         line = _OPENING_MARKER.sub("", line)
-        line = re.sub(r"[`*~]", "", line)
-        line = re.sub(r"(?<!\w)_+|_+(?!\w)", "", line)
-        words_on_line = " ".join(line.split())
+        words_on_line = " ".join(_without_marks(line).split())
         if words_on_line:
             prose.append(words_on_line)
             if first_line:
                 break
     text = " ".join(prose)
     return text[:limit], len(text) > limit
+
+
+def _without_marks(line):
+    def prose(text):
+        text = re.sub(r"[`*~]", "", text)
+        return re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)
+
+    if "://" not in line:
+        return prose(line)
+
+    # query_links also uses the cover reader, which imports this module.
+    from .query_links import bare_address_spans
+
+    parts = []
+    copied = 0
+    for start, stop in bare_address_spans(line):
+        parts.append(prose(line[copied:start]))
+        parts.append(line[start:stop])
+        copied = stop
+    parts.append(prose(line[copied:]))
+    return "".join(parts)
 
 
 def latest_by_topic(db, topic_ids):
