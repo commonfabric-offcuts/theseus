@@ -26,7 +26,7 @@ async function check(width, look) {
   const press = el => phone ? el.tap() : el.click();
   const trigger = page.locator('.operator-writing-button');
   const dialog = page.locator('.operator-writing');
-  const message = page.locator('.person-message:enabled');
+  const message = page.locator('body[data-ready=true] .person-message:enabled');
   async function state(name, expected) {
     const counts = [await trigger.count(), await dialog.count()];
     report.states[name] = counts;
@@ -49,6 +49,13 @@ async function check(width, look) {
     assert.equal(await page.locator('html').getAttribute('data-look'), look);
     await state('outcome', 1);
     const initialDocument = await page.evaluateHandle(() => document);
+    const title = await page.locator('#topic-title').innerText();
+    async function waitForOutcome() {
+      // The control also shows the trigger on the outgoing private page.
+      await page.waitForURL(url => url.searchParams.get('topic') === topic);
+      await page.waitForFunction(name => document.querySelector('#topic-title')?.innerText === name, title);
+      await trigger.waitFor();
+    }
 
     // Forward navigation while the outcome's delegation dialog is open must
     // leave the new person page usable even though it has no private topic.
@@ -56,7 +63,7 @@ async function check(width, look) {
     assert.equal(new URL(page.url()).searchParams.get('person'), 'owner');
     await state('new', 0);
     await page.goBack();
-    await trigger.waitFor();
+    await waitForOutcome();
     // The header appears before writing recovery allows operator actions.
     await page.locator('body[data-ready=true] #inline-composer:not([inert]) #inline-writing-body:enabled').waitFor();
     await press(trigger);
@@ -83,13 +90,12 @@ async function check(width, look) {
     const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
     if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
     await press(page.locator(`#outline a[data-topic-id="${topic}"]:visible`).first());
-    await page.waitForURL(url => url.searchParams.get('topic') === topic);
-    await trigger.waitFor();
+    await waitForOutcome();
     await choosePerson();
     assert.equal(new URL(page.url()).searchParams.get('topic'), dm);
     await state('existing', before ? 1 : 0);
     await page.goBack();
-    await trigger.waitFor();
+    await waitForOutcome();
     await state('returned', 1);
     assert.deepEqual(report.errors, []);
   } catch (error) {
