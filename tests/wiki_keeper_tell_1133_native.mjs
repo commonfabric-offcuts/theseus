@@ -71,7 +71,7 @@ try {
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
-    await page.getByRole('button', { name: '＋ New wiki…', exact: true }).click();
+    await page.getByRole('button', { name: 'New wiki', exact: true }).click();
   };
   const dialog = page.getByRole('dialog', { name: 'New wiki' });
   const frame = page.locator('.wiki-page-frame');
@@ -107,7 +107,7 @@ try {
   const senders = await view(actor, 'topic_messages', { topic_id: 't1', message_ids: [report.message] });
   const told = senders.items.find(item => item.id === report.message);
   assert.equal(told.author_id, actor);
-  assert.equal(told.body, 'Please start on the wiki **South shore migration**. Its questions are on its Home page.');
+  assert.equal(told.body, 'Please work on **South shore migration**: answer each open question on its Home page in plain English, then record the run.');
 
   await frame.getByRole('button', { name: 'Researched by Robin', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Avery', exact: true }).click();
@@ -122,7 +122,7 @@ try {
 
   refuseTell = true;
   await frame.getByRole('button', { name: '‹ Wikis' }).click();
-  await page.getByRole('button', { name: '＋ New wiki…', exact: true }).click();
+  await page.getByRole('button', { name: 'New wiki', exact: true }).click();
   await dialog.getByRole('radio', { name: /Learns a subject/ }).check();
   await dialog.getByLabel('Who researches').selectOption(second);
   await dialog.getByLabel('Name').fill('Harbor observations');
