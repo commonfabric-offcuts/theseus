@@ -2078,6 +2078,11 @@ dialog.wiki-fact-card-host[open] { animation: none; }
     > .compose-actions { grid-column: 3; }
     > :is(.review-chips, .to-note) { grid-column: 1 / -1; }
   }
+  /* The hidden taller-writing button shouldn't take room from the recipient. */
+  :is(.wiki-fields-row > .wiki-discussion, .wiki-field-row > dd > .wiki-discussion)
+    .wiki-data-reply:not(:has(textarea.noting), [data-full-field]) > .compose-head .taller-field {
+    display: none;
+  }
 }
 
 .wiki-picture {

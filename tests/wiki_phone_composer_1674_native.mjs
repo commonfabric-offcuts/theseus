@@ -60,13 +60,14 @@ try {
         };
         const chip = root.querySelector('.who-chip');
         const head = root.querySelector('.compose-head');
-        const frame = root.closest('.wiki-page-frame');
+        const thread = root.closest('.wiki-discussion');
         return {
           chip: box(chip), send: box(root.querySelector('.compose-send')), head: box(head),
           field: box(root.querySelector('.field-box')), chipWidth: chip.clientWidth, chipScroll: chip.scrollWidth,
           viewport: document.documentElement.clientWidth, pageScroll: document.documentElement.scrollWidth,
           headWidth: head.clientWidth, headScroll: head.scrollWidth,
-          frameWidth: frame.clientWidth, frameScroll: frame.scrollWidth,
+          composerWidth: root.clientWidth, composerScroll: root.scrollWidth,
+          threadWidth: thread.clientWidth, threadScroll: thread.scrollWidth,
         };
       });
       result.table = await measure();
@@ -98,7 +99,7 @@ try {
       });
 
       const check = ({ chip, send, head, field, chipWidth, chipScroll, viewport, pageScroll,
-        headWidth, headScroll, frameWidth, frameScroll }, surface, longRecipient) => {
+        headWidth, headScroll, composerWidth, composerScroll, threadWidth, threadScroll }, surface, longRecipient) => {
         const label = `${engine} ${width} ${look} ${surface}`;
         assert.ok(Math.abs((chip.top + chip.bottom) - (send.top + send.bottom)) <= 2,
           `${label}: recipient and Send must share a row`);
@@ -108,8 +109,9 @@ try {
           head.right - send.right <= 6, `${label}: controls fit and Send sits at the row end`);
         assert.ok(field.top >= send.bottom, `${label}: writing goes below Send`);
         if (longRecipient) assert.ok(chipScroll > chipWidth, `${label}: the long recipient name truncates`);
-        assert.ok(viewport === width && pageScroll <= viewport && headScroll <= headWidth + 1 &&
-          frameScroll <= frameWidth + 1, `${label}: no horizontal overflow`);
+        assert.ok(head.left >= 0 && head.right <= viewport && viewport === width && pageScroll <= viewport &&
+          headScroll <= headWidth + 1 && composerScroll <= composerWidth + 1 && threadScroll <= threadWidth + 1,
+          `${label}: no horizontal overflow`);
       };
       if (!controlRun) {
         check(result.table, 'Fields', true);
