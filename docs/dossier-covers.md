@@ -416,14 +416,17 @@ For example, to run on workdays at 7 AM, send these arguments.
   Use `message.choose` on that Ask. Run (ordinal 0) starts the quoted
   action once with `{confirmed_by}` credit. Skip (ordinal 1) records
   `said skip`. Text replies and thumbs never authorize execution.
-  The next due slot withdraws an unanswered Ask and records
-  `not confirmed`. Changing or canceling the plan invalidates old consent.
+  A timed choice expires at the next due instant, including when the runner
+  is late. An empty activity poll does not expire a choice. The next due slot
+  withdraws an unanswered Ask and records `not confirmed`. Changing the timing
+  or definition, pausing or canceling the plan invalidates old consent.
 
 When `tell_when_done` was on at launch, the setter's first `for_you`
 page includes `action_notices` for unread results, newest first (up to 20).
 Each row has `root_id`, `action_id`, `topic_id`, `workspace_id`, `text`,
 `owner`, `reply_id`, `outcome` (`done` or `failed`) and `at_ms`. A newer
 result replaces the previous notice for the same reader and action.
+The text names the action at launch even if its title changes later.
 These rows add no waits or badges. Reading the reply hides its notice.
 To open or dismiss one, send `action.notice_seen` with target
 `{message_id: root_id}` and arguments `{action_id, reply_id}`. A stale

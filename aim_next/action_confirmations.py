@@ -8,7 +8,7 @@ import uuid
 from . import action_schedules as schedules, delivery
 from .contract import Refusal, _json
 from .cover_values import action_definition
-from .operation_records import operation_fingerprint, record_operation
+from .operation_records import confirmation_notice, operation_fingerprint, record_operation
 from .outside_agents import record_for as outside_record
 from .stacks import StackRoots
 
@@ -58,8 +58,14 @@ def discard(store, db, state, now):
     ask = pending["ask_id"]
     db.execute("DELETE FROM metadata WHERE key=?", (CONFIRM + ask,))
     if open_ask(db, pending):
-        store._command_message_withdraw(db, pending["definition"]["owner"],
-                                        {"target": {"message_id": ask}, "args": {}})
+        question = confirmation_notice(db, ask)
+        if (not question or question["author_id"] != pending["definition"]["owner"]
+                or json.loads(question["addressees"]) != [pending["set_by"]]):
+            raise Refusal("QUESTION_NOT_WAITING", "The generated question no longer matches this slot")
+        topic = db.execute("SELECT t.*,w.owner_id,w.coordinator_id FROM topics t JOIN workspaces w "
+                           "ON w.id=t.workspace_id WHERE t.id=?", (question["topic_id"],)).fetchone()
+        store._refuse_if_closed(db, question["author_id"], topic["workspace_id"])
+        store._record_withdrawal(db, question["author_id"], topic, question, expired_at_ms=now)
     schedules._remember(state, dict(outcome="skipped", reason="not confirmed", at_ms=now, credit="scheduled"))
 
 
@@ -78,11 +84,12 @@ def definitions_changed(store, db, root, previous, definitions):
             schedules._save(db, root, key, prior, state)
 
 
-def choose(store, db, actor, ask, ordinal):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", (CONFIRM + ask["id"],)).fetchone()
-    if not row:
-        return []
-    stamp = json.loads(row[0])
+def receipt(db, ask_id):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (CONFIRM + ask_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def choose(store, db, actor, ask, ordinal, stamp):
     root, action = stamp["root"], stamp["action"]
     prior = schedules.read_state(db, root, action)
     state = dict(prior)
@@ -92,16 +99,21 @@ def choose(store, db, actor, ask, ordinal):
             or StackRoots(db, actor).root(ask["id"]) != root):
         raise Refusal("QUESTION_NOT_WAITING", "This confirmation no longer matches the scheduled action")
     now = delivery._now_ms()
+    # The runner can be late. A timed slot still expires at the next due
+    # instant. Activity polls are not new slots, and once has no successor.
+    if (state.get("kind") not in (None, "after_activity")
+            and (state["last_target_ms"] != pending["slot_ms"] or now >= state["next_due_ms"])):
+        raise Refusal("QUESTION_NOT_WAITING", "This confirmation expired at the next scheduled slot")
     if ordinal == 0:
         # Fetch after the reply cleared its linked wait, so the run appends
         # to the new cover revision. A refusal rolls back the reply as well.
         context = store._action_context(db, actor, dict(target={"message_id": root},
                                                        args={"action_id": action}, expected={}))
-        if (not store._may_say(db, context[1], actor) or context[1]["archived"]
-                or action_definition(context[4]) != pending["definition"]):
+        store._topic(db, context[4]["owner"], context[1]["id"])
+        if context[1]["archived"] or action_definition(context[4]) != pending["definition"]:
             raise Refusal("QUESTION_NOT_WAITING", "The scheduled action changed")
         # A one-time plan has already cleared. Retain only its launch settings.
-        launch = dict(state, set_by=actor, tell_when_done=pending["tell_when_done"])
+        launch = state if "kind" in state else dict(state, set_by=actor, tell_when_done=pending["tell_when_done"])
         affected = schedules._launch(store, db, context, launch, now, confirmed=ask["id"])
         if "kind" not in state:
             launch = {"history": launch["history"]} if launch.get("history") else {}

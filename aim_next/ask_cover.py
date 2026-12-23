@@ -132,14 +132,22 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
+        from . import action_confirmations
+        confirmation = action_confirmations.receipt(db, ask_id)
+        # Publishing a reply can itself grant writer status.
+        if confirmation and ordinal == 0 and not self._may_say(db, topic, actor):
+            raise Refusal("FORBIDDEN", "You can no longer run this scheduled action")
         writing = answer_writing(envelope["args"], option)
         batch, changes = None, []
         if not stale and self._record_option(option):
             batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
+        # The public choice records consent. Only a Run should wake its
+        # owner, and Skip must still work if that owner has since left.
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            **writing, "quotes": [], "addressees": [ask["author_id"]],
-            "reply_to": ask_id, "intent": "tell",
-        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True)
+            **writing, "quotes": [], "addressees": [] if confirmation else [ask["author_id"]],
+            "reply_to": ask_id, "intent": None if confirmation else "tell",
+        }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True,
+            settled_for=(ask["author_id"],) if confirmation else ())
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:
@@ -153,9 +161,8 @@ class AskCover:
         if batch:
             result["wiki_record"] = batch
             affected.extend(changes)
-        if not stale:
-            from . import action_confirmations
-            affected.extend(action_confirmations.choose(self, db, actor, ask, ordinal))
+        if confirmation and not stale:
+            affected.extend(action_confirmations.choose(self, db, actor, ask, ordinal, confirmation))
         if not stale and ordinal == question.get("closes"):
             root = StackRoots(db, actor).root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join

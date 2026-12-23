@@ -43,7 +43,7 @@ import json
 
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _json, _prefix, _revision
-from .operation_records import NOT_RUN_NOTICE
+from .operation_records import NOT_RUN_NOTICE, spent_confirmation
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -398,7 +398,7 @@ class Reactions:
         from .stale_asks import silence_closed
 
         if (message["intent"] != "ask" or self._question_closed(db, message["id"]) is not None or self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None or message["go_ahead"] or actor not in json.loads(message["addressees"])
-                or silence_closed(db, message["id"], actor)
+                or silence_closed(db, message["id"], actor) or spent_confirmation(db, message["id"])
                 or self._actor(db, actor)["kind"] != "human"):
             return None
         topic = db.execute("SELECT t.*,w.owner_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND t.replaced_by IS NULL "

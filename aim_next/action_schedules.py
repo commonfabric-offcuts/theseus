@@ -265,7 +265,7 @@ def completed(db, root, action, result):
             _plan(state, result["at_ms"])
             if skip and prior["slot_ms"] == state["slot_ms"]:
                 state["skip_next_ms"] = state["next_due_ms"]
-    elif not state["history"]:
+    elif not state["history"] and "confirmation" not in state:
         state = {}
     _save(db, root, action, prior, state)
 
@@ -277,16 +277,19 @@ def _activity(db, state, root, action):
     # generated Run nor an invisible whisper can cause another automatic run.
     rows = db.execute(
         "SELECT m.seq,CASE WHEN m.private_to IS NULL THEN m.id END AS id,m.author_id,"
-        "r.kind AS removal,op.kind AS operation "
+        "r.kind AS removal,op.kind AS operation,parent_op.kind AS parent_operation "
         "FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id "
         "LEFT JOIN operations op ON op.actor_id=m.author_id AND op.id=m.operation_id "
+        "LEFT JOIN messages parent ON parent.id=m.reply_to AND op.kind IN ('message.choose','message.close_stale') "
+        "LEFT JOIN operations parent_op ON parent_op.actor_id=parent.author_id AND parent_op.id=parent.operation_id "
         "WHERE m.topic_id=? AND m.seq>? ORDER BY m.seq LIMIT 64",
         (root["topic_id"], state["activity_seq"])).fetchall()
     if not rows:
         return False
     state["activity_seq"] = rows[-1]["seq"]
     candidates = [r["id"] for r in rows if r["id"] and r["author_id"] not in (action["owner"], HEALTH_ACTOR)
-                  and not r["removal"] and r["operation"] != "action.run"]
+                  and not r["removal"] and r["operation"] not in ("action.run", "action.confirm")
+                  and r["parent_operation"] != "action.confirm"]
     roots = StackRoots(db, state["set_by"])
     roots.prefetch(candidates)
     return any(roots.root(mid) == root["id"] for mid in candidates)
@@ -312,7 +315,9 @@ def _launch(store, db, context, state, now, *, confirmed=None):
 
 def _advance(state, now):
     if state["kind"] == "once":
-        return {key: state[key] for key in ("history", "confirmation") if state.get(key)}
+        if "confirmation" in state:
+            return {"history": state["history"], "confirmation": state["confirmation"]}
+        return {"history": state["history"]} if state["history"] else {}
     state["skip_next_ms"] = None
     if "slot_ms" in state:
         state["last_target_ms"] = state["slot_ms"]
@@ -351,8 +356,18 @@ def _fire(store, db, root_id, action_id, state, now):
         reason = "running"
     elif state["confirm_first"]:
         from .action_confirmations import post
-        post(store, db, context, state, now)
-        return _advance(state, now)
+        # The previous slot is spent, even if the next publication fails.
+        # Keep its withdrawal outside the new Ask's rollback boundary.
+        db.execute("SAVEPOINT action_question")
+        try:
+            post(store, db, context, state, now)
+        except Refusal:
+            db.execute("ROLLBACK TO action_question")
+            reason = "unavailable"
+        finally:
+            db.execute("RELEASE action_question")
+        if not reason:
+            return _advance(state, now)
     elif action.get("risky"):
         # The author may have added a warning after scheduling.
         reason = "not confirmed"
@@ -386,9 +401,16 @@ def tick(store, db, now):
         db.execute("SAVEPOINT scheduled_action")
         state = dict(prior)
         try:
-            state = _fire(store, db, root, action, state, now)
+            advanced = _fire(store, db, root, action, state, now)
+            if not advanced and "confirmation" in prior:
+                from .action_confirmations import discard
+                discard(store, db, dict(prior), now)
+            state = advanced
         except Refusal:
             db.execute("ROLLBACK TO scheduled_action")
+            # SQL rollback cannot undo in-memory mutations. Retain only
+            # the bounded activity cursor, never a half-published receipt.
+            state = dict(prior, activity_seq=state["activity_seq"])
             # Consume a failed trigger once. A closed outcome can refuse
             # before the poll, in which case there was no observed trigger.
             activity = state["kind"] == "after_activity"
@@ -396,8 +418,12 @@ def tick(store, db, now):
                 state["gap_until_ms"] = now + state["min_gap_hours"] * HOUR_MS
             if not activity or state["activity_seq"] != prior["activity_seq"]:
                 _remember(state, dict(outcome="skipped", reason="unavailable", at_ms=now, credit="scheduled"))
-                message, _ = store._acted_message(db, state["set_by"], {"message_id": root})
-                notify(store, db, message)
+                try:
+                    message, _ = store._acted_message(db, state["set_by"], {"message_id": root})
+                except Refusal:
+                    pass  # The setter no longer has a projection to refresh.
+                else:
+                    notify(store, db, message)
             state = _advance(state, now)
         db.execute("RELEASE scheduled_action")
         _save(db, root, action, prior, state, ticking=True)

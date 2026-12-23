@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from unittest.mock import patch
+
+from aim_next.contract import Refusal
 
 from test_action_schedules_1637 import DAILY, HOURLY, HOUR, MINUTE, NOW, ScheduleCase
 from test_cover_actions_1449 import CHECK, SEND
@@ -131,4 +134,216 @@ class ScheduledActions(ScheduleCase):
         self.post("Run", reply_to=ask, addressees=["agent-a"], intent="tell")
         self.assertNotIn("ask_id", self.action())
         self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
+        self.assertFalse(self.notices())
+
+    def test_pending_once_survives_concurrent_manual_result(self):
+        ask = self.due(dict(kind="once", once_at=NOW + HOUR, tz="UTC"))
+        with self.clock(NOW + HOUR + MINUTE):
+            manual = self.committed(self.command("action.run", {"action_id": "check"}, self.target,
+                                                  {"cover_revision": 2}))
+        self.finish(manual["message_id"], NOW + HOUR + 2 * MINUTE)
+        self.assertEqual(self.action()["ask_id"], ask)
+        self.committed(self.choose(ask, 1, now=NOW + HOUR + 3 * MINUTE))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_replacement_refusal_cannot_orphan_a_wait(self):
+        ask = self.due()
+        with patch.object(self.store, "_publish", side_effect=Refusal("INVALID_RECIPIENT", "Not available")):
+            self.tick(NOW + 2 * HOUR)
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE active=1"))
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", ("action-confirm:" + ask,)))
+        self.assertEqual([r["reason"] for r in self.action()["runs"]], ["unavailable", "not confirmed"])
+        self.tick(NOW + 3 * HOUR)
+        self.assertEqual(self.sql("SELECT ask_id FROM ask_cover_links WHERE active=1"), [(self.action()["ask_id"],)])
+
+    def test_write_access_loss_cancels_the_wait(self):
+        ask = self.due()
+        with patch.object(self.store, "_may_say", return_value=False):
+            self.tick(NOW + 2 * HOUR)
+        self.assertFalse(self.state())
+        self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE active=1"))
+
+    def test_activity_skip_is_not_new_activity(self):
+        self.committed(self.config(dict(kind="after_activity", min_gap_hours=1, tz="UTC", confirm_first=True)))
+        self.post("New report", reply_to=self.root)
+        self.tick(NOW + MINUTE)
+        ask = self.action()["ask_id"]
+        self.committed(self.choose(ask, 1, now=NOW + MINUTE + 1))
+        self.tick(NOW + 2 * MINUTE)
+        self.assertNotIn("ask_id", self.action())
+        self.post("Actual activity", reply_to=self.root)
+        self.tick(NOW + 3 * MINUTE)
+        self.assertNotEqual(ask, self.action()["ask_id"])
+
+    def test_rollover_prevents_reopening_stale_confirmation(self):
+        ask = self.due()
+        closed = self.committed(self.command("message.close_stale", {"generation": 0}, {"message_id": ask},
+                                             {"message_revision": 1}))
+        self.tick(NOW + 2 * HOUR)
+        reply = closed["choice"]["reply_id"]
+        self.rejected(self.command("message.reopen_stale", {"reply_id": reply}, {"message_id": ask}),
+                      "STALE_ANSWER_CHANGED")
+        self.assertEqual(self.sql("SELECT ask_id FROM ask_cover_links WHERE active=1"), [(self.action()["ask_id"],)])
+
+    def test_single_owner_delivery_and_retracted_confirmation_stays_spent(self):
+        ask = self.due()
+        result = self.committed(self.choose(ask, 0))
+        reply = result["choice"]["reply_id"]
+        run = self.action()["open"]["run_message_id"]
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='agent-a' AND state='pending' "
+                                  "AND message_id IN (?,?)", (reply, run)), [(run,)])
+        self.committed(self.command("message.retract", {}, {"message_id": reply}))
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE active=1"))
+        self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
+        self.assertEqual(len(self.notices()), 1)
+        with sqlite3.connect(self.path) as db:
+            self.assertFalse(self.store._retirement_open_ask(db, ask, "t1"))
+
+    def test_launch_respects_preference_changed_during_confirmation(self):
+        ask = self.due()
+        self.committed(self.config({"tell_when_done": False}, revision=2, now=NOW + HOUR))
+        self.committed(self.choose(ask, 0))
+        self.assertFalse(self.state()["tell_when_done"])
+        self.finish(self.action()["open"]["run_message_id"], NOW + HOUR + 2 * MINUTE)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_reading_an_edited_reply_hides_its_notice(self):
+        self.committed(self.config(DAILY))
+        self.tick(NOW + HOUR)
+        reply = self.finish(self.notices()[0][0], NOW + HOUR + MINUTE)["reply_message_id"]
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        words = self.source({"kind": "message", "id": reply})["body"]
+        self.committed(self.command("message.edit", {"body": words + " revised"}, {"message_id": reply},
+                                    {"message_revision": 1}, "agent-a"))
+        self.assertTrue(self.page()["action_notices"])
+        self.committed(self.command("topic.read_through", {"seq": seq}, {"topic_id": "t1"}))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_previous_owner_losing_reach_cannot_block_cancellation(self):
+        ask = self.due()
+        actual = self.store._topic
+
+        def access(db, actor, *args, **kwargs):
+            if actor == "agent-a":
+                raise Refusal("FORBIDDEN", "Owner no longer reads this topic")
+            return actual(db, actor, *args, **kwargs)
+
+        with patch.object(self.store, "_topic", side_effect=access):
+            self.committed(self.config(None, revision=2, now=NOW + HOUR))
+        self.assertFalse(self.state())
+        self.assertEqual(self.sql("SELECT by FROM message_withdrawals WHERE message_id=?", (ask,)), [("agent-a",)])
+        self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
+
+    def test_neither_party_retaining_reach_cannot_break_renewal(self):
+        ask = self.due()
+        with patch.object(self.store, "_topic", side_effect=Refusal("FORBIDDEN", "Access revoked")):
+            self.tick(NOW + 2 * HOUR)
+        self.assertFalse(self.state())
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE active=1"))
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", ("action-confirm:" + ask,)))
+
+    def test_notice_uses_launched_action_and_seeks_reader_range(self):
+        from aim_next import action_notices
+        self.committed(self.config(DAILY))
+        self.tick(NOW + HOUR)
+        result = self.finish(self.notices()[0][0], NOW + HOUR + MINUTE)
+        self.committed(self.cover(self.root, {"actions": [dict(CHECK, text="Different task"), SEND]}, 3))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            db.executemany("INSERT INTO metadata(key,value) VALUES (?,?)",
+                           (("action-notice:other-reader:root-%d:check" % i, "unrelated") for i in range(5000)))
+            statements = []
+            db.set_trace_callback(statements.append)
+            notice, = action_notices.pending(db, "owner", None, None, None)
+            self.assertEqual((notice["text"], notice["reply_id"]), (CHECK["text"], result["reply_message_id"]))
+            self.assertFalse(action_notices.pending(db, "owner", None, None, self.root))
+            plan = [r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + statements[0])]
+            self.assertTrue(any("SEARCH n " in row and "key>?" in row and "key<?" in row for row in plan), plan)
+            self.assertFalse(any("SCAN " in row for row in plan), plan)
+
+    def test_generated_question_cannot_be_edited_or_used_after_its_slot(self):
+        ask = self.due()
+        self.rejected(self.command("message.edit", {"body": "Do something else?"},
+                                   {"message_id": ask}, {"message_revision": 1}, "agent-a"), "FORBIDDEN")
+        for ordinal in [0, 1]:
+            self.rejected(self.choose(ask, ordinal, now=NOW + 2 * HOUR), "QUESTION_NOT_WAITING")
+        self.assertFalse(self.notices())
+        self.tick(NOW + 2 * HOUR + MINUTE)
+        fresh = self.action()["ask_id"]
+        self.assertNotEqual(ask, fresh)
+        self.committed(self.choose(fresh, 0, now=NOW + 2 * HOUR + 2 * MINUTE))
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_permission_is_checked_before_the_choice_adds_a_reply(self):
+        ask = self.due()
+
+        def may_say(db, topic, actor, **kwargs):
+            return bool(db.execute("SELECT 1 FROM messages WHERE reply_to=? AND author_id=?", (ask, actor)).fetchone())
+
+        with patch.object(self.store, "_may_say", side_effect=may_say):
+            self.rejected(self.choose(ask, 0), "FORBIDDEN")
+        self.assertFalse(self.notices())
+        self.assertFalse(self.sql("SELECT 1 FROM messages WHERE reply_to=?", (ask,)))
+        self.assertEqual(self.action()["ask_id"], ask)
+
+    def test_reopening_after_missed_slot_cannot_renew_consent(self):
+        def end(state):
+            revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+            self.committed(self.command("outcome.end_set", {"state": state}, {"workspace_id": "w1"},
+                                        {"workspace_revision": revision}))
+
+        ask = self.due()
+        end("archived")
+        self.tick(NOW + 2 * HOUR)
+        self.assertFalse(self.sql("SELECT 1 FROM message_withdrawals WHERE message_id=?", (ask,)))
+        end("open")
+        self.rejected(self.choose(ask, 0, now=NOW + 2 * HOUR + MINUTE), "QUESTION_NOT_WAITING")
+        self.tick(NOW + 3 * HOUR)
+        self.assertNotEqual(self.action()["ask_id"], ask)
+        self.assertFalse(self.notices())
+
+    def test_conversation_retains_original_item_and_only_one_confirmation(self):
+        topic = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        self.root = self.committed(self.command("message.post", {"body": "Which draft?"}, {"topic_id": topic}))["message_id"]
+        self.target = {"message_id": self.root}
+        self.committed(self.cover(self.root, {"actions": [CHECK]}))
+        ask = self.due()
+        self.assertEqual(self.sql("SELECT ask_id FROM conversation_waits WHERE actor_id='owner'"), [(ask,)])
+        self.tick(NOW + 2 * HOUR)
+        second = self.action()["ask_id"]
+        self.assertNotEqual(ask, second)
+        self.assertEqual(self.sql("SELECT ask_id FROM conversation_waits WHERE actor_id='owner'"), [(second,)])
+        self.committed(self.choose(second, 0, now=NOW + 2 * HOUR + MINUTE))
+        self.assertFalse(self.sql("SELECT 1 FROM conversation_waits"))
+        self.assertEqual(self.sql("SELECT message_id,settled FROM conversation_items"), [(self.root, 0)])
+
+    def test_two_successive_confirmations_run_once_each(self):
+        self.committed(self.config(dict(HOURLY, confirm_first=True)))
+        for i in (1, 2):
+            now = NOW + i * HOUR
+            self.tick(now)
+            ask = self.action()["ask_id"]
+            self.committed(self.choose(ask, 0, now=now + MINUTE))
+            self.rejected(self.choose(ask, 0, now=now + MINUTE), "QUESTION_NOT_WAITING")
+            result = self.finish(self.action()["open"]["run_message_id"], now + 2 * MINUTE)
+            self.assertEqual(len(self.notices()), i)
+            self.assertEqual(result["credit"], {"confirmed_by": "owner"})
+            notice, = self.page()["action_notices"]
+            self.assertEqual(notice["reply_id"], result["reply_message_id"])
+
+    def test_skip_still_works_when_owner_leaves_after_one_time_ask(self):
+        ask = self.due(dict(kind="once", once_at=NOW + HOUR, tz="UTC"))
+        topic = self.store._topic
+
+        def access(db, actor, *args, **kwargs):
+            if actor == "agent-a":
+                raise Refusal("FORBIDDEN", "Owner no longer reads this topic")
+            return topic(db, actor, *args, **kwargs)
+
+        with patch.object(self.store, "_topic", side_effect=access):
+            self.rejected(self.choose(ask, 0), "FORBIDDEN")
+            self.committed(self.choose(ask, 1))
+        self.assertNotIn("ask_id", self.action())
+        self.assertEqual(self.action()["runs"][0]["reason"], "said skip")
         self.assertFalse(self.notices())

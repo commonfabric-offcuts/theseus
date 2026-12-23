@@ -955,7 +955,7 @@ class Team(TeamOutputs):
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
                 and timers.human):
-            notices = action_notices.pending(db, actor, workspace, excluded_workspace, excluded)
+            notices = action_notices.pending(db, actor, workspace, excluded_workspace, excluded, quiet=routes.quiet)
             if notices:
                 page["action_notices"] = notices
             page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,

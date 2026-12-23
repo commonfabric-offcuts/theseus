@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from .contract import READABLE, Refusal, _identifier, _json
-from .message_edit import revision
 from .removal import ACTIVE
 
 
@@ -23,27 +22,33 @@ def completed(db, root, action, active, result):
                (key, _json(notice)))
 
 
-def pending(db, actor, workspace, excluded_workspace, excluded_root):
+def pending(db, actor, workspace, excluded_workspace, excluded_root, *, quiet=()):
     # Seek this reader's pending keys, then check the exact reply, delivery
     # and current topic access. Never walk the topic or its cover history.
     prefix = _prefix(actor)
     rows = db.execute(
-        "SELECT n.key,n.value,m.topic_id,t.workspace_id,m.author_id FROM metadata n "
-        "CROSS JOIN messages m ON m.id=json_extract(n.value,'$.reply_id') "
+        "SELECT n.value,m.topic_id,t.workspace_id,m.author_id,run.reply_to,"
+        "json_extract(op.outcome,'$.result.action_id'),json_extract(op.outcome,'$.result.cover_revision') "
+        "FROM metadata n CROSS JOIN messages m ON m.id=json_extract(n.value,'$.reply_id') "
+        "CROSS JOIN messages run ON run.id=m.reply_to AND run.topic_id=m.topic_id "
+        "CROSS JOIN operations op ON op.actor_id=run.author_id AND op.id=run.operation_id AND op.kind='action.run' "
         "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
         "WHERE n.key>=:prefix AND n.key<:upper AND t.replaced_by IS NULL AND m.private_to IS NULL "
-        "AND (:workspace IS NULL OR w.id=:workspace) AND w.id IS NOT :excluded AND " + READABLE +
+        "AND run.reply_to IS NOT :excluded_root AND (:workspace IS NULL OR w.id=:workspace) "
+        "AND w.id IS NOT :excluded AND " + ("w.id NOT IN (SELECT value FROM json_each(:quiet)) AND " if quiet else "") +
+        READABLE +
         " AND " + ACTIVE + " AND NOT EXISTS (SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
-        "WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL AND d.revision=" +
-        revision() + " AND d.state='acknowledged') ORDER BY json_extract(n.value,'$.at_ms') DESC,n.key LIMIT 20",
-        dict(prefix=prefix, upper=prefix[:-1] + ";", actor=actor, workspace=workspace, excluded=excluded_workspace))
+        # A person's ordinary delivery is reused when edited words become unread again.
+        "WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL AND d.revision=1 "
+        "AND d.state='acknowledged') ORDER BY json_extract(n.value,'$.at_ms') DESC,n.key LIMIT 20",
+        dict(prefix=prefix, upper=prefix[:-1] + ";", actor=actor, workspace=workspace, excluded=excluded_workspace,
+             excluded_root=excluded_root, quiet=_json(list(quiet))))
     items = []
-    for key, value, topic, outcome, author in rows:
-        root, action = key[len(prefix):].rsplit(":", 1)
-        if root == excluded_root:
-            continue
+    for value, topic, outcome, author, root, action, revision in rows:
+        # Read at most twenty exact launch revisions. A later rename or
+        # replacement must not put a different title on this result.
         row = db.execute("SELECT value FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
-                         "ORDER BY revision DESC LIMIT 1", (root,)).fetchone()
+                         "AND revision=?", (root, revision)).fetchone()
         actions = json.loads(row[0]).get("actions", ()) if row else ()
         text = next((a["text"] for a in actions if a["id"] == action), None)
         items.append(dict(json.loads(value), root_id=root, action_id=action, text=text, owner=author,

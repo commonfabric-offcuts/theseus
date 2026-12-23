@@ -20,12 +20,27 @@ OPERATION_ACTOR_TIME_DOWN = ("DROP INDEX operations_actor_recorded",)
 # A generated Run is a record of a button press, never an authored
 # answer. Check the operation by primary key, independent of message text.
 NOT_RUN_NOTICE = ("NOT EXISTS (SELECT 1 FROM operations op WHERE op.actor_id={m}.author_id "
-                  "AND op.id={m}.operation_id AND op.kind='action.run')")
+                  "AND op.id={m}.operation_id AND op.kind IN ('action.run','action.confirm'))")
 
 
 def run_notice(db, message_id):
     return db.execute("SELECT m.addressees,m.reply_to FROM messages m JOIN operations op ON op.actor_id=m.author_id "
                       "AND op.id=m.operation_id WHERE m.id=? AND op.kind='action.run'", (message_id,)).fetchone()
+
+
+def confirmation_notice(db, ask_id):
+    return db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.addressees,m.private_to "
+                      "FROM messages m JOIN operations op ON op.actor_id=m.author_id AND op.id=m.operation_id "
+                      "WHERE m.id=? AND op.kind='action.confirm' AND m.intent='ask' AND m.private_to IS NULL",
+                      (ask_id,)).fetchone()
+
+
+def spent_confirmation(db, ask_id):
+    # Retracting an answer or reversing a thumb must not rearm an old slot.
+    return db.execute("SELECT 1 FROM messages m JOIN operations op ON op.actor_id=m.author_id "
+                      "AND op.id=m.operation_id WHERE m.id=? AND op.kind='action.confirm' "
+                      "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key='action-confirm:'||m.id)",
+                      (ask_id,)).fetchone() is not None
 
 
 def operation_fingerprint(envelope):
