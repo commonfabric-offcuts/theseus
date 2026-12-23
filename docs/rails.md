@@ -119,6 +119,18 @@ opens a title line under the row and files the new topic inside that folder.
 In the outcome row menu, New topic and New folder follow Open in new tab.
 The folder menu starts with New topic inside and New folder inside.
 
+With focus on a left rail topic, folder or selection, press ⌘⌫ on Mac or
+Ctrl+Backspace elsewhere. The shortcut archives the selected topics and
+deletes selected folder trees, archiving their home topics. Shortcuts
+inside the tree disappear. Conversation, previously archived homes and
+topics you cannot archive are kept. Ungroup in the folder menu moves
+topics and subfolders up one level. Phones use the menus.
+
+One Undo restores the deleted folders before bringing back separately
+archived topics. Focus moves to the next available row after deletion and
+returns to the restored row on Undo. Editors, menus and the feed keep their
+own keys.
+
 Choose **Open in new tab** from a topic, outcome, Conversation balloon or
 starred dossier in the left rail, or from the topic header. The new tab
 follows the link and the original tab stays in place. The action is absent

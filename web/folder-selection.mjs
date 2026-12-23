@@ -719,8 +719,8 @@ export class FolderSelection {
         topics_moved && topicWords(topics_moved),
         children_moved && `${children_moved} ${children_moved === 1 ? 'folder' : 'folders'}`
       ].filter(Boolean).join(' and ');
-      const deleted = `Deleted folder “${shortNoticeTitle(folder_name)}”`;
-      const words = lifted ? `${deleted}: ${lifted} moved up` : deleted;
+      const ungrouped = `Ungrouped “${shortNoticeTitle(folder_name)}”`;
+      const words = lifted ? `${ungrouped} · ${lifted} moved up` : ungrouped;
       this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
       await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
