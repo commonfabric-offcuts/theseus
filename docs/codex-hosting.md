@@ -367,6 +367,20 @@ the file. If the list has two spellings that differ only in case, use one
 of the exact spellings. A refused address is returned only to the tool caller. Successful
 submission logs record a recipient count and the RFC Message-ID.
 
+For an email with files, pass `attachments` as an array of up to three
+absolute local paths, for example `["/tmp/chart.png", "/tmp/report.pdf"]`.
+Omit the field or pass `[]` for the same plain-text email without files.
+Each attachment must be a readable regular file. The tool rejects symbolic
+links and checks the file signature for PNG, JPEG, GIF, WebP or PDF.
+Files may omit the extension. If a filename uses a supported extension,
+it must match the file signature.
+
+The limits are 10 MB per file and 20 MB combined, measured before encoding
+(1 MB = 1,048,576 bytes). MIME encoding adds overhead, so the mail provider
+may still refuse a large message. The tool checks all recipients before
+reading attachments and validates every file before connecting to SMTP.
+If a file fails validation, correct the named path and send again.
+
 The local server submits through Gmail SMTP with TLS and the watcher's
 existing app password. Gmail's OAuth draft tools stay available through the
 existing project and route settings. Keep the local server script and

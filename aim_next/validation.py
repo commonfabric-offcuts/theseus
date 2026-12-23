@@ -474,6 +474,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
@@ -661,6 +662,19 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "id_links":
+        # Collapse duplicates before Store opens the read transaction.
+        ids = args.get("ids")
+        if not isinstance(ids, list):
+            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
+        distinct = {}
+        for ident in ids:
+            if not isinstance(ident, str):
+                raise Refusal("INVALID_ARGUMENT", "Each Theseus ID must be a string")
+            distinct[ident] = None
+            if len(distinct) > LIMITS["id_links"]:
+                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+        args = {"ids": list(distinct)}
     if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
             and args["fold"] not in ("done", "archived")):
         raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")
