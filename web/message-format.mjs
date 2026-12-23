@@ -16,7 +16,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
+import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, webLinks, wordNodes, writtenLink } from './links.mjs';
 import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
@@ -696,7 +696,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
       if (links) {
         while (address < addresses.length && addresses[address] < i) address++;
         if (addresses[address] === i && i >= noAddressBefore) {
-          const found = addressAt(text, i, { ends: endsAddress, partial, last, meter });
+          // When stripping marks, protect even a final URL's path. The
+          // partial check on the displayed excerpt decides clickability.
+          const found = addressAt(text, i, { ends: endsAddress, partial: partial && !labelsOnly, last, meter });
           if (found) noAddressBefore = found.run;
           if (found?.link) { record({ start: i, end: found.link.end, kind: 'link', link: found.link }); i = found.link.end; continue; }
         }
@@ -810,16 +812,51 @@ export function inlineWords(input) {
   return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
 }
 
-function stripInlineMarks(source, emphasisOnly) {
+function inlineMarks(source, spans, emphasisOnly) {
   const marks = new Uint8Array(source.text.length);
-  for (const span of readInlineSpans(source, { labelsOnly: !emphasisOnly })) {
+  for (const span of spans) {
     if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
     if (span.kind === 'escape') marks[span.start] = 1;
     if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
     marks.fill(1, span.inner[1], span.end);
   }
+  return marks;
+}
+
+function stripInlineMarks(source, emphasisOnly) {
+  const spans = readInlineSpans(source, { labelsOnly: !emphasisOnly });
+  const marks = inlineMarks(source, spans, emphasisOnly);
   return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
+// Read before cutting: code and labels may close on a later line. Map the
+// original links into the plain first line so removing marks cannot create
+// a link out of literal code, a label or two adjacent fragments.
+export function inlineExcerpt(input, limit) {
+  const source = Mapped.of(input);
+  const spans = readInlineSpans(source, { labelsOnly: true, partial: true });
+  const marks = inlineMarks(source, spans, false);
+  const end = source.text.split('\n', 1)[0].length, offsets = new Uint32Array(end + 1);
+  let line = '';
+  for (let i = 0; i < end; i++) {
+    if (!marks[i]) line += source.text[i];
+    offsets[i + 1] = line.length;
+  }
+  const leading = line.length - line.trimStart().length, first = line.trim();
+  const prefix = Array.from(first).slice(0, limit).join('').trimEnd();
+  const text = prefix.length < first.length ? prefix + '…' : prefix;
+  // A bare address or ID must also stand alone at its new position.
+  const visible = new Map(webLinks(text, { partial: true }).map(link => [link.start, link.end]));
+  const links = [];
+  for (const span of spans) {
+    if (!span?.link || span.end > end) continue;
+    const start = offsets[span.start] - leading, stop = offsets[span.end] - leading;
+    if (start < 0 || stop <= start || stop > prefix.length) continue;
+    if (!span.inner && visible.get(start) !== stop) continue;
+    links.push({ ...span.link, start, end: stop });
+  }
+  return { text, links };
 }
 
 export function firstSentenceEnd(text) {

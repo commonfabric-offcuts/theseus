@@ -2,6 +2,7 @@ import { actorName } from './actor-names.mjs';
 // What a reply card says of the message it answers: whose it is and how it
 // begins, on one quiet line. A message that answers none says nothing.
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
+import { inlineExcerpt } from './message-format.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { retiredName } from './retired-actors.mjs';
@@ -9,10 +10,17 @@ import { retiredName } from './retired-actors.mjs';
 const EXCERPT = 60;
 const paintedReplies = new WeakMap();
 
-function excerpt(item, { parent = null, viewer = null } = {}) {
-  if (ownWithdrawnQuestion(parent, viewer) || item.reply_to_withdrawn === true && item.reply_to_author === viewer) return '';
-  const first = String(item.reply_to_excerpt ?? '').split('\n')[0].trim();
-  return first.length > EXCERPT ? first.slice(0, EXCERPT).trimEnd() + '…' : first;
+function excerptSource(item, { parent = null, viewer = null } = {}) {
+  if (!item?.reply_to || item.reply_cover_section || ownWithdrawnQuestion(parent, viewer) ||
+      item.reply_to_withdrawn === true && item.reply_to_author === viewer) return '';
+  // Pending sends may still carry the entire body. Match Core's 120
+  // characters without walking an arbitrarily large message on each paint.
+  const raw = String(item.reply_to_excerpt ?? '');
+  return raw.length <= 120 ? raw : Array.from(raw.slice(0, 240)).slice(0, 120).join('');
+}
+
+function excerpt(source) {
+  return inlineExcerpt(source, EXCERPT);
 }
 
 function parentName(item, context) {
@@ -26,16 +34,17 @@ function parentName(item, context) {
 export function replyLine(item, context) {
   if (!item?.reply_to) return '';
   if (item.reply_cover_section) return `Replying to the cover · ${item.reply_cover_section}`;
-  const prefix = `Replying to ${parentName(item, context)}`, words = excerpt(item, context);
+  const prefix = `Replying to ${parentName(item, context)}`, words = excerpt(excerptSource(item, context)).text;
   return words ? `${prefix}: ${words}` : prefix;
 }
 
 // Both initial card drawing and repaint use the same original-word boundary.
 export function paintReplyLine(line, item, context) {
-  const words = item?.reply_to ? excerpt(item, context) : '';
+  const source = excerptSource(item, context);
   const section = item?.reply_cover_section;
   const author = parentName(item, context);
-  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, author, words, section,
+  // An edit can change the destination while keeping exactly the same label.
+  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, author, source, section,
     item?.reply_to_removal?.kind ?? null, item?.reply_to_removal?.at_ms ?? null]);
   if (paintedReplies.get(line) === key) return line;
   paintedReplies.set(line, key);
@@ -44,11 +53,12 @@ export function paintReplyLine(line, item, context) {
   if (section) { line.textContent = replyLine(item, context); return line; }
   const doc = line.ownerDocument;
   line.append(`Replying to ${author}`);
+  const { text: words, links } = excerpt(source);
   if (words) {
     const original = doc.createElement('span');
     original.className = 'reply-parent-words';
     original.classList.toggle('retracted-words', item.reply_to_removal?.kind === 'retracted');
-    linkWords(original, words, { partial: true });
+    linkWords(original, words, { links });
     line.append(': ', original);
   }
   paintRemoval(line, { removal: item.reply_to_removal });
