@@ -84,6 +84,18 @@ class IdLinksCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual([r["id"] for r in self.links(ids)["items"]], ids[:2])
         self.assertEqual(self.links(ids, "agent-b")["items"], [])
 
+    def test_lookup_does_not_expose_message_words_or_keep_an_unsent_link(self):
+        message = self.committed(self.command("message.post", {
+            "body": "Unseen words", "addressees": ["agent-a"], "intent": "tell",
+        }, {"topic_id": "t1"}))["message_id"]
+        ids = [message, short(message)]
+        result = self.links(ids)
+        self.assertEqual([row["id"] for row in result["items"]], ids)
+        self.assertNotIn("Unseen words", str(result))
+        self.assertEqual(self.sql("SELECT * FROM message_first_exposures WHERE message_id=?", (message,)), [])
+        self.committed(self.command("message.unsend", target={"message_id": message}))
+        self.assertEqual(self.links(ids)["items"], [])
+
     def test_a_legacy_topic_key_is_not_a_full_id(self):
         self.topic("t-01234567-legacy")
         self.assertEqual(self.links(["t-01234567"])["items"], [])

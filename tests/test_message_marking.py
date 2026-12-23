@@ -73,6 +73,7 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
                  ("stars", {}), ("tools", {"workspace_id": "w1"}), ("tool", {"tool_id": "act-ledger"})]
         calls += [("pipeline", {"workspace_id": "w1", "section": section}) for section in ("now", "next", "later", "candidates")]
         calls.append(("hosted_seat_refresh", {"workspace_id": "w1", "actor_ids": ["agent-a"]}))
+        calls.append(("id_links", {"ids": messages[:LIMITS["id_links"]]}))
         calls += [("pipeline_item", {"workspace_id": "w1", "number": number}) for number in (1, 2, 3)]
         for topic in topics:
             calls.append(("cover_review", {"topic_id": topic}))
