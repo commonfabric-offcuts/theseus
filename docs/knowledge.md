@@ -1040,7 +1040,11 @@ questions, it groups the remaining findings without section titles.
 A bounded `knowledge_page` read of Open questions supplies linked answer IDs.
 For questions with multiple answers, `knowledge_question_answers` supplies
 older links too. Large sets offer a control to continue checking links
-before showing the findings. The full page keeps its original sections.
+before showing the findings. For a checklist, timeline, chart or table,
+Home reuses the section’s comment deadline read to show unlinked facts
+missing from the visible rows. **More sentences** pages through the prose
+independently. As more rows appear, their fact IDs drop out of the prose.
+The full page keeps its original sections.
 
 The Read mode of each Wiki tab starts with its pinned values, followed by
 the section's fact sentences. Fields is the complete field/value list for

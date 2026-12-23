@@ -155,12 +155,19 @@ try {
     const result = await view('knowledge_subject_messages', { topic_id: 't1', kind: 'fact', ref });
     assert.equal(result.thread_count, roots);
     assert.equal(result.message_count, total);
-    await page.waitForFunction(({ button, total }) => button.textContent === '💬 ' + total ||
-      button.getAttribute('aria-label').endsWith(', ' + total + ' messages, ' + button.querySelector('.discussion-unread')?.textContent),
-    { button: await inline.elementHandle(), total });
+    const unread = result.unread_count;
+    assert.ok(Number.isInteger(unread) && unread >= 0 && unread <= total);
+    await page.waitForFunction(({ button, total, unread }) => {
+      const badge = button.querySelector('.discussion-unread');
+      if (!unread) return !badge && button.textContent === '💬 ' + total;
+      const expected = unread + ' new';
+      return badge && !badge.hidden && badge.textContent === expected &&
+        button.getAttribute('aria-label').endsWith(', ' + total + ' messages, ' + expected);
+    }, { button: await inline.elementHandle(), total, unread });
   };
   await checkCounts(1, 2);
   assert.equal((await post('1165-agent-survey-note', ref, 'Another survey also found young fish.')).status, 'committed');
+  await thread.getByText('Another survey also found young fish.', { exact: true }).waitFor();
   await checkCounts(2, 3);
 
   const change = 'A second shoal borders the inlet.';

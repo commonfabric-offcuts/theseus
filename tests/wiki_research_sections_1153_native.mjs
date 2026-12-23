@@ -97,6 +97,16 @@ try {
     }
     await route.continue().catch(() => {});
   });
+  // Each structured section shares one bounded page of prose with its
+  // comment deadline. Wait for each request even on a slow browser.
+  const structured = ['Dates', 'Next survey', 'Sites'];
+  const background = call => call.name === 'knowledge_page' && call.args.page_id === seeded.home &&
+    call.args.limit === 100 && structured.includes(call.args.section);
+  const sectionsRead = Promise.all(structured.map(section => page.waitForRequest(request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const call = request.postDataJSON();
+    return background(call) && call.args.section === section;
+  })));
   await panel.getByRole('button', { name: 'Tidal ecology Learns', exact: true }).click();
   const overview = panel.locator('.research-home');
   const list = overview.locator('.research-home-sections');
@@ -120,15 +130,14 @@ try {
   assert.ok(await list.evaluate(host => Boolean(host.compareDocumentPosition(
     host.parentElement.querySelector('.research-home-section:not([data-section]) h3')) & Node.DOCUMENT_POSITION_PRECEDING)));
   assert.equal(await notes.isVisible(), false);
+  await sectionsRead;
   const initial = reads.filter(call => call.args?.page_id === seeded.home);
   assert.equal(initial.filter(call => call.name === 'knowledge_wiki_sections' && call.args.overview).length, 1);
-  // Structured panels also check for comment deadlines in a bounded background read.
-  const deadline = call => call.name === 'knowledge_page' && call.args.limit === 100 &&
-    ['Dates', 'Sites', 'Next survey'].includes(call.args.section);
-  assert.ok(initial.filter(deadline).length <= 3);
-  assert.deepEqual(initial.filter(call => call.args.section && !call.args.page_subject && !deadline(call))
+  assert.deepEqual(initial.filter(background).map(call => call.args).sort((a, b) => a.section.localeCompare(b.section)),
+    structured.map(section => ({ wiki_id: seeded.wiki, page_id: seeded.home, section, limit: 100 })));
+  assert.deepEqual(initial.filter(call => call.args.section && !background(call))
     .map(call => call.args.section).sort(), [...first, 'Open questions'].sort());
-  if (!records) assert.equal(initial.filter(call => call.args.page_subject).length, 0);
+  assert.equal(initial.filter(call => call.args.page_subject).length, 0);
   let checkRecordCard;
   if (records) {
     const sites = list.locator('[data-section="Sites"]');
@@ -139,10 +148,7 @@ try {
     await pier.getByText('Waiting for sample', { exact: true }).waitFor();
     await sentence.waitFor();
     assert.equal(await rows.getByRole('button', { name: /^Home/ }).count(), 0);
-    const prose = reads.filter(call => call.name === 'knowledge_page' && call.args.page_subject);
-    assert.deepEqual(prose.map(call => call.args), [
-      { wiki_id: seeded.wiki, page_id: seeded.home, section: 'Sites', page_subject: true },
-    ]);
+    assert.doesNotMatch(await sites.locator('.wiki-table-sentences').innerText(), /Sheltered|Waiting for sample/);
     checkRecordCard = async () => {
       const card = panel.locator('.wiki-fact-card-host .knowledge-card');
       if (width === 390) {
@@ -167,16 +173,22 @@ try {
     await list.getByRole('button', { name: 'The outer flats are sandy.', exact: true }).waitFor();
     assert.equal(await list.locator('.wiki-table-view').count(), 0);
   }
+  const survey = list.locator('[data-section="Next survey"]');
+  await survey.getByRole('button', { name: 'Bring the depth gauge.', exact: true }).waitFor();
   if (full) {
-    await list.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
+    await survey.locator('.wiki-checklist').getByRole('button', { name: 'Check the pier marker' }).waitFor();
+    assert.doesNotMatch(await survey.locator('.wiki-section-prose').innerText(), /Check the pier marker/);
   } else {
-    await list.getByRole('button', { name: 'Bring the depth gauge.', exact: true }).waitFor();
     assert.equal(await list.locator('.wiki-checklist').count(), 0);
   }
   const catalog = await control({ method: 'agent_view', actor: seeded.keeper, name: 'knowledge_wiki_sections',
     args: { wiki_id: seeded.wiki, page_id: seeded.home, overview: true, limit: 4 } });
   assert.deepEqual(catalog.items.map(item => item.kind), ['sentences', 'timeline', 'table', 'checklist']);
   await page.screenshot({ path: join(output, 'first-four.png') });
+  if (full) {
+    await survey.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, 'mixed-survey.png') });
+  }
   const moreAppearance = await checkAppearance(more);
   const expansionRequested = page.waitForRequest(request => {
     if (!request.url().endsWith('/api/view')) return false;

@@ -166,7 +166,7 @@ test('Linked rows, checklist controls and empty table prose do not keep Also fou
   const list = overview(t, (name, args) => {
     if (name === 'knowledge_wiki_sections') return { page, items, total_sections: 2 };
     if (args.section === 'Open questions') return { page, items: [{ kind: 'question', answer: linked }] };
-    if (name === 'knowledge_page') return { page, items: prose };
+    if (name === 'knowledge_page') return { page, items: args.section === 'Sites' ? prose : [linked] };
     const table = args.section === 'Sites';
     return { page_id: page.id, section: args.section, view: { kind: table ? 'table' : 'checklist', rows: 'records' },
       items: table ? [{ ...linked, cells: [{ values: [linked] }] }] : [linked] };
@@ -197,4 +197,76 @@ test('Expanding the catalog updates non-question findings filed in Open question
   await list.expand();
   assert.equal(list.more.hidden, true);
   assert.match(list.list.text, /A later finding/);
+});
+
+for (const kind of ['checklist', 'timeline', 'chart', 'table']) {
+  test('Also found keeps prose omitted by a ' + kind + ' without repeating rows or linked answers', async t => {
+    const page = { id: 'home' }, section = 'Next survey';
+    const task = { fact_id: 'task', kind: 'task', words: 'Check the pier marker.' };
+    const fact = { fact_id: 'fact', words: 'Herons returned.' };
+    const answer = { fact_id: 'answer', words: 'Already answered.' };
+    const queries = [];
+    const list = overview(t, (name, args) => {
+      if (name === 'knowledge_wiki_sections') return { page, items: [{ kind, name: section }], total_sections: 1 };
+      if (args.section === 'Open questions') return { page, items: [{ kind: 'question', answer }] };
+      if (name === 'knowledge_page') {
+        queries.push(args);
+        return { page, items: [task, fact, answer] };
+      }
+      const row = kind === 'table' ? { cells: [{ values: [task] }] } : task;
+      return { page_id: page.id, section, view: { kind, rows: 'records' }, items: [row] };
+    });
+    list.frame.readChart = read => read();
+    list.frame.recoverQuestionActions = () => {};
+    list.renderers[kind] = async () => ({
+      renderView({ host }) { host.textContent = task.words; },
+      ...(kind === 'table' && { createSentences }),
+    });
+    for (let pass = 1; pass <= 2; pass++) {
+      await list.load(page.id);
+      assert.equal(list.host.hidden, false);
+      assert.equal(list.list.text.match(/Herons returned/g)?.length, 1);
+      assert.equal(list.list.text.match(/Check the pier marker/g)?.length, 1);
+      assert.doesNotMatch(list.list.text, /Already answered/);
+      assert.equal(queries.length, pass, 'one bounded read also supplies the comment deadline');
+      assert.equal(queries.at(-1).limit, 100);
+      assert.equal(queries.at(-1).page_subject, undefined);
+    }
+  });
+}
+
+test('More rows removes a prose duplicate, and More sentences reads only its own next page', async t => {
+  const page = { id: 'home' }, section = 'Next survey';
+  const first = { fact_id: 'a', kind: 'task', words: 'Check the pier marker.' };
+  const second = { fact_id: 'b', kind: 'task', words: 'Read the gauge.' };
+  const later = { fact_id: 'c', words: 'Herons returned.' };
+  const reads = [];
+  const list = overview(t, (name, args) => {
+    if (name === 'knowledge_wiki_sections') return { page, items: [{ kind: 'checklist', name: section }], total_sections: 1 };
+    if (args.section === 'Open questions') return { page, items: [] };
+    if (name === 'knowledge_page') {
+      reads.push(args.cursor);
+      return args.cursor ? { page, items: [later] } :
+        { page, items: [{ ...first, field: 'You can', state: 'current' }, second], next_cursor: ['prose'] };
+    }
+    return { page_id: page.id, section, view: { kind: 'checklist' }, items: [args.cursor ? second : first],
+      next_cursor: args.cursor ? null : ['rows'] };
+  });
+  list.renderers.checklist = async () => ({
+    renderView({ host, items }) { host.textContent = items.map(item => item.words).join(' '); },
+  });
+  await list.load(page.id);
+  const panel = list.panels.get(section);
+  assert.match(panel.root.text, /Read the gauge/);
+  assert.doesNotMatch(panel.body.text, /Read the gauge/);
+  await list.moreFacts(panel);
+  assert.match(panel.body.text, /Read the gauge/);
+  assert.equal(panel.root.text.match(/Read the gauge/g)?.length, 1);
+  assert.deepEqual(reads, [undefined]);
+  const more = [...panel.root.descendants()].find(el => el.textContent === 'More sentences');
+  assert.equal(more.hidden, false);
+  await more.onclick();
+  assert.deepEqual(reads, [undefined, ['prose']]);
+  assert.match(panel.root.text, /Herons returned/);
+  assert.equal(more.hidden, true);
 });

@@ -1,3 +1,4 @@
+import { createSentences } from './wiki-view-sentences.mjs';
 import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { appendWikiSentences, resetWikiProse } from './wiki-section-facts.mjs';
 
@@ -315,7 +316,7 @@ export class ResearchHomeSections {
     this.paintVisibility();
   }
 
-  tableSentences(panel, createSentences, current) {
+  viewSentences(panel, current) {
     if (panel.sentences) return panel.sentences;
     const host = this.home.node('div', 'wiki-table-prose');
     panel.root.insertBefore(host, panel.body);
@@ -329,15 +330,25 @@ export class ResearchHomeSections {
         panel.hasSentences = visible;
         this.paintPanelVisibility(panel);
       },
-      readPage: async (args, allowed) => this.filteredPage(await this.frame.view('knowledge_page', args,
-        this.home.abort.signal, () => current() && allowed())),
+      selectFacts: facts => {
+        const shown = new Set(this.links.answers);
+        for (const row of panel.items) {
+          // A record's identity can come from a field outside the visible columns.
+          if (!row.cells) shown.add(row.fact_id);
+          for (const cell of row.cells ?? []) for (const value of cell.values) shown.add(value.fact_id);
+          for (const value of row.disputed ?? []) shown.add(value.fact_id);
+        }
+        return facts.filter(({ fact_id }) => {
+          if (shown.has(fact_id)) return false;
+          shown.add(fact_id);
+          return true;
+        });
+      },
+      readPage: (args, allowed) => this.frame.view('knowledge_page', args,
+        this.home.abort.signal, () => current() && allowed(), 'background'),
       unavailable: () => this.clear(true),
     });
     return panel.sentences;
-  }
-
-  filteredPage(page) {
-    return this.links ? { ...page, items: unlinkedFindings(page.items, this.links.answers) } : page;
   }
 
   checklistControls(panel, renderer) {
@@ -469,14 +480,13 @@ export class ResearchHomeSections {
       panel.more.hidden = !panel.cursor;
       panel.more.disabled = false;
       panel.more.textContent = sentences ? 'More facts' : 'More rows';
-      const table = renderer?.createSentences && this.tableSentences(panel, renderer.createSentences, mounted);
-      const opener = table && panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
+      const prose = renderer && this.viewSentences(panel, mounted);
+      const opener = prose && panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
       panel.chartProblem = response.chartProblem;
-      if (table) panel.body.hidden = !items.length;
-      const sectionFacts = table?.update(response, Boolean(cursor),
-        read && (async (name, query) => this.filteredPage(await read(name, query))));
+      if (panel.kind === 'table') panel.body.hidden = !items.length;
+      const sectionFacts = prose?.update(response, Boolean(cursor), read);
       if (!cursor) void panel.deadline.load(args, sentences ? response : sectionFacts);
-      if (table) {
+      if (prose) {
         await sectionFacts;
         if (!current()) return;
         this.frame.restoreFactOpener(panel.root, opener);
