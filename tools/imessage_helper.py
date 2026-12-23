@@ -8,33 +8,39 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imessage_spool import (HANDLES, REQUEST_LIMIT, Refused, publish, read_file, read_json,
-                            receipt, require, unpack)
+from imessage_spool import (HANDLES, RECEIPT_TIMEOUT, REQUEST_LIMIT, Refused, key_for,
+                            publish, read_file, read_json, receipt, require, unpack)
 
 
 # The program is constant. All content, including the recipient, arrives as data.
 SCRIPT = """on run argv
     set destination to item 1 of argv
     set messageText to item 2 of argv
+    set outgoingFiles to {}
+    repeat with n from 3 to count of argv
+        set end of outgoingFiles to POSIX file (item n of argv)
+    end repeat
     tell application "Messages"
         set senderAccount to first account whose service type is iMessage
         set recipientHandle to participant destination of senderAccount
         send messageText to recipientHandle
-        repeat with n from 3 to count of argv
-            set imageToSend to POSIX file (item n of argv) as alias
+        repeat with imageRef in outgoingFiles
+            set imageToSend to contents of imageRef
             send imageToSend to recipientHandle
         end repeat
     end tell
 end run
 """
 INVALID = (Refused, ValueError, OSError, RecursionError)
+CLOCK_SKEW = 15
+IMAGE_RETENTION = 15 * 60
 
 
 def approved(state, recipients):
@@ -49,18 +55,42 @@ def approved(state, recipients):
     return [allowed[r.lower()] for r in recipients]
 
 
+def prune_outbox(outbox):
+    try:
+        info = outbox.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
+    cutoff = time.time() - IMAGE_RETENTION
+    for folder in outbox.iterdir():
+        if re.fullmatch(r'[0-9a-f]{64}', folder.name):
+            info = folder.lstat()
+            if stat.S_ISDIR(info.st_mode) and info.st_mtime <= cutoff:
+                shutil.rmtree(folder)
+
+
 def deliver(state, request, images, recipients, runner):
     # Only generated private paths reach Messages, never any paths from the queue.
-    with tempfile.TemporaryDirectory(dir=state) as tmp:
-        paths = []
+    paths = []
+    if images:
+        outbox = state / 'outbox'
+        outbox.mkdir(mode=0o700, exist_ok=True)
+        folder = outbox / key_for(request['id'])
+        folder.mkdir(mode=0o700)
         for index, (suffix, data) in enumerate(images):
-            path = Path(tmp) / f'image-{index}{suffix}'
-            path.write_bytes(data)
+            path = folder / f'image-{index}{suffix}'
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+                stream.write(data)
             paths.append(str(path))
+    try:
         for recipient in recipients:
             runner(['/usr/bin/osascript', '-', recipient, request['text'], *paths],
                    input=SCRIPT.encode('utf-8'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    check=True, timeout=60)
+    finally:
+        # Messages can still be reading files after dispatch, including partial sends.
+        if paths:
+            os.utime(folder, None)
 
 
 def process(path, state, runner):
@@ -87,7 +117,7 @@ def process(path, state, runner):
     result = {'key': key, 'status': 'failed'}
     publish(saved, result, private=True)
     now = time.time()
-    if not now < envelope['expires'] <= now + 60:
+    if not now < envelope['expires'] <= now + RECEIPT_TIMEOUT + CLOCK_SKEW:
         return result
     try:
         deliver(state, request, images, recipients, runner)
@@ -105,6 +135,7 @@ def drain(spool, state, *, runner=subprocess.run):
     lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        prune_outbox(state / 'outbox')
         for path in (spool / 'requests').iterdir():
             if not re.fullmatch(r'[0-9a-f]{64}\.json', path.name):
                 continue

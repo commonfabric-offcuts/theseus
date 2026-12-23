@@ -61,7 +61,7 @@ class IMessageTest(unittest.TestCase):
         self.assertLess(helper.SCRIPT.index('send messageText'), helper.SCRIPT.index('send imageToSend'))
         paths = list(map(Path, command[4:]))
         for path in paths:
-            self.assertEqual(path.parent.parent, self.state)
+            self.assertEqual(path.parent.parent, self.state / 'outbox')
             self.assertFalse(path.is_symlink())
         self.sent.append((command[2], command[3], [p.read_bytes() for p in paths]))
 
@@ -122,12 +122,77 @@ class IMessageTest(unittest.TestCase):
             self.assertNotIn(value, output)
         self.assertEqual(self.sent, [(r, TEXT, [PNG, JPEG, GIF]) for r in (PHONE, EMAIL)])
         self.assert_receipt('sent')
-        self.assertFalse(any(p.is_dir() for p in self.state.iterdir()))
+
+    def test_macos_temp_aliases_do_not_allow_other_symlinks(self):
+        # Recreate macOS system paths without writing to the machine's /tmp or /var.
+        for name in ('tmp', 'var'):
+            (self.state / name).mkdir()
+            (self.root / name).symlink_to('private/' + name)
+        (self.state / 'var/folders').mkdir()
+        self.file('private/tmp/a.png', PNG)
+        self.file('private/var/folders/b.jpg', JPEG)
+        (self.state / 'tmp/link.png').symlink_to('a.png')
+        (self.state / 'tmp/other').symlink_to('../var/folders')
+        real_open = os.open
+
+        def fixture_open(path, *args, **kwargs):
+            return real_open(self.root if path == '/' else path, *args, **kwargs)
+
+        with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'open', fixture_open):
+            self.assertEqual(spool.local_image('/tmp/a.png', 100), ('.png', PNG))
+            self.assertEqual(spool.local_image('/var/folders/b.jpg', 100), ('.jpg', JPEG))
+            for path in ['/tmp/link.png', '/tmp/other/b.jpg', '/tmp/../var/folders/b.jpg']:
+                with self.subTest(path=path), self.assertRaises((spool.Refused, OSError)):
+                    spool.local_image(path, 100)
+
+    def test_extensionless_images_get_the_sniffed_type(self):
+        for data, ext in [(PNG, '.png'), (JPEG, '.jpg'), (GIF, '.gif')]:
+            self.assertEqual(spool.local_image(self.file('upload', data), 100), (ext, data))
+        with self.assertRaises(spool.Refused):
+            spool.local_image(self.file('upload', b'not an image'), 100)
+
+    def test_queued_images_remain_private_until_pruned_even_after_partial_failure(self):
+        image = self.file('a.png', PNG)
+        for request_id, status in [('complete', 'sent'), ('interrupted', 'failed')]:
+            self.queue(id=request_id, attachments=[image], recipients=[PHONE, EMAIL])
+            runner = Mock(side_effect=[None, None if status == 'sent' else subprocess.TimeoutExpired('fake', 60)])
+            self.drain(runner)
+            self.assert_receipt(status, request_id)
+            path = Path(runner.call_args.args[0][4])
+            self.assertEqual(path.read_bytes(), PNG)
+            self.assertEqual(path.parent, self.state / 'outbox' / spool.key_for(request_id))
+            self.assertFalse(path.parent.stat().st_mode & 0o077)
+            self.assertFalse(path.stat().st_mode & 0o077)
+            with patch.object(helper.time, 'time', return_value=path.parent.stat().st_mtime + 899):
+                self.drain()
+            self.assertEqual(path.read_bytes(), PNG)
+            with patch.object(helper.time, 'time', return_value=path.parent.stat().st_mtime + 901):
+                self.drain()
+            self.assertFalse(path.parent.exists())
+            self.assert_receipt(status, request_id)
+
+    def test_file_references_are_built_outside_messages(self):
+        before, inside = helper.SCRIPT.split('tell application "Messages"')
+        self.assertIn('POSIX file (item n of argv)', before)
+        self.assertNotIn('POSIX file', inside)
+        self.assertNotIn('as alias', helper.SCRIPT)
+
+    def test_small_clock_step_is_tolerated_but_expired_or_distant_deadlines_fail(self):
+        now = time.time()
+        for name, offset, expected in [('skew', 60.001, 'sent'), ('expired', 0, 'failed'), ('future', 76, 'failed')]:
+            path = self.queue(id=name)
+            envelope = json.loads(path.read_bytes())
+            path.write_text(json.dumps(dict(envelope, expires=now + offset)))
+            with patch.object(helper.time, 'time', return_value=now):
+                self.drain()
+            self.assert_receipt(expected, name)
+        self.assertEqual(self.sent, [(PHONE, TEXT, [])])
 
     def test_text_only_and_duplicate_id_recover_the_original_receipt(self):
         path = self.queue()
         original = path.read_bytes()
         self.drain()
+        self.assertFalse((self.state / 'outbox').exists())
         self.assert_receipt('sent')
         self.assertEqual(sender.send_imessage(self.request, spool=self.root, timeout=0), 'sent')
         self.assertFalse(path.exists())

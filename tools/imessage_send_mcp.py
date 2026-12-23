@@ -10,7 +10,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imessage_spool import ID, Refused, fields, pack, publish, receipt
+from imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
 
 
 FRAME_LIMIT = 1024 * 1024
@@ -43,7 +43,7 @@ OUTCOMES = {
 }
 
 
-def send_imessage(arguments, *, spool, timeout=60):
+def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
     try:
         key = fields(arguments)
     except (Refused, ValueError):

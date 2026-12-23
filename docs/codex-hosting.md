@@ -480,7 +480,9 @@ With the runner stopped, add this entry to the intended route's existing
 underscores or hyphens, starting with a letter or digit), `recipients`
 (1–100 distinct addresses), nonblank `text` (up to 64 KiB in UTF-8), and
 optional `attachments` (up to three absolute local PNG, JPEG or GIF paths).
-Use physical paths without symlinks. The suffix and signature must agree.
+Use physical paths without symlinks. On macOS the tool maps the standard
+`/tmp` and `/var` prefixes to `/private/tmp` and `/private/var`. It checks
+the image signature and requires a matching suffix when one is present.
 Each file may contain up to 10 MB and the total up to 20 MB before encoding
 (1 MB equals 1,000,000 bytes).
 The helper sends each recipient a separate message, text first and then
@@ -493,6 +495,13 @@ when the helper processes it. The helper records its decision privately,
 publishes a receipt containing only a hashed ID and status, then removes
 the request. Reusing an ID returns the original outcome even if the caller
 changed the content. Never recycle an ID for another message.
+
+Messages can read an image after the send command returns. The helper
+keeps its copies under the Messages user's private
+`~/.theseus-messages/outbox/` for 15 minutes after the last send attempt,
+including partial sends. It removes older copies on the next queue check.
+If the helper stops, cleanup resumes at its next start. Keep the private
+receipt files in the state directory so earlier IDs stay protected.
 
 - `sent` means Messages accepted the commands. Delivery to a device is unverified.
 - `refused` means validation or approval failed before sending.

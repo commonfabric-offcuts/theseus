@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 
 
+RECEIPT_TIMEOUT = 60
 FILE_LIMIT = 10_000_000
 TOTAL_LIMIT = 20_000_000
 # Base64 expansion plus the escaped text, recipients and request metadata.
@@ -69,17 +71,24 @@ def local_image(name, remaining):
     require(isinstance(name, str) and name.startswith('/') and '\0' not in name)
     path = Path(name)
     suffix = path.suffix.lower()
-    require(suffix in MAGIC and '..' not in path.parts)
+    require(path.name and (not suffix or suffix in MAGIC) and '..' not in path.parts)
+    parents = path.parts[1:-1]
+    # Map only the two macOS system aliases. Never resolve user symlinks.
+    if sys.platform == 'darwin' and parents and parents[0] in ('tmp', 'var'):
+        parents = ('private', *parents)
     # Pin each directory as we go. A parent symlink must not bypass the leaf check.
     directory = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for part in path.parts[1:-1]:
+        for part in parents:
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
             os.close(directory)
             directory = child
         data = read_file(path.name, min(remaining, FILE_LIMIT), parent=directory)
     finally:
         os.close(directory)
+    if not suffix:
+        suffix = next((ext for ext, signatures in MAGIC.items() if data.startswith(signatures)), None)
+        require(suffix)
     require(data.startswith(MAGIC[suffix]))
     return suffix, data
 
