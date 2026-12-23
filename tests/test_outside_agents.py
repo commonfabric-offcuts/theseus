@@ -159,6 +159,8 @@ class OutsideAgentCase(test_agent_cli.AgentCLIBase):
         for name, args in (
                 ("topic_messages", {"topic_id": "another-topic"}),
                 ("conversation", {"workspace_id": "w1"}),
+                ("outcome_summary", {"workspace_id": "w1"}),
+                ("outcome_summary", {"workspace_id": "w1", "section": "waiting"}),
                 ("outcome_knowledge_facts", {"workspace_id": "w1"}),
                 ("outcome_knowledge_wikis", {"workspace_id": "w1"}),
                 ("outcome_knowledge_pages", {"workspace_id": "w1"}),

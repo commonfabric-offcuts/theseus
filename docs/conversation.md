@@ -138,6 +138,32 @@ writing for This topic is kept there."). Writing with images, in any state
 
 ## Views
 
+The Feed requests `outcome_summary` after the first card. With just
+`workspace_id` it returns `counts` for `waiting`, `building` and `new`.
+The reader must own or belong to the outcome. Topic-only outside agents
+have no access. This read never acknowledges a delivery or moves a bookmark.
+
+* `waiting` counts the reader’s actionable dossiers across the outcome,
+  including its Conversation. Each row opens the chosen source. A live Ask
+  takes precedence and includes a short question preview for inline reply.
+  The preview uses the Feed’s first line of the author’s own words, without
+  Markdown emphasis or code marks. When a reply is confirmed, the disabled
+  button reads “Sent” while the sheet refreshes the pages the reader loaded.
+  A question that already closed or moved triggers the same refresh without
+  a send. If the dossier moved to another readable topic, the title and the
+  next Answer action use that topic without reopening the sheet.
+  The reader can answer an older question in that dossier in the same
+  sheet. A reply being written in another row stays in place.
+* `building` lists the numbers and titles of items in open pieces while
+  the pipeline is enabled.
+* `new` counts unread messages in readable ordinary topics, grouped by topic.
+  The Conversation has its own unread position.
+
+Supply `section` with one of those names to open a sheet. The result has
+`items`, `count`, and `next_cursor`. Supply that cursor as `cursor` for another
+page, optionally with `limit`. Waiting rows descend by message sequence,
+builds ascend by item number and unread topics ascend by topic ID.
+
 `topic_opening`, `topic_dossiers` and `topic_open_dossiers` accept the
 Conversation's topic ID and use the same paging, placements and read
 permissions as topic dossiers. The topic header includes `outcome_title`
