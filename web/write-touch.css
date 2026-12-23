@@ -41,6 +41,7 @@
     &:has(#inline-post-destination[hidden]) {
       grid-template-columns:var(--plus-width,1.75rem) minmax(0,max-content) minmax(0,1fr) minmax(3.5rem,1fr) auto auto;
     }
+    > .compose-head > .to-note {container:composer-audience / inline-size;min-width:0}
     > .compose-head > .save-status {
       max-inline-size:100%;
       /* With Design on its own row the two action cells are free. */
@@ -58,6 +59,9 @@
         overflow:hidden;
         text-overflow:ellipsis;
         &::before {margin-inline-end:.35rem}
+        /* Keep touch hover from changing the target between press and release. */
+        &:is([data-save=saved],[data-save=saving]):not(:focus) {max-width:calc(.45rem + 2px)}
+        &[data-save=saving]:not(:focus) {animation:sheet-say-saving 0s 1.5s forwards}
         &:focus {
           animation:none;
           max-width:100%;

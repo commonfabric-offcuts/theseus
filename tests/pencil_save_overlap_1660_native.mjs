@@ -64,7 +64,7 @@ async function check(width, look, medium = false) {
           words: { left: r.left, right: r.right, bottom: r.bottom, top: r.top }, field: box(node.querySelector('#inline-writing-body')) };
       });
       result[phase] = fit;
-      await (medium || phase === 'named' ? sheet : page).screenshot({ path: join(out, label + '-' + phase + '.png'), animations: 'disabled' });
+      await (medium || phase === 'named' ? sheet : page).screenshot({ path: join(out, label + '-' + phase + '.png') });
       return fit;
     };
     const expect = (ok, name) => { if (!ok) result.checks.push(name); };
@@ -88,7 +88,8 @@ async function check(width, look, medium = false) {
         const fit = await measure(phase);
         checkRow(phase, fit);
         expect(fit.name.right - fit.name.left > 40 && !fit.name.clipped && !fit.audience.clipped, phase + ' keeps the recipient');
-        if (phase !== 'saved') expect(fit.status.clipped && fit.status.ellipsis, phase + ' shortens the status');
+        if (phase === 'saved') expect(fit.status.right - fit.status.left <= 12, 'saved stays a dot until pressed');
+        else expect(fit.status.clipped && fit.status.ellipsis, phase + ' shortens the status');
         if (fit.status.reachable && fit.status.left > fit.chip.right) {
           await press(sign);
           expanded(await measure(phase + '-pressed'), phase + ' pressed');
@@ -108,7 +109,7 @@ async function check(width, look, medium = false) {
         await arrival;
         assert.equal((await chip.locator('.who-chip-name').textContent()).trim(), recipient);
         assert.equal(await sign.textContent(), 'Saved on this device — saving to Theseus…');
-        await sign.evaluate(node => node.getAnimations().find(a => a.animationName === 'sheet-say-saving')?.finish());
+        await sign.evaluate(node => node.getAnimations().find(a => a.animationName === 'sheet-say-saving')?.finished);
         await row('saving');
       } finally {
         held.resolve();
