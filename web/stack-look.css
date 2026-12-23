@@ -3576,6 +3576,8 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
   .topic-pins-lead { position: static; padding-inline-start: .3rem; margin-bottom: .2rem; }
   .topic-pins-list { --lead: 0px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
   .topic-pin-line { width: auto; }
+  /* Let Wiki captions use the name's padding in the four-column grid. */
+  .topic-pin[data-kind=wiki_page] .topic-pin-kind { margin-inline: -.35rem; }
   .topic-pin-panel { grid-column: 1 / -1; }
   .topic-pin-head { gap: .2rem; }
 }

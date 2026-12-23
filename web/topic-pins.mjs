@@ -34,6 +34,10 @@ function pictureSource(pin) {
   return { source_ref: pin.source_ref, attachment: { id: pin.attachment_id, sha256: pin.attachment.sha256 } };
 }
 
+function wikiCaption(kind) {
+  return !kind || kind === 'home' ? 'Wiki' : 'Wiki · ' + kind.replace(/^./u, first => first.toUpperCase());
+}
+
 function pinTarget(topic_id, pin) {
   if (pin.kind === 'wiki_page') return { topic_id, page_id: pin.id };
   if (pin.kind === 'page') return { topic_id, item_id: pin.id };
@@ -493,7 +497,7 @@ export class TopicPins {
       const show = Boolean(this.expanded) || index < INITIAL_ROWS;
       if (!show && row.open) this.close(row);
       row.host.hidden = !show;
-      if (row.caption) row.caption.textContent = pin.kind === 'wiki_page' ? pin.page_kind :
+      if (row.caption) row.caption.textContent = pin.kind === 'wiki_page' ? wikiCaption(pin.page_kind) :
         pin.moved ? 'File' : [fileKind(pin.attachment), fileSize(pin.size_bytes)].filter(Boolean).join(' · ');
       const label = row.caption ? row.caption.textContent : pin.kind === 'page' ? 'Page' : pin.kind === 'picture' ? 'Picture' :
         pin.kind === 'dossier' ? 'Dossier' : pin.kind === 'cover' ? 'Cover card' :

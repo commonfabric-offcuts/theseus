@@ -549,6 +549,7 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 .open-dossier-folder{display:flex;color:var(--muted)}
 .open-dossier-folder .glyph{width:14px;height:14px}
 .open-dossier-folder:is([data-state=new],[data-state=waiting]){color:var(--highlight-text)}
+.open-dossier-folder[data-snoozed]{color:var(--muted)}
 @media(forced-colors:active){
   .open-dossier-folder{forced-color-adjust:none;color:CanvasText}
   .open-dossier-folder[data-state=new]{color:CanvasText}

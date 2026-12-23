@@ -1210,15 +1210,18 @@ export function coverSheet(doc, cover, context, previous = null) {
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
+    waitContext.withCoverNote = (opener, send) => askField?.answer ? askField.answer(opener, send) : send();
+    waitContext.withCoverReply = (opener, choice, fallback) =>
+      askField?.replyToChoice ? askField.replyToChoice(opener, choice, fallback) : fallback();
     if (inBlock) {
       waitContext.otherLabel = 'Reply…';
       if (coverActions?.replyToChoice) {
-        waitContext.otherReply = (ask, opener) => {
+        waitContext.otherReply = (ask, opener, drafted) => {
           const recorded = commitWait(doc, waitState, order, row);
           return coverActions.replyToChoice(ask, opener, result => {
             const answer = result?.answered_ask;
             if (answer?.id === ask.ask_id && Number.isSafeInteger(answer.at_ms)) recorded('You answered', null, answer.at_ms);
-          });
+          }, drafted);
         };
       }
       waitContext.committing = () => {
@@ -1390,6 +1393,11 @@ export function coverSheet(doc, cover, context, previous = null) {
         excerpt, start: 0, end: Array.from(excerpt).length, section: 'Decided' } : null;
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
+      // Follow the reader's actual answer buttons, including local settlement before the next cover read.
+      askField.options = readerWaits.some(({ node, answerWait, sourceId }) => answerWait?.ask_id &&
+        !answerWait.answer && !waitState.receipts.has(sourceId) && node.querySelector('button[data-option],button[data-answer]'));
+      askField.editedReply = readerWaits.some(({ node, answerWait, sourceId }) => answerWait?.can_reply_after_edit &&
+        !waitState.receipts.has(sourceId) && node.querySelector('button.ask-choice-other'));
       coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
         keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }

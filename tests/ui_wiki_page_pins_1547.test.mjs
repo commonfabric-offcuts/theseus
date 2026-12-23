@@ -58,10 +58,22 @@ test('the wiki header and popped-out Notes identify the wiki page, ordinary Note
   assert.deepEqual(header().map(item => item.label), ['Copy link']);
 });
 
+test('wiki captions distinguish Home from named kinds on the same tile and its accessible label', async t => {
+  const { row, state, pins } = await setup(t);
+  for (const [page_kind, caption] of [['home', 'Wiki'], ['person', 'Wiki · Person'], ['Field notes', 'Wiki · Field notes']]) {
+    state.summary = [{ ...pin, page_kind }];
+    await pins.refresh();
+    assert.equal(row.caption.text, caption);
+    assert.equal(row.button.getAttribute('aria-label'), 'West Pier, ' + caption);
+    assert.equal(row.title.text, 'West Pier');
+  }
+  assert.ok(state.reads.every(([name]) => name === 'topic_pins'));
+});
+
 test('a folded wiki needs only the summary, opens current facts and resolves the readable wiki on demand', async t => {
   const { row, state } = await setup(t);
-  assert.equal(row.button.getAttribute('aria-label'), 'West Pier, Guide');
-  assert.equal(row.caption.text, 'Guide');
+  assert.equal(row.button.getAttribute('aria-label'), 'West Pier, Wiki · Guide');
+  assert.equal(row.caption.text, 'Wiki · Guide');
   assert.equal(row.thumb.hidden, true);
   assert.equal(row.sheet, undefined);
   assert.deepEqual(state.reads, [['topic_pins', { topic_id: topic }]]);
