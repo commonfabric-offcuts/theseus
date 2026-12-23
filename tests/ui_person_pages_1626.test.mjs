@@ -110,8 +110,16 @@ test('Shared reads omit paging fields, display uncapped totals, and open each de
   page.renderShared(await reads.load('person_shared'));
   assert.match(page.panel.text, /3 topics · 1 outcome · 1 wiki/);
   assert.match(page.panel.text, /1 waiting on you/);
-  for (const row of page.panel.querySelectorAll('.person-shared-row')) row.onclick();
-  assert.deepEqual(opened.map(routeHref), ['?topic=topic','?workspace=garden','?topic=topic&wiki=wiki-plan','?topic=topic&message=root&land=dossier']);
+  const rows = page.panel.querySelectorAll('.person-shared-row');
+  const titles = ['Signage','Garden','Plan','Art'];
+  assert.deepEqual(rows.map(row => row.title), titles);
+  assert.deepEqual(rows.map(row => row.getAttribute('aria-label')), titles);
+  assert.equal(rows[0].getAttribute('aria-description'), 'Garden, 1 waiting on you');
+  assert.equal(rows[3].getAttribute('aria-description'), 'Garden › Signage');
+  for (let pass = 0; pass < 2; pass++) {
+    for (const row of rows) row.onclick();
+    assert.deepEqual(opened.splice(0).map(routeHref), ['?topic=topic','?workspace=garden','?topic=topic&wiki=wiki-plan','?topic=topic&message=root&land=dossier']);
+  }
 });
 
 test('Outgoing questions nudge the original thread and use the existing Withdraw action', async () => {
