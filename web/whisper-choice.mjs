@@ -164,6 +164,8 @@ export function audienceWords({ choice, switched, waitingForRecipient }, names, 
 // posted elsewhere (place), "Tell fable · in the conversation", or
 // "Everyone in the conversation".
 function chipParts(state, names, everyone, options) {
+  if (options.privateTo && state.choice !== 'whisper' && !state.switched)
+    return [state.choice === 'ask' ? 'Ask ' : 'To ', options.privateTo + ' ', '· private'];
   if (options.wake && state.choice !== 'whisper' && !state.switched) {
     const wake = options.wake;
     if (wake.broadcast && (!names.length || state.choice !== 'ask')) return ['Tell everyone here', '', ''];
@@ -222,7 +224,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId, wake = null }) {
+  answeringAsk = null, place = null, privateTo = null, to = null, onChoose, nameOf = nameForId, wake = null }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -266,7 +268,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
   const projection = wake && state.choice !== 'whisper' ? { ...wake,
     agents: wake.agents?.map(nameOf), coordinator: wake.coordinator ? nameOf(wake.coordinator) : null } : null;
-  const audience = { answeringWhisper, place, wake: projection };
+  const audience = { answeringWhisper, place, privateTo, wake: projection };
   const [who, words, more] = audienceWords(state, shownNames, shownEveryone, audience);
   const line = (lineHost ?? row).querySelector('.audience-line');
   line.classList.toggle('switched', state.switched);

@@ -1484,7 +1484,8 @@ export class InlineComposer {
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.clearAgentSendReceipt?.();
     this.field.disabled = false; showLine(this.$('notice'), '');
-    this.$('destination').textContent = `To ${p.topic.outcome_title ?? p.topic.title}`;
+    this.$('destination').textContent = p.topic.workspace_id === 'w-people'
+      ? `To ${p.topic.title} · private` : `To ${p.topic.outcome_title ?? p.topic.title}`;
     if (keepOpen && this.selectedPost()) this.recoverConversationWriting();
     if (keepOpen && this.selectedPost()) this.checkSelectedPost();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
@@ -1652,6 +1653,7 @@ export class InlineComposer {
       nameOf: this.callbacks.actorLabel,
       everyone: selected ? [] : this.callbacks.people?.().everyone ?? [],
       place: selected ? 'the destination' : null,
+      privateTo: !this.cardReply && this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
