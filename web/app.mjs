@@ -3774,10 +3774,7 @@ function paintPinnedCard(card, item, current) {
   };
   try {
     paintCardColor(card, item, bootstrap.actor, colorShown);
-    const author = card.querySelector(':scope > .message-author');
-    paintMessageByline(author, item);
-    appendOutside(author, item);
-    if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
+    paintPinnedAuthor(card.querySelector(':scope > .message-author'), item);
     messageCards.paintBody(card, item, { pinCurrent: current });
     paintMessageEntry(card, item, feedMessages(), current);
     const quiet = agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf);
@@ -6258,11 +6255,7 @@ function paintCardAuthor(author, item) {
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
-  const changes = { struck, item, read: async ref =>
-    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
-    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
-    toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
-  paintMessageByline(author, item, changes);
+  paintMessageByline(author, item, struck);
   const principal = author.querySelector('.delegated-for');
   if (item.author_kind === 'agent') {
     const agentName = item.writer_id ? principal : author.querySelector('.author-name');
@@ -6332,7 +6325,17 @@ function paintCardAuthor(author, item) {
   refreshFoldCue(author);
 }
 
-function paintMessageByline(author, item, changes = null) {
+function paintPinnedAuthor(author, item) {
+  paintMessageByline(author, item, item.struck);
+  appendOutside(author, item);
+  if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
+}
+
+function paintMessageByline(author, item, struck) {
+  const changes = { struck, item, read: async ref =>
+    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
+    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+    toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null,
     marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
 }
@@ -11076,15 +11079,19 @@ function toggleMessageChanges(id, revision) {
   messageChanges?.toggle(id, revision);
   const focus = document.activeElement;
   let replacement = null;
-  keepListAnchor(() => {
-    const item = views.messages.get(id), entry = messageEntries.get(id), card = entry && cardIn(entry);
-    if (!item || !card || revisionOf(item) !== revision) return;
+  const redraw = (card, item, paintByline) => {
+    if (!card || item?.id !== id || revisionOf(item) !== revision) return;
     const author = card.querySelector(':scope > .message-author');
     const focused = author?.contains(focus) && focus?.classList.contains('message-changes-toggle');
     const preview = card.querySelector(':scope > .message-preview');
     if (preview) redrawMessageWords(preview, displayRules(), { showChanges: messageChanges.shown(id, revision) });
-    if (author) paintCardAuthor(author, item);
+    if (author) paintByline(author, item);
     if (focused) replacement = author.querySelector('.message-changes-toggle');
+  };
+  keepListAnchor(() => {
+    const entry = messageEntries.get(id);
+    redraw(entry && cardIn(entry), views.messages.get(id), paintCardAuthor);
+    topicPins?.forEachCard((card, item) => redraw(card, item, paintPinnedAuthor));
   });
   if (reader?.dialog.open && reader.source?.source_ref?.kind === 'message' && reader.source.source_ref.id === id && !reader.presentation?.sourceUnavailable) {
     const origin = $('reader-origin'), focused = origin?.contains(focus) && focus?.classList.contains('message-changes-toggle');
