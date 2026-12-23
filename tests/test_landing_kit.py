@@ -540,11 +540,14 @@ class Landing(Seat):
             "    if os.environ.get('FIXTURE_REFUSE_GUARD'): raise RuntimeError('fixture guard refused admission')\n"
             "    return {'judged': True}\n"
             "def supervisor_argv(config): return ['python', 'fixture-supervisor']\n"
-            "def processes(): return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
+            "def processes():\n"
+            "    if os.environ.get('FIXTURE_NO_PS'): raise Refused('missing process list')\n"
+            "    return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
             "class Refused(Exception): pass\n"
             "def require_independent_runner(rows, pid):\n"
             "    assert rows == processes() and pid == 4242\n"
-            "    raise Refused('fixture hosted launcher')\n"
+            "    if os.environ.get('FIXTURE_ATTACHED'): raise Refused('fixture hosted launcher')\n"
+            "if os.environ.get('FIXTURE_OLD_GUARD'): del require_independent_runner\n"
             "def find(rows, argv): return [pid for pid, _, cmd in rows if cmd.endswith(' '.join(argv))]\n"
             "def simulated_term(pid, sig):\n"
             "    assert (pid, sig) == (4242, 15)\n"
@@ -637,9 +640,14 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
-        attached = self.run_kit('normalize_runner.py')
-        self.assertEqual(attached.returncode, 2, attached.stdout + attached.stderr)
-        self.assertIn('fixture hosted launcher', attached.stdout)
+        for flag, reason in (('FIXTURE_NO_PS', 'missing process list'),
+                             ('FIXTURE_OLD_GUARD', 'installed deploy guard'),
+                             ('FIXTURE_ATTACHED', 'fixture hosted launcher')):
+            self.env[flag] = '1'
+            refused = self.run_kit('normalize_runner.py')
+            del self.env[flag]
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertIn(reason, json.loads(refused.stdout)['why'])
         self.assertFalse((folder / 'fixture-term').exists())
         self.env['FIXTURE_PENDING_GROUP'] = '1'
         blocked = self.run_kit('land.py', folder, '--preflight')
@@ -1760,7 +1768,7 @@ class RunnerVisible(unittest.TestCase):
 class DetachedLanding(Seat):
     def test_a_new_session_still_parented_by_the_runner_cannot_stop_it(self):
         # Real ancestry, without signalling anything. The test process
-        # stands in for the runner, and the shell starts a new session.
+        # stands in for the runner, and the child starts a new session.
         code = (
             'import sys\nsys.path.insert(0, sys.argv[1])\nfrom tools import deploy\n'
             'try: deploy.require_independent_runner(deploy.processes(), int(sys.argv[2]))\n'

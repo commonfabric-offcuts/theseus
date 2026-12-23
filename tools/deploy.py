@@ -258,9 +258,12 @@ def processes():
     listing = run(["ps", "-axo", "pid=,ppid=,command="])
     require(listing.returncode == 0, "cannot verify the process list")
     rows = []
-    for line in listing.stdout.splitlines():
-        pid, parent, command = line.split(None, 2)
-        rows.append((int(pid), int(parent), command))
+    try:
+        for line in listing.stdout.splitlines():
+            pid, parent, command = line.split(None, 2)
+            rows.append((int(pid), int(parent), command))
+    except ValueError as error:
+        raise Refused("cannot parse the process list") from error
     return rows
 
 

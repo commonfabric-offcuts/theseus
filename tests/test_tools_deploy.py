@@ -261,7 +261,16 @@ class Refusals(DeployCase):
                     reply.returncode = 1
                 return reply
 
-        self.assertIn("process list", self.refused(Partial(self.config, migrate=1)))
+        class Malformed(FakeHost):
+            def __call__(self, argv, **kw):
+                reply = super().__call__(argv, **kw)
+                if argv[:2] == ["ps", "-axo"]:
+                    reply.stdout += "\n444 missing-parent deploy"
+                return reply
+
+        for host in (Partial, Malformed):
+            with self.subTest(listing=host.__name__):
+                self.assertIn("process list", self.refused(host(self.config, migrate=1)))
         self.assertEqual(self.kills, [])
 
     def test_a_supervised_runner_is_stopped_through_its_supervisor(self):
