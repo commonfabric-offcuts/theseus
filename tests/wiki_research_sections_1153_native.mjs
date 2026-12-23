@@ -186,8 +186,15 @@ try {
   assert.deepEqual(catalog.items.map(item => item.kind), ['sentences', 'timeline', 'table', 'checklist']);
   await page.screenshot({ path: join(output, 'first-four.png') });
   if (full) {
-    await survey.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(output, 'mixed-survey.png') });
+    const concept = overview.locator('.research-home-link').getByRole('button', { name: 'Tidal flow', exact: true });
+    await concept.waitFor();
+    await survey.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    assert.equal(await concept.isVisible(), true);
+    await page.screenshot({ path: join(output, 'mixed-survey.png'), animations: 'disabled' });
   }
   const moreAppearance = await checkAppearance(more);
   const expansionRequested = page.waitForRequest(request => {
@@ -269,6 +276,14 @@ try {
     assert.equal(receipt.status, 'committed');
     assert.equal(await changed.isChecked(), true);
   }
+  const returnHome = async () => {
+    const home = panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true });
+    if (width === 390) {
+      const contents = panel.getByRole('button', { name: /^Contents/ });
+      if (await contents.getAttribute('aria-expanded') === 'false') await contents.tap();
+      await home.tap();
+    } else await home.click();
+  };
   if (accessEnabled) {
     assert.ok(await access.evaluate(button => Boolean(button.previousElementSibling.matches('.research-home-sections'))));
     await access.scrollIntoViewIfNeeded();
@@ -281,7 +296,7 @@ try {
     else await fields.click();
     assert.equal(await fields.getAttribute('aria-pressed'), 'true');
     await panel.locator('.wiki-section-fields').getByRole('button', { name: 'The shoal shelters young fish.' }).waitFor();
-    await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+    await returnHome();
   }
   await notes.click();
   const notesTab = panel.getByRole('tab', { name: 'Notes', exact: true });
@@ -289,7 +304,7 @@ try {
   assert.equal(await notesTab.getAttribute('aria-selected'), 'true');
   if (accessEnabled) assert.equal(await panel.locator('.wiki-contents-row[aria-current=page] .wiki-contents-name')
     .textContent(), 'Tidal ecology');
-  await panel.locator('.wiki-contents-name').getByText('Tidal ecology', { exact: true }).click();
+  await returnHome();
   await notes.waitFor();
   await notes.click();
   await panel.locator('.wiki-notes-editor').getByText('Survey season starts in autumn.', { exact: true }).waitFor();

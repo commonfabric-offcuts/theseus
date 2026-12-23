@@ -270,3 +270,47 @@ test('More rows removes a prose duplicate, and More sentences reads only its own
   assert.match(panel.root.text, /Herons returned/);
   assert.equal(more.hidden, true);
 });
+
+test('Prose-only panels hide empty structured views but preserve chart errors, pending ticks and drafts', async t => {
+  const page = { id: 'home' }, fact = { fact_id: 'herons', words: 'Herons returned.' };
+  const catalog = ['timeline', 'chart', 'checklist', 'table'].map(kind => ({ name: kind, kind }));
+  let problem, pending = [];
+  const list = overview(t, (name, args) => {
+    if (name === 'knowledge_wiki_sections') return { page, items: catalog, total_sections: catalog.length };
+    if (args.section === 'Open questions') return { page, items: [] };
+    if (name === 'knowledge_page') return { page, items: [{ ...fact, fact_id: args.section }] };
+    return { page_id: page.id, section: args.section, view: { kind: args.section }, items: [],
+      chartProblem: args.section === 'chart' ? problem : null };
+  });
+  list.frame.readChart = read => read();
+  list.frame.recoverQuestionActions = () => {};
+  let entry;
+  for (const { kind } of catalog) list.renderers[kind] = async () => ({
+    renderView({ host }) { host.textContent = 'Empty view'; },
+    createControls({ host }) {
+      entry = list.home.node('input', 'wiki-task-input');
+      entry.hidden = true;
+      host.append(entry);
+      return { holding: () => false, snapshot: () => pending };
+    },
+  });
+  await list.load(page.id);
+  for (const panel of list.panels.values()) {
+    assert.equal(panel.root.hidden, false);
+    assert.match(panel.root.text, /Herons returned/);
+    assert.equal(panel.body.hidden, true, panel.kind);
+  }
+  assert.equal(entry.parent.hidden, true);
+  problem = { fact_id: 'invalid' };
+  pending = [['operation', true]];
+  await list.load(page.id);
+  assert.equal(list.panels.get('chart').body.hidden, false);
+  assert.equal(list.panels.get('checklist').body.hidden, false);
+  assert.equal(entry.parent.hidden, false);
+  entry.hidden = false;
+  entry.value = 'Unfinished task';
+  pending = [];
+  await list.load(page.id);
+  assert.equal(entry.parent.hidden, false);
+  assert.equal(entry.value, 'Unfinished task');
+});

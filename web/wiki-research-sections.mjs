@@ -310,8 +310,14 @@ export class ResearchHomeSections {
   }
 
   paintPanelVisibility(panel) {
-    panel.root.hidden = !panel.items.length && !panel.cursor && !panel.chartProblem &&
-      !panel.hasSentences && !panel.controls?.snapshot?.().length && !panel.status.textContent &&
+    const empty = !panel.items.length && !panel.chartProblem && !panel.controls?.snapshot?.().length;
+    // Standalone prose can keep a structured section visible. Omit its empty
+    // placeholder and idle Add task action without hiding a draft or retry.
+    const input = panel.taskHost?.querySelector('.wiki-task-input');
+    const editing = input && !input.hidden;
+    if (panel.sentences) panel.body.hidden = empty;
+    if (panel.taskHost) panel.taskHost.hidden = empty && !editing;
+    panel.root.hidden = empty && !editing && !panel.cursor && !panel.hasSentences && !panel.status.textContent &&
       !panel.root.contains(this.frame.discussions?.active?.host ?? null);
     this.paintVisibility();
   }
@@ -355,6 +361,7 @@ export class ResearchHomeSections {
     if (panel.controls || !renderer?.createControls || !this.frame.writing) return panel.controls;
     const host = this.home.node('div');
     panel.root.append(host);
+    panel.taskHost = host;
     panel.controls = renderer.createControls({
       host, page: this.page, section: panel.name, writing: this.frame.writing,
       envelope: this.home.envelope, send: this.home.send, pendingActions: this.home.pendingActions,
@@ -483,7 +490,6 @@ export class ResearchHomeSections {
       const prose = renderer && this.viewSentences(panel, mounted);
       const opener = prose && panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
       panel.chartProblem = response.chartProblem;
-      if (panel.kind === 'table') panel.body.hidden = !items.length;
       const sectionFacts = prose?.update(response, Boolean(cursor), read);
       if (!cursor) void panel.deadline.load(args, sentences ? response : sectionFacts);
       if (prose) {
