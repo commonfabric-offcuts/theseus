@@ -26,7 +26,6 @@
 [data-pointer-light-ink]::highlight(reader-designed-passage-quote) {
   color: var(--design-ground);
 }
-[data-pointer-light-ink]::highlight(reader-designed-passage-quote) { text-decoration: underline; }
 #source-body .designed-card { --pointer-lit-field: var(--design-ink); }
 #source-body .designed-card .light-table-row > td { --light-words: var(--design-ground); }
 #source-body .designed-card .light-table-row :is(.md-cell, .md-cell a, .md-cell code) {

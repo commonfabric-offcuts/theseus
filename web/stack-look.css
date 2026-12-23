@@ -1286,7 +1286,6 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 [data-pointer-light-ink]::highlight(cover-lit-passage),
 [data-pointer-light-ink]::highlight(cover-lit-passage-ink),
 [data-pointer-light-ink]::highlight(cover-lit-passage-quote) { color:var(--light-words,#fff); }
-[data-pointer-light-ink]::highlight(cover-lit-passage-quote) { text-decoration: underline; }
 .dossier-cover .cover-light-row {
   background-color: var(--pointer-lit-field,var(--lit-field));
   color: var(--light-words,#fff);
