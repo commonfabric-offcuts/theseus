@@ -51,6 +51,8 @@ def register(verb):
         parser.add_argument(key)
         if action == "supersede":
             parser.add_argument("--expected", type=int, required=True)
+        else:
+            parser.add_argument("--answers", metavar="QUESTION", help="Link this new answer to a question")
         parser.add_argument("--subject", required=True)
         parser.add_argument("--sources", default="[]", help="JSON array of source pointers")
         parser.add_argument("--kind")
@@ -331,6 +333,11 @@ class KnowledgeVerbs:
             return
         result = self.command("wiki.ran", target, {}, operation=self.operation_of())
         self.out.plain(f"Recorded run for {result['wiki_id']}")
+        # Replaying a run recorded before counts were added has no nudge.
+        remaining = result.get("open_questions")
+        if remaining:
+            self.out.plain("1 opening question still has no answer" if remaining == 1 else
+                           f"{remaining} opening questions still have no answer")
 
     def _show_wiki_schedule(self, wiki):
         schedule = wiki.get("schedule")
@@ -615,6 +622,8 @@ class KnowledgeVerbs:
             except ValueError:
                 self.refuse("INVALID_ARGUMENT", "--sources takes a JSON array of source pointers")
             args = {"subject": options.subject, "words": self.text(), "sources": sources}
+            if action == "add" and options.answers is not None:
+                args["answers"] = options.answers
             for key in ("kind", "dossier_id", "unchecked"):
                 value = getattr(options, key)
                 if value is not None:
@@ -635,6 +644,10 @@ class KnowledgeVerbs:
             header = home["header"]
             self.out.plain(f"{home['wiki_id']} · keeper {header['keeper_id'] or 'unset'} · "
                            f"{header['cadence'] or 'cadence unset'} · {header['recorded_last_week']} facts this week")
+            if home["home_page_id"]:
+                self.out.plain(f"Home · {home['home_page_id']}")
+            counts = header["question_counts"]
+            self.out.plain(f"{counts['answered']} of {counts['total']} opening questions answered")
             researcher = header["research_agent_name"]
             if researcher:
                 self.out.plain(f"Research agent · {researcher} ({header['research_agent_id']})")
