@@ -27,7 +27,7 @@ function undeliveredReply({ context, attempts }, item) {
     send.envelope.kind === 'message.send' && send.envelope.operation_id === item.sendOperationId && isBusy(send.error);
 }
 
-function interruptedReply(saved) {
+export function interruptedReply(saved) {
   if (saved.context.kind !== 'reply' || saved.authorityRecovery || !Array.isArray(saved.submissions) ||
       (saved.format === 2 && !readableUploads(saved))) return false;
   return saved.submissions.some(item => {
