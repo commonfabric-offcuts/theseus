@@ -196,7 +196,7 @@ try {
       const inShelfViewport = !!mr && !!sr && mr.top >= Math.max(0, sr.top) && mr.bottom <= Math.min(innerHeight, sr.bottom)
         && mr.left >= Math.max(0, sr.left) && mr.right <= Math.min(innerWidth, sr.right);
       const hit = !!mr && !!replica?.contains(document.elementFromPoint(mr.x + mr.width / 2, mr.y + mr.height / 2));
-      const link = document.querySelector(`#rail a[href="?topic=${topic}"]`);
+      const link = document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"]`);
       return { replica: { exists: !!replica, title: replica?.title, label: replica?.getAttribute('aria-label'), rect: rect(replica) },
         mark: { text: mark?.textContent ?? null, shown: shown(mark), rect: mr, inShelfViewport, hit },
         archivedCount: count?.textContent, shelfShown: shown(shelf), view: shelf?.dataset.view,
@@ -252,7 +252,7 @@ try {
       await settled('return navigation');
       await page.goto(origin + '/?topic=' + topic); await page.locator('body[data-ready=true]').waitFor();
       await page.waitForFunction(root => document.querySelector(`.shelf-dossier[data-id="${root}"]`)?.dataset.folder === 'true', root);
-      await page.waitForFunction(topic => document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`)?.textContent === '1', topic);
+      await page.waitForFunction(topic => document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`)?.textContent === '1', topic);
       row.afterArrival = await truth(); let s = await record('unread reply archived before reading');
       if (count > 18) {
         await page.locator('#archive-shelf').hover(); await page.mouse.wheel(0, 700);
@@ -286,14 +286,14 @@ try {
         await page.locator(`.shelf-dossier[data-id="${root}"]`).waitFor();
         // The rail and feed load independently. A ready feed/shelf does not
         // promise that the rail's authoritative topic projection has painted.
-        await page.waitForFunction(topic => document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`)?.textContent === '1', topic);
+        await page.waitForFunction(topic => document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`)?.textContent === '1', topic);
         s = await record('new reply retained after reload');
         check('reload preserves the new shelf mark without reading hidden words', () => { assert.equal(s.mark.text, '1 new'); assert.equal(s.mark.shown, true); assert.equal(s.railUnread, '1'); });
         row.afterReload = await truth(); check('Core reply remains unread after shelf repaint/reload', () => assert.equal(row.afterReload.messages.items.find(i => i.id === reply).unread, true));
         await page.locator(`.shelf-dossier[data-id="${root}"]`).click();
         await page.locator(`#messages .reply-stack[data-stack="${root}"]`).waitFor({ state: 'visible' });
         await page.waitForFunction(reply => { const entry = document.querySelector(`#messages [data-id="${reply}"]`); return !!entry && entry.getClientRects().length > 0; }, reply);
-        await page.waitForFunction(topic => !document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`), topic);
+        await page.waitForFunction(topic => !document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`), topic);
         row.afterOpen = await truth(); s = await record('after shelf opening');
         check('shelf opening brings back and reads the actual reply', () => {
           assert.equal(row.afterOpen.messages.items.find(i => i.id === root).stack_position.below, false);

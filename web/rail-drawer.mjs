@@ -14,7 +14,7 @@
 // since, else on the open topic.
 
 // Where a tap goes somewhere: a link or a row.
-const GOES = 'a[href], .nav-item';
+const GOES = 'a[href], a[data-href], .nav-item';
 // What opens and closes it: "☰ Outcomes" at the top of the page, and on a
 // phone the line under it that says what is new elsewhere.
 const OPENS = '#rail-open, [data-opens-rail]';
@@ -52,7 +52,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
       const shown = el => typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0;
       const live = selector => [...rail.querySelectorAll(selector)].find(el => !el.closest('[inert]') && shown(el)) ?? null;
       const placed = place(pointer) && rail.contains(doc.activeElement) ? doc.activeElement : null;
-      const here = placed ?? live('a[aria-current="page"]') ?? live('a[href], button:not([disabled])');
+      const here = placed ?? live('a[aria-current="page"]') ?? live('a[href], a[data-href], button:not([disabled])');
       if (!placed) here?.focus({ preventScroll: true });
       here?.scrollIntoView({ block: 'center' });
     } else if (restore || inside) control()?.focus({ preventScroll: true });

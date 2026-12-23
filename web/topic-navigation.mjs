@@ -1,3 +1,4 @@
+import { linkHref, railLink } from './rail-links.mjs';
 import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
@@ -40,7 +41,7 @@ export const topicWikiTarget = (id, wiki = null, page = null, section = null) =>
   ...(section === null ? {} : { wikiSection: section }),
 });
 export function routeKey(route) {
-  const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
+  const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
     if (key === 'land') return [true, 'dossier', 'waiting', 'question'].includes(route[key]);
@@ -77,6 +78,7 @@ export function routeHref(route) {
   routeKey(route);
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'work-through') return '?work-through';
+  if (route.kind === 'person') return '?' + new URLSearchParams({ person: route.id });
   if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
   if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
@@ -106,6 +108,7 @@ export function parseRoute(url) {
   else if (keys.length===2 && p.has('image') && p.has('message')) route={kind:'image',id:p.get('image'),message:p.get('message')};
   // The instance's Health page (docs/health.md).
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
+  else if (keys.length===1 && p.has('person')) route={kind:'person',id:p.get('person')};
   else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
   else if (keys.length===2 && p.get('people')==='' && p.has('person')) route={kind:'people',person:p.get('person')};
   else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
@@ -596,9 +599,9 @@ export function topicBehindPencil(doc, event) {
     if (!pencilLinks.has(link)) continue;
     const rect = link.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
-    const href = link.href;
+    const href = linkHref(link);
     return click => {
-      if (!isPencilClick(click) || link.href !== href ||
+      if (!isPencilClick(click) || linkHref(link) !== href ||
           doc.elementFromPoint(click.clientX, click.clientY)?.closest(pencilSelector) !== link) return;
       pencilLinks.get(link)?.compose(link);
     };
@@ -842,9 +845,11 @@ export class TopicRail {
     if ((Number.isSafeInteger(waiting) && waiting > 0) || (this.outline && showWaitBadge)) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
     const question = railQuestion(item, this.reader);
-    link.href = routeHref(hasUnread(item)
+    const href = routeHref(hasUnread(item)
       ? topicTarget(item.id, null, 'unread')
       : topicTarget(item.id, question, question || showWaitBadge ? 'waiting' : null));
+    if (this.outline || this.host.closest?.('.rail')) railLink(link, href, this.outline);
+    else link.href = href;
     if (!labelsOnly) {
       // A newly created link can outlive its root placement until the
       // post-publish read settles. Its confirmed folder owns the bar.
@@ -939,7 +944,7 @@ export class TopicRail {
         toggle: list.details ? () => { list.details.open = !list.details.open; this.paint(true); } : null,
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
         rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
-          item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
+          item: structuredClone(item), href: linkHref(link), activate: event => this.activate(item.id, event),
           ...pencilLinks.get(link),
         })),
       })),

@@ -11,7 +11,9 @@ export function withdrawalItem(item, rights, withdraw) {
 export function paintWithdrawal(line, item, doc = line.ownerDocument, first = false) {
   let mark = line.querySelector('.question-withdrawn');
   if (!item?.withdrawal) { mark?.remove(); return; }
-  if (!mark) { mark = doc.createElement('span'); mark.className = 'question-withdrawn'; mark.textContent = first ? 'Question withdrawn · ' : ' · Question withdrawn'; if (first) line.prepend(mark); else line.append(mark); }
+  if (!mark) { mark = doc.createElement('span'); mark.className = 'question-withdrawn'; if (first) line.prepend(mark); else line.append(mark); }
+  const label = item.withdrawal.note ?? 'Question withdrawn';
+  mark.textContent = first ? label + ' · ' : ' · ' + label;
 }
 // Withdrawal is permanent: an earlier read never puts the ask back.
 export function learnWithdrawal(item, value) {

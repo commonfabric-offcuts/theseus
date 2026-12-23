@@ -104,7 +104,10 @@ export class WikiHeaderActions {
       item('Wiki settings…', 'settings', () => this.settings()),
       item('Archive wiki…', 'archive', () => this.confirmArchive()),
     ];
-    const pins = page ? this.writing?.wikiPagePinItems?.(page.id, this.writing.workspaceId) : null;
+    // Only pinning targets the current Home on a Research wiki overview.
+    const homeId = this.wiki?.purpose === 'learns' ? this.wiki.home_page_id : null;
+    const pinId = page?.id ?? homeId;
+    const pins = pinId ? this.writing?.wikiPagePinItems?.(pinId, this.writing.workspaceId) : null;
     return [...(pins ?? []), ...this.links.items(phone), ...editItems];
   }
 

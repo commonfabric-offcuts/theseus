@@ -196,7 +196,8 @@ class WikiFrameViews:
             'wiki_count': sum(row[1] for row in keeper_groups),
             'shared_keeper': dict(shared_keeper) if shared_keeper else None,
             **_discussion_marks(db, unread),
-        }, rows, limit, project, 'id', pack=lambda page: _pack_discussion_marks(page, 'id'))
+        }, rows, limit, lambda row: dict(project(row), home_page_id=self._research_home(db, row)),
+            'id', pack=lambda page: _pack_discussion_marks(page, 'id'))
 
     def _wiki_cards(self, db, actor, ids):
         counts = dict(db.execute(WIKI_FACT_COUNTS, {'wikis': _json(ids), 'actor': actor})) if ids else {}
