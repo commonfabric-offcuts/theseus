@@ -131,7 +131,8 @@ async function run(width, look) {
       const left = box('.ol-row').left, title = el.querySelector('.ol-title');
       const guide = getComputedStyle(el.querySelector('.ol-topics'), '::before');
       return { id: el.dataset.workspaceId, guide: parseFloat(guide.left), disclosure: box('.ol-disclosure').width, name: box('.ol-name').left - left,
-        light: box('.outcome-light').left - left, topics: box('.ol-topics').left - left, height: box('.ol-name').height,
+        light: el.querySelector('.outcome-light') ? box('.outcome-light').left - left : null,
+        topics: box('.ol-topics').left - left, height: box('.ol-name').height,
         clipped: title.scrollWidth > title.clientWidth, titleLength: title.textContent.length,
         overflow: el.scrollWidth - el.clientWidth };
     }));

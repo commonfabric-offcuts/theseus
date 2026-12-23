@@ -505,8 +505,10 @@ the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
 returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
 pin and keeps its slot until restore. Inaccessible whispers disappear.
 
-`topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
+`topic_pins {topic_id}` returns `topic_id`, `pins` in saved order and
+`has_trashed_pins`. Manual pins append. The first completed Research Wiki
+run can add its Home page at the front of the outcome owner’s list.
+Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
 uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
 pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
@@ -542,6 +544,7 @@ as their title. A table line uses the words from its cells.
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
   the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
+  The panel labels Home “Wiki” and other kinds “Wiki · Person” or similar.
   For a readable hero picture, `photo` carries the `attachment` and the
   `source_ref` of the current Notes revision in this outcome. Otherwise
   `photo` is null. The summary omits the excerpt. The panel reads the page
@@ -1222,9 +1225,19 @@ view. A former latest card returns to its usual reading height unless it
 still qualifies for the full view.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
-The bottom reaction row has Show all when the card cuts the message off,
-including an end card while it still shows an excerpt. Show all opens the
-whole message in place, as ⋯'s Show full message does. On desktop, Pop out
+While the page reads a long end card, its excerpt fades at the cut. After
+two seconds it says “Loading the rest…”. A busy or offline read retries in
+the background after 2, 8 and 30 seconds, only while the same revision is
+visible. Reconnecting resets that sequence. Lighting or focusing the waiting
+card can read it in the foreground. If a background read is still running,
+a hover or focus asks for one foreground read if it misses. The loading
+line stays in place through that attempt. After the last miss, “Couldn't load the
+rest · Retry” offers a foreground read. A refusal such as lost permission
+gets no automatic retry.
+
+The bottom reaction row has Show all when the card cuts the message off.
+An end card offers it when automatic reading has stopped. Show all opens
+the whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
 message's header or folded row, or the keyboard. A starred message stays open.
