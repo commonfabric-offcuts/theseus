@@ -125,6 +125,8 @@ export class OutcomeSummary {
     this.heading.textContent = sections[section].heading;
     this.list.replaceChildren();
     this.rows = new Map();
+    this.more.hidden = true;
+    showLine(this.notice, 'Opening…');
     this.dialog.showModal();
     this.closeButton.focus();
     await this.page(section, ++this.generation);
@@ -134,7 +136,10 @@ export class OutcomeSummary {
     // Remaining waits keep their sequence order. Insert only
     // new siblings, leaving a focused editor connected even mid-refresh.
     for (const [key, row] of this.rows) {
-      if (rows.has(key)) continue;
+      if (rows.has(key)) {
+        row.inert = false;
+        continue;
+      }
       if (key === this.openReply) rows.set(key, row);
       else row.remove();
     }
@@ -149,8 +154,10 @@ export class OutcomeSummary {
   async page(section, generation, cursor = null, depth = 1) {
     const current = () => generation === this.generation && this.current() && this.dialog.open;
     const request = ++this.pageRead;
-    this.more.hidden = true;
-    showLine(this.notice, 'Opening…');
+    if (!this.more.hidden) {
+      this.more.disabled = true;
+      this.more.textContent = 'Loading…';
+    }
     try {
       // A dossier can have more than one Ask. Settling its representative
       // can move it to an older page, so refresh through the loaded depth.
@@ -175,18 +182,25 @@ export class OutcomeSummary {
       }
       this.loadedPages = cursor === null ? loaded : this.loadedPages + loaded;
       showLine(this.notice, this.list.childElementCount ? '' : 'Nothing to show.');
+      this.more.hidden = next === null;
       if (next !== null) {
-        this.more.hidden = false;
         this.more.textContent = 'More';
         this.more.onclick = () => this.page(section, generation, next);
       }
     } catch (error) {
       if (!current() || request !== this.pageRead) return;
       if (['forbidden', 'authority'].includes(readFailure(error).kind)) return this.fence();
+      for (const [key, row] of this.rows) {
+        if (!row.inert) continue;
+        row.remove();
+        this.rows.delete(key);
+      }
       showLine(this.notice, error);
       this.more.hidden = false;
       this.more.textContent = 'Retry';
       this.more.onclick = () => this.page(section, generation, cursor, depth);
+    } finally {
+      if (current() && request === this.pageRead) this.more.disabled = false;
     }
   }
 
@@ -218,8 +232,9 @@ export class OutcomeSummary {
         const settle = () => {
           if (!current()) return;
           const focus = row.contains(row.ownerDocument.activeElement);
-          row.remove();
-          this.rows.delete(item.message_id);
+          // Keep the slot until its replacement arrives so the next Answer
+          // button stays under the pointer. Do not accept a second send.
+          row.inert = true;
           if (this.openReply === item.message_id) this.openReply = null;
           if (focus) this.closeButton.focus();
           void this.update();

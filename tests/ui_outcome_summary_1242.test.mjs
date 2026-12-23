@@ -155,13 +155,22 @@ test('1242 refresh preserves another draft, replaces a pending More and retries 
   await line.show('waiting', line.buttons.get('waiting'));
   await answer(line);
   const more = line.more.onclick();
+  assert.equal(line.notice.text, '');
+  assert.equal(line.more.hidden, false);
+  assert.equal(line.more.disabled, true);
+  assert.equal(line.more.text, 'Loading…');
   const settled = send();
-  await answer(line);
+  assert.equal(line.notice.text, '');
+  assert.equal(line.list.childElementCount, 2);
+  assert.equal(line.list.children[0].inert, true);
+  await answer(line, 1);
   // Other moved beyond the refreshed page while its editor was opening.
   refresh.resolve({ items: [wait('new', 'Which stop?')], next_cursor: 35 });
   await settled;
   oldPage.resolve({ items: [time], next_cursor: 15 });
   await more;
+  assert.equal(line.more.disabled, false);
+  assert.equal(line.more.text, 'More');
   assert.equal(line.list.childElementCount, 2);
   assert.doesNotMatch(line.list.text, /What time/);
   assert.ok(line.list.contains(draft));
@@ -208,4 +217,30 @@ test('1242 revisits the loaded waiting pages after a send and retries a failed r
   assert.equal(line.list.childElementCount, 2);
   assert.match(line.list.text, /Which route.*Which day/);
   assert.equal(line.more.hidden, true);
+});
+
+test('1242 only the initial open displays an opening notice and a continuing wait becomes answerable again', async () => {
+  const first = Promise.withResolvers(), refresh = Promise.withResolvers();
+  let send, reads = 0;
+  const line = fixture(async args => args.section
+    ? (++reads === 1 ? first.promise : refresh.promise)
+    : { counts: { waiting: 1 } }, {
+    reply: async (item, host, opener, owns, settle) => { send = settle; },
+  });
+  const opening = line.show('waiting', line.buttons.get('waiting'));
+  assert.equal(line.notice.text, 'Opening…');
+  first.resolve({ items: [time, day], next_cursor: null });
+  await opening;
+  const [row, sibling] = line.list.children;
+  await answer(line);
+  const sent = send();
+  assert.equal(line.notice.text, '');
+  assert.equal(line.list.children[0], row);
+  assert.equal(line.list.children[1], sibling);
+  assert.equal(row.inert, true);
+  refresh.resolve({ items: [time, day], next_cursor: null });
+  await sent;
+  assert.equal(row.inert, false);
+  assert.equal(line.list.children[0], row);
+  assert.equal(line.list.children[1], sibling);
 });

@@ -142,17 +142,48 @@ try {
         await press(confirm.getByRole('button', { name: 'Send reply' }));
         assert.equal((await (await send).json()).status, 'committed');
       };
-      await answerHere(ask, 'Keep the river path open.');
       if (paired) {
+        // Hold the first refresh after the editor closes. An in-flight
+        // response must not add a status row or collapse the answered slot.
+        const release = Promise.withResolvers();
+        const isRefresh = request => request.name === 'outcome_summary' && request.args.section === 'waiting';
+        let resumed;
+        const delay = route => {
+          if (!isRefresh(route.request().postDataJSON())) return route.continue();
+          resumed = release.promise.then(() => route.continue());
+          return resumed;
+        };
+        const positions = () => sheet.locator('li').evaluateAll(rows => rows.map(row =>
+          [row.getBoundingClientRect().y, row.querySelector('button:nth-of-type(2)').getBoundingClientRect().y]));
+        const before = await positions();
+        await page.route('**/api/view', delay);
+        try {
+          const refreshing = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            isRefresh(request.postDataJSON()));
+          refreshing.catch(() => {});
+          await answerHere(ask, 'Keep the river path open.');
+          await refreshing;
+          await page.waitForTimeout(1000);
+          result.refresh = { before, during: await positions() };
+          await page.screenshot({ path: join(output, key + '-refresh.png') });
+          assert.deepEqual(result.refresh.during, before);
+          assert.equal(await sheet.locator(':scope > [role="status"]').textContent(), '');
+        } finally {
+          release.resolve();
+          await resumed;
+          await page.unroute('**/api/view', delay);
+        }
         const waiting = async () => (await control({ method: 'agent_view', actor, name: 'outcome_summary',
           args: { workspace_id: key, section: 'waiting' } })).items.map(row => row.message_id);
         assert.deepEqual(await waiting(), [older]);
         await sheet.getByText('Which route should open first?', { exact: false }).waitFor();
         assert.equal(await sheet.getByText('Nothing to show.').count(), 0);
+        result.refresh.after = await positions();
+        await page.screenshot({ path: join(output, key + '-older.png') });
         await answerHere(older, 'The hill route goes first.');
         assert.deepEqual(await waiting(), []);
         result.answeredBoth = true;
-      }
+      } else await answerHere(ask, 'Keep the river path open.');
       await sheet.getByText('Nothing to show.', { exact: true }).waitFor();
       assert.equal(await sheet.getByRole('button', { name: 'Answer', exact: true }).count(), 0);
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
