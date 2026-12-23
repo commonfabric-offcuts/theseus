@@ -32,11 +32,19 @@ class ExpressDelivery:
 
     def _current_express(self, db, workspace_id, record):
         mark = record.get("express")
-        if mark:
-            source = self._express_source(db, workspace_id, mark["item"])
-            if source and all(mark[key] == value for key, value in source.items()):
-                return mark
-        return None
+        if not mark:
+            return None
+        source = self._express_source(db, workspace_id, mark["item"])
+        if not source or any(mark[key] != value for key, value in source.items()):
+            return None
+        # Recheck as the setter, before any redaction for the viewer. A
+        # correction can revoke priority even when it still names the item.
+        try:
+            workspace = self._workspace(db, mark["by"], workspace_id)
+            revision = self._express_authority(db, mark["by"], workspace, mark["item"], mark["authority_message_id"])
+        except Refusal:
+            return None
+        return mark if revision == mark.get("authority_revision") else None
 
     def _express_authority(self, db, actor, workspace, item, message_id):
         if actor == workspace["owner_id"] and message_id is None:
@@ -51,16 +59,17 @@ class ExpressDelivery:
         if not db.execute("SELECT 1 FROM topics WHERE id=? AND workspace_id=?",
                           (message["topic_id"], workspace["id"])).fetchone():
             raise refusal
-        body, _, _ = current_words(db, message_id, plain=True)
+        body, revision, _ = current_words(db, message_id, plain=True)
         if not body or not self._body_names_item(body, item):
             raise refusal
+        return revision
 
     def _visible_express(self, db, actor, mark):
         if mark and mark["authority_message_id"]:
             try:
                 self._message_access(db, actor, mark["authority_message_id"])
             except Refusal:
-                return dict(mark, authority_message_id=None)
+                return dict(mark, authority_message_id=None, authority_revision=None)
         return mark
 
     def _visible_release_plan(self, db, actor, record):
@@ -98,7 +107,7 @@ class ExpressDelivery:
                 raise Refusal("EXPRESS_EMPTY", "There is no Express mark to clear")
             item = previous["item"]
         authority = args.get("authority_message_id")
-        self._express_authority(db, actor, workspace, item, authority)
+        revision = self._express_authority(db, actor, workspace, item, authority)
         now = _now_ms()
         if setting:
             if previous:
@@ -107,7 +116,7 @@ class ExpressDelivery:
             if not source:
                 raise Refusal("PIECE_NOT_APPROVED", "Express needs one frozen, approved item waiting to combine")
             record["express"] = dict(source, by=actor, reason=reason.strip(), authority_message_id=authority,
-                                     at_ms=now, operation_id=envelope["operation_id"])
+                                     authority_revision=revision, at_ms=now, operation_id=envelope["operation_id"])
         else:
             del record["express"]
         # A gate already admitted the original offer. Changing the next

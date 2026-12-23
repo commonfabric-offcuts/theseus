@@ -73,14 +73,38 @@ class CoreExpress(Mark, Freeze987):
             self.rejected(self.mark(actor="agent-a", authority_message_id=citation), "EXPRESS_AUTHORITY")
         citation = self.post("Please expedite #1", actor="owner")
         mark = self.committed(self.mark(actor="agent-a", authority_message_id=citation))["release_plan"]["express"]
-        self.assertEqual((mark["by"], mark["authority_message_id"]), ("agent-a", citation))
+        self.assertEqual((mark["by"], mark["authority_message_id"], mark["authority_revision"]),
+                         ("agent-a", citation, 1))
         self.committed(self.combine([piece]))
+        self.committed(self.command("message.edit", {"body": "Cancel Express for #1"}, {"message_id": citation},
+                                    {"message_revision": 1}))
         self.assertEqual(self.board()["release_piece"]["express"], mark)
         self.assertEqual(self.options()["express"]["status"], "release_in_progress")
         self.ship(1, [1])
         self.assertNotIn("express", self.options())
         self.assertEqual(self.options()["revision"], 2)
         self.assertEqual(self.store.view("owner", "releases", {})["items"][0]["express"], mark)
+
+    def test_revoked_citation_restores_ordinary_priority_before_combine(self):
+        old = self.ready(2, judged=False)
+        self.ready(1)
+        citation = self.post("Express #1", actor="owner")
+        self.committed(self.mark(actor="agent-a", authority_message_id=citation))
+        self.rejected(self.combine([old]), "EXPRESS_REQUIRED")
+        self.committed(self.command("message.edit", {"body": "Do not expedite #1"}, {"message_id": citation},
+                                    {"message_revision": 1}))
+        self.assertEqual(self.options()["express"]["status"], "stale")
+        self.assertNotIn("express_required", self.item(2))
+        self.committed(self.combine([old]))
+        self.assertNotIn("express", self.board()["release_piece"])
+
+    def test_removed_owner_message_makes_mark_stale(self):
+        self.ready(1)
+        citation = self.post("Please expedite #1", actor="owner")
+        self.committed(self.mark(actor="agent-a", authority_message_id=citation))
+        self.committed(self.command("message.unsend", {}, {"message_id": citation}))
+        self.assertEqual(self.options()["express"]["status"], "stale")
+        self.assertNotIn("express_required", self.item(1))
 
     def test_current_words_readability_outcome_and_private_evidence(self):
         self.ready(1)
@@ -100,7 +124,11 @@ class CoreExpress(Mark, Freeze987):
         self.rejected(self.mark(actor="agent-b", authority_message_id=private), "EXPRESS_AUTHORITY")
         self.committed(self.mark(actor="agent-a", authority_message_id=private))
         self.assertEqual(self.options()["express"]["authority_message_id"], private)
-        self.assertNotIn(private, str(self.store.view("agent-b", "pipeline", TARGET)))
+        public = self.store.view("agent-b", "pipeline", TARGET)
+        self.assertNotIn(private, str(public))
+        visible = public["facts"]["release_options"]["express"]
+        self.assertEqual(visible["status"], "current")
+        self.assertIsNone(visible["authority_revision"])
         self.assertNotIn(private, str(self.item(1, actor="agent-b")))
 
     def test_requires_single_frozen_approval_and_reason(self):
@@ -309,10 +337,21 @@ class ExpressEntry(Mark, Binder987):
         self.assertIn("Express 1", self.verb("pipeline", "w1", "--section", "now"))
         self.assertIn("Express set by agent-a", self.verb("item", "w1", "1"))
         self.assertEqual(deploy.admit(config, head)["deferred_by_express"], [{"piece_id": other, "items": [2]}])
+        self.committed(self.command("message.edit", {"body": "Cancel Express #1"}, {"message_id": citation},
+                                    {"message_revision": 1}))
+        with self.assertRaisesRegex(deploy.Refused, "ordinary heads first"):
+            deploy.admit(config, head)
+        self.committed(self.clear())
+        renewed = self.post("Restore Express for #1", actor="owner")
+        self.verb("express-set", "w1", "1", "--expected", "2", "--reason", "urgent", "--authority", renewed)
         self.build_topic("combined")
         self.committed(self.command("pipeline.combine", {"piece_ids": [piece], "topic_id": "combined",
                                                          "commit_sha": head}, TARGET))
-        self.verb("express-clear", "w1", "--expected", "1", "--authority", citation)
+        self.committed(self.command("message.edit", {"body": "Cancel request"}, {"message_id": renewed},
+                                    {"message_revision": 1}))
+        self.assertEqual(deploy.admit(config, head)["express"]["authority_revision"], 1)
+        clear = self.post("Clear Express for #1", actor="owner")
+        self.verb("express-clear", "w1", "--expected", "3", "--authority", clear)
         self.assertEqual(deploy.admit(config, head)["express"]["head_commit"], head)
         self.ship(1, [1])
         self.assertIn("Express 1 by agent-a", self.verb("releases", "--limit", "1"))

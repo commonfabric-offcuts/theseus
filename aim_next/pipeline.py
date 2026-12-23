@@ -1568,10 +1568,11 @@ class Pipeline(ExpressDelivery, DayCover, PieceFreezes, PieceLandingPaths, Audit
                    if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
+        current = self._current_express(db, workspace["id"], record)
         record = self._visible_release_plan(db, actor, record)
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
                                   sources=sources, group_sources=group_sources, live_base=live_base, shipped=shipped,
-                                  express_current=bool(self._current_express(db, workspace["id"], record)))
+                                  express_current=bool(current))
         if options and not release_piece and options["selected"]:
             offer = group_offer(self, db, workspace, record, group_sources, cache, admitted=bool(gate))
             options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None

@@ -796,6 +796,10 @@ Now (zero before a plan). These run `pipeline.express_set` with `item`,
 directly. A member acting on the owner's instructions must cite a readable
 owner message in this outcome whose current text names the item number.
 Check that the owner actually authorized the action before citing it.
+Core records the cited revision and checks it again as the setter before
+Combine. An edit, removal or loss of access makes the mark stale, even if
+the new words still mention the item. Changes after Combine leave the
+admitted decision intact.
 
 One frozen, approved single-item piece waiting to combine can be marked.
 The item history records who marked it, why, and the authority. A second
