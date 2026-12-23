@@ -44,14 +44,16 @@ async function run(surface, outcome, width, look) {
   if (!new RegExp(filter).test(name)) return;
   const writing = surface === 'note', reader = surface === 'reader' || writing;
   const done = outcome.startsWith('undo'), phone = width === 390;
-  const unknown = outcome.endsWith('unknown') || outcome === 'reopen';
+  const reopening = outcome.endsWith('reopen');
+  const unknown = outcome.endsWith('unknown') || reopening;
   const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
   const { control, exit, errors } = fixtureControl(fixture);
   const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
     hasTouch: phone, isMobile: phone, colorScheme: look === 'paper' ? 'light' : 'dark',
     reducedMotion: phone ? 'reduce' : 'no-preference' });
   const faults = [], commands = [], reads = [];
-  let release, archived;
+  let release, releaseRetry, archived;
+  const retryHold = new Promise(resolve => { releaseRetry = resolve; });
   const hold = new Promise(resolve => { release = resolve; });
   const shot = tag => page.screenshot({ path: join(output, name + '-' + tag + '.png') });
   page.on('pageerror', error => faults.push(error.message));
@@ -76,6 +78,7 @@ async function run(surface, outcome, width, look) {
         if (outcome === 'changed') return route.fulfill({ status: 409, json: { ...base, kind: request.kind,
           status: 'rejected', recorded: true, error: { code: 'QUESTION_CHANGED', message: 'Internal diagnostic' } } });
       }
+      if (reopening && commands.length === 2) await retryHold;
       const response = await route.fetch();
       const receipt = await response.json();
       if (receipt.status !== 'committed') faults.push(JSON.stringify(receipt));
@@ -104,16 +107,21 @@ async function run(surface, outcome, width, look) {
     } else if (reader) host = dialog.locator('#reader-ask-choices');
     const button = host.locator('button[data-option="' + label + '"]').first();
     await button.waitFor();
-    await button.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.fonts.ready);
+    await button.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await button.click({ trial: true });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await shot('ready');
     await button.evaluate(button => {
       const group = button.closest('.ask-choice-group');
       const row = button.closest('.for-you-list-row');
-      const start = group.getBoundingClientRect();
       button.addEventListener('click', () => {
+        const start = group.getBoundingClientRect();
         requestAnimationFrame(() => {
           const status = group.querySelector('.ask-choice-status');
           window.afterChoice = {
+            topDelta: group.getBoundingClientRect().top - start.top,
+            widthDelta: group.getBoundingClientRect().width - start.width,
             closed: !document.querySelector('#reader[open]'),
             collapsing: row?.classList.contains('for-you-settled'), hidden: row?.hidden,
             buttonHidden: !button.getClientRects().length || getComputedStyle(button).visibility === 'hidden',
@@ -165,6 +173,13 @@ async function run(surface, outcome, width, look) {
       ['stack.aside', 'message.choose'].includes(r.request().postDataJSON().kind));
     const putBack = done && page.waitForResponse(r => r.url().endsWith('/api/command') &&
       r.request().postDataJSON().kind === 'stack.aside' && r.status() === 200);
+    if (outcome === 'cross-reopen') {
+      const nextTopic = page.locator('#rail a.nav-item[data-topic-id=t1]:visible').first();
+      if (!await nextTopic.isVisible()) await page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure').click();
+      await nextTopic.click();
+      await page.locator('#rail a.nav-item[data-topic-id=t1][aria-current=page]:visible').first().waitFor();
+      assert.equal(await page.evaluate(() => window.afterChoice?.closed), true, 'topic changed in the same document');
+    }
     const answered = response();
     release();
     await answered;
@@ -185,13 +200,23 @@ async function run(surface, outcome, width, look) {
       if (reader) await failed.getByRole('button', { name: 'Open again' }).waitFor();
       else await host.locator('.ask-choice-retry').waitFor();
       await shot('retry');
-      if (outcome === 'reopen') {
+      if (reopening) {
         await failed.getByRole('button', { name: 'Open again' }).click();
         await dialog.waitFor();
         await host.locator('.ask-choice-retry').waitFor();
+        await dialog.getByText(question, { exact: false }).first().waitFor({ state: 'attached' });
+        await shot('reopened');
       }
+      const retry = (reopening ? host : failed).getByRole('button', { name: 'Retry' });
       const retried = response();
-      await (outcome === 'reopen' ? host : failed).getByRole('button', { name: 'Retry' }).click();
+      await retry.click();
+      if (reopening) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+        result.closedOnRetry = await dialog.count() === 0;
+        assert.equal(result.closedOnRetry, true, 'the active Reader closes before the retry response');
+        assert.equal(commands.length, 2);
+      }
+      releaseRetry();
       assert.equal((await (await retried).json()).status, 'committed');
       assert.deepEqual(commands[1], commands[0]);
     }
@@ -213,6 +238,7 @@ async function run(surface, outcome, width, look) {
     throw error;
   } finally {
     release();
+    releaseRetry();
     await page.close();
     fixture.stdin.end();
     await exit;
@@ -227,6 +253,7 @@ try {
   await run('for-you', 'unknown', 1280, 'black');
   await run('reader', 'unknown', 390, 'black');
   await run('reader', 'reopen', 1280, 'black');
+  await run('reader', 'cross-reopen', 1280, 'paper');
   await run('reader', 'undo-early', 1280, 'paper');
   await run('reader', 'undo-unknown', 390, 'paper');
   await run('cover', 'undo-late', 390, 'black');

@@ -6941,19 +6941,33 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 // The Reader owns the presentation, not the command. A bare choice can
 // start the normal close/save path at press. Writing waits for its receipt.
 function readerAnswerCompletion(presentation) {
-  const gesture = readingGesture, owner = registry;
+  const gesture = readingGesture, owner = registry, pin = owner.runtime.current;
+  const source = presentation.source, ref = source.source_ref;
+  const active = () => !retired && registry === owner && !owner.disposed && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && samePin(pin, owner.runtime.current);
   let closing;
   const complete = async (receipt, { followUp = false } = {}) => {
-    if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
+    if (receipt?.status !== 'committed' || gesture !== readingGesture || !active()) return;
     const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
     const answer = { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
-      current: () => gesture === readingGesture && registry === owner };
+      current: () => gesture === readingGesture && active() };
     if (!closing) return closeReaderAfterAction(presentation, answer);
     await closing;
     if (answer.current()) await landReaderAnswer(presentation, answer);
   };
-  complete.leave = () => { closing = closeReaderAfterAction(presentation, { current: () => gesture === readingGesture }); };
-  complete.reopen = () => run(() => openSource(presentation.source.source_ref, presentation.opener));
+  complete.leave = () => {
+    const current = () => gesture === readingGesture && active();
+    if (!closing && current()) closing = closeReaderAfterAction(presentation, { current });
+  };
+  complete.reopen = () => {
+    if (active()) return run(() => openSource(ref, presentation.opener, null, 'reply', null, { still: active }));
+    // Route through the current page after a topic switch. The old
+    // registry and its opener have retired, even for the same authority.
+    const now = shell.handles?.bootstrap;
+    if (!retired || shell.peopleFenced || api.signedOut || !samePin(pin, now?.authority) ||
+        now.actor !== bootstrap.actor || now.instance_id !== bootstrap.instance_id || ref.kind !== 'message') return;
+    return shell.open(topicTarget(source.topic_id, ref.id), 'the question');
+  };
   return complete;
 }
 

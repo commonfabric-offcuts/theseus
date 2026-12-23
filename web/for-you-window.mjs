@@ -2083,7 +2083,7 @@ export class ForYouWindow {
         break;
       }
     }
-    const entry = { item, element, result: false, clearing: false, checkTier };
+    const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
@@ -2287,10 +2287,11 @@ export class ForYouWindow {
         // replace the node, but cannot reintroduce a sending choice.
         const clearing = isOption(fb) && (fb.phase === 'sending' || fb.phase === 'saved');
         if (entry.clearing !== clearing && !entry.result) {
+          const initial = entry.clearing === undefined;
           entry.clearing = clearing;
           element.classList.toggle('for-you-settled', clearing);
           element.inert = clearing;
-          if (currentRow()) {
+          if (!initial && currentRow()) {
             if (clearing && element.contains(doc.activeElement))
               (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
             if (entry.collapsing) this.win.clearTimeout(entry.collapsing);

@@ -176,9 +176,10 @@ export class AskChoices {
     });
   }
   async choose(row, ordinal, changed, group, answered, committed, writing, retry) {
-    const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
+    const key = keyOf(row), doc = group?.ownerDocument;
     const shared = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
     if (shared?.phase === 'sending' || shared?.phase === 'saved') return;
+    const previous = this.state(row) ?? shared?.recovery;
     if (row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     const redraw = () => { if (this.current()) changed(); };
@@ -227,7 +228,7 @@ export class AskChoices {
     const feedback = pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, redraw, group);
     if (feedback) Object.assign(feedback, { request, archive });
     redraw();
-    if (!note && !retry) answered?.leave?.();
+    if (!note) answered?.leave?.();
     try { receipt = await sent; }
     catch (error) { failure = error; }
     receipt ??= attemptOf(failure)?.details;
@@ -300,11 +301,12 @@ export class AskChoices {
     if (refused) {
       state.refused = ordinal;
       state.canRetry = reason.canRetry && !receipt?.recorded;
-      if (missed?.kind === 'busy') state.retry = request;
+      if (state.canRetry) state.retry = request;
     } else {
       // A later canonical read can still identify our operation. Only its
       // matching receipt may clear a draft or authorize Undo.
       state.request = request;
+      if (feedback) feedback.recovery = state;
       state.archive = archive;
       // A missed response need not lose an Undo already pressed. Keep it
       // only for this operation, never for another answer to the same Ask.
@@ -856,15 +858,22 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const feedback = () => answerFeedback(doc, row.ask_id, viewer, row.revision);
+    const retryState = () => owner.state(row) ?? feedback()?.recovery;
     const retry = staleButton(doc, 'Retry', 'ask-choice-retry');
     retry.hidden = true;
     retry.onclick = event => {
       event.stopPropagation();
-      if (current() && actionable && !retry.hidden) return owner.state(row)?.again?.();
+      if (!current() || !actionable || retry.hidden) return;
+      const state = retryState(), request = state?.request ?? state?.retry;
+      if (!state?.canRetry || !request || state.revision !== row.revision) return;
+      // The request survives navigation. The callbacks must belong to
+      // the copy where Retry was pressed, including a reopened Reader.
+      return owner.choose(row, request.args.ordinal, () => showUpdate(doc, key), group,
+        answering?.(), committing?.(), null, request);
     };
     group.append(retry);
     const words = () => {
-      const state = owner.state(row);
+      const state = retryState();
       const staleAct = owner.staleState(row);
       // A duplicate summary without the action must not take the only retry notice.
       if (staleAct?.notice && (close || reopen)) return staleAct.notice;
@@ -872,7 +881,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       return state.checkFailed ? 'Couldn’t check the earlier choice. Try again.' : 'The earlier choice is unconfirmed.';
     };
     const paint = (active = false) => {
-      const state = owner.state(row), ordinal = state?.request?.args.ordinal;
+      const state = retryState(), ordinal = state?.request?.args.ordinal;
       const staleAct = owner.staleState(row), stalePending = staleAct?.busy || staleAct?.done || staleAct?.request;
       const local = feedback();
       const selected = local?.selection ?? state?.ordinal ?? ordinal;
@@ -917,7 +926,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       queueMicrotask(() => owner.restoreChoiceFocus(key, doc));
     }
   }
-  if (settled || otherActionable && owner.state(row) || owner?.staleState(row)) queueMicrotask(() => showUpdate(doc, key));
+  if (settled || otherActionable && (owner.state(row) || answerFeedback(doc, row.ask_id, viewer, row.revision)?.recovery) ||
+      owner?.staleState(row)) queueMicrotask(() => showUpdate(doc, key));
   return group;
 }
 
