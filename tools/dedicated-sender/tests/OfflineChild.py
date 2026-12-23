@@ -15,4 +15,5 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), sys.argv[2]]
 import imessage_bridge as bridge
 
 # The real long-lived loop must stop on parent EOF after one round.
-bridge.serve(root, root / "private", sys.stdin.buffer, sys.stdout.buffer)
+bridge.serve(root, root / "private", sys.stdin.buffer, sys.stdout.buffer,
+             outbox=root / "local.theseus.imessage.outbox")

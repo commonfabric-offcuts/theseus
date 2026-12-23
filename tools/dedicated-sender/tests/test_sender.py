@@ -46,15 +46,15 @@ class SenderTests(unittest.TestCase):
         key, request = spool.pack(self.msg)
         spool.publish(self.req / (key + ".json"), dict(expires=time.time()+seconds, request=request))
 
-    def fake(self, status=0, fail_at=0):
-        return subprocess.Popen([str(FAKE), str(self.state / "outbox"), str(status), str(fail_at)],
+    def fake(self, status=0, fail_at=0, *, outbox=None):
+        return subprocess.Popen([str(FAKE), str(outbox or self.state / "outbox"), str(status), str(fail_at)],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    def drain(self, status=0, fail_at=0):
-        with self.fake(status, fail_at) as child:
+    def drain(self, status=0, fail_at=0, *, outbox=None):
+        with self.fake(status, fail_at, outbox=outbox) as child:
             runner = bridge.Parent(child.stdout, child.stdin)
             with patch("subprocess.run", side_effect=AssertionError("external process")):
-                bridge.helper.drain(self.root, self.state, runner=runner)
+                bridge.helper.drain(self.root, self.state, runner=runner, outbox=outbox)
             child.stdin.close()
             code = child.wait(timeout=8)
             calls = child.stderr.read()
@@ -107,6 +107,90 @@ class SenderTests(unittest.TestCase):
         self.queue()
         self.assertEqual(self.drain(), b"")
         self.verify("failed")
+
+    def test_native_and_worker_choose_same_system_temp_ignoring_environment(self):
+        with patch.dict(os.environ, {"TMPDIR": str(self.root), "HOME": str(self.root)}):
+            native = subprocess.check_output([str(FAKE), "--outbox-fixture"], text=True).strip()
+            self.assertEqual(Path(native), bridge.image_outbox())
+            self.assertEqual(Path(native).parent, Path(os.confstr(65537)).resolve(strict=True))
+            self.assertEqual(Path(native).name, "local.theseus.imessage.outbox")
+            self.assertFalse(Path(native).is_relative_to(self.root))
+        # No production outbox is created or touched in this test.
+
+    def test_absent_or_shared_system_temp_is_never_used(self):
+        for value in ("", None, "relative", "/tmp", "/private/tmp", str(self.root)):
+            with patch.object(bridge.os, "confstr", return_value=value):
+                with self.assertRaises(OSError):
+                    bridge.image_outbox()
+
+    def test_private_staging_and_retention_after_partial_dispatch(self):
+        tmp = self.root / "local.theseus.imessage.outbox"
+        source = self.root / "original.png"
+        source.write_bytes(b"\x89PNG\r\n\x1a\nimage fixture")
+        self.msg.update(attachments=[str(source)], recipients=[PHONE, EMAIL])
+        self.queue()
+        self.assertEqual(self.drain(fail_at=2, outbox=tmp), b"DD")
+        self.verify("failed")
+        folder = tmp / self.fname[:-5]
+        staged = folder / "image-0.png"
+        self.assertEqual(staged.read_bytes(), source.read_bytes())
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (tmp, folder, staged)], [0o700, 0o700, 0o600])
+        self.assertFalse((self.state / "outbox").exists())
+        legacy = self.state / "outbox" / ("a" * 64)
+        legacy.parent.mkdir(mode=0o700)
+        legacy.mkdir(mode=0o700)
+        stamp = folder.stat().st_mtime
+        os.utime(legacy, (stamp, stamp))
+        self.queue()
+        with patch.object(bridge.helper.time, "time", return_value=stamp + 899):
+            self.assertEqual(self.drain(outbox=tmp), b"")
+            self.assertTrue(staged.exists() and legacy.exists())
+        with patch.object(bridge.helper.time, "time", return_value=stamp + 901):
+            self.assertEqual(self.drain(outbox=tmp), b"")
+        self.assertFalse(folder.exists())
+        self.assertFalse(legacy.exists())
+        self.assertTrue(source.exists())
+        self.verify("failed")
+
+    def test_untrusted_staging_directory_stops_before_caption(self):
+        tmp = self.root / "outbox-link"
+        target = self.root / "outside"
+        target.mkdir(mode=0o700)
+        tmp.symlink_to(target)
+        source = self.root / "original.png"
+        source.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        self.msg.update(attachments=[str(source)])
+        self.queue()
+
+        def native_check(path):
+            return subprocess.run([str(FAKE), "--check-directory", str(path)], timeout=4).returncode
+
+        def assert_blocked():
+            with self.subTest(component="app"):
+                self.assertEqual(native_check(tmp), 1)
+            with self.assertRaises(spool.Refused):
+                self.drain(outbox=tmp)
+            self.assertTrue((self.req / self.fname).exists())
+            self.assertFalse((self.state / self.fname).exists())
+            self.assertFalse((self.rcpt / self.fname).exists())
+
+        self.assertEqual(native_check(target), 0)
+        assert_blocked()
+        self.assertEqual(list(target.iterdir()), [])
+        tmp.unlink()
+        tmp.mkdir(mode=0o700)
+        for mode in (0o755, 0o500, 0o1700):
+            with self.subTest(mode=oct(mode)):
+                tmp.chmod(mode)
+                assert_blocked()
+
+    def test_native_rejects_previous_or_arbitrary_outbox(self):
+        approved = self.root / "local.theseus.imessage.outbox"
+        for bad in [self.state / "outbox", self.root / "other"]:
+            data = json.dumps([PHONE, TEXT, str(bad / self.fname[:-5] / "image-0.png")]).encode()
+            with self.fake(outbox=approved) as child:
+                self.assertEqual(child.communicate(len(data).to_bytes(4,"big")+data, timeout=4), (b"", b""))
+                self.assertEqual(child.returncode, 0)
 
     def test_undecided_closed_and_unknown_do_not_dispatch(self):
         for status in (-1744, -600, -50):
@@ -191,6 +275,8 @@ class SenderTests(unittest.TestCase):
         self.verify("sent", second)
         self.queued_pair()
         self.assertEqual(self.drain(), b"")  # Neither ID may replay.
+        self.verify("failed", first)
+        self.verify("sent", second)
 
     def test_disconnect_preserves_unattempted_request(self):
         pending = self.queued_pair()
@@ -239,12 +325,41 @@ class SenderTests(unittest.TestCase):
         reader, writer = os.pipe()
         os.close(writer)
         with os.fdopen(reader, "rb") as incoming:
-            self.assertEqual(bridge.serve(self.root, self.state, incoming, None), 1)
+            self.assertEqual(bridge.serve(self.root, self.state, incoming, None,
+                                          outbox=self.root / "local.theseus.imessage.outbox"), 1)
         self.assertTrue((self.req / self.fname).exists())
+
+    def test_real_child_passes_only_private_staged_image_to_parent(self):
+        # Capture one frame locally. Neither an Apple Event nor a real contact is involved.
+        (self.root / "offline-only").write_bytes(b"offline")
+        original = self.root / "source.png"
+        original.write_bytes(b"\x89PNG\r\n\x1a\nprivate sample")
+        self.msg["attachments"] = [str(original)]
+        self.queue()
+        command = [sys.executable, "-I", "-B", "-S", str(SOURCE / "tests/OfflineChild.py"),
+                   str(self.root), str(TOOLS)]
+        staged = self.root / "local.theseus.imessage.outbox" / self.fname[:-5] / "image-0.png"
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+            length = int.from_bytes(child.stdout.read(4), "big")
+            self.assertTrue(0 < length <= bridge.MAX_FRAME)
+            self.assertEqual(json.loads(child.stdout.read(length)), [PHONE, TEXT, str(staged)])
+            self.assertEqual(staged.read_bytes(), original.read_bytes())
+            self.assertFalse((self.state / "outbox").exists())
+            extra, _ = child.communicate(b"Y", timeout=5)
+            self.assertEqual(extra, b"")
+            self.assertEqual(child.returncode, 0)
+        self.verify("sent")
+        self.assertTrue(staged.exists())
+        self.queue()
+        self.assertEqual(self.drain(outbox=staged.parent.parent), b"")
+        self.verify("sent")
 
     def test_native_parent_launches_isolated_queue_child(self):
         (self.root / "offline-only").write_bytes(b"offline")
-        self.msg.update(text="private fixture")
+        source = self.root / "original.png"
+        source.write_bytes(b"\x89PNG\r\n\x1a\nprivate sample")
+        self.msg.update(text="private fixture", attachments=[str(source)])
         self.queue()
         subprocess.run([str(FAKE), "--child-fixture", str(SOURCE / "tests/OfflineChild.py"),
                         str(self.root), str(TOOLS)], check=True, timeout=8)
