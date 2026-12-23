@@ -4284,6 +4284,14 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_wiki_answers_1606.py": {
+    "5a855f876f72f5654be4324ec69c23ea693185544e5520cde39a07058eff34dd": {
+      "inputs": [
+        "docs/agent-guide.md"
+      ],
+      "scope": "repository"
+    }
+  },
   "tests/test_work_observed.py": {
     "dd3b2ed94d788a8b33ca9f8e5ffc2f1d31d8e545e1fdabe3defe067a3a97aabb": {
       "inputs": [],
