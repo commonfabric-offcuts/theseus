@@ -4,7 +4,7 @@ import { clock, spokenNode, timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { canSnooze, snoozeChip, snoozeTime } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
-import { withoutInlineEmphasis } from './message-format.mjs';
+import { literalWords, withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
@@ -685,7 +685,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      question.textContent = withoutInlineEmphasis(row.text);
+      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { inlineCode: true });
       panel.append(question);
     }
     if (review?.line && review.position === 'before') panel.append(review.line);
