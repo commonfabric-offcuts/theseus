@@ -83,6 +83,8 @@ export class TopicPins {
       openPicture, openFile, openPage, thumbnail, center, openWindow, openMenu, copyLink, see, onScreen, active, run, focusFeed, canUpdate, markDone, hold });
     this.doc = host.ownerDocument;
     this.rows = new Map();
+    this.dockWrites = new Map();
+    this.dockRevision = 0;
     this.pending = new Set();
     this.pinNotices = new Map();
     this.workspacePages = new Set();
@@ -142,6 +144,7 @@ export class TopicPins {
     this.host.replaceChildren();
     for (const row of this.rows.values()) this.replaceCards(row);
     this.rows.clear();
+    this.dockWrites.clear();
     this.workspacePages.clear();
     this.wikiPages.clear();
     this.pinsChanged?.();
@@ -224,6 +227,7 @@ export class TopicPins {
   refresh() {
     if (!this.current() || !this.started || this.abort.signal.aborted) return;
     if (this.loading) { this.readAgain = true; return this.loading; }
+    const dockRevision = this.dockRevision;
     this.loading = this.view('topic_pins', {}, 'background').then(answer => {
       if (!answer) return false;
       if (!Array.isArray(answer.pins)) throw Error('Pins could not be read.');
@@ -247,6 +251,10 @@ export class TopicPins {
         if (next.size) this.focusPin([...next.values()].at(-1));
         else this.focusFeed?.();
       }
+      // Keep confirmed changes over a summary that was already in flight.
+      if (dockRevision === this.dockRevision) this.dockWrites.clear();
+      this.dockAt = answer.commit_seq ?? 0;
+      this.publishDock();
       this.pinsChanged?.();
       for (const row of next.values()) if (row.open && row.refreshPanel) {
         row.refreshPanel = false;
@@ -303,6 +311,20 @@ export class TopicPins {
     this.paint();
   }
 
+  publishDock() {
+    if (!this.dockChanged) return;
+    const roots = new Set(), local = new Set();
+    for (const [key, { pin }] of this.rows) {
+      if (!this.dockWrites.has(key) && (pin.kind === 'dossier' || pin.kind === 'cover') && pin.id === pin.root_id)
+        roots.add(pin.id);
+    }
+    for (const { id, pinned } of this.dockWrites.values()) {
+      local.add(id);
+      if (pinned) roots.add(id);
+    }
+    this.dockChanged({ roots, local, at: this.dockAt ?? -1 });
+  }
+
   menuItems(item) {
     if (!this.current() || this.abort.signal.aborted || item.topic_id !== this.topicId ||
         item.removal || item.withdrawal || item.withheld || item.acts?.trashed) return [];
@@ -352,6 +374,11 @@ export class TopicPins {
       // row can also disappear before the write is confirmed.
       if (!pinned) this.remember(pin, false);
       if (!this.current() || this.abort.signal.aborted) return;
+      if (pin.kind === 'dossier' || pin.kind === 'cover') {
+        this.dockRevision++;
+        this.dockWrites.set(key, { id: pin.id, pinned });
+        this.publishDock();
+      }
       await this.loading;
       if (pin.kind === 'page' && !pinned) this.workspacePages.delete(pin.id);
       if (pin.kind === 'wiki_page' && !this.abort.signal.aborted) {

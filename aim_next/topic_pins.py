@@ -78,6 +78,18 @@ def _saved(db, key):
         raise Refusal("PIN_STORE_INVALID", "The saved pins could not be read") from error
 
 
+def pinned_dossier_ids(db, actor, topic):
+    """Match only the already visible Dock roots against this reader's bounded list."""
+    try:
+        pins = _saved(db, _key(actor, topic))
+    except Refusal as error:
+        if error.code != "PIN_STORE_INVALID":
+            raise
+        # A broken personal preference must not prevent opening dossiers.
+        return set()
+    return {pin["id"] for pin in pins if pin["kind"] in ("dossier", "cover")}
+
+
 def _act_value(kind, owner):
     return ("(SELECT a.value FROM message_acts a WHERE a.message_id=m.id AND a.kind='"
             + kind + "' AND a.owner=" + owner + " ORDER BY a.revision DESC LIMIT 1)")
@@ -338,7 +350,8 @@ class TopicPins:
         scope = self._pin_topic(db, actor, args.get("topic_id"))
         topic = scope["id"]
         pins = _saved(db, _key(actor, topic))
-        answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": [], "has_trashed_pins": False}
+        answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": [], "has_trashed_pins": False,
+                  "commit_seq": self._commit_seq(db)}
         if not pins:
             return answer
         pages = self._pin_pages(db, actor, scope, pins)
