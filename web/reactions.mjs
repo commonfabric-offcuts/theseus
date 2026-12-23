@@ -10,7 +10,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, recordAnswerForWaitCount,
+import { ANSWER_UNCONFIRMED, answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, recordAnswerForWaitCount,
   watchAnswerFeedback, answerRefusal, paintAnswerMark, paintAnswerStatus } from './answer-feedback.mjs';
 import { samePin } from './upload-state.mjs';
 
@@ -410,13 +410,13 @@ export class Reactions {
     const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
     return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
   }
-  answer(item, answer, said = null, authorize = null, origin = null) {
+  answer(item, answer, said = null, authorize = null, origin = null, writing = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
     const expected = { answer_revision: reactionsOf(item).answer_revision, message_revision: revisionOf(item) };
-    if (!this.doc?.defaultView) return this.send('message.answer', item, { answer }, expected, said);
-    return this.answerWithFeedback(item, answer, expected, authorize, origin);
+    if (!writing && !this.doc?.defaultView) return this.send('message.answer', item, { answer }, expected, said);
+    return this.answerWithFeedback(item, answer, expected, authorize, origin, writing);
   }
-  async answerWithFeedback(item, answer, expected, authorize, origin) {
+  async answerWithFeedback(item, answer, expected, authorize, origin, writing) {
     const prior = answerFeedback(this.doc, item.id, this.viewer, expected.message_revision);
     const { authority_id, authority_epoch } = this.authority();
     const authority = { authority_id, authority_epoch };
@@ -432,8 +432,10 @@ export class Reactions {
     if (uncertain && prior.selection !== answer) return null;
     const request = uncertain ? prior.request : {
       v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.answer',
-      target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer },
+      target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer, ...writing?.args },
     };
+    if (!uncertain && writing) answerWriting.set(request, writing);
+    const note = answerWriting.get(request);
     this.busy.add(item.id);
     const feedback = startAnswerFeedback(this.doc, item.id, this.viewer, expected.message_revision, answer, undefined, origin);
     feedback.request = request;
@@ -443,6 +445,7 @@ export class Reactions {
           if (current()) {
             const refusal = answerRefusal(error);
             feedback.canRetry = refusal.canRetry;
+            note?.refused(refusal.words);
             finishAnswerFeedback(feedback, 'refused', null, refusal.words);
           } else finishAnswerFeedback(feedback, 'clear');
           return null;
@@ -453,6 +456,16 @@ export class Reactions {
       try { receipt = await this.api.command(request); }
       catch (failure) { error = failure; receipt = attemptOf(failure)?.details; }
       if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      // A matching answer value may come from a different press. Only
+      // the receipt for this operation proves that this note was posted.
+      if (note && (!receipt?.operation_id || uncertain && !receipt.recorded)) {
+        try {
+          const saved = await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
+          if (saved?.instance_id === request.instance_id && saved.operation_id === request.operation_id &&
+              saved.kind === request.kind && saved.recorded === true) receipt = saved;
+        } catch { /* Retain the same request and draft if the read is uncertain. */ }
+        if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      }
       const exact = receipt?.instance_id === request.instance_id && receipt.operation_id === request.operation_id &&
         receipt.kind === request.kind;
       const result = exact && receipt.recorded === true && receipt.status === 'committed' ? receipt.result : null;
@@ -462,7 +475,7 @@ export class Reactions {
           const known = answerOf(value, this.viewer) === answer;
           const revision = value.reactions.answer_revision;
           const ownsFeedback = () => answerFeedback(this.doc, item.id, this.viewer, expected.message_revision) === feedback;
-          const confirmedByRead = ownsFeedback() && known && feedback.phase === 'uncertain' &&
+          const confirmedByRead = !note && ownsFeedback() && known && feedback.phase === 'uncertain' &&
             revision > request.expected.answer_revision;
           if (confirmedByRead) {
             feedback.answerRevision = revision;
@@ -480,7 +493,8 @@ export class Reactions {
         }, () => { /* Freshness retries an unavailable read. */ });
       };
       if (result?.message_id === item.id && result.answer === answer &&
-          integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || result.changed === false)) {
+          integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || !note && result.changed === false)) {
+        if (note) await note.committed();
         feedback.answerRevision = result.answer_revision;
         recordAnswerForWaitCount(feedback, result.reply_id, result.reply_commit_seq);
         finishAnswerFeedback(feedback, 'saved', result.reply_id);
@@ -495,10 +509,12 @@ export class Reactions {
       const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
       if (refused && receipt.recorded === true ||
           !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
-        const refusal = answerRefusal(receipt?.error, missed?.kind);
+        const refusal = answerRefusal(receipt?.error, missed?.kind, note);
         feedback.canRetry = refusal.canRetry;
+        note?.refused(refusal.words);
         finishAnswerFeedback(feedback, 'refused', null, refusal.words);
       } else {
+        note?.refused(ANSWER_UNCONFIRMED);
         finishAnswerFeedback(feedback, 'uncertain', null, ANSWER_UNCONFIRMED);
       }
       reconcile();

@@ -33,6 +33,14 @@ def _identity(pin):
     return pin["kind"], pin["id"], pin.get("attachment_id")
 
 
+def _save_pins(db, key, pins):
+    if pins:
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (key, _json(pins)))
+    else:
+        db.execute("DELETE FROM metadata WHERE key=?", (key,))
+
+
 def _saved(db, key):
     row = db.execute("SELECT substr(CAST(value AS BLOB),1,?) FROM metadata WHERE key=?",
                      (MAX_BYTES + 1, key)).fetchone()
@@ -275,6 +283,27 @@ class TopicPins:
                 or (p["kind"] == "page" and p["id"] in pages)
                 or (p["kind"] == "wiki_page" and p["id"] in wiki_pages)]
 
+    def _add_pin(self, db, reader, topic, pin, *, first=False):
+        key = _key(reader, topic["id"])
+        pins = _saved(db, key)
+        identity = _identity(pin)
+        present = any(_identity(p) == identity for p in pins)
+        # Preserve the original no-op on message pins. An attachment or page
+        # can become unavailable while the containing topic remains readable.
+        if not present or pin["kind"] not in MESSAGE_KINDS:
+            self._check_new_pin(db, reader, topic, pin)
+        if present:
+            return False
+        if len(pins) >= MAX_PINS:
+            pins = self._keep_pins(db, reader, topic, pins)
+            if len(pins) >= MAX_PINS:
+                raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
+        if "pinned_ms" not in pin:
+            pin["pinned_ms"] = _now_ms()
+        pins.insert(0 if first else len(pins), pin)
+        _save_pins(db, key, pins)
+        return True
+
     def _command_topic_pin_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         kind, pinned = args.get("kind"), args.get("pinned")
@@ -293,29 +322,17 @@ class TopicPins:
         pin = {"kind": kind, "id": _identifier(target[field], field)}
         if kind in ATTACHMENT_KINDS:
             pin["attachment_id"] = _identifier(target["attachment_id"], "attachment_id")
-        key = _key(actor, topic["id"])
-        pins = _saved(db, key)
-        identity = _identity(pin)
-        present = any(_identity(p) == identity for p in pins)
-        # Preserve the original no-op on message pins. An attachment or page
-        # can become unavailable while the containing topic remains readable.
-        if pinned and (not present or kind not in MESSAGE_KINDS):
-            self._check_new_pin(db, actor, topic, pin)
-        if pinned != present:
-            if pinned:
-                if len(pins) >= MAX_PINS:
-                    pins = self._keep_pins(db, actor, topic, pins)
-                    if len(pins) >= MAX_PINS:
-                        raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
-                pins.append(dict(pin, pinned_ms=_now_ms()))
-            else:
-                pins = [p for p in pins if _identity(p) != identity]
-            if pins:
-                db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                           (key, _json(pins)))
-            else:
-                db.execute("DELETE FROM metadata WHERE key=?", (key,))
-        return dict(target, kind=kind, pinned=pinned, changed=pinned != present), []
+        if pinned:
+            changed = self._add_pin(db, actor, topic, pin)
+        else:
+            key = _key(actor, topic["id"])
+            pins = _saved(db, key)
+            identity = _identity(pin)
+            kept = [p for p in pins if _identity(p) != identity]
+            changed = len(kept) != len(pins)
+            if changed:
+                _save_pins(db, key, kept)
+        return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
     def _view_topic_pins(self, db, actor, args):
         scope = self._pin_topic(db, actor, args.get("topic_id"))

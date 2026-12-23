@@ -741,6 +741,14 @@ uses this view. `aim-next wiki ran WIKI` records the current server time
 through `wiki.ran` only when written by that Wiki's keeper or the effective
 research agent of a Learns Wiki.
 
+When a Learns Wiki finishes its first run (`last_run_ms` was null), Core
+looks for a current Home page at position zero in the Wiki. It adds that
+page to the top of the outcome owner’s pins in the Wiki’s topic if the
+owner is a person who can read the topic and page and the outcome is open.
+The pin uses the run time. An existing pin keeps its
+place and time. A missing Home, a full list or a refused pin leaves the run
+intact. Later runs never add the pin, even after the owner unpins it.
+
 `wiki.archive` takes `{wiki_id}` and `expected.topic_revision` from the
 Wiki read. `wiki.restore` takes `{wiki_id, operation_id}` and
 `expected.topic_revision` from the same actor's committed Archive receipt.
@@ -827,8 +835,9 @@ to `wiki.update` with the current topic revision. A Wiki paused before
 the runner supported cadence has a null pause date. Resuming one of
 those Wikis defaults to nightly for Records and weekly for Learns.
 
-When a settings change switches cadence, its committed result records the
-original cadence and plan in `previous_plan`. To undo that change, pass its
+When an edit changes the cadence or schedule, including just the time or
+days, its committed result records the original cadence and plan in
+`previous_plan`. To undo that change, pass its
 operation ID as `restore_cadence_from` to `wiki.update`, without `cadence`,
 `schedule` or `resume_cadence`. Core accepts only the same editor's committed
 change to this Wiki at the current topic revision. Undo keeps the original

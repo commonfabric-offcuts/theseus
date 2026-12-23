@@ -402,10 +402,13 @@ export class Shell {
         return read();
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => {
+    const attempt = () => this.inTurn(() => {
       if (!current()) throw new Superseded();
       return read();
-    }), current, () => new Superseded());
+    });
+    // The outline owns busy backoff for star batches. Retrying inside
+    // the shell would hide the miss and keep a manual Retry waiting.
+    return name === 'outline_star_pages' ? attempt() : repeatBusyRead(attempt, current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address

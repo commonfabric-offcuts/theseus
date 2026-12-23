@@ -1,5 +1,5 @@
 import { RailForYou } from './rail-for-you.mjs';
-import { SoftMonograms } from './soft-monograms.mjs';
+import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
@@ -161,6 +161,7 @@ export class Opened {
   }
 }
 
+const starRetryDelays = [2000, 8000, 30000];
 const element = (doc, tag, props = {}, ...children) => {
   const node = Object.assign(doc.createElement(tag), props);
   node.append(...children); return node;
@@ -257,14 +258,14 @@ export class OutlineRail {
     this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
-    // Navigation Timing describes the whole document. Only a strip
-    // enabled at initial reload may restore a set without the current page.
-    this.restoreMonograms = this.oneOutcome && doc.defaultView.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
+    // Navigation Timing describes the document, not later in-place arrivals.
+    this.monogramNavigation = this.oneOutcome
+      ? doc.defaultView.performance?.getEntriesByType?.('navigation')?.[0]?.type ?? 'navigate' : null;
     // The outline survives in-place moves, but the Prefs panel does not.
     // Observe the same switch for a press, Reset, and Undo.
     const Observer = doc.defaultView.MutationObserver;
     if (Observer) new Observer(() => {
-      this.restoreMonograms = false;
+      this.monogramNavigation = this.monogramStart = null;
       if (!this.handles) return;
       this.filter = null;
       this.paint();
@@ -299,6 +300,7 @@ export class OutlineRail {
     this.dossiers = new OutlineDossiers(this);
     this.notebookStars = new OutlineDossiers(this,{pages:true});
     this.imageStars = new OutlineDossiers(this, { pictures: true });
+    this.starLists = [this.dossiers, this.notebookStars, this.imageStars];
     // ↑ above its first row (New outcome, the heading's pencil) and ↓ below its last go on in the side rail: up to the
     // chips and the logo block, down to the account tile (arrow-reach.mjs).
     this.tree = new KeyTree({ root: this.list, doc: this.doc, column: this.host.closest('.rail') ?? this.host, rows: () => this.treeRows(), act: (action, row, rows) => this.act(action, row, rows), selectOnPress: true, also: [this.newOutcome] });
@@ -393,6 +395,10 @@ export class OutlineRail {
   // live feed. handles: { view(name, args), live, api, bootstrap, workspaceId,
   // topic (the open topic, or null on a Conversation), route }.
   ready(handles) {
+    if (this.monogramNavigation) {
+      this.monogramStart = startMonograms(this, handles, this.monogramNavigation);
+      this.monogramNavigation = null;
+    }
     if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
     this.handles = handles;
     this.syncForYou();
@@ -407,8 +413,7 @@ export class OutlineRail {
     this.sender = { api: handles.api, bootstrap };
     this.initialize(bootstrap, handles.pageMax ?? PAGE);
     this.folderSelection?.bind(handles);
-    // Desktop navigation reads other tabs' choices without changing one.
-    // Phone arrival retains654's open-current behavior.
+    // Only ordinary disclosures read the device’s shared folds on arrival.
     if (this.oneOutcome) {
       this.single?.arrive();
       if (this.here) this.filter = null;
@@ -670,8 +675,78 @@ export class OutlineRail {
     const outcome = this.outcome({ id: topic.workspace_id, title: 'This outcome', provisional: true });
     const rail = this.ownRail(outcome); rail.updateCurrent(topic); return rail;
   }
+  // Set deadlines together after a batch settles. A single wake-up puts
+  // every due projection back in the normal twenty-topic queue.
+  scheduleStarRecovery() {
+    if (this.starRecoveryScheduled) return;
+    this.starRecoveryScheduled = true;
+    queueMicrotask(() => {
+      this.starRecoveryScheduled = false;
+      this.recoverStars();
+    });
+  }
+  recoverStars(foreground = false) {
+    clearTimeout(this.starRetryTimer);
+    this.starRetryTimer = null;
+    const now = Date.now();
+    let next = Infinity, parent = null;
+    for (const list of this.starLists) {
+      for (const [state, pending] of list.recoveries ?? []) {
+        if (pending.attempt === undefined) {
+          // A manual retry can include lost contact, never a refused session.
+          if (foreground && !pending.more && state.error?.kind === 'retry' && state.inViewport && pending.current())
+            list.load(state, false, pending.current, { foreground });
+          continue;
+        }
+        if (!pending.current()) {
+          list.deferRecovery(state);
+          continue;
+        }
+        if (pending.attempt >= starRetryDelays.length) parent ??= state.parent;
+        pending.due ??= now + (starRetryDelays[pending.attempt] ?? 60000);
+        // A press can land while the minute read still owns this row.
+        // Keep one request on that recovery, never on the reusable row.
+        if (foreground) pending.requested = true;
+        if (!state.busy && (pending.requested || pending.due <= now)) {
+          pending.due = Infinity;
+          list.load(state, false, null, { foreground: Boolean(pending.requested), retry: pending });
+        }
+        next = Math.min(next, pending.due);
+      }
+    }
+    if (next < Infinity) this.starRetryTimer = setTimeout(() => this.recoverStars(), Math.max(0, next - now));
+    this.paintStarRetry(parent);
+  }
+  paintStarRetry(parent) {
+    const topics = parent?.closest('.ol-topics');
+    if (!topics) {
+      if (this.starRetry?.contains(this.doc.activeElement)) this.starRetryParent?.focus({ preventScroll: true });
+      this.starRetry?.remove();
+      this.starRetry = this.starRetryParent = null;
+      return;
+    }
+    this.starRetryParent = parent.dataset.starTopicId
+      ? parent.closest('.ol-outcome')?.querySelector('.ol-conversation-control') : parent;
+    if (!this.starRetry) {
+      const words = "Starred items didn't load";
+      const retry = element(this.doc, 'button', { type: 'button', tabIndex: -1, textContent: 'Retry' });
+      retry.onclick = () => this.recoverStars(true);
+      this.starRetry = element(this.doc, 'div', { className: 'ol-star-retry muted' }, words + ' · ', retry);
+      this.tree.say(words + ' · Retry');
+    }
+    if (!topics.contains(this.starRetry)) topics.append(this.starRetry);
+  }
   // The person came back to the page: what changed meanwhile shows.
   shown() {
+    if (this.doc.visibilityState === 'hidden') {
+      if (this.starLists) this.recoverStars();
+    } else {
+      for (const list of this.starLists ?? []) {
+        for (const state of list.states.values()) {
+          if (state.visible && state.inViewport && state.stale && state.error?.kind === 'retry') list.reveal(state);
+        }
+      }
+    }
     if (this.resumeOutline) this.resumeOutline();
     else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
   }
@@ -2119,20 +2194,30 @@ export class OutlineRail {
     fold.arriving = null;
     fold.invalidate?.();
   }
+  // The rename field overlays its row. A creation field sits between
+  // rows. Follow the tree's visible order, skipping side buttons in both.
+  leaveTopicName(anchor, up) {
+    const rows = this.tree.list().filter(row => !row.byRight && row.el !== row.outcome?.balloon);
+    const side = up ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const next = (up ? rows.reverse() : rows).find(row => anchor.compareDocumentPosition(row.el) & side);
+    if (next) this.tree.go(next);
+    else this.doc.activeElement.blur();
+  }
   // Both pencils share the same creation and departure guards. The editor
   // sits immediately before its visible list, or below the folded heading.
   topicLine(outcome, folder = null) {
     const owner = folder ?? outcome, button = owner.newTopic, heading = folder?.button ?? outcome.row;
     const folderId = folder?.folder.id ?? null;
     const label = () => `Title of the new topic in ${folder ? folder.folder.name : outcome.item.title}`;
-    let starter = null, choice = 0, edits = 0;
+    let starter = null, choice = 0, edits = 0, latest = null;
     const line = new OneLine({ id: `ol-new-topic-${folderId ?? outcome.id}`, label: label(), placeholder: 'New topic title',
       className: 'rail-line rail-topic-line', listen: this.listen,
+      leaveTopic: up => this.leaveTopicName(line.root, up),
       // In the phone drawer the outcome field belongs directly under
       // its heading. Desktop editors line up with the first visible link.
       beforeList: () => !outcome.topics.hidden &&
         (folder ? !folder.body.hidden && folder.children : !this.phone && outcome.parts.host),
-      submit: async (title, inBackground) => {
+      submit: async (title, inBackground, keepOpen) => {
         const handles = this.handles, run = this.run, selected = choice, submittedEdit = edits;
         const navigationCurrent = handles?.navigationCurrent?.() ?? (() => false);
         const sameLine = () => selected === choice && edits === submittedEdit && line.root.isConnected;
@@ -2174,20 +2259,25 @@ export class OutlineRail {
         }
         rail.creating.delete(submittedId);
         starter = null;
-        const open = !inBackground && current();
+        const open = !inBackground && !keepOpen && current();
+        const stay = line.staying && current();
         if (sameLine()) {
-          if (!folder) outcome.fold.editing = null;
+          if (!folder && !stay) outcome.fold.editing = null;
           line.input.value = '';
           line.show('');
-          if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
+          if (stay) this.setOpen(outcome, true, { load: false });
+          else if (inBackground && !folder) outcome.pendingTopic = { id, done: () => close(false) };
           else close(false);
         }
         if (this.outcomes.get(outcome.id) !== outcome || folder && outcome.folders.rows.get(folderId) !== folder) return false;
         entry.confirmed = true;
         rail.creating.set(id, entry);
         rail.paint(true);
-        if (open && !folder) {
+        // Keep the latest link visible beside the editor even when every
+        // normal slot is already taken by an unread or current topic.
+        if ((open || stay) && !folder) {
           this.finishTopicArrival();
+          if (stay) latest = id;
           this.arrivalFold = outcome.fold;
           outcome.fold.arriving = id;
         }
@@ -2209,11 +2299,16 @@ export class OutlineRail {
     const closeLine = folder ? lineFromButton({ button, after: heading, line })
       : lineFromButton({ button: outcome.newTopic, after: outcome.row, line });
     const close = restoreFocus => {
+      const arriving = latest;
+      if (arriving) { this.finishTopicArrival(arriving); latest = null; }
       owner.pendingTopic = null;
       closeLine(restoreFocus);
       if (!folder && outcome.fold.editing === line.root) {
         outcome.fold.editing = null;
-        outcome.fold.measure(true);
+        // During focusout the browser has not yet focused the next row.
+        // Let it land before retiring the latest topic's borrowed slot.
+        if (arriving) queueMicrotask(() => outcome.fold.measure(true));
+        else outcome.fold.measure(true);
       }
     };
     const toggle = button.onclick;
@@ -2290,13 +2385,13 @@ export class OutlineRail {
     const available = this.oneOutcome && items.length > 1
       ? items.filter(item => shownUnder(this.filter, item, this.following)) : null;
     if (available) {
-      this.single ??= new SoftMonograms(this, { restoreSelection: this.restoreMonograms });
+      this.single ??= new SoftMonograms(this, this.monogramStart);
       this.single.prepare(available);
     } else if (this.single) {
       this.single.dispose();
       this.single = null;
     }
-    if (this.single || this.listRead) this.restoreMonograms = false;
+    if (this.single || this.listRead) this.monogramStart = null;
     // The outcome that holds the focus stays where it is, and the others move around it, so the focus stays.
     const focused = [...this.list.children].find(li => li.contains(this.doc.activeElement)) ?? null;
     items.forEach(item => {

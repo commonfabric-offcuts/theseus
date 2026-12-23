@@ -17,7 +17,7 @@ function sheet(patch = {}, context = ctx) {
   return coverSheet(doc, { ...example, ...patch }, context);
 }
 
-test('1454 a single switch follows the short status and opens every written section in reading order', () => {
+test('1454 a single switch follows the short status and reveals all section headings in reading order', () => {
   const keys = ['Why', 'What', 'How', 'When', 'Who', 'Where', 'Settled', 'Log'];
   const sections = keys.map(key => ({ key: key.toLowerCase(), text: key === 'How' ? track : key + ' detail', at_ms: 1500000000000 }));
   const card = sheet({ sections: sections.reverse(), payload: { text: 'The map', kind: 'answer' } });
@@ -42,7 +42,10 @@ test('1454 a single switch follows the short status and opens every written sect
   assert.equal(body.querySelector('.cover-keeper').text, 'painter');
   assert.equal(body.querySelector('.cover-full-status').text, 'Where it standsThe map is ready. Some paths are blocked.');
   assert.deepEqual(body.querySelectorAll('.cover-section-label').map(n => n.text), keys);
-  assert.equal(body.querySelector('details.cover-section, .cover-section-count, .cover-section-written, .cover-section-peek, .cover-shape-progress'), null);
+  const fields = body.querySelectorAll('details.cover-structured-section');
+  assert.equal(fields.length, keys.length);
+  assert.ok(fields.every(field => !field.open && field.querySelector('.cover-section-written')));
+  assert.equal(body.querySelector('.cover-section-count, .cover-section-peek, .cover-shape-progress'), null);
   assert.equal(body.children[2].classList.contains('cover-criterion'), true);
   assert.equal(body.children.at(-2).classList.contains('cover-payload'), true);
   assert.equal(body.children.at(-1).classList.contains('cover-footer'), true);
