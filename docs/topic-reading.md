@@ -774,6 +774,13 @@ It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+If the reader has snoozed an Ask in the dossier and has no awake wait or
+pending check there, the row carries `snoozed_until_ms`, the earliest of
+that reader's active wake times. Its stage is `Snoozed` unless a live
+shipment takes precedence. The compact Moving list and tag views use the
+same rule. A timer on a settled Ask, archived or replaced topic, or closed
+outcome does not set this stage or wake time. A snooze does not add to
+the waiting count.
 With `include_notices: true`, an open public agent post that makes no ask
 and is the only visible message in its dossier carries
 `notice: {seq, aside_revision}`. This includes Theseus's runner notices.

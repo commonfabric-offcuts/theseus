@@ -505,8 +505,10 @@ the JSON pair of reader and topic IDs. All kinds share 50 slots. Before
 returning `PIN_LIMIT`, Core reclaims slots for lost targets. Trash hides a
 pin and keeps its slot until restore. Inaccessible whispers disappear.
 
-`topic_pins {topic_id}` returns `topic_id`, `pins` in insertion order and
-`has_trashed_pins`. Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
+`topic_pins {topic_id}` returns `topic_id`, `pins` in saved order and
+`has_trashed_pins`. Manual pins append. The first completed Research Wiki
+run can add its Home page at the front of the outcome owner’s list.
+Each pin has `kind`, `id` and `pinned_ms`. A Notebook pin
 uses the item ID and a wiki pin uses the wiki page ID (`kp-…`). All other
 pins use the message ID. Picture and file pins also keep `attachment_id` so two files
 on one message pin independently.
@@ -542,6 +544,7 @@ as their title. A table line uses the words from its cells.
   of scope and pages the reader cannot read disappear.
 - Wiki pages give the current name in `title` (up to 512 characters), `title_cut`,
   the kind label in `page_kind` and the page’s original topic in `page_topic_id`.
+  The panel labels Home “Wiki” and other kinds “Wiki · Person” or similar.
   For a readable hero picture, `photo` carries the `attachment` and the
   `source_ref` of the current Notes revision in this outcome. Otherwise
   `photo` is null. The summary omits the excerpt. The panel reads the page
