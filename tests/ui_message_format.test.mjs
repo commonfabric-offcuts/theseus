@@ -1477,3 +1477,15 @@ test('the reader uses the batch limit supplied by Core', async t => {
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(calls, [['m-11111111', 'm-22222222'], ['m-33333333']]);
 });
+
+test('1695 Team Ask titles can show inline code while other marks and destinations stay literal', () => {
+  const title = '**Keep** `a_b` and [notes](https://example.test/)';
+  const words = format.literalWords(new Element('p'), title, 1, { inlineCode: true });
+  assert.equal(words.textContent, '**Keep** a_b and [notes](https://example.test/)');
+  assert.equal(byTag(words, 'code')[0].textContent, 'a_b');
+  assert.equal(byTag(words, 'strong').length, 0);
+  assert.deepEqual(webLinksOf(words), []);
+  assert.equal(format.sourcePosition(byTag(words, 'code')[0].childNodes[0], 1), title.indexOf('a_b') + 1);
+  const fence = format.literalWords(new Element('p'), '~~~\nTitle\n~~~', 1, { inlineCode: true });
+  assert.equal(fence.textContent, '~~~\nTitle\n~~~');
+});

@@ -965,7 +965,6 @@
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
 .cover-wait-lead,.cover-wait-question{display:block}
-.cover-wait-lead{line-height:1.45}
 .cover-wait-lead:not([data-expanded]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .cover-wait-more{-webkit-tap-highlight-color:transparent}
 .cover-wait-more:not([hidden]){display:block}
@@ -1999,7 +1998,7 @@ a.cover-wait-source{text-decoration:none}
 a.cover-wait-source:hover{text-decoration:underline}
 .cover-wait-byline time{font:.68rem ui-monospace,SFMono-Regular,Consolas,monospace}
 .cover-reader-wait :is(.cover-wait-question,.cover-payload-text){
-  font-size:.9rem;font-weight:650;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line
+  font-size:.9rem;overflow-wrap:anywhere;white-space:pre-line
 }
 .cover-wait-preview .cover-delivery-link{display:inline-block;align-content:center}
 .cover-wait-preview .cover-delivery-arrow::before{content:'\00a0'}
@@ -3495,9 +3494,27 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 .topic-pin[data-kind=wiki_page] .topic-pin-title,
 .topic-pin[data-kind=file] .topic-pin-title { -webkit-line-clamp: 1; }
+/* Keep the fallback unobscured while the site icon loads or fails. */
+.topic-pins .knowledge-site { --knowledge-ink: var(--ink); }
+.topic-pin-icon > .link-favicon {
+  position: absolute; width: 78%; height: 78%; object-fit: contain; border-radius: .7rem;
+}
+.topic-pin-icon > .link-favicon:not([data-ready]) { opacity: 0; }
+/* A removed Link has no host, leaving both lines for its label. */
+.topic-pin[data-kind=link] .topic-pin-open:not([aria-disabled=true]) .topic-pin-title {
+  display: block; text-overflow: ellipsis; white-space: nowrap;
+}
+.message-menu-list[aria-label="Link pin actions"]:not(.menu-sheet) { max-width: min(22rem, 100vw - 16px); }
+.message-menu-list[aria-label="Link pin actions"] > .menu-heading {
+  display: block;
+  contain: none;
+  max-height: 40dvh;
+  overflow-y: auto;
+}
 .topic-pin-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .topic-pin[data-dimmed] .topic-pin-title { color: color-mix(in srgb, var(--ink) 82%, var(--pin-fill)); }
-.topic-pin[data-dimmed] .topic-pin-icon > .glyph { opacity: .65; }
+.topic-pin[data-dimmed] .topic-pin-icon > .glyph,
+.topic-pin[data-dimmed] .link-browser-fallback { opacity: .65; }
 .topic-pin-icon:has(.topic-pin-thumbnail:not([hidden])) > .glyph { display: none; }
 .topic-pin-thumbnail:not([hidden]) { display: grid; place-items: center; position: absolute; inset: .2rem; }
 .topic-pin-thumbnail > .glyph { grid-area: 1 / 1; width: 1rem; height: 1rem; }
