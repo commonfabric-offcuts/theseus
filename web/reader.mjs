@@ -23,7 +23,7 @@ import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
-import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, needsSourceCopy, inlineNodes } from './message-format.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
@@ -940,12 +940,12 @@ export class Reader {
   copySelection(event) {
     if (event.defaultPrevented || !this.dialog.open || this.source?.source_ref?.kind !== 'message' ||
         this.editing || this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed ||
-        (!hasTextDisplayRules(this.sourceBody) && !this.sourceBody.dataset?.designed) ||
         document.activeElement?.closest('input,textarea,select,[contenteditable]')) return;
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     if (!this.sourceBody.contains(range.startContainer) || !this.sourceBody.contains(range.endContainer)) return;
+    if (!this.sourceBody.dataset?.designed && !needsSourceCopy(this.sourceBody, range)) return;
     // Use the selected source range without trimming. Native Copy keeps its selection.
     const excerpt = this.copiedPassage();
     if (excerpt !== null) {
