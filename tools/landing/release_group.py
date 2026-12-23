@@ -521,7 +521,7 @@ def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, iden
         raise Refused("The release branch must still name the predecessor before clearing the group merge")
     recorder.group("pipeline.release_group_merge_gate",
                    {"action": "clear", "message_id": gate["message_id"], "at_ms": gate["at_ms"]},
-                   options["revision"], identity=identity)
+                   _offer_revision(options), identity=identity)
 
 
 def clear_restored_gate(folder, spec, recorder, archive_ref):

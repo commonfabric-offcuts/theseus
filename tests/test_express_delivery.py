@@ -226,11 +226,41 @@ class GuardExpress(Admission987):
         with self.assertRaisesRegex(deploy.Refused, "Verdict"):
             deploy.admit(self.config, merge, producer=selectors, github=remote)
 
+    def test_admitted_single_accepts_only_its_source_or_exact_merge(self):
+        merge = self.proposed_merge(self.base, self.head, 987)
+        self.config.repository, self.config.release_branch = REPOSITORY, BRANCH
+        release = dict(self.source, id="release", kind="release", stage={"stage_id": "combine"},
+                       release_number=1, train_sources=[self.source], express=self.mark)
+        page = self.page([self.blocker], [42], release_piece=release)
+        page["facts"]["next_release"] = {"release": 1, "piece_id": "release", "stage": release["stage"], "items": [987]}
+        for candidate in (None, self.head, merge):
+            release["train_candidate"] = candidate
+            self.pages({0: page})
+            self.assertEqual(deploy.admit(self.config, merge)["express"], self.mark)
+            receipt = deploy.admit(self.config, merge, producer={"pr": 7, "run": 101, "check": 201},
+                                   github=Remote(self.head, self.base))
+            self.assertEqual(receipt["express"], self.mark)
+        release["train_candidate"] = self.base
+        self.pages({0: page})
+        with self.assertRaisesRegex(deploy.Refused, "candidate/source snapshot"):
+            deploy.admit(self.config, merge)
+        release["train_candidate"] = None
+        self.pages({0: page})
+        self.git("checkout", "--detach", self.head)
+        (self.repo / "extra").write_text("unapproved")
+        extra = self.commit("extra change\n\nPipeline: 987")
+        self.git("checkout", "--detach", self.base)
+        with self.assertRaisesRegex(deploy.Refused, "exact approved head"):
+            deploy.admit(self.config, extra)
+
     def test_merge_rechecks_ordinary_and_judged_source_before_github(self):
-        spec = {"items": [987], "piece": "p-987", "approved_head": self.head}
+        spec = {"items": [987], "piece": "p-987", "approved_head": self.head, "source": self.head}
         current = {"express_required": self.mark, "piece": self.source}
         decisions.require_express_source(spec, current)
-        for changed in (dict(spec, items=[987, 42]), dict(spec, piece="p-42"), dict(spec, approved_head=self.base)):
+        carried = dict(spec, approved_head=self.base, carry=self.head)
+        decisions.require_express_source(carried, current)
+        for changed in (dict(spec, items=[987, 42]), dict(spec, piece="p-42"), dict(spec, approved_head=self.base),
+                        dict(spec, source=self.base), dict(carried, source=self.base), dict(carried, carry=self.base)):
             with self.assertRaisesRegex(RuntimeError, "Express"):
                 decisions.require_express_source(changed, current)
         self.source["approval"]["at_ms"] += 1

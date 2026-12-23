@@ -390,7 +390,7 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
                 **({'protected_lookahead': protected} if protected is not None else {}))
 
 
-def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
+def _sources(config, pieces, waiting, items, candidate, run, git, judged_head, *, express=None):
     selected = []
     for piece in pieces:
         own = set(piece['items']) & items
@@ -398,7 +398,12 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
             continue
         require(set(piece['items']) <= items, 'A judged bundle omits items of its frozen piece')
         if piece.get('release'):
-            require(piece.get('train_candidate') in (candidate, judged_head) and isinstance(piece.get('train_sources'), list),
+            # A single Combine may omit the candidate or name the source
+            # before GitHub creates the merge. Verify the exact merge below.
+            candidates = (candidate, judged_head)
+            if express:
+                candidates += (None, express.get('head_commit'))
+            require(piece.get('train_candidate') in candidates and isinstance(piece.get('train_sources'), list),
                     'The open judged bundle has no exact candidate/source snapshot')
             selected.extend(piece['train_sources'])
         else:
@@ -539,7 +544,7 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
             raise Refused('The authenticated producer context is malformed: ' + str(error))
     if express or len(items) > 1 or (blocked or lookahead) and context is not None:
         sources = _sources(config, pieces, waiting, items, candidate, run, git,
-                           context['head_commit'] if context else candidate)
+                           context['head_commit'] if context else candidate, express=express)
         if context is not None:
             require(all(source['approval']['at_ms'] <= context['started_at_ms'] for source in sources),
                     'The judged bundle contains a source approved after its producer began')
@@ -550,6 +555,11 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                 and type(express.get('approved_at_ms')) is int
                 and sources[0]['approval']['at_ms'] == express['approved_at_ms'],
                 'The Express decision does not match this frozen source and approval')
+        head = express['head_commit']
+        if candidate != head:
+            require(git('rev-list', '--parents', '-n', '1', candidate).split()[1:] == [base, head]
+                    and git('rev-parse', candidate + '^{tree}').strip() == git('rev-parse', head + '^{tree}').strip(),
+                    'Express requires the exact approved head or its unchanged merge onto Live')
         remaining = []
         for row in blocked:
             if row['unclassified'] or row['piece'].get('release'):

@@ -133,7 +133,8 @@ def require_express_source(spec, current):
         return
     piece = current.get('piece') or {}
     if (spec['items'] != [mark['item']] or spec['piece'] != mark['piece_id']
-            or piece.get('id') != mark['piece_id'] or spec.get('approved_head') != mark['head_commit']
+            or piece.get('id') != mark['piece_id'] or spec.get('source') != mark['head_commit']
+            or (spec.get('carry') or spec.get('approved_head')) != mark['head_commit']
             or (piece.get('freeze') or {}).get('head_commit') != mark['head_commit']
             or (piece.get('approval') or {}).get('at_ms') != mark['approved_at_ms']):
         raise RuntimeError(f"Express item {mark['item']} must land alone at its approved head")
