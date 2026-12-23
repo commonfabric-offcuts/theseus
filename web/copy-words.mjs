@@ -1,5 +1,5 @@
 import { COPY_REFUSED, copyText, sayOn } from './message-menu.mjs';
-import { clipboardList, clipboardNodes, hasTextDisplayRules } from './message-format.mjs';
+import { clipboardList, clipboardNodes, needsSourceCopy } from './message-format.mjs';
 import { stripDetails } from './card-details.mjs';
 import { deckBody, parseDeck } from './deck.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
@@ -124,7 +124,7 @@ export function clipboardSelection(host, projected, doc = globalThis.document) {
   if (!selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   if (!host.contains(range.startContainer) || !host.contains(range.endContainer)) return null;
-  const plain = hasTextDisplayRules(host) ? projected() : selection.toString();
+  const plain = needsSourceCopy(host, range) ? projected() : selection.toString();
   if (!plain) return null;
   return { plain, html: selectionHTML(range, host, doc, plain) };
 }

@@ -37,7 +37,7 @@ import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
-import { drawnRevision, hasTextDisplayRules } from './message-format.mjs';
+import { drawnRevision, needsSourceCopy } from './message-format.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
@@ -1180,7 +1180,7 @@ export class MessageMenu {
     const start = selection.getRangeAt(0).startContainer;
     const entry = this.entryOf(start.nodeType === 1 ? start : start.parentElement);
     const words = entry && cardIn(entry)?.querySelector(':scope > .message-preview');
-    if (!words || !hasTextDisplayRules(words)) return;
+    if (!words || !needsSourceCopy(words, selection.getRangeAt(0))) return;
     const selected = this.passages.selected(entry, { copy: true });
     if (selected && !copySelectedText(event, selected.text)) noteAt(words, SELECTION_COPY_REFUSED, this.doc);
   }

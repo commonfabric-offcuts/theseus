@@ -161,22 +161,45 @@ where it opens, even if the written topic label is stale. Revision, message
 and oldest-unread route rules still apply. Id-based links keep working;
 Copy Link continues to produce full addresses with ids.
 
-## Topics named in a message
+## IDs in a message
 
-A topic's id standing on its own in a message's words (`t-` and 32 lowercase
-hex digits, as Theseus makes them) is a link that shows the topic's name and
-opens it, by pointer, keyboard or touch. A link to a topic, written as its
-address, shows the topic's name too, and a link to a message shows
-"Message in" and its topic's name. The words it stands for stay the link's
-title, and a selection in the Reader counts and quotes them, not the name: a
-quote holds the source's own words, with a link a selection only partly
-covers taken whole.
+Write a complete ID or its prefix with 8 to 32 lowercase hexadecimal digits.
+An ID stands alone between spaces or punctuation, including parentheses.
+A letter, digit or dash touching either end prevents a match. An ID inside
+code, a web address or an authored Markdown link keeps its original role.
 
-The name comes from what the page already holds (the open topic, the topic
-list) or else from one read of the topic, kept for the page; a read that
-fails is tried again the next time a message names it. A bare id the reader
-cannot see, or that names no topic, stays plain words; an address stays a link
-showing its address.
+A reply or folded preview checks the original text before shortening it.
+A link must match the complete ID at the same place in that text. When
+the available excerpt might end inside code or a link label, IDs in that
+span stay plain until the missing text is available.
+
+A bare ID stays plain text until the reader can open it. Core resolves
+distinct spellings together with the background `id_links` read, up to 50
+per request. The page shares pending reads and remembers the result for
+each spelling, including an omitted result. Missing, ambiguous and
+unreadable spellings stay plain. After a failed request the next drawing
+can retry. Starting a new session cancels outstanding lookups and clears
+the previous reader’s results. If the answer arrives while the ID is
+selected, the name appears after the reader clears the selection.
+
+| Prefix | What the link shows |
+| --- | --- |
+| `m-` | The named dossier’s name for its opening message, otherwise “Message in” and the topic title |
+| `t-` | Topic title |
+| `n-` | Notebook page title |
+| `wiki-` | Wiki name |
+| `kp-` | Wiki page name |
+| `k-` | Fact subject |
+
+The link opens in place by pointer, keyboard or touch. Its title holds the
+written ID. Copying or quoting a selection in the message card or Reader
+uses the original spelling, even when the selection covers only part of the
+displayed name.
+
+A web address for a topic still shows the topic name when known. A message
+address shows “Message in” and the topic name. This name comes from the
+open topic, the topic list or a background topic read kept for the page.
+An unknown address remains a link showing its address.
 
 ## A message's link
 
