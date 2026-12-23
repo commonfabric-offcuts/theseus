@@ -284,3 +284,64 @@ test('1640 incomplete failure references never start a history read or offer a b
   }
   assert.deepEqual(reads, []);
 });
+
+test('1640 weekly schedules keep every saved day when editing options or adding another day', () => {
+  const schedule = { kind:'weekly', days:[1, 3], aim:'ready', time:'07:15', tz, tell_when_done:true, confirm_first:false };
+  const state = scheduleDraft({ schedule });
+  const root = scheduleFields(miniDocument(), state);
+  const buttons = root.querySelector('.wiki-schedule-days')?.children;
+  assert.equal(buttons?.length, 7);
+  const selected = () => buttons.flatMap((day, i) => day.getAttribute('aria-pressed') === 'true' ? [i + 1] : []);
+  assert.deepEqual(selected(), [1, 3]);
+  state.tell = false;
+  assert.deepEqual(scheduleArgs(state), { ...schedule, tell_when_done:false });
+  buttons[1].onclick();
+  assert.deepEqual(selected(), [1, 2, 3]);
+  assert.deepEqual(scheduleArgs(state).days, [1, 2, 3]);
+  assert.deepEqual(schedule.days, [1, 3]);
+});
+
+test('1640 activity polls keep an open draft while a real change or lost access closes it', t => {
+  const { doc, draw } = setup(t);
+  // Supply only the modal lifecycle missing from the small DOM.
+  class Observer { observe() {} disconnect() {} }
+  doc.body = doc.byId('body');
+  doc.defaultView = { ResizeObserver:Observer, MutationObserver:Observer, addEventListener() {},
+    removeEventListener() {}, matchMedia:() => ({ matches:true }) };
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'dialog') Object.assign(node, { style:{ removeProperty() {} },
+      showModal() { this.open = true; }, close() { this.open = false; } });
+    return node;
+  };
+  const schedule = { kind:'after_activity', tz, min_gap_hours:2, next_ms:null, next_due_ms:when };
+  const open = value => {
+    press(draw({ schedule:value }).querySelector('.cover-action-schedule'));
+    return doc.body.querySelector('dialog');
+  };
+  for (const skipping of [false, true]) {
+    const before = { ...schedule, skip_next_ms:skipping ? when : null };
+    const picker = open(before);
+    const gap = picker.querySelector('input');
+    assert.equal(gap.type, 'number');
+    gap.value = '6';
+    gap.oninput();
+    const next = when + 60000;
+    const after = { ...before, next_due_ms:next, skip_next_ms:skipping ? next : null };
+    draw({ schedule:after });
+    assert.ok(picker.open);
+    assert.equal(picker.querySelector('input').value, '6');
+    draw({ schedule:{ ...after, min_gap_hours:4 } });
+    assert.ok(!picker.open);
+  }
+  const skipped = open(schedule);
+  draw({ schedule:{ ...schedule, skip_next_ms:when } });
+  assert.ok(!skipped.open);
+  const calendar = open(plan);
+  draw({ schedule:{ ...plan, next_due_ms:when + 60000, next_ms:when + 60000 } });
+  assert.ok(!calendar.open);
+  const lost = open(schedule);
+  draw({ schedule }, { readOnly:true });
+  assert.ok(!lost.open);
+});

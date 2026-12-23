@@ -275,6 +275,13 @@ function showPicker(doc, anchor, action, current, submit) {
   return close;
 }
 
+function pickerPlan(plan) {
+  if (plan?.kind !== 'after_activity') return plan;
+  // Empty polls move both the due time and any pending skip. Only a change
+  // in whether a skip is pending matters to the open activity picker.
+  return { ...plan, next_due_ms: undefined, skip_next_ms: Boolean(plan.skip_next_ms) };
+}
+
 export function scheduleControl(doc) {
   const chip = doc.createElement('button');
   chip.type = 'button';
@@ -285,7 +292,7 @@ export function scheduleControl(doc) {
     const writable = () => canWrite() && services?.schedule && !ctx.privateRoot &&
       services.canSchedule() && ctx.current?.() !== false;
     const next = writable() && JSON.stringify([ctx.viewer, ctx.rootId, ctx.topicId, revision, action.id,
-      action.text, action.risky, action.schedule, action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
+      action.text, action.risky, pickerPlan(action.schedule), action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
     if (key !== next) {
       close?.();
       key = next;

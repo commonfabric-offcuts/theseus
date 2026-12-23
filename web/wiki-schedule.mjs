@@ -125,8 +125,10 @@ export function scheduleControls(doc, { state, options, changed, wiki, extra, fi
       details.append(node('span', 'wiki-schedule-zone', state.timezone.replaceAll('_', ' ')));
       return;
     }
-    if (state.preset === 'custom') pickDays();
-    if (state.preset === 'weekly') {
+    // A saved weekly cover action can have several days. Keep its kind
+    // and expose every selection without reducing the plan to the first day.
+    if (state.preset === 'custom' || (state.preset === 'weekly' && state.days.length > 1)) pickDays();
+    else if (state.preset === 'weekly') {
       select(details, 'Day', dayNames.map((name, i) => [String(i + 1), name]),
         String(state.days[0]), value => { state.days = [Number(value)]; });
     }

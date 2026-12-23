@@ -58,12 +58,12 @@ async function setup(topic, actor, agent, command) {
   const latest = await view();
   assert.equal(latest.cover_revision, cover_revision);
   assert.equal(latest.cover.actions[0].runs.length, 10);
-  const existingOnce = once_at => command('action.schedule', { message_id: root }, { action_id: 'winds',
-    schedule: { kind: 'once', once_at, tz: 'UTC', tell_when_done: true } }, { cover_revision });
-  return { root, view, cover_revision, existingOnce };
+  const setWinds = schedule => command('action.schedule', { message_id: root },
+    { action_id: 'winds', schedule }, { cover_revision });
+  return { root, view, cover_revision, setWinds };
 }
 
-async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, existingOnce }) {
+async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, setWinds }) {
   const page = await context.newPage(), commands = [];
   const record = { key, shots: [] };
   results.push(record);
@@ -250,13 +250,35 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     // Core accepts one-time instants between picker steps. A checkbox edit
     // must neither block on the native input nor drop seconds or milliseconds.
     const once_at = new Date(Date.now() + 2 * 86400000).setUTCHours(9, 5, 42, 123);
-    await existingOnce(once_at);
+    await setWinds({ kind: 'once', once_at, tz: 'UTC', tell_when_done: true });
     // Wait for the same live cover to receive the out-of-band schedule change.
     await chip('winds').getByText(/Once .*9:05 AM/).waitFor({ timeout: 20000 });
     await edit('winds');
     assert.ok(await value.evaluate(input => input.validity.valid));
     await tell.uncheck();
     await apply('Save', 'winds', { kind: 'once', once_at, tz: 'UTC', tell_when_done: false });
+    // Core accepts more than one day on a Weekly schedule. A checkbox
+    // edit must leave its timing intact, and adding Tuesday must keep Wed.
+    const weekly = { kind: 'weekly', time: '07:15', aim: 'ready', tz };
+    await setWinds({ ...weekly, days: [1, 3], tell_when_done: true });
+    await chip('winds').getByText(/Mon, Wed ready by 7:15 AM/).waitFor({ timeout: 20000 });
+    await edit('winds');
+    for (const day of ['Monday', 'Wednesday']) assert.equal(await button(day).getAttribute('aria-pressed'), 'true');
+    assert.equal(await button('Tuesday').getAttribute('aria-pressed'), 'false');
+    await shot('weekly', dialog);
+    const priorLabel = await chip('winds').locator('span').first().elementHandle();
+    await tell.uncheck();
+    const unchanged = await apply('Save', 'winds', { ...weekly, tell_when_done: false });
+    assert.deepEqual(unchanged.days, [1, 3]);
+    // The label text stays the same. Wait for the post-save cover repaint
+    // before starting a second edit of the refreshed plan.
+    await priorLabel.waitForElementState('hidden');
+    await edit('winds');
+    assert.equal(await tell.isChecked(), false);
+    await press(button('Tuesday'));
+    const added = await apply('Save', 'winds', weekly);
+    assert.deepEqual(added.days, [1, 2, 3]);
+    await chip('winds').getByText(/Mon, Tue, Wed ready by 7:15 AM/).waitFor();
     assert.equal(commands.length, new Set(commands.map(req => req.operation_id)).size);
     record.schedules = commands.length;
     console.log(key, 'passed', record.schedules);
