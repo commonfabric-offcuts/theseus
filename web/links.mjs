@@ -248,13 +248,14 @@ export function linkNode(doc, words, link, mark = node => node) {
 
 // text as nodes: its words, with each link an anchor. place(node, start,
 // end): told which characters of text each node stands for, an anchor that
-// takes a bare id's place once its topic is named among them.
-export function wordNodes(text, { doc = globalThis.document, partial = false, place = null } = {}) {
+// takes a bare id's place once its topic is named among them. An excerpt
+// can supply the complete links it kept from the original inline spans.
+export function wordNodes(text, { doc = globalThis.document, partial = false, links = null, place = null } = {}) {
   text = String(text ?? '');
   const nodes = [];
   let at = 0;
   const placed = (start, end) => node => { place?.(node, start, end); return node; };
-  for (const link of webLinks(text, { partial })) {
+  for (const link of links ?? webLinks(text, { partial })) {
     if (link.start > at) nodes.push(placed(at, link.start)(doc.createTextNode(text.slice(at, link.start))));
     nodes.push(linkNode(doc, text.slice(link.start, link.end), link, placed(link.start, link.end)));
     at = link.end;

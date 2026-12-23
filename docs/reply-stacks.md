@@ -1122,9 +1122,13 @@ their acts.
   cut at a colon or a full stop: the row's ellipsis shortens a line too long
   for it, and a line over 200 characters (a short name's limit) ends at a
   word with "…". The message itself is unchanged, and a pipeline item's
-  title keeps its own rule (docs/pipeline.md). The line saying what a reply
-  answers ("Replying to …") and the line of a message between others are
-  not this rule yet.
+  title keeps its own rule (docs/pipeline.md). The line of a message between
+  others keeps its own rule too.
+- **Replying to …** A reply shows its parent's first line as plain words.
+  Paired emphasis and code marks disappear, and written links show their
+  labels. The line keeps up to 60 visible characters, then adds “…” if it
+  cut any words. Only complete links survive the cut. Literal code stays
+  plain even when it looks like an ID or address.
 
 Each viewer has their own order and folds, because they come from that
 viewer's places, folded messages and the page's own state. Names and joins
