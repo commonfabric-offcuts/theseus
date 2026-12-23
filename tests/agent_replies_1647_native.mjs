@@ -1,5 +1,5 @@
 // node tests/agent_replies_1647_native.mjs OUT chromium|webkit [--before] [WIDTH-LOOK]
-// Two real saves and reloads per human. Only the refusal and network delay are simulated.
+// Two real saves and reloads per human. The first save is held and sent to the fixture with an invalid mode for a real Core refusal.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -78,16 +78,26 @@ async function check({ origin }, width, look, agent) {
       await row.locator('strong').waitFor();
       assert.equal(await row.locator('strong').textContent(), 'Agent replies');
       const held = new Promise(resolve => { resume = resolve; });
+      let refusedId;
       await page.route('**/api/command', async route => {
         if (!isSave(route.request())) return route.continue();
-        const { kind, instance_id, operation_id, args, target } = route.request().postDataJSON();
+        const envelope = route.request().postDataJSON();
+        const { operation_id, args, target } = envelope;
         assert.deepEqual(target, {});
         run.modes.push(args.mode);
         if (run.modes.length === 1) {
           await held;
-          return route.fulfill({ json: { kind, instance_id, operation_id, status: 'rejected',
-            recorded: true, error: { code: 'FORBIDDEN', message: 'Refused for the test.' } } });
+          refusedId = operation_id;
+          const response = await route.fetch({ postData: { ...envelope, args: { mode: 'invalid' } } });
+          const refusal = await response.json();
+          assert.equal(refusal.operation_id, refusedId);
+          assert.equal(refusal.status, 'rejected');
+          assert.equal(refusal.error.code, 'INVALID_ARGUMENT');
+          assert.equal(refusal.recorded, false);
+          run.refusal = { code: refusal.error.code, recorded: refusal.recorded };
+          return route.fulfill({ response });
         }
+        assert.notEqual(operation_id, refusedId);
         await route.continue();
       });
       await press(short);
@@ -96,7 +106,7 @@ async function check({ origin }, width, look, agent) {
       await checkMode('brief');
       await shot('saving');
       resume();
-      await row.getByRole('status').filter({ hasText: /try again/i }).waitFor();
+      await row.getByText('Couldn’t save this preference. Try again.', { exact: true }).waitFor();
       await checkMode('brief');
       await shot('refused');
       const save = async (button, mode) => {

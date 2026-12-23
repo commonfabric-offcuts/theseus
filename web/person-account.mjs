@@ -71,14 +71,14 @@ function agentReplies(doc, bootstrap, command) {
     function accept(answer) {
       if (pending !== request || !row.isConnected) return;
       saving = false;
-      const recorded = answer?.recorded === true && answer.operation_id === request.operation_id &&
+      const exact = answer?.operation_id === request.operation_id &&
         answer.instance_id === request.instance_id && answer.kind === request.kind;
-      if (recorded && answer.status === 'committed' && !answer.error && answer.result?.prose === next) {
+      if (exact && answer.recorded === true && answer.status === 'committed' && !answer.error && answer.result?.prose === next) {
         pending = null;
         mode = next;
         paint();
-      } else if (recorded && answer.status === 'rejected' && answer.error?.code &&
-          answer.error.code !== 'REQUEST_UNCONFIRMED') {
+      } else if (exact && answer.status === 'rejected' && typeof answer.recorded === 'boolean' &&
+          answer.error?.code && !['INTERNAL_ERROR', 'REQUEST_UNCONFIRMED'].includes(answer.error.code)) {
         pending = null;
         paint('Couldn’t save this preference. Try again.');
       } else {
@@ -103,7 +103,7 @@ export function personAccount(start, panel, bootstrap, viewer, shortcut, signOut
   const host = panel.querySelector('#settings-you');
   host.querySelector('.account-instance').textContent = instance_id;
   const localRows = [...host.children];
-  if (bootstrap.actor_kind === 'human') {
+  if (bootstrap.actor_kind === 'human' && actions?.command) {
     const row = agentReplies(host.ownerDocument, bootstrap, actions.command);
     host.insertBefore(row, localRows[1]);
     if (!person) return { clear: () => row.remove() };

@@ -27,7 +27,7 @@ function mount(fields = {}, send = receipt) {
   const calls = [];
   const account = personAccount(start, panel, { actor_kind: 'human', instance_id: 'one',
     authority: { ...authority, continuity: 'complete' }, ...fields }, 'Reader', 'Ctrl+,', null,
-  { command(request, options) { calls.push(request); return send(request, options); } });
+  send && { command(request, options) { calls.push(request); return send(request, options); } });
   const row = host.querySelector('.pref-row');
   return { host, name, instance, account, row, calls, help: row?.querySelector('#pref-prose'),
     buttons: row?.querySelectorAll('button'), status: row?.querySelector('[role=status]') };
@@ -42,6 +42,7 @@ test('1647 only a human gets the Agent replies switch directly below the name, i
   assert.deepEqual(buttons.map(button => button.textContent), ['Brief', 'Detailed']);
   assert.deepEqual(buttons.map(button => button.getAttribute('aria-pressed')), ['true', 'false']);
   assert.equal(help.textContent, brief);
+  assert.equal(mount({}, null).row, null);
   account.clear();
   assert.deepEqual(host.children, [name, instance]);
   for (const actor_kind of ['agent', undefined]) assert.equal(mount({ actor_kind, prose: 'detailed' }).row, null);
@@ -77,12 +78,12 @@ test('1647 a pending save excludes additional sends and a refusal preserves the 
   await long.onclick();
   await short.onclick();
   assert.equal(calls.length, 1);
-  resolve({ ...calls[0], status: 'rejected', recorded: true, error: { code: 'FORBIDDEN' } });
+  resolve({ ...calls[0], status: 'rejected', recorded: false, error: { code: 'INVALID_ARGUMENT' } });
   await first;
   assert.equal(help.textContent, brief);
   assert.equal(short.getAttribute('aria-pressed'), 'true');
   assert.equal(status.hidden, false);
-  assert.match(status.textContent, /try again/i);
+  assert.equal(status.textContent, 'Couldn’t save this preference. Try again.');
   assert.ok(buttons.every(button => !button.disabled));
   const second = long.onclick();
   assert.notEqual(calls[0].operation_id, calls[1].operation_id);
@@ -94,6 +95,10 @@ test('1647 a pending save excludes additional sends and a refusal preserves the 
 
 test('1647 no false confirmation from lost or mismatched receipts, and a retry keeps its identity', async () => {
   for (const uncertain of [() => { throw Error('lost'); }, request => ({ ...receipt(request), operation_id: 'other' }),
+    request => ({ ...receipt(request), recorded: false }),
+    request => ({ ...request, status: 'rejected', recorded: false, error: { code: 'INTERNAL_ERROR' } }),
+    request => ({ ...request, status: 'rejected', recorded: false, error: { code: 'REQUEST_UNCONFIRMED' } }),
+    request => ({ ...request, status: 'rejected', recorded: false, operation_id: 'other', error: { code: 'FORBIDDEN' } }),
     request => ({ ...receipt(request), result: { prose: 'brief' } })]) {
     let attempt = 0;
     const { buttons: [, long], calls, help, status } = mount({}, request => attempt++ ? receipt(request) : uncertain(request));
@@ -129,4 +134,14 @@ test('1647 Check again confirms only the current request, even if its retry then
   assert.equal(help.textContent, brief);
   assert.equal(status.hidden, true);
   assert.equal(short.getAttribute('aria-pressed'), 'true');
+});
+
+test('1647 a recorded refusal also ends the request without changing the confirmed mode', async () => {
+  const { buttons: [, long], calls, help, status } = mount({}, request =>
+    ({ ...request, recorded: true, status: 'rejected', error: { code: 'FORBIDDEN' } }));
+  await long.onclick();
+  assert.equal(help.textContent, brief);
+  assert.equal(status.textContent, 'Couldn’t save this preference. Try again.');
+  await long.onclick();
+  assert.notEqual(calls[1].operation_id, calls[0].operation_id);
 });
