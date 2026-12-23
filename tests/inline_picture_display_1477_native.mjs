@@ -531,7 +531,7 @@ try {
 
     report.phase = width + ' Knowledge Files';
     await page.getByRole('tab', { name: /^Knowledge/ }).click();
-    const files = page.locator('.knowledge-resources [data-key=images]');
+    const files = page.locator('.knowledge-resources');
     const tile = files.locator('[data-rail-image="' + wholeSource.attachments[0].id + '"]');
     const fileThumb = tile.locator('img.image-thumb[src]');
     sample.knowledge = await geometry(fileThumb, 1);
