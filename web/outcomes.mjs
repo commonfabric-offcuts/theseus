@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, topicTarget, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, bringBackName, endedRowWords, wordButton } from './outcome-end.mjs';
@@ -43,7 +44,7 @@ export class OutcomeRail {
       read({reached:true,limit:PAGE}).then(answer=>{
         if(serial!==reachedSerial)return;
         list.replaceChildren(...answer.items.map(item=>{
-          const link=document.createElement('a');link.className='nav-item';link.href=routeHref(this.target(item));
+          const link=document.createElement('a');link.className='nav-item';this.destination(link,item);
           const name=document.createElement('span'),when=document.createElement('small');name.textContent=item.title;
           when.textContent=item.reached_ms?'Reached '+new Date(item.reached_ms).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'Reached';
           link.append(name,when);if(item.id===this.current)link.setAttribute('aria-current','page');return link;
@@ -71,7 +72,7 @@ export class OutcomeRail {
   }
   endedRow(item) {
     const row=document.createElement('div');row.className='ended-row';row.dataset.workspaceId=item.id;
-    const link=document.createElement('a');link.className='nav-item';link.href=routeHref(this.target(item));
+    const link=document.createElement('a');link.className='nav-item';this.destination(link,item);
     const name=document.createElement('span'),when=document.createElement('small');name.textContent=item.title+(item.title_truncated?'…':'');
     when.textContent=endedRowWords(item.end);link.append(name,when);
     link.onclick=event=>{
@@ -102,6 +103,12 @@ export class OutcomeRail {
     await this.load();
     [...this.host.children].find(link=>link.dataset.workspaceId===item.id)?.focus();
   }
+  // The same list paints the Outcomes home, where links stay native.
+  destination(link,item) {
+    const href = routeHref(this.target(item));
+    if (this.host.closest?.('#rail')) railLink(link, href);
+    else link.href = href;
+  }
   // A press on an outcome opens its home.
   target(item) {
     return {kind:'workspace',id:item.id};
@@ -123,7 +130,7 @@ export class OutcomeRail {
         };
         link.append(document.createElement('span'),document.createElement('small'));
       }
-      link.href=routeHref(this.target(item));
+      this.destination(link,item);
       link.children[0].textContent=item.title+(item.title_truncated?'…':'');
       // The grey line carries where the outcome stands (item 86); the id stays at the top of its own page.
       paintRowLight(link.children[1],item.light);

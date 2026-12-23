@@ -281,7 +281,7 @@ try {
       if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
       const railLink = page.locator('#outline a[data-topic-id="' + topic + '"]:visible');
       await railLink.waitFor();
-      assert.match(await railLink.getAttribute('href'), /land=waiting/);
+      assert.match(await railLink.getAttribute('data-href'), /land=waiting/);
       await press(railLink);
       const lit = page.locator('#messages .message-card.waiting-landing');
       await lit.waitFor();

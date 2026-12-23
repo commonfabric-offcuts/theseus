@@ -81,8 +81,8 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
         const bounds = await button.boundingBox();
         assert.ok(bounds.width >= 44 && bounds.height >= 44, JSON.stringify(bounds));
       }
-      assert.equal(await check.evaluate(el => el.previousElementSibling?.textContent), 'Other…');
-      assert.equal(await check.evaluate(el => el.nextElementSibling?.getAttribute('aria-label')), 'Close as stale');
+      assert.equal(await check.evaluate(el => el.previousElementSibling?.textContent), 'Close as stale');
+      assert.equal(await close.evaluate(el => el.previousElementSibling?.textContent), 'Snooze');
       assert.equal(await otherCover.getByRole('button', { name: 'Still needed?' }).count(), 0);
       await screenshot('open');
       const firstCheck = await pressCheck(check);
@@ -127,6 +127,13 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await pull.waitFor();
       const { closed_ms: closedMs } = await control({ method: 'ask-review-1217-expire', ask });
       const closed = cover.locator('.cover-closed-asks');
+      const openDetails = async sheet => {
+        await sheet.locator('.cover-closed-asks').waitFor({ state: 'attached' });
+        const toggle = sheet.locator('.cover-deep-toggle');
+        if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
+      };
+      await openDetails(cover);
+      await openDetails(otherCover);
       await closed.getByText('Closed without an answer', { exact: true }).waitFor();
       assert.match(await closed.innerText(), /You didn't answer, and nothing was decided/);
       assert.equal(await closed.locator('[data-result=chosen]').count(), 0);
@@ -140,6 +147,7 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       await reload();
       await noWaitingDots(silentCheck);
       await silentCheck.screenshot({ path: join(output, name + '-closed-check.png') });
+      await openDetails(cover);
       await press(closed.getByRole('button', { name: 'Answer anyway' }));
       const [sent] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith('/api/command') &&

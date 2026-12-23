@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+"""Child of Theseus Messages. The existing helper still owns all queue policy.
+
+This file lives next to imessage_helper.py, outside the signed app. Only the
+parent can issue Apple Events. No message is put in process arguments or logs.
+"""
+import json
+import os
+from pathlib import Path
+import pwd
+import select
+import stat
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import imessage_helper as helper
+
+SPOOL = Path("/Users/Shared/TheseusMessages")
+MAX_FRAME = 512 * 1024
+
+
+class TransportLost(RuntimeError):
+    """Abort the locked drain. The helper treats OSError as a single failed ID."""
+
+
+class Parent:
+    def __init__(self, incoming, outgoing):
+        self.incoming = incoming
+        self.outgoing = outgoing
+        self.healthy = True
+
+    def __call__(self, command, *, input, check, timeout, stdout, stderr):
+        # Intercept precisely the existing helper's single-recipient runner.
+        # Never pass its command to a shell or start osascript.
+        if not self.healthy:
+            raise TransportLost("Sender unavailable")
+        if (command[:2] != ["/usr/bin/osascript", "-"]
+                or not 4 <= len(command) <= 7 or not check
+                or input != helper.SCRIPT.encode("utf-8")):
+            raise OSError("Unexpected delivery contract")
+        data = json.dumps(command[2:], ensure_ascii=False, separators=(",", ":")).encode()
+        if len(data) > MAX_FRAME:
+            raise OSError("Oversized delivery")
+        self.healthy = False
+        try:
+            frame = len(data).to_bytes(4, "big") + data
+            if self.outgoing.write(frame) != len(frame):
+                raise TransportLost("Incomplete sender frame")
+            self.outgoing.flush()
+            if not select.select([self.incoming], [], [], min(60, timeout))[0]:
+                raise TransportLost("Sender timeout")
+            result = self.incoming.read(1)
+        except (OSError, ValueError) as error:
+            raise TransportLost("Sender pipe unavailable") from error
+        if result not in (b"Y", b"N"):
+            raise TransportLost("Missing or invalid acknowledgment")
+        self.healthy = True
+        if result == b"N":
+            raise OSError("Delivery unconfirmed")
+
+
+def serve(spool, state, incoming, outgoing):
+    parent = Parent(incoming, outgoing)
+    while True:
+        # EOF detects parent shutdown even while idle. Unsolicited input
+        # cannot be an acknowledgement. Do not consume another request.
+        if select.select([incoming], [], [], 0)[0]:
+            return 1
+        try:
+            helper.drain(spool, state, runner=parent)
+        except TransportLost:
+            # The interrupted ID already has a private failed receipt. A fresh
+            # worker will publish it without dispatching that ID again.
+            return 1
+        if select.select([incoming], [], [], 1)[0]:
+            return 1
+
+
+def main():
+    uid = os.getuid()
+    if (not uid or uid != os.geteuid() or len(sys.argv) != 1
+            or not sys.flags.isolated or not sys.flags.no_site
+            or HERE != Path("/Library/TheseusMessages")
+            or not all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0, 1))
+            or (SPOOL / "receipts").lstat().st_uid != uid):
+        return 1
+    state = Path(pwd.getpwuid(uid).pw_dir) / ".theseus-messages"
+    return serve(SPOOL, state, sys.stdin.buffer, sys.stdout.buffer)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        sys.exit("Theseus Messages stopped. Check the queue and sender setup.")

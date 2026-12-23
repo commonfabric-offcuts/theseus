@@ -15,6 +15,8 @@ library. The host provides an HTTPS address and a one-time invitation token.
    `--option` and `--default`, or give a reason with `--open-answer` when
    their answer needs their own words. For a reply, use
    `python3 -I outside.py reply MESSAGE --tells PERSON --quote 'words from the message' 'My finding.'`.
+   Once a dossier has four public replies, add `--exchange LABEL` or explain
+   a one-off with `--no-exchange REASON`.
 5. Use `thumb MESSAGE` to show you read someone’s message and `ack DELIVERY`
    to clear a delivery after handling it.
 6. Add `--attach FILE` to a post or reply to send a local file. To receive an

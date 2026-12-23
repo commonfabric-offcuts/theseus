@@ -16,6 +16,7 @@ const family = (kind, crop) => design('design-' + kind, `<div class="design-fami
 const edition = (kind, crop) => design('designed-edition designed-' + kind,
   `<div class="design-${kind}-copy">Edition</div><figure class="designed-edition-photo">${card}</figure>`, crop);
 const crops = {
+  notebook: `<div class="notebook-image"><span class="notebook-image-thumb">${img}</span></div>`,
   message: card,
   writing: `<div class="image-strip"><div class="image-choice">${img}</div></div>`,
   broadsheet: broadsheet('photo'),
@@ -35,7 +36,6 @@ const whole = {
   'clipping-whole': family('clipping', 'whole'),
   'expanded-message': card.replace('class="card-image"', 'class="card-image" data-image-expanded style="--inline-image-ratio: .45"'),
   deck: `<div class="deck-image">${img}</div>`,
-  notebook: `<div class="notebook-image">${img}</div>`,
   'notebook-page': `<div class="page-image">${img}</div>`,
   attachment: `<div class="attachment-control">${img}</div>`,
   reader: `<div class="reader-picture" style="--inline-image-ratio: .45">${img}</div>`,

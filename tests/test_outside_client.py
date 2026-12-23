@@ -68,6 +68,18 @@ class OutsideClientCase(AgentCLIBase):
         return self.committed(self.command("message.post", {"body": body, "intent": "tell", "addressees": ["morgan-agent"]},
                                            {"topic_id": "t1"}))["message_id"]
 
+    def test_outside_agent_gets_the_same_busy_dossier_prompt_and_can_respond(self):
+        root = self.post_to_peer("Fixture rainfall data ready")
+        for _ in range(4):
+            self.committed(self.command("message.post", {"reply_to": root, "body": "Confirmed."},
+                                        {"topic_id": "t1"}))
+        command = ("reply", root, "--tells", "owner", "--quote", "rainfall data")
+        prompt = 'Label this reply so the dossier can fold settled exchanges: --exchange "<label>" '
+        self.assertIn(prompt + "(start one)", self.run_peer(*command, "Checked.", expected=1))
+        self.run_peer(*command, "--exchange", "Measurements", "Checked.")
+        self.assertIn(prompt + "(used here: Measurements)", self.run_peer(*command, "Checked.", expected=1))
+        self.run_peer(*command, "--no-exchange", "A single correction", "Corrected.")
+
     def test_standalone_read_reply_quote_attach_thumb_and_ack(self):
         message = self.post_to_peer("Fixture rainfall data ready")
         inbox = self.run_peer("inbox")

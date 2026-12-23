@@ -47,7 +47,7 @@
     <nav id="rail" class="rail" aria-label="Outcomes and topics">
       <div class="brand">
         <span class="connection-brand">
-          <a class="wordmark" href="/" aria-label="Theseus Outcomes">Theseus</a>
+          <a class="wordmark" data-href="/" role="link" tabindex="0" aria-label="Theseus Outcomes">Theseus</a>
         </span>
         <button id="rail-close" type="button" aria-label="Close">✕</button>
       </div>
@@ -57,7 +57,7 @@
       <div id="updates-status" class="notice" hidden><span id="updates-message" role="status"></span><button id="updates-retry" type="button">Retry updates</button></div>
       <div id="topic-navigation-status" class="notice" role="status" hidden></div>
       </div>
-      <a id="outcomes-home" href="/">← Outcomes</a>
+      <a id="outcomes-home" data-href="/" role="link" tabindex="0">← Outcomes</a>
       <section id="outcome-navigation" aria-label="Outcomes">
       <div class="rail-heading"><h2 id="outcomes-heading">Outcomes</h2><button id="new-outcome" type="button" disabled>New outcome</button></div>
       <div id="workspaces"></div>
@@ -305,7 +305,10 @@
     <header><h2 id="review-title" tabindex="-1">Check recovery</h2><button id="review-close" type="button" aria-label="Close recovery">✕</button></header>
     <div id="review-status" class="notice" role="status" hidden></div>
     <div id="review-content"></div>
-    <footer><button id="review-keep" type="button">Close</button><button id="review-retry" type="button">Retry</button><button id="review-save" class="primary" type="button" hidden>Save my current writing here</button></footer>
+    <footer>
+      <span id="review-undo" role="status" hidden>Copy discarded · <button id="review-undo-button" type="button">Undo</button></span>
+      <button id="review-discard-all" type="button" hidden>Discard all saved copies</button>
+      <button id="review-keep" type="button">Close</button><button id="review-retry" type="button">Retry</button><button id="review-save" class="primary" type="button" hidden>Save my current writing here</button></footer>
   </dialog>
   <datalist id="directory-names"></datalist>
   <datalist id="addressable-names"></datalist>

@@ -207,6 +207,7 @@ COMMANDS = {
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
+    "action.notice_seen": "_command_action_notice_seen",
     "action.schedule": "_command_action_schedule",
     "action.run": "_command_action_run", "action.result": "_command_action_result",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
@@ -289,7 +290,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
             "stack.batch_undo": set(), "stack.hide": set(),
-            "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
+            "action.notice_seen": set(), "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
@@ -474,6 +475,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
@@ -661,6 +663,19 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "id_links":
+        # Collapse duplicates before Store opens the read transaction.
+        ids = args.get("ids")
+        if not isinstance(ids, list):
+            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
+        distinct = {}
+        for ident in ids:
+            if not isinstance(ident, str):
+                raise Refusal("INVALID_ARGUMENT", "Each Theseus ID must be a string")
+            distinct[ident] = None
+            if len(distinct) > LIMITS["id_links"]:
+                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+        args = {"ids": list(distinct)}
     if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
             and args["fold"] not in ("done", "archived")):
         raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")

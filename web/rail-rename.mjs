@@ -61,10 +61,13 @@ export function railRenameOverlay(host, row, titleSelector, form) {
       form.hidden = true;
       return;
     }
+    // Convert the title's viewport coordinates to the host's scrolled padding box.
     const container = host.getBoundingClientRect();
+    const left = container.left + (host.clientLeft || 0) - (host.scrollLeft || 0);
+    const top = container.top + (host.clientTop || 0) - (host.scrollTop || 0);
     const padding = parseFloat(win.getComputedStyle(row).paddingInlineEnd) || 0;
-    form.style.left = `${name.left - container.left - 1}px`;
-    form.style.top = `${name.top + name.height / 2 - container.top}px`;
+    form.style.left = `${name.left - left - 1}px`;
+    form.style.top = `${name.top + name.height / 2 - top}px`;
     form.style.width = `${Math.max(24, bounds.right - name.left - Math.min(padding, 8) + 1)}px`;
     const type = win.getComputedStyle(title);
     form.style.fontSize = type.fontSize;

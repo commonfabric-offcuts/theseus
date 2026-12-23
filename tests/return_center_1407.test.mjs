@@ -23,11 +23,11 @@ function visits() {
       bootstrap: { instance_id: instance, actor }, topic: { id: topic }, topicUnavailable: false, retired: false,
       singleDossier, singleDossierStarted: true, stackFeed: { singleDossierWorkflow: { view: singleDossier, defer: () => false } },
       singleDossierPlace: () => ({ offset: 40, id: 'card', cardTop: 80 }),
-      inView: () => true, $: () => ({ querySelectorAll: () => [{ dataset: { stack: 'feed', dossier: singleDossier.root },
+      atFeedStart: () => false, inView: () => true, $: () => ({ querySelectorAll: () => [{ dataset: { stack: 'feed', dossier: singleDossier.root },
         getBoundingClientRect: () => ({ top: 17 }) }] }),
     };
     const saved = runInNewContext(placeSource + '\ndossierPlace()', scope);
-    return { saved, view: singleDossier, scroll(root) {
+    return { saved, scope, view: singleDossier, scroll(root) {
       singleDossier.root = root;
       events.scroll();
     }, leave(root, inPlace = true) {
@@ -47,11 +47,25 @@ test('1407 unscrolled topic switches remember just this reader’s center and fo
   assert.equal(visit({ instance: 'elsewhere' }).saved, null);
   const back = visit();
   assert.equal(back.saved?.root, 'morning');
+  assert.equal(back.saved.atTop, true, 'a root-only rail return starts at the natural top');
   back.leave('afternoon');
   assert.equal(visit().saved?.root, 'afternoon');
   visit().leave(null);
   assert.equal(visit().saved, null);
   assert.equal(visit({ topic: 'gear' }).saved?.root, 'packing');
+});
+
+test('1475 unloading keeps the last visible line only while the scroll position is unchanged', () => {
+  const visit = visits();
+  for (const delta of [0, 20]) {
+    const here = visit();
+    here.scope.window.scrollY = 210;
+    here.scroll('read');
+    here.scope.window.scrollY += delta;
+    here.scope.singleDossierPlace = () => ({ offset: 30, id: 'card', cardTop: 70 - delta });
+    here.leave('read', false);
+    assert.equal(visit().saved.cardTop, delta ? 50 : 80);
+  }
 });
 
 test('1407 a quick switch respects pending put-away and preserves a newer Dock choice', () => {
@@ -80,6 +94,7 @@ test('1407 document visits retain the center and reload offsets, Feed still rest
   current.scroll('scrolled');
   current.leave('scrolled');
   assert.equal(visit({ navigation: 'back_forward' }).saved?.cardTop, 80);
+  assert.equal(visit().saved?.atTop, undefined);
   visit().leave('other');
   assert.equal(visit().saved?.cardTop, undefined);
   visit().leave('read', false);

@@ -1,9 +1,10 @@
+import { railLink } from './rail-links.mjs';
 import { readFailure } from './freshness.mjs';
 import { goAheadFor } from './wheelhouse.mjs';
 import { afterPaint } from './after-paint.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, topicWikiTarget } from './topic-navigation.mjs';
+import { arrange, routeHref, topicWikiTarget } from './topic-navigation.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 
@@ -202,6 +203,7 @@ export class PeopleRail {
       this.buttons.set(key, el);
     }
     el.person = person;
+    railLink(el, routeHref(personTarget(person)));
     const { pip, count } = personBadge(person);
     el.firstChild.textContent = personInitials(person);
     el.firstChild.className = 'person-face' + (AGENT_PALETTE.includes(person.color) ? ' agent-' + person.color : '');
@@ -211,7 +213,8 @@ export class PeopleRail {
     el.dataset.tip = person.name;
     el.dataset.dimmed = String(this.outline.filter === 'waiting' && !count);
     el.setAttribute('aria-label', [person.name, ...(pip ? [person.new + ' new'] : []), ...(count ? [count + ' waiting on you'] : [])].join(', '));
-    el.setAttribute('aria-pressed', String(this.outline.handles?.personPage?.id === person.id));
+    if (this.outline.handles?.personPage?.id === person.id) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
     el.toggleAttribute('data-person-new', pip);
     return el;
   }
@@ -450,7 +453,7 @@ export class PersonPage {
     if (!column || !person) return;
     const topics = this.reads.pages.get('person_shared')?.topics ?? [];
     const dm = this.counts();
-    const signature = JSON.stringify([person.name, person.asks_waiting, dm, topics]);
+    const signature = JSON.stringify([person.name, person.dm_topic_id, person.asks_waiting, dm, topics]);
     if (this.columnKey === signature && column.firstChild) return;
     this.columnKey = signature;
     const light = node(doc, 'span', 'outcome-light');
@@ -458,8 +461,9 @@ export class PersonPage {
     const pencil = button(doc,'person-pencil', el => this.message(el),glyph('pencil',doc,15));
     pencil.setAttribute('aria-label','Message ' + person.name);
     const heading = node(doc,'div','person-column-head',light,node(doc,'strong','',person.name),pencil);
-    const row = (data, label, press) => {
+    const row = (data, label, target, press) => {
       const item = button(doc,'nav-item person-topic',press,node(doc,'span','',label));
+      railLink(item, routeHref(target));
       if (data.workspace_title) item.append(node(doc,'small','',data.workspace_title));
       if (data.unread) item.append(node(doc,'span','person-new-count',String(data.unread)));
       const waiting = data.wait_counts?.questions ?? data.needs_you;
@@ -469,10 +473,10 @@ export class PersonPage {
       }
       return item;
     };
-    const messages = row(dm, 'Messages', () => this.show('messages', true));
+    const messages = row(dm, 'Messages', personTarget(person), () => this.show('messages', true));
     messages.setAttribute('aria-current', 'page');
     column.replaceChildren(heading, messages, node(doc, 'h3', 'wh-label', 'Shared with ' + this.name),
-      ...topics.map(t => row(t, t.title, () => this.open({ kind:'topic', id:t.id },t.title))));
+      ...topics.map(t => row(t, t.title, { kind:'topic', id:t.id }, () => this.open({ kind:'topic', id:t.id },t.title))));
   }
   more(part, label) {
     const page = this.reads.pages.get(part);
@@ -707,26 +711,40 @@ export class PersonPage {
       shelf.append(node(doc,'div','knowledge-shelf',...data[key].map(draw)));
       return shelf;
     };
+    const sharedRow = (open, icon, title, detail, { state, waiting, keeper } = {}) => {
+      const label = node(doc,'span','person-shared-label',title);
+      if (detail) label.append(node(doc,'small','',detail));
+      const row = button(doc,'person-shared-row',open,icon,label);
+      if (keeper) {
+        const name = node(doc,'span','',first(keeper));
+        name.title = keeper;
+        name.setAttribute('aria-label',keeper);
+        row.append(node(doc,'small','person-keeper',name,node(doc,'span','','keeps it')));
+      } else if (state) row.append(node(doc,'small',waiting ? 'person-gold' : '',state));
+      row.title = title;
+      row.setAttribute('aria-label',title);
+      const description = [detail,keeper ? keeper + ' keeps it' : state].filter(Boolean).join(', ');
+      if (description) row.setAttribute('aria-description',description);
+      return row;
+    };
     if (data.topics.length) panel.append(group('topics','Topics', t => {
       const waits = t.wait_counts?.questions ?? t.needs_you;
-      const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' :
-        t.keeper?.name ? first(t.keeper.name) + ' keeps it' : '';
-      return button(doc,'person-shared-row',() => this.open({kind:'topic',id:t.id}, t.title),
-        node(doc,'span','muted','#'),node(doc,'span','',t.title,node(doc,'small','',t.workspace_title)),
-        node(doc,'small',waits ? 'person-gold' : '',state));
+      const state = waits ? waits + ' waiting on you' : t.unread ? t.unread + ' new' : '';
+      return sharedRow(() => this.open({kind:'topic',id:t.id}, t.title),
+        node(doc,'span','muted','#'),t.title,t.workspace_title,
+        { state, waiting:waits, keeper:state ? null : t.keeper?.name });
     }));
     const shelves = [];
     if (data.outcomes.length) shelves.push(group('outcomes','Outcomes', w =>
-      button(doc,'person-shared-row',() => this.open({kind:'workspace',id:w.id},w.title),
+      sharedRow(() => this.open({kind:'workspace',id:w.id},w.title),
         node(doc,'span','person-monogram',personInitials({name:w.title})),w.title)));
     if (data.wikis.length) shelves.push(group('wikis','Wikis', w =>
-      button(doc,'person-shared-row',() => this.open(topicWikiTarget(w.topic_id,w.id), w.name),
-        glyph('knowledge',doc,22),node(doc,'span','',w.name, node(doc,'small','',
-          [w.editor?.name,w.edited_ms && 'edited ' + personDay(w.edited_ms).toLowerCase()].filter(Boolean).join(' · '))))));
+      sharedRow(() => this.open(topicWikiTarget(w.topic_id,w.id), w.name),glyph('knowledge',doc,22),w.name,
+        [w.editor?.name,w.edited_ms && 'edited ' + personDay(w.edited_ms).toLowerCase()].filter(Boolean).join(' · '))));
     if (shelves.length === 2) panel.append(node(doc,'div','person-shelves',...shelves));
     else panel.append(...shelves);
     if (data.dossiers.length) panel.append(group('dossiers','Recent dossiers together', row =>
-      button(doc, 'person-shared-row', () => this.open({kind:'topic',id:row.topic_id,message:row.id,land:'dossier'},row.topic_title),
-        glyph('dossier-open',doc,16),node(doc,'span','',row.title,node(doc,'small','',place(row))),node(doc,'small','',clock(row.sent_ms)))));
+      sharedRow(() => this.open({kind:'topic',id:row.topic_id,message:row.id,land:'dossier'},row.topic_title),
+        glyph('dossier-open',doc,16),row.title,place(row),{ state:clock(row.sent_ms) })));
   }
 }

@@ -158,8 +158,9 @@ export class ConnectionPanel {
     return item;
   }
 
-  paint({ tone, title, began, held, last, now, reload, rows }) {
-    const label = tone === 'red' ? 'can’t reach Theseus' : tone === 'warn' ? 'reconnecting · ' + elapsed(now - began)
+  paint({ tone, title, began, held, last, now, reload, rows, refreshOnly, live }) {
+    const label = tone === 'red' ? 'can’t reach Theseus' : tone === 'warn'
+      ? (refreshOnly ? 'refresh failed' : 'reconnecting') + ' · ' + elapsed(now - began)
       : reload ? 'all good · Theseus updated' : 'all good';
     const dot = this.dot;
     if (dot.dataset.state !== tone) {
@@ -174,18 +175,19 @@ export class ConnectionPanel {
     }
     const view = this.view;
     if (view && tone === view.tone && title === view.title && began === view.began &&
-        held === view.held && last === view.last && rows.length === view.rows.length &&
+        held === view.held && live === view.live && last === view.last && rows.length === view.rows.length &&
         rows.every((row, i) => row === view.rows[i])) return;
-    this.view = { tone, title, began, held, last, rows };
+    this.view = { tone, title, began, held, last, rows, refreshOnly, live };
     if (this.opened) this.render();
   }
 
   render() {
-    const { tone, title, began, held, last, rows } = this.view;
+    const { tone, title, began, held, last, rows, refreshOnly, live } = this.view;
     this.state.dataset.state = tone;
     this.title.textContent = title;
     this.detail.textContent = tone === 'good'
       ? last ? 'Last interruption ' + at(last.start) + '–' + at(last.end) : ''
+      : refreshOnly ? 'Since ' + at(began) + (live ? '. Live updates are on.' : '.')
       : 'Since ' + at(began) + '. ' + (held ? 'Trying again by itself; your writing is kept.'
         : 'Live updates are paused; you can still send.');
     this.tryNow.hidden = tone !== 'red';

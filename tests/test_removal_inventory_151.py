@@ -14,7 +14,7 @@ import test_message_removal_151 as removal_fixture
 CONTENT_VIEWS = {'outcome_pulse', 'topic_pulse', 'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
     'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'image_stars', 'outline_star_pages',
     'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
-REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
+REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
     'opening', 'openings', 'workspace_links', 'topic_pages_by_tag', 'topic_links_by_tag', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
@@ -76,7 +76,8 @@ class BoundaryCase(fixtures.ReaderCase):
             return {'crossed': handler.__name__}
         with mock.patch.object(self.store, '_hand_over', side_effect=crossed):
             for name in sorted(set(VIEWS) - {'capabilities', 'operation'}):
-                self.assertEqual(self.store.view('owner', name, {}), {'crossed': '_view_' + name}, name)
+                args = {'ids': []} if name == 'id_links' else {}
+                self.assertEqual(self.store.view('owner', name, args), {'crossed': '_view_' + name}, name)
         self.assertEqual(len(owners), len(VIEWS) - 2)
         self.assertNotIn('body', self.store.view('owner', 'capabilities', {}))
         self.assertEqual(self.store.view('owner', 'operation', {'operation_id': 'no-such-operation'})['status'], 'unknown')
