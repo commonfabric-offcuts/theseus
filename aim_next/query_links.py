@@ -27,6 +27,15 @@ _TRAILING = frozenset(".,;:!?*_~")
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 _REVISION = re.compile(r"[1-9][0-9]{0,17}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}\Z")
+_ID_TARGETS = {
+    "m": ("message", "messages"),
+    "t": ("topic", "topics"),
+    "n": ("page", "memory_items"),
+    "wiki": ("wiki", "knowledge_wikis"),
+    "kp": ("wiki_page", "knowledge_pages"),
+    "k": ("fact", "knowledge_facts"),
+}
+_ID_LINK = re.compile(r"([a-z]{1,4})-([0-9a-f]{8,32})")
 _TOPIC_ID = re.compile(r"t-[0-9a-f]{32}\Z")
 _CARD_ID = re.compile(r"c-[0-9a-f]{32}\Z")
 _SPELLING = ("Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE, or a link printed by "
@@ -427,6 +436,37 @@ class InternalLinks:
                 raise Refusal("FORBIDDEN", "No readable pipeline item")
             return query_link({kind: ident}), workspace["title"]
         return "?", "Outcomes"
+
+    def _view_id_links(self, db, actor, args):
+        targets = []
+        for ident in args["ids"]:
+            match = _ID_LINK.fullmatch(ident)
+            if not match or match[1] not in _ID_TARGETS:
+                raise Refusal("INVALID_ARGUMENT", "Give a Theseus ID with 8 to 32 lowercase hex digits")
+            targets.append((ident, *_ID_TARGETS[match[1]], len(match[2]) == 32))
+
+        items = []
+        for ident, kind, table, full in targets:
+            full_id = ident
+            if not full:
+                # The final ASCII hex digit always has a successor in SQLite's binary order.
+                upper = ident[:-1] + chr(ord(ident[-1]) + 1)
+                rows = db.execute(f"SELECT id FROM {table} WHERE id >= ? AND id < ? LIMIT 2",
+                                  (ident, upper)).fetchall()
+                # Count all matches before checking access, even if only one is readable.
+                if len(rows) != 1:
+                    continue
+                full_id = rows[0][0]
+                if not re.fullmatch(r"[0-9a-f]{32}", full_id.partition("-")[2]):
+                    continue
+            try:
+                link, title = self._link_destination(db, actor, kind, full_id)
+            except Refusal as error:
+                if error.code != "FORBIDDEN":
+                    raise
+                continue
+            items.append({"id": ident, "full_id": full_id, "kind": kind, "link": link, "title": title})
+        return {"instance_id": self.instance_id, "items": items}
 
     def _view_internal_link(self, db, actor, args):
         kind, ident, revision = args.get("kind"), _identifier(args.get("id")), args.get("revision")
