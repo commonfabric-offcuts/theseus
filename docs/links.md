@@ -94,7 +94,8 @@ lowercase hexadecimal digits. Malformed inputs and oversized batches receive
 `INVALID_ARGUMENT`. The result contains `instance_id` and an `items` list in
 first-seen order. Each row has the original `id`, its `full_id`, and the
 `kind`, `link`, and `title` used by `internal_link`. Repeated spellings appear
-once. The full ID and its abbreviations are distinct spellings.
+once. Core removes duplicates and checks the distinct count before opening
+the read transaction. The full ID and its abbreviations are distinct spellings.
 
 Core checks a full ID directly. For an abbreviation it reads at most two
 matching keys in that kind's index. Only a unique match proceeds to the

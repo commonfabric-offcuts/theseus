@@ -9,7 +9,7 @@ from string import punctuation
 from unicodedata import category
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from .contract import LIMITS, READABLE, Refusal, _identifier
+from .contract import READABLE, Refusal, _identifier
 from .cover_echo import _fence_end, _fence_open
 from .media import INLINE_TYPES
 
@@ -403,20 +403,15 @@ class InternalLinks:
         return "?", "Outcomes"
 
     def _view_id_links(self, db, actor, args):
-        ids = args.get("ids")
-        if not isinstance(ids, list):
-            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
-        targets = {}
-        for ident in ids:
-            match = _ID_LINK.fullmatch(ident) if isinstance(ident, str) else None
+        targets = []
+        for ident in args["ids"]:
+            match = _ID_LINK.fullmatch(ident)
             if not match or match[1] not in _ID_TARGETS:
                 raise Refusal("INVALID_ARGUMENT", "Give a Theseus ID with 8 to 32 lowercase hex digits")
-            targets[ident] = (*_ID_TARGETS[match[1]], len(match[2]) == 32)
-            if len(targets) > LIMITS["id_links"]:
-                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+            targets.append((ident, *_ID_TARGETS[match[1]], len(match[2]) == 32))
 
         items = []
-        for ident, (kind, table, full) in targets.items():
+        for ident, kind, table, full in targets:
             full_id = ident
             if not full:
                 # The final ASCII hex digit always has a successor in SQLite's binary order.

@@ -103,6 +103,14 @@ class IdLinksCase(test_agent_verbs.AgentVerbCase):
             self.assertEqual([r["id"] for r in self.links(fifty * 2)["items"]], [ident])
             check.assert_called_once()
 
+    def test_duplicates_are_collapsed_before_the_read_transaction(self):
+        ident = short(self.opening["id"])
+        with mock.patch.object(self.store, "_view_id_links", wraps=self.store._view_id_links) as read:
+            result = self.links([ident] * 150000)
+            self.assertEqual([row["id"] for row in result["items"]], [ident])
+            read.assert_called_once()
+            self.assertEqual(len(read.call_args.args[2]["ids"]), 1)
+
     def test_only_abbreviations_probe_indexes_with_two_row_limit_on_a_copy(self):
         ids = list(self.destinations().values())
         prefixes = list(map(short, ids))
@@ -111,7 +119,7 @@ class IdLinksCase(test_agent_verbs.AgentVerbCase):
             db.row_factory = sqlite3.Row
             statements = []
             db.set_trace_callback(statements.append)
-            result = self.store._view_id_links(db, "agent-a", {"ids": ids + prefixes * 2})
+            result = self.store._view_id_links(db, "agent-a", {"ids": ids + prefixes})
             db.set_trace_callback(None)
             self.assertEqual(len(result["items"]), 12)
             probes = [sql for sql in statements if sql.startswith("SELECT id FROM ") and "id >=" in sql]
