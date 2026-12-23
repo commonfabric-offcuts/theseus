@@ -2346,6 +2346,9 @@ dialog.wiki-fact-card-host[open] { animation: none; }
   color: var(--knowledge-ink);
   font: 1rem/1.4 var(--knowledge-serif);
 }
+.wiki-header-form:has(.wiki-schedule) :is(select, input[type=time]) {
+  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
 .wiki-header-field :is(input, select, textarea):focus-visible {
   outline: 1px solid var(--knowledge-accent);
   outline-offset: 1px;
