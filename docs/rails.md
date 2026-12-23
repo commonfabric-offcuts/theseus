@@ -116,7 +116,14 @@ focus. On a phone both controls show on an open outcome. Right from an open
 outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
-The outcome and folder menus list New topic first and New folder second.
+In the outcome row menu, New topic and New folder follow Open in new tab.
+The folder menu starts with New topic inside and New folder inside.
+
+Choose **Open in new tab** from a topic, outcome, Conversation balloon or
+starred dossier in the left rail, or from the topic header. The new tab
+follows the link and the original tab stays in place. The action is absent
+when several rows are selected.
+
 The left rail uses three states for topics, folded folders and outcomes.
 
 - **Read** has a muted title and no mark.

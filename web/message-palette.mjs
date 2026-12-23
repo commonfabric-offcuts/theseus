@@ -113,8 +113,10 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
   const arranged = dossier || card || reader;
+  // A rail link comes before the message actions, including Reply and the marks.
+  const tab = !arranged && items[0]?.key === 'open-link-tab' ? items[0] : null;
   const parts = reader || card ? cardPaletteParts(items, { reader }) :
-    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(items, { showRename });
+    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(tab ? items.slice(1) : items, { showRename });
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -191,6 +193,8 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   root.classList.toggle('dossier-palette', arranged);
   root.classList.toggle('reader-palette', reader);
   const leadingButtons=parts.leading.map(buttonFor);
+  const tabButton = tab && buttonFor(tab);
+  if (tabButton) root.append(tabButton, separator());
   if (parts.retract) {
     const retract = buttonFor(parts.retract);
     retract.classList.add('palette-icon', 'palette-danger', 'palette-retract');
@@ -206,6 +210,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   if(rowButtons.length){if(root.children.length && !arranged)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
+  if (tabButton) leadingButtons.unshift(tabButton);
   const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];
   return {buttons,first:[...leadingButtons,...rowButtons,...dangerButtons,...keyButtons].find(button=>!button.disabled)};
 }

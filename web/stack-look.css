@@ -1920,6 +1920,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .ask-choice-lines > :is(.ask-choice-other,.ask-review-trigger){margin-inline-end:0}
 .cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
 .cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
+.cover-payload-acceptance .ask-snooze{border:1px dashed var(--muted);text-decoration:none}
 .cover-choice-destination{
   justify-self:start;background:none;border:0;color:var(--muted);font-size:.78rem;font-weight:650;
   text-decoration:underline;cursor:pointer;min-block-size:28px;padding:0;text-align:start;overflow-wrap:anywhere
