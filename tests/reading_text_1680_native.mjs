@@ -20,6 +20,7 @@ const prose = [
   '## Morning survey',
   'Bring **water**, a map, and **`' + codeWords + '`**.',
   '- Wait by the east gate.\n- Leave the path clear.',
+  '> Bring *water* and see [the map](/?topic=t1).',
   'A long name can wrap here: `' + long + '`.',
   '```\nsurvey --morning\n```',
 ].join('\n\n');
@@ -59,11 +60,20 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       return result;
     };
     const codeStyle = code && values(code);
+    const leading = element => {
+      const computed = values(element);
+      return parseFloat(computed.lineHeight) / parseFloat(computed.fontSize);
+    };
+    const proseElements = '.md-p, .md-list, .md-list-passage, .md-item, .md-quote, .wiki-prose-sentence, strong, em, a, .md-code';
+    const innerLeading = [...node.querySelectorAll(proseElements)]
+      .filter(element => !element.closest('.md-fence, .md-pre, .md-box, .md-table, button:not(.message-card), [role=menu]'))
+      .map(element => ({ tag: element.tagName, classes: element.className, leading: leading(element) }));
     return {
       ink: expectedColor('var(--ink)'),
       body: style.color,
       bodyExpected: expectedColor('color-mix(in srgb, var(--ink) 90%, transparent)'),
-      leading: parseFloat(style.lineHeight) / parseFloat(style.fontSize),
+      leading: leading(node),
+      innerLeading,
       bold: bold && values(bold).fontWeight,
       boldColor: bold && values(bold).color,
       heading: heading && values(heading).fontWeight,
@@ -84,6 +94,10 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
   if (!release) {
     assert.equal(actual.body, actual.bodyExpected, 'reading text uses the surface’s ink');
     assert.ok(Math.abs(actual.leading - 1.7) < 0.012, 'prose line height: ' + JSON.stringify(actual));
+    if (type === 'terminal') {
+      const compact = actual.innerLeading.filter(row => Math.abs(row.leading - 1.7) >= .012);
+      assert.deepEqual(compact, [], 'Terminal uses the reading line height inside the Markdown too');
+    }
     if (actual.bold) {
       assert.equal(actual.bold, '600');
       assert.equal(actual.boldColor, actual.ink);
@@ -94,7 +108,7 @@ async function checkWords(host, { type = 'system', black = false, wiki = false }
       assert.equal(actual.code, actual.codeExpected);
       assert.equal(actual.codeWeight, '400');
       assert.ok(Math.abs(actual.codeSize - .88) < .012, 'inline code keeps its relative size');
-      assert.equal(actual.padding, '0px');
+      if (!actual.editable) assert.equal(actual.padding, '0px');
       assert.equal(actual.resting, actual.editable ? actual.editableFill : 'rgba(0, 0, 0, 0)');
     }
   }
@@ -186,10 +200,12 @@ async function editableBox(host) {
       expected,
       copy: button?.getAttribute('aria-label'),
       slotWidth: button?.getBoundingClientRect().width,
+      paddingEnd: parseFloat(getComputedStyle(node).paddingInlineEnd),
     };
   });
   assert.equal(values.copy, 'Copy');
   assert.ok(values.slotWidth > 0);
+  assert.ok(values.paddingEnd > 0, 'the box keeps padding around the editable code and its control');
   if (!release) assert.equal(values.background, values.expected, 'the editable Copy slot stays inside the subtle box');
   return values;
 }
@@ -350,6 +366,10 @@ try {
           report.push({ name, surface: 'Own Feed', box: await editableBox(ownPreview) });
           await screenshot(ownFeed, name + '-own-feed');
           await ownFeed.close();
+
+          const ownReader = await open(context, origin, '/?topic=' + ownTopic + '&message=' + own.message_id);
+          report.push({ name, surface: 'Own Reader', box: await editableBox(ownReader.locator('#source-body')) });
+          await ownReader.close();
 
           const pageHere = await open(context, origin, '/?workspace=w1&page=reading-notebook&revision=1');
           const here = pageHere.locator('#page-here .page-here-body');
