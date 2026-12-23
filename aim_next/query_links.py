@@ -77,7 +77,8 @@ def bare_address_spans(line):
         if start < end or _word_before(line, start):
             continue
         stop, end = _bare_ends(line, start, escaped)
-        yield start, stop
+        if _usable_web_target(line[start:stop]):
+            yield start, stop
 
 
 def _usable_web_target(target):

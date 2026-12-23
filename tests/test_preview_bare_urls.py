@@ -24,6 +24,16 @@ class BareURLPreviews(unittest.TestCase):
         self.assertEqual(opening("~~See https://e.test/a_b*c~~ and https://e.test/q?url=https://a.test/_x."),
                          ("See https://e.test/a_b*c and https://e.test/q?url=https://a.test/_x.", False))
 
+    def test_word_before_address_is_not_the_end_of_a_line(self):
+        for prefix in ("foo_", "foo__", "café_"):
+            line = prefix + "https://e.test/a_b"
+            self.assertEqual(opening(line), (line, False))
+
+    def test_malformed_addresses_are_still_prose(self):
+        self.assertEqual(opening("https://host:bad/*words* and https://[invalid]/_words_"),
+                         ("https://host:bad/words and https://[invalid]/words", False))
+        self.assertEqual(opening("https://*host*/path"), ("https://*host*/path", False))
+
     def test_dossier_and_team_titles_keep_the_same_address(self):
         from aim_next.dossier_feed import dossier_title
         from aim_next.team import card_first_line

@@ -97,9 +97,12 @@ def opening(text, *, limit=OPENING_CHARS, first_line=False):
 
 
 def _without_marks(line):
-    def prose(text):
+    def prose(text, *, before_url=False):
         text = re.sub(r"[`*~]", "", text)
-        return re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)
+        # A URL starts with a word character, so the break before it is
+        # not an end of line when deciding whether an underscore closes.
+        pattern = r"(?<!\w)_+|_+(?=\W)" if before_url else r"(?<!\w)_+|_+(?!\w)"
+        return re.sub(pattern, "", text)
 
     if "://" not in line:
         return prose(line)
@@ -110,7 +113,7 @@ def _without_marks(line):
     parts = []
     copied = 0
     for start, stop in bare_address_spans(line):
-        parts.append(prose(line[copied:start]))
+        parts.append(prose(line[copied:start], before_url=True))
         parts.append(line[start:stop])
         copied = stop
     parts.append(prose(line[copied:]))
