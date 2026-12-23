@@ -138,7 +138,7 @@ import { imageStandIns } from './deck.mjs';
 import { CONVERSATION_NOTE, paintAbout, paintAsksYou, paintConversationItem, conversationDestination, paintAnswerers, switchWriting, PLACE as CONVERSATION_PLACE } from './outcome-conversation.mjs';
 import { WakeLights } from './wake-lights.mjs';
 import { OutcomeScope, placeBrand } from './outcome-scope.mjs';
-import { linkWords, openLinksWith, nameTopicsWith, shareLinksFrom, messageLink, pageLink } from './links.mjs';
+import { linkWords, openLinksWith, nameTopicsWith, resolveIdsWith, shareLinksFrom, messageLink, pageLink } from './links.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
@@ -202,7 +202,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { revealCoverDetails } from './cover-sections.mjs';
 import { configureCoverActions, copyOfCover, coverLead, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -13603,6 +13603,12 @@ function topicName(id) {
   return topicNames.get(id);
 }
 nameTopicsWith(topicName);
+resolveIdsWith(async ids => {
+  const client = api, instance = bootstrap.instance_id;
+  const answer = await client.view('id_links', { ids }, { readClass: 'background' });
+  if (retired || api !== client || client.signedOut) return [];
+  return checkedView(answer, instance).items;
+}, proseIdOffsets);
 function navigateDestination(target, still, title, started, opening, depart) {
   // The editor saves have settled. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.

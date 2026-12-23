@@ -448,7 +448,7 @@ test('a topic\'s id standing on its own is a link that shows the topic\'s name a
     `, then x${T2} and ${T2}x and ${T2}-2 and `, NOWHERE, '.'], 'the id no topic answers to is words, in its own text node');
   assert.deepEqual(words(`(${T2})`), [T2], 'a bracket is not part of a word');
   assert.deepEqual(words(`_${T1}_ __${T2}__ ~~${T1}~~ *${T2}*`), [T1, T2, T1, T2], 'nor is a mark: an id in italics, bold or struck words is its own');
-  assert.deepEqual(words('t-' + '1'.repeat(31) + ' t-' + 'A'.repeat(32)), [], 'only the ids Theseus makes: 32 lowercase hex digits');
+  assert.deepEqual(words('t-' + '1'.repeat(31) + ' t-' + 'A'.repeat(32)), ['t-' + '1'.repeat(31)], 'prefixes use lowercase hex digits');
   const [, link] = wordNodes(text, { doc });
   assert.equal(link.dataset.words, String(T1.length), 'the Reader counts the words the link stands for');
   click(link);
@@ -532,4 +532,40 @@ test('660 written and bare link targets use the same address boundaries as Core'
     const destinations = links.map(link => link.matches('.words-reference') ? null : new URL(link.href, globalThis.location).href);
     assert.deepEqual(destinations, expected.map(value => /^https?:/.test(value) ? value : null), text);
   }
+});
+
+test('standalone Theseus IDs accept 8 through 32 lowercase hex digits, including punctuation boundaries', () => {
+  for (const prefix of ['m', 't', 'n', 'wiki', 'kp', 'k']) {
+    for (const length of [8, 17, 31, 32]) {
+      const id = prefix + '-' + 'abc90def'.repeat(4).slice(0, length);
+      assert.deepEqual(words('(' + id + '), “' + id + '” — ' + id + '.'), [id, id, id]);
+      for (const join of ['é', '4', 'Ω', '-', '𐐀']) {
+        assert.deepEqual(words(join + id + ' ' + id + join + 'Q'), []);
+      }
+      const url = 'https://example.test/' + id;
+      assert.deepEqual(words(url + ' ' + id), [url, id]);
+    }
+    assert.deepEqual(words(['abc1234', 'a'.repeat(33), 'abc1234A', '12345678z'].map(x => prefix + '-' + x).join(' ')), []);
+  }
+  assert.deepEqual(words('c-abcdefab M-12345678 note-12345678'), []);
+  assert.deepEqual(webLinks('m-12345678…', { partial: true }), [], 'a clipped spelling could name another object');
+});
+
+test('literal and folded previews keep IDs in code and authored labels out of lookup', async t => {
+  here(t);
+  const links = await import('../web/links.mjs');
+  const { proseIdOffsets } = await import('../web/message-format.mjs');
+  const batches = [];
+  links.resolveIdsWith(async ids => { batches.push(ids); return []; }, proseIdOffsets);
+  t.after(() => links.resolveIdsWith(null));
+  const source = '`m-11111111`  **m-22222222** [k-33333333](?topic=t1)\n\n```\nwiki-44444444\n```';
+  assert.equal(wordNodes(source, { doc }).map(node => node.data ?? node.textContent).join(''), source);
+  const old = globalThis.document;
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = old; });
+  const fold = body => foldCard(new Element('button'), { id: 'm1', seq: 1, author_id: 'aim-core', addressees: ['aim-ux'], body }, doc);
+  fold('`m-55555555` and **n-66666666**');
+  fold('```\nkp-77777777\n```');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(batches, [['m-22222222', 'n-66666666']]);
 });

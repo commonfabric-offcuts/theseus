@@ -4,10 +4,9 @@
 // A link to a place in this Theseus opens here,
 // through the page's own navigation; any other opens in a new tab. Clicking a
 // link is only that: the card, fold or passage around it is not pressed.
-// A topic's id in the words (t-…) is a link too, and a link to a topic or to a
-// message in one shows the topic's name once the page knows it.
+// Bare IDs stay text until Core supplies a readable destination and its name.
 import { parseRoute, routeHref } from './topic-navigation.mjs';
-import { charBefore, isSpace, isWord } from './characters.mjs';
+import { charAt, charBefore, isSpace, isWord } from './characters.mjs';
 import { copyLocalFileOnClick } from './local-file-copy.mjs';
 
 // Where an address may start: its scheme. Where one does start, and where it
@@ -16,8 +15,8 @@ const SCHEME = /https?:\/\//gi;
 // What ends an address's run of characters, besides whitespace: an angle
 // bracket, a quote mark or an ellipsis.
 const STOPS = new Set('<>"\'`“”‘’…');
-// A topic's id as Theseus makes them: t- and 32 lowercase hex digits.
-const TOPIC_ID = /t-[0-9a-f]{32}/g;
+// Keep the accepted kinds and lengths in step with Core's id_links view.
+const ID = /(?:m|t|n|wiki|kp|k)-[0-9a-f]{8,32}/g;
 // What an address does not end with: sentence punctuation and the marks a line reads.
 const TRAILING = '.,;:!?*_~';
 const CLOSERS = { ')': '(', ']': '[', '}': '{' };
@@ -88,8 +87,23 @@ function ownPlace(url) {
 
 // Where an address could start in text, in order: each place its scheme is written.
 export const addressStarts = text => Array.from(String(text ?? '').matchAll(SCHEME), match => match.index);
-// Where a topic's id could start in text, in order.
-export const topicStarts = text => Array.from(String(text ?? '').matchAll(TOPIC_ID), match => match.index);
+// A clipped prefix could mean something else. Wait for the whole spelling.
+export function bareIds(text, { partial = false, last = -1 } = {}) {
+  const ids = [], joins = char => isWord(char) || char === '-';
+  for (const { index: start, 0: id } of text.matchAll(ID)) {
+    const end = start + id.length;
+    if (joins(charBefore(text, start)) || joins(charAt(text, end))) continue;
+    if (partial && (end > last || (end === last && text[end] === '…'))) continue;
+    const link = { start, end, bare: true };
+    // Only a complete topic ID has a known route without the lookup.
+    if (id.startsWith('t-') && id.length === 34) {
+      link.route = { kind: 'topic', id };
+      link.href = routeHref(link.route);
+    }
+    ids.push(link);
+  }
+  return ids;
+}
 // The index of text's last character that is not whitespace, or -1.
 export function lastWords(text) {
   let k = text.length - 1;
@@ -117,43 +131,83 @@ export function addressAt(text, start, { ends = () => false, partial = false, la
   return { run, link: url ? { start, end: start + address.length, href: url.href, route: ownPlace(url) } : null };
 }
 
-// The link a topic's id at start in text stands for, or null: an id stands on
-// its own, not run into a word, a number or a dash on either side.
-export function topicAt(text, start) {
-  const end = start + 34, joins = char => isWord(char) || char === '-';
-  if (joins(charBefore(text, start)) || joins(text[end])) return null;
-  const route = { kind: 'topic', id: text.slice(start, end) };
-  return { start, end, href: routeHref(route), route, bare: true };
-}
-
-// The links in text as { start, end, href, route } in order: its addresses
-// and its topics' ids, where the text is words, not Markdown (message-format.mjs
-// reads those). partial: the text is an excerpt (addressAt).
-// meter: counts the work done, in characters read ({steps}).
+// Plain words use the same ID boundaries as formatted messages. Skip the
+// whole address run even if the address was invalid or the excerpt cut it.
 export function webLinks(text, { partial = false, meter } = {}) {
   const found = [];
   text = String(text ?? '');
   tick(meter, text.length);
-  const last = lastWords(text);
-  let after = 0;
+  const last = lastWords(text), ids = bareIds(text, { partial, last });
+  let after = 0, next = 0;
   for (const start of addressStarts(text)) {
     if (start < after) continue;
     const read = addressAt(text, start, { partial, last, meter });
     if (!read) continue;
     after = read.run;
+    while (next < ids.length && ids[next].end <= start) found.push(ids[next++]);
+    while (next < ids.length && ids[next].start < after) next++;
     if (read.link) found.push(read.link);
   }
-  // A topic's id standing on its own, not inside an address. The addresses
-  // are in order, so one place in them moves forward with the ids.
-  const addresses = found.length;
-  let address = 0;
-  for (const start of topicStarts(text)) {
-    while (address < addresses && found[address].end <= start) address++;
-    if (address < addresses && found[address].start < start + 34) continue;
-    const link = topicAt(text, start);
-    if (link) found.push(link);
+  return found.concat(ids.slice(next));
+}
+
+// One cache for the current page, including misses. Coalesce cards drawn
+// together and share in-flight reads with later renders of the same IDs.
+let lookup = null, proseIds = null;
+export function resolveIdsWith(read, prose = null) {
+  proseIds = prose;
+  if (!read) { lookup = null; return; }
+  const cache = new Map(), waiting = new Map();
+  let scheduled = false;
+  async function flush() {
+    scheduled = false;
+    const all = [...waiting];
+    waiting.clear();
+    for (let i = 0; i < all.length && lookup === find; i += 50) {
+      const batch = all.slice(i, i + 50);
+      let answers;
+      try {
+        const rows = await read(batch.map(([id]) => id));
+        answers = new Map(rows.map(row => [row.id, row]));
+      } catch {
+        // A failed read is not a cached miss. Retry on the next drawing.
+        for (const [id, finish] of batch) { cache.delete(id); finish(null); }
+        continue;
+      }
+      for (const [id, finish] of batch) {
+        const row = answers.get(id);
+        const route = typeof row?.link === 'string' && row.link.startsWith('?') && writtenLink(row.link)?.route;
+        const answer = route && typeof row.title === 'string' && row.title ? { route, title: row.title } : null;
+        cache.set(id, answer);
+        finish(answer);
+      }
+    }
   }
-  return found.sort((a, b) => a.start - b.start);
+  function find(id) {
+    if (!cache.has(id)) {
+      cache.set(id, new Promise(resolve => waiting.set(id, resolve)));
+      if (!scheduled) { scheduled = true; setTimeout(flush, 0); }
+    }
+    return cache.get(id);
+  }
+  lookup = find;
+}
+
+function idNode(doc, words, mark) {
+  const find = lookup, answer = find(words);
+  const draw = result => {
+    const a = anchor(doc, result.title, result);
+    a.title = words; a.dataset.bareId = '';
+    a.dataset.words = String(words.length);
+    return mark(a);
+  };
+  if (answer?.route) return draw(answer);
+  const held = mark(doc.createTextNode(words));
+  answer?.then(result => {
+    if (result && lookup === find && held.parentNode && held.data === words)
+      held.parentNode.replaceChild(draw(result), held);
+  });
+  return held;
 }
 
 // What a link to a topic, or to a message or a Notebook page in one, shows given the topic's name.
@@ -234,6 +288,10 @@ export function writtenLink(target, { meter, localReference = false } = {}) {
 // mark(node): told of each node that stands for the words, an anchor that
 // takes a bare id's place once its topic is named among them.
 export function linkNode(doc, words, link, mark = node => node) {
+  if (link.bare) {
+    if (lookup) return idNode(doc, words, mark);
+    if (!link.route) return mark(doc.createTextNode(words));
+  }
   if (link.reference !== undefined) {
     const reference = doc.createElement('span');
     reference.textContent = words; reference.className = 'words-link words-reference';
@@ -249,12 +307,19 @@ export function linkNode(doc, words, link, mark = node => node) {
 // text as nodes: its words, with each link an anchor. place(node, start,
 // end): told which characters of text each node stands for, an anchor that
 // takes a bare id's place once its topic is named among them.
-export function wordNodes(text, { doc = globalThis.document, partial = false, place = null } = {}) {
+export function wordNodes(text, { doc = globalThis.document, partial = false, place = null, idOffsets = null } = {}) {
   text = String(text ?? '');
   const nodes = [];
   let at = 0;
+  const checkProse = proseIds && /`|~~~|\]\(/.test(text);
   const placed = (start, end) => node => { place?.(node, start, end); return node; };
   for (const link of webLinks(text, { partial })) {
+    // Literal views keep the Markdown marks. Consult the message parser
+    // only if both an ID and syntax that can hide one occur in this text.
+    if (link.bare) {
+      if (checkProse) idOffsets ??= proseIds(text);
+      if (idOffsets && !idOffsets.has(link.start)) continue;
+    }
     if (link.start > at) nodes.push(placed(at, link.start)(doc.createTextNode(text.slice(at, link.start))));
     nodes.push(linkNode(doc, text.slice(link.start, link.end), link, placed(link.start, link.end)));
     at = link.end;

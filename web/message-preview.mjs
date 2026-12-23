@@ -10,9 +10,9 @@
 // ellipsis shortens a line too long for its row. A line over 200 characters,
 // as long as a stack's name may be, ends at a word with "…".
 // Pipeline titles keep their own rule (pipeline-words.mjs, firstLine).
-import { parseBlocks } from './message-format.mjs';
+import { parseBlocks, proseIdOffsets } from './message-format.mjs';
 import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
-import { webLinks } from './links.mjs';
+import { bareIds, webLinks } from './links.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureTime } from './times.mjs';
 
@@ -35,7 +35,7 @@ const plainLine = line => dropEmphasis(line).replace(/\s+/g, ' ').trim();
 function lineOf(words, cut) {
   for (const line of words.text.matchAll(/[^\n]+/g)) {
     const text = plainLine(line[0]);
-    if (text) return { text, partial: words.at(line.index + line[0].trimEnd().length) === cut };
+    if (text) return { text, raw: line[0], partial: words.at(line.index + line[0].trimEnd().length) === cut };
   }
   return null;
 }
@@ -53,10 +53,12 @@ function blockLine(block, cut) {
     const row = block.head.cells.some(cell => cell.text) ? block.head :
       block.rows.find(line => line.cells.some(cell => cell.text));
     if (!row) return null;
-    const text = plainLine(row.cells.map(cell => cell.text).filter(Boolean).join(' | '));
-    return text ? { text, partial: false } : null;
+    const raw = row.cells.map(cell => cell.text).filter(Boolean).join(' | '), text = plainLine(raw);
+    return text ? { text, raw, partial: false } : null;
   }
-  return block.words ? lineOf(block.words, cut) : null;
+  const line = block.words && lineOf(block.words, cut);
+  if (line && block.kind === 'code') line.code = true;
+  return line;
 }
 
 // The first line of the author's own words in blocks, else that of the first quote.
@@ -96,6 +98,21 @@ function previewText(item, { text, quoted }) {
   return attached.length ? bounded(`Attached: ${attached.join(', ')}`) : '';
 }
 
+// Dropping backticks for the fold must not turn a code sample into a
+// link. Project only complete ID spans from the original first line.
+function foldedIds(line, text) {
+  if (line.code) return new Set();
+  if (!/[`*~_]|\]\(/.test(line.raw) || !bareIds(text).length) return null;
+  const prose = proseIdOffsets(line.raw), positions = new Set();
+  for (const { start, end } of bareIds(line.raw)) {
+    if (!prose.has(start)) continue;
+    const right = plainLine(line.raw.slice(0, end)).length + (line.quoted ? 1 : 0);
+    if (right > text.length) break;
+    positions.add(right - (end - start));
+  }
+  return positions;
+}
+
 // A folded row parses links before adding the closing quote. The synthesized
 // mark cannot complete an address that runs to the end of the stored excerpt.
 export function messagePreviewParts(item, { folded = false } = {}) {
@@ -104,7 +121,7 @@ export function messagePreviewParts(item, { folded = false } = {}) {
   const full = line.quoted ? `“${line.text}”` : line.text;
   const suffix = line.quoted && text === full ? '”' : '';
   const cutsWord = text === full ? line.partial : full[text.length - 1] !== ' ';
-  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord };
+  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord, idOffsets: foldedIds(line, text) };
 }
 
 export function messagePreview(item) {

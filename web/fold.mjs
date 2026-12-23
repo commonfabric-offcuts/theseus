@@ -63,7 +63,7 @@ export function paintFoldWords(entry, message, nameOf) {
   if (fold) {
     if (nameOf) fold.nameOf = nameOf;
     const item = messagePreviewParts(message, { folded: true });
-    linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    linkWords(fold.words, foldWords(item), { partial: cutShort(item), idOffsets: item.idOffsets });
     fold.words.prepend(fold.recipients);
     if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
     fold.wordsRevision = revisionOf(message);
