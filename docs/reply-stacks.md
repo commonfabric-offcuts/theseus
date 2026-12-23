@@ -582,6 +582,13 @@ Both the message attachment menu and the Files rail offer these actions for
 PDFs and other files. A file tile shows its name, type and size. Pressing
 it opens the attachment directly, just as it opens from the message.
 A moved file takes the reader to its message in the destination topic.
+
+In a topic, **Pin to top** or **Unpin** follows **Copy link** on a saved
+Knowledge Link. Readers who can save a preview can pin it in one step.
+Private shares stay private. The pin shows the site's icon, title and host.
+Press it to open the address, or use its menu to open, copy or unpin it.
+A removed Link shows **Link removed** and offers only **Unpin**.
+
 A wiki header and its popped-out Notes window pin the wiki page to the
 current Feed. From outcome Knowledge, that Feed belongs to the outcome’s
 Conversation, even when the wiki belongs to another topic. Opening the

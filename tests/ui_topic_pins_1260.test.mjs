@@ -830,3 +830,80 @@ test('1599 expanded dossier and cover pins offer Mark done independently of Ask 
     assert.equal(offer(), undefined);
   }
 });
+
+test('1665 Link pins open directly, track the latest save and clear all destinations when removed', async t => {
+  const link = { kind: 'link', id: '9', link_seq: 12, title: 'Harbor '.padEnd(300, 'X'), url: 'https://www.harbor.test/pier' };
+  const { pins, items, calls } = setup(t, [link]);
+  pins.workspaceId = 'w1';
+  const copied = [], opened = [], create = pins.doc.createElement;
+  pins.doc.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'a') node.click = () => opened.push([node.href, node.target, node.rel]);
+    return node;
+  };
+  pins.copyLink = url => copied.push(url);
+  let menu;
+  pins.openMenu = options => {
+    menu = options;
+    return { root: pins.doc.createElement('div') };
+  };
+  await pins.start();
+  const [row] = pins.rows.values();
+  assert.equal(row.panel, undefined);
+  assert.equal(row.caption.textContent, 'harbor.test');
+  assert.equal(row.button.querySelector('.link-favicon').src, 'https://www.harbor.test/favicon.ico');
+  assert.equal(row.button.querySelector('.link-favicon').referrerPolicy, 'no-referrer');
+  assert.equal(pins.linkItems(12, 'w1')[0].label, 'Unpin');
+  assert.deepEqual(pins.linkItems(12, 'other'), []);
+  await row.button.onclick();
+  pins.menu(row, row.button);
+  assert.equal(menu.heading, link.title);
+  assert.deepEqual(menu.items.map(item => item.label), ['Open', 'Copy link', 'Unpin']);
+  await menu.items[0].act();
+  await menu.items[1].act();
+  assert.deepEqual(opened, Array(2).fill([link.url, '_blank', 'noopener noreferrer']));
+  assert.deepEqual(copied, [link.url]);
+  const old = menu;
+  items.set(link.id, { kind: 'link', id: link.id, gone: true });
+  await pins.refresh();
+  assert.equal(pins.menuState, null);
+  assert.equal(row.title.textContent, 'Link removed');
+  assert.equal(row.caption.textContent, '');
+  assert.equal(row.button.querySelector('.link-favicon'), null);
+  assert.equal(row.button.getAttribute('aria-label'), 'Link removed');
+  await old.items[1].act();
+  await row.button.onclick();
+  assert.equal(copied.length, 1);
+  assert.equal(opened.length, 2);
+  pins.menu(row, row.button);
+  assert.deepEqual(menu.items.map(item => item.label), ['Unpin']);
+  await menu.items[0].act();
+  assert.deepEqual(calls.find(call => call[0] === 'write'),
+    ['write', { topic_id: topic, link_seq: 9 }, { kind: 'link', pinned: false }]);
+});
+
+test('1665 Link choices use the saved sequence, and never pin after navigation or a failed save', async t => {
+  const { pins, items } = setup(t);
+  pins.workspaceId = 'w1';
+  pins.doc.body = pins.doc.byId('body');
+  const writes = [];
+  pins.send = async (target, args) => {
+    writes.push([target, args]);
+    items.clear();
+    if (args.pinned) items.set('5', { id: '5', kind: 'link', link_seq: 8, title: 'Guide', url: 'https://guide.test/' });
+    return { status: 'committed', result: { changed: true } };
+  };
+  await pins.start();
+  await pins.linkItems(null, 'w1', async () => 8)[0].act();
+  assert.equal(pins.doc.body.querySelector('[role=status]').text, 'Saved to Links and pinned.');
+  const unpin = pins.linkItems(8, 'w1')[0];
+  assert.equal(unpin.glyph, 'unpin');
+  await unpin.act();
+  assert.equal(pins.linkItems(8, 'w1')[0].glyph, 'pin');
+  await assert.rejects(pins.linkItems(null, 'w1', async () => { throw Error('Save refused'); })[0].act(), /Save refused/);
+  pins.send = async () => ({ status: 'rejected', error: { message: 'Pin refused.' } });
+  await assert.rejects(pins.linkItems(null, 'w1', async () => 9)[0].act(), /Saved to Links\. Pin refused\./);
+  pins.send = async () => assert.fail('Must not pin after navigation');
+  await pins.linkItems(null, 'w1', async () => { pins.current = () => false; return 9; })[0].act();
+  assert.deepEqual(writes, [true, false].map(pinned => [{ topic_id: topic, link_seq: 8 }, { kind: 'link', pinned }]));
+});
