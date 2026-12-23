@@ -86,7 +86,11 @@ async function check(width, look, strip) {
     const waiting = page.locator('#outline-only-waiting');
     await waiting.locator('.n').filter({hasText:/^3$/}).waitFor();
     assert.ok(report.reads.some(([name,lane,w]) => name === 'for_you' && lane === 'background' && w === 'w-people'));
-    assert.equal(await page.locator('.ol-conversation-waiting').first().textContent(), '2');
+    // The outcome badge includes unread named Tells until the visible
+    // Signage feed records read-through. The Waiting pill only counts waits.
+    const outcomeBadge = page.locator('.ol-conversation-waiting').first();
+    await outcomeBadge.filter({hasText:/^2$/}).waitFor({state:'attached'});
+    assert.equal(await waiting.locator('.n').textContent(), '3');
     await shot('rail');
     await press(waiting);
     assert.equal(await waiting.getAttribute('aria-pressed'),'true');
