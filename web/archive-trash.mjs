@@ -45,7 +45,11 @@ export class ArchiveTrash {
     this.clear();
   }
 
-  show(visible) {
+  show(visible, total) {
+    if (total !== this.total) {
+      this.total = total;
+      this.paintCount();
+    }
     if (visible === this.visible) return;
     this.visible = visible;
     this.fold.show(visible);
@@ -55,7 +59,7 @@ export class ArchiveTrash {
 
   invalidate() {
     this.epoch++;
-    if (this.root.hidden) this.count.textContent = '';
+    if (this.root.hidden && this.total === undefined) this.count.textContent = '';
   }
 
   reload() {
@@ -107,7 +111,7 @@ export class ArchiveTrash {
 
   close() {
     // Remember a complete count while folded, never a partial or stale page.
-    const count = this.loadedAt === this.epoch ? this.count.textContent : '';
+    const count = this.total !== undefined || this.loadedAt === this.epoch ? this.count.textContent : '';
     this.clear();
     this.count.textContent = count;
   }
@@ -229,8 +233,14 @@ export class ArchiveTrash {
     }
   }
 
+  paintCount() {
+    const total = this.total ?? (this.loaded && this.cursor === null ? this.rows.size : 0);
+    this.count.textContent = total ? String(total) : '';
+    this.summary.setAttribute('aria-description', total ? `${total} dossier${total === 1 ? '' : 's'}` : '');
+  }
+
   paint() {
-    this.count.textContent = this.loaded && this.cursor === null && this.rows.size ? String(this.rows.size) : '';
+    this.paintCount();
     this.notice.textContent = this.attempt ? 'Loading Trash…' : this.failed ? 'Could not load Trash.'
       : this.loaded && this.cursor === null && this.rows.size === 0 ? 'Trash is empty.' : '';
     this.more.hidden = this.cursor === null && !this.failed;

@@ -7,7 +7,7 @@ import json
 
 from .contract import LIMITS, Refusal, _identifier
 from .dossier_tags import MAX_TAGS, _tag_name, shown_tags
-from .stacks import StackRoots, dossier_members
+from .stacks import EMPTY, StackRoots, current_acts, dossier_members
 
 
 SELECTION_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
@@ -32,17 +32,21 @@ class DossierSelection:
             requested = {"key": key, "name": existing["name"] if existing else name}
 
         roots = StackRoots(db, actor)
-        available, unavailable = [], []
+        available, unavailable = {}, []
         for mid in ids:
             try:
-                self._acted_message(db, actor, {"message_id": mid}, topic=topic)
+                message, _ = self._acted_message(db, actor, {"message_id": mid}, topic=topic)
                 canonical = roots.root(mid)
             except Refusal as error:
                 if error.code not in ("FORBIDDEN", "STACK_CHANGED"):
                     raise
                 canonical = None
-            (available if canonical == mid else unavailable).append(mid)
+            if canonical == mid:
+                available[mid] = message
+            else:
+                unavailable.append(mid)
 
+        ids = list(available)
         members = {
             row["root"]: (row["through"], json.loads(row["stars"]))
             for row in db.execute(
@@ -55,19 +59,32 @@ class DossierSelection:
                   ORDER BY a.revision DESC LIMIT 1
                 )
                 GROUP BY p.root
-                """, {"roots": json.dumps(available), "actor": actor})
+                """, {"roots": json.dumps(ids), "actor": actor})
         }
         items = []
-        for mid in available:
+        acts = current_acts(db, actor, ids, source_items=False, section_times=False)
+        closed = self._closed(db, topic["workspace_id"])
+        for mid, message in available.items():
             through, stars = members[mid]
             item = {"message_id": mid, "through": through, "starred": bool(stars), "stars": stars}
+            state = acts.get(mid, EMPTY)
+            item["cover_revision"] = state["cover_revision"]
+            item["cover_refresh_pending"] = (state["cover_refresh"] or {}).get("state") == "pending"
+            item["cover_refresh_eligible"] = False
+            if closed is None and not item["cover_refresh_pending"]:
+                try:
+                    _, plan = self._plan_refresh(db, actor, message, topic, "cover", item, acts=state)
+                    item["cover_refresh_eligible"] = plan is not None
+                except Refusal as error:
+                    if error.code not in ("COVER_WRITER_IS_YOU", "COVER_WRITER_UNAVAILABLE"):
+                        raise
             for kind in ("star", "fold", "aside", "trash"):
-                item[kind + "_revision"] = self._act_revision(db, mid, kind, actor)
+                item[kind + "_revision"] = state.get(kind + "_revision", 0)
             if requested is not None:
                 _, item["tag_revision"] = self._dossier_tag_state(db, actor, mid, requested["key"])
             items.append(item)
 
-        tags, full = _tag_summary(db, actor, topic["workspace_id"], available) if may_tag else ([], 0)
+        tags, full = _tag_summary(db, actor, topic["workspace_id"], ids) if may_tag else ([], 0)
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "unavailable": unavailable,
                   "tags": tags, "at_tag_limit": full, "commit_seq": self._commit_seq(db)}
         if requested is not None:

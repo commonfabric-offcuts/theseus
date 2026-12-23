@@ -865,9 +865,9 @@
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}
 /* 963: formatted standing words use the message body face and reading size.
    Literal covers keep their existing type and pixels. */
-.cover-stands.formatted{display:block;font-size:1rem;font-weight:400;line-height:1.5;white-space:normal}
+.cover-stands.formatted{display:block;font-size:1rem;font-weight:400;white-space:normal}
 .cover-stands.formatted .md-block+.md-block{margin-top:.45rem}
-#reader-cover .cover-stands.formatted{font-size:.95rem;line-height:1.6}
+#reader-cover .cover-stands.formatted{font-size:.95rem}
 .cover-stands:has(.cover-section){width:100%}
 .cover-heading:has(.md-table-wrap){grid-column:1 / -1}
 .cover-stands:has(.md-table-wrap){width:100%;min-width:0}
@@ -1920,6 +1920,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait .ask-choice-lines > :is(.ask-choice-other,.ask-review-trigger){margin-inline-end:0}
 .cover-reader-wait .ask-choice-lines:has(> .ask-choice-chip[data-wrapped]){padding-block-end:0}
 .cover-reader-wait .ask-choice-other{border-color:transparent;border-style:solid;text-decoration:underline}
+.cover-payload-acceptance .ask-snooze{border:1px dashed var(--muted);text-decoration:none}
 .cover-choice-destination{
   justify-self:start;background:none;border:0;color:var(--muted);font-size:.78rem;font-weight:650;
   text-decoration:underline;cursor:pointer;min-block-size:28px;padding:0;text-align:start;overflow-wrap:anywhere

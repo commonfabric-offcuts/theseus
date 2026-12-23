@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""One reader-owned action on a set of canonical dossiers."""
+"""One action on a set of canonical dossiers."""
 
 import json
 
@@ -28,6 +28,8 @@ def _integer(value, name, minimum=0):
 
 def _target_fields(act, options):
     fields = {"message_id", "revision"}
+    if act == "stack.cover_refresh" and not options:
+        return {"message_id", "cover_revision"}
     if act == "stack.clear_new" and not options:
         return {"message_id", "through"}
     if act == "message.star":
@@ -42,7 +44,7 @@ def _target_fields(act, options):
             return fields | {"through"}
     if act == "stack.trash" and set(options) == {"trashed"} and options["trashed"] is True:
         return fields | {"through"}
-    raise Refusal("INVALID_ARGUMENT", "Choose one of star, tag, Move below More, Clear New, or Move to Trash and its arguments")
+    raise Refusal("INVALID_ARGUMENT", "Choose one of star, tag, Move below More, Clear New, Update cover, or Move to Trash and its arguments")
 
 
 def _batch_targets(targets, fields):
@@ -59,6 +61,8 @@ def _batch_targets(targets, fields):
         seen.add(root)
         if "revision" in target:
             _integer(target["revision"], "revision")
+        if "cover_revision" in target:
+            _integer(target["cover_revision"], "cover_revision")
         if "through" in target:
             _integer(target["through"], "through", minimum=1)
         if "fold_revision" in target:
@@ -207,8 +211,11 @@ class DossierBatch:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
                 if notice_roots is not None and (root not in notice_roots or each["through"] != message["seq"]):
                     raise Refusal("STACK_CHANGED", "A notice has changed. Open Dossiers and try again.")
-                changes = self._preflight_batch_act(db, actor, message, each, act, options, tag, latest,
-                                                    envelope["operation_id"])
+                if act == "stack.cover_refresh":
+                    _, changes = self._plan_refresh(db, actor, message, topic, "cover", each)
+                else:
+                    changes = self._preflight_batch_act(db, actor, message, each, act, options, tag, latest,
+                                                        envelope["operation_id"])
                 if changes:
                     plans.append((root, changes))
                 else:
@@ -230,6 +237,15 @@ class DossierBatch:
             ]
         if not plans:
             return result, []
+        if act == "stack.cover_refresh":
+            affected = []
+            for root, plan in plans:
+                sent, notices = self._send_refresh(db, actor, envelope["operation_id"], plan)
+                result["changes"].append({"message_id": root, "request_id": sent["refresh"]["request_id"],
+                                          "refresh_revision": sent["refresh_revision"]})
+                affected.extend(notices)
+            result["acts_version"] = max(row["version"] for row in affected if row["kind"] == "acts")
+            return result, affected
         if trash:
             result["acts_before"] = _seen_acts(db, actor, topic_id)
         version = _act_version(db) if act == "stack.tag" else None
@@ -443,6 +459,8 @@ class DossierBatch:
         if receipt.get("status") != "committed" or forward.get("topic_id") != topic["id"]:
             raise Refusal("FORBIDDEN", "No committed dossier batch of yours in this topic")
 
+        if forward["act"] == "stack.cover_refresh":
+            raise Refusal("FORBIDDEN", "A cover refresh request cannot be undone")
         result = {"topic_id": topic["id"], "undo_of": forward_id, "changed": forward["changed"], "changes": []}
         if not forward["changes"]:
             return result, []

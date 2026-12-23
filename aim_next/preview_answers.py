@@ -28,11 +28,13 @@ _ASKS = MEMBERS + (
 )
 
 
-def _answer_reply(db, ask, owner, start):
+def _answer_reply(db, ask, owner, start, decision_id):
     # Apply the same direct-reply fences as answered_since. A written reply
-    # to a human go-ahead can qualify only through its recorded answer act.
+    # to a human go-ahead needs its answer act. Only the already validated
+    # decision in this write can arrive before its operation row.
     return db.execute(
-        "SELECT m.id,m.seq,m.author_id,m.private_to,m.sent_ms,:go_ahead AND o.kind='message.answer' AS explicit "
+        "SELECT m.id,m.seq,m.author_id,m.private_to,m.sent_ms,"
+        ":go_ahead AND (o.kind='message.answer' OR m.id=:decision) AS explicit "
         "FROM messages m INDEXED BY message_reply_links "
         "LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
         "WHERE m.reply_to=:ask AND m.author_id=:owner AND o.kind IS NOT 'action.run' "
@@ -41,21 +43,21 @@ def _answer_reply(db, ask, owner, start):
         "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=:question_back||m.id)) "
         "AND (m.seq<:start OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
         "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
-        "AND (NOT :go_ahead OR m.seq<:start OR o.kind IN ('message.answer','message.close_stale')) "
+        "AND (NOT :go_ahead OR m.seq<:start OR o.kind IN ('message.answer','message.close_stale') OR m.id=:decision) "
         "AND " + ACTIVE + " ORDER BY m.sent_ms,m.seq",
         dict(ask=ask["id"], owner=owner, writer=ask["author_id"], closed_ms=ask["closed_ms"],
-             question_back=QUESTION_BACK, start=start, go_ahead=ask["go_ahead"]),
+             question_back=QUESTION_BACK, start=start, go_ahead=ask["go_ahead"], decision=decision_id),
     )
 
 
-def _answer_value(db, reader, ask, owner, since, start):
+def _answer_value(db, reader, ask, owner, since, start, decision_id):
     base = {"how": "answer", "by": owner}
     thumb_ms = ask["thumb_ms"]
     thumb = None if thumb_ms is None or thumb_ms < since else (
         thumb_ms, ask["seq"], dict(base, at_ms=thumb_ms, ask_id=ask["id"], thumb=True))
     choice = (json.loads(ask["value"]).get("choice") if ask["value"] else None) or {}
     first_reply = True
-    for reply in _answer_reply(db, ask, owner, start):
+    for reply in _answer_reply(db, ask, owner, start, decision_id):
         if withheld(reply["id"]):
             continue
         # A follow-up to an already answered Ask doesn't answer it again.
@@ -78,7 +80,7 @@ def _answer_value(db, reader, ask, owner, since, start):
     return thumb
 
 
-def preview_answers(db, reader, requested):
+def preview_answers(db, reader, requested, *, decision_id=None):
     """Project acceptance only for the supplied pending preview/page covers."""
     if not requested:
         return {}
@@ -102,7 +104,7 @@ def preview_answers(db, reader, requested):
             for ask in rows:
                 if withheld(ask["id"]):
                     continue
-                answer = _answer_value(db, reader, ask, owner, since, start)
+                answer = _answer_value(db, reader, ask, owner, since, start, decision_id)
                 if (answer is not None and (earliest is None or answer[:2] < earliest[:2])
                         and not record_ask(db, ask["id"], source["workspace_id"], topic)):
                     earliest = answer

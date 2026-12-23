@@ -18,7 +18,7 @@ PAGE = {"name", "kind", "description", "notes", "sections"}
 SECTION = {"name", "view", "facts", "tasks"}
 VIEW = {"kind", "section", "filter", "order", "columns", "rows", "layout", "expected_unit"}
 COMMON = {"subject", "words", "date_ms", "source"}
-FACT = COMMON | {"kind", "field", "value", "one", "unchecked"}
+FACT = COMMON | {"kind", "field", "value", "one", "unchecked", "answers"}
 TASK = COMMON | {"owner", "from"}
 
 
@@ -80,6 +80,8 @@ def _entry(entry, path, task, parse_date):
     else:
         if row.get("kind", "fact") not in (*FACT_KINDS, "question") or row.get("kind") == "task":
             raise Refusal("INVALID_ARGUMENT", f"Choose a fact kind at {path}.kind or put a task in tasks")
+        if "answers" in row:
+            _identifier(row["answers"], path + ".answers")
         _label(row.get("field", "Note"), path + ".field")
         if row.get("value") is not None:
             _knowledge_text(row["value"], path + ".value")

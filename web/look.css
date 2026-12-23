@@ -62,7 +62,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-head{border-bottom-color:#e2dccf}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .notebook-sheet-title{font-family:var(--look-book);font-weight:700;font-size:1.25rem;letter-spacing:0}
-    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem;line-height:1.6}
+    :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) :is(.deck-opening,.deck-words){font-family:var(--look-book);font-size:1.04rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-opening{font-size:1.12rem}
     :is(dialog.notebook-sheet-dialog,.wiki-notes-editor) .deck-card:not(.deck-tinted) .deck-words{color:#4a463e}
   }
@@ -549,13 +549,16 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   font-family: var(--editorial-type);
   font-size: 15.5px;
   font-weight: 400;
-  line-height: 1.45;
 }
 
 :root[data-type=editorial] :is(.notebook-reading-words, .deck-opening, .deck-words, .deck-title,
   .notebook-sheet-title, dialog.notebook-sheet-dialog :is(.deck-opening, .deck-words, .notebook-sheet-title)) {
   font-family: var(--editorial-type);
   font-size: 16px;
+}
+
+:root[data-type=editorial] :is(.folded-words, .cover-stands-body, .deck-title, .notebook-sheet-title,
+  .notebook-reading-words:not(.deck-opening, .deck-words, .page-here-body)) {
   line-height: 1.45;
 }
 
@@ -692,5 +695,67 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --things-quiet: var(--dock-heading);
       --ink: var(--dock-ink);
     }
+  }
+}
+
+/* Use the reading surface's own ink and accent, including tinted cards. */
+:root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
+  .message-preview, :where(#source-body:not([data-designed]:not([data-designed-plain]))),
+  .cover-stands, .cover-section-body, .wiki-prose-paragraph) {
+  --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
+  line-height: 1.7;
+
+  &:not(.deck-opening) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
+
+  :root[data-look=black] & {
+    --reading-code: color-mix(in srgb, var(--ink) 76%, transparent);
+  }
+
+  :is(strong, b, h1, h2, h3, h4, .md-heading) {
+    --terminal-weight: 600;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  :is(li + li, .md-item + .md-item, .md-list-passage + .md-list-passage) { margin-top: .4em; }
+
+  .md-code {
+    --terminal-weight: 400;
+    background: none;
+    color: var(--reading-code);
+    border-radius: .2rem;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* Keep the editable Copy slot legible even while its control is hidden. */
+  .md-code.inline-code-editable {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+  .md-code:not(.inline-code-editable) { padding: 0; }
+
+  .md-code.inline-code-click:is(:hover, :focus-visible, [data-copy-focus], [data-copied],
+    :has(> .inline-code-copy:focus-visible)) {
+    --reading-code-fill: color-mix(in srgb, var(--ink) 12%, transparent);
+    background: var(--reading-code-fill);
+    box-shadow: 0 0 0 .22em var(--reading-code-fill);
+    outline: none;
+  }
+
+  /* Terminal sets line height and font size on each element. Keep the prose
+     spacing and relative code size without changing its compact controls. */
+  :root[data-type=terminal] & {
+    &,
+    :where(.md-p, .md-quote, .md-list, .md-list-passage, .md-item, .md-item-words,
+      .sentence-paragraph, .wiki-prose-sentence, p, blockquote, ul, ol, li, h1, h2, h3, h4,
+      strong, b, em, i, s, del, a, .md-code):not(:where(.md-fence *, .md-pre *, .md-box *,
+        .md-table *, button:not(.message-card) *, a[role=button], [role=menu] *)) {
+      line-height: 1.7 !important;
+    }
+
+    .md-code { font-size: .88em !important; }
   }
 }

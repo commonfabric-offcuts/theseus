@@ -42,9 +42,9 @@ test('1060 a page moved to an outcome retains its own scoped rail menu',async()=
 });
 
 test('862 a Topic row opens its named shared menu without navigating or sending', async () => {
-  const f = fixture('topic'); await f.menus.open(f.row);
+  const f = fixture('topic'); f.row.href = '?topic=t'; await f.menus.open(f.row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
+  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Open in new tab', 'Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
   assert.deepEqual(f.sent, []);
 });
 
@@ -59,13 +59,20 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   }, { workspace_id: 'w' });
   const pages = new TopicPages('i', 'w', null);
   assert.equal(pages.accept(answer), true); assert.equal(pages.items.length, 1);
-  const row = TopicRail.prototype.row.call({ links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
+  const row = TopicRail.prototype.row.call({ outline: true, links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
     question: () => null, activate() { assert.fail('menu opening navigated'); } }, pages.items[0]);
   f.outline.list.append(row);
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);
   await f.menus.open(row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.equal(f.shown.length, 0); assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
+  assert.equal(f.shown.length, 1);
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Open in new tab']);
+  const tabs = [];
+  f.doc.defaultView.open = (...args) => tabs.push(args);
+  f.shown[0].items[0].act();
+  assert.equal(row.dataset.href, '?topic=t');
+  assert.deepEqual(tabs, [[row.dataset.href, '_blank', 'noopener']]);
+  assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });
 
 test('862 a starred Notebook row opens the existing list from one named read', async () => {
@@ -368,7 +375,7 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
   env.forYouDismissals = () => new Map();

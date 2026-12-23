@@ -19,7 +19,7 @@ PREFIX = 'assessment.v1:'
 THREAD = 'assessment_thread.v1:'
 ROLLOUT_RETIREMENT = 'hosted_rollout_retirement.v1:'
 ACTIVE = 'assessment_active.v1:'
-REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr')
+REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr', 'long_reason')
 RECOMMENDATIONS = frozenset(('continue', 'remove-blocker', 'clarify-scope', 'add-help',
                              'refresh-context', 'replace-member', 'replace-team'))
 DECISIONS = frozenset(('retain', 'remove-blocker', 'clarify-scope', 'add-help', 'refresh', 'replace', 'end'))
@@ -223,9 +223,10 @@ class Assessments:
         advisory = receipt_fields(result)
         if advisory:
             record['report_advisory'] = advisory
-        if 'no_tldr' in args:
-            # The native result's original reason is part of the report fingerprint.
-            record['report_no_tldr'] = args['no_tldr']
+        # The native result's original reasons are part of the report fingerprint.
+        for key in ('no_tldr', 'long_reason'):
+            if key in args:
+                record['report_' + key] = args[key]
         self._save_assessment(db, record)
         return {'assessment_id':record['id'], 'message_id':result['message_id'],
                 'reply_basis':result.get('reply_basis'), **advisory}, affected

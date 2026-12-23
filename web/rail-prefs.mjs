@@ -21,6 +21,8 @@ export function resetPrefs(panel) {
   const changes = [];
   for (const group of panel.querySelectorAll('.pref-row [role="group"]')) {
     const name = group.dataset.switch ?? group.parentElement.dataset.pref;
+    // Account choices are searchable preference rows but do not reset with this device.
+    if (!Object.hasOwn(defaults, name)) continue;
     const before = group.querySelector(selected);
     const next = [...group.querySelectorAll('button')].find(button =>
       (button.dataset.value ?? button.dataset.dimSet) === defaults[name]);
@@ -231,7 +233,7 @@ export function railPrefs(doc) {
     if (active !== next) {
       active = next;
       if (next === 'Help') return showGuide(panel.querySelector('.interaction-guide dl'));
-      if (next === 'You') { account?.open(); return; }
+      if (next === 'You') { account?.open?.(); return; }
       // The shortcut can restore Health before bootstrap connects its view.
       // Leave a pending page inactive so connect's render still loads it.
       if (!pages) active = undefined;
@@ -383,9 +385,9 @@ export function railPrefs(doc) {
       const at = doc.activeElement;
       return open(!at || at === doc.body || at === doc.documentElement ? start : at, null, 'Help');
     },
-    account(bootstrap, viewer, signOut, grants) {
+    account(bootstrap, viewer, signOut, actions) {
       account?.clear();
-      account = personAccount(start, panel, bootstrap, viewer, shortcut, signOut, grants);
+      account = personAccount(start, panel, bootstrap, viewer, shortcut, signOut, actions);
       if (visiblePage() === 'You' || (panel.open && search.value.trim())) {
         active = undefined;
         render();

@@ -8,6 +8,8 @@ import { Element } from './fixtures/mini_dom.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { paintRemoval } from '../web/message-removal.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
+import { appendOutside } from '../web/outside-agent.mjs';
+import { MessageChanges } from '../web/message-changes.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
@@ -56,6 +58,49 @@ function authorFixture(t, data=item()) {
  const paint=new Function(...Object.keys(env),code+';return paintCardAuthor;')(...Object.values(env));
  return {...f,card,author,env,paint};
 }
+
+test('1678 pin edits work outside the feed window and preserve the byline and other revisions', t => {
+  const f = authorFixture(t);
+  const data = item('pin', 2, {
+    revision: 2, edited_ms: 1795620000000, outside: true, outside_owner: 'Sam', whisper: true, private_to: 'reader',
+    struck: { revision: 1, cuts: [{ at: 0, words: 'old ' }], added: [] },
+  });
+  const cards = [data, { ...data, revision: 3 }, { ...data, id: 'other' }].map(record => {
+    const card = f.doc.createElement('article'), author = f.doc.createElement('header'), preview = f.doc.createElement('p');
+    card.dataset.pinMessage = record.id;
+    card.className = 'message-card';
+    author.className = 'message-author';
+    preview.className = 'message-preview';
+    card.append(author, preview);
+    f.list.append(card);
+    return { card, author, preview, record };
+  });
+  const draws = [];
+  const env = {
+    ...f.env, appendOutside, paintCardAuthor: f.paint, views: { messages: f.messages }, reader: null, keepListAnchor: paint => paint(),
+    messageChanges: new MessageChanges('test', 'reader'), displayRules: () => [],
+    topicPins: { forEachCard: visit => cards.forEach(({ card, record }) => visit(card, record)) },
+    redrawMessageWords: (preview, rules, options) => draws.push([preview, options.showChanges]),
+  };
+  delete env.toggleMessageChanges;
+  const code = slice('function paintPinnedAuthor(', '// Who the composers may whisper to') +
+    slice('function toggleMessageChanges(', 'function redrawTextDisplay(');
+  const paint = new Function(...Object.keys(env), code + ';return paintPinnedAuthor;')(...Object.values(env));
+  for (const { author, record } of cards) paint(author, record);
+  const [{ author, preview }] = cards;
+  const toggle = () => author.querySelector('.message-changes-toggle');
+  toggle().focus();
+  const history = author.querySelector('.message-edit-history-button');
+  for (const label of ['Show changes', 'Accept changes']) {
+    toggle().click();
+    assert.equal(toggle().getAttribute('aria-label'), label);
+    assert.equal(f.doc.activeElement, toggle());
+    assert.equal(author.querySelector('.message-edit-history-button'), history);
+    assert.equal(author.querySelectorAll('.outside-provenance').length, 1);
+    assert.equal(author.querySelector('.whisper-label').textContent, ' · whisper to you');
+  }
+  assert.deepEqual(draws.map(([node, shown]) => [node === preview, shown]), [[true, false], [true, true]]);
+});
 
 test('1264 unchanged reply context keeps original text/link nodes without structural writes',t=>{
  const f=fixture(t),line=f.doc.createElement('span');line.root=true;
