@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import dossier_order
 from .ask_guidance import open_answer_reason
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
@@ -154,19 +155,30 @@ class AskCover:
             result["wiki_record"] = batch
             affected.extend(changes)
         if not stale and ordinal == question.get("closes"):
-            root = StackRoots(db, actor).root(reply["message_id"])
+            roots = StackRoots(db, actor)
+            root = roots.root(reply["message_id"])
             # The choice was offered in the linked dossier. A later join
             # can move the reply under an unrelated root.
             if root == link["root_id"] and not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 through = reply["seq"]
-                revision = self._act_revision(db, root, "aside", actor) + 1
+                # A directed reply can return a dossier without replacing its aside.
+                # Read the old boundary and revision together before recording Done.
+                from .dossier_feed import _archived
+                prior = db.execute(
+                    "SELECT revision,json_extract(value,'$.through') FROM message_acts "
+                    "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
+                    (root, actor)).fetchone()
+                previous_revision, boundary = prior or (0, None)
+                before = {"below": _archived(db, actor, topic_id, root, boundary, {"roots": roots, "human_reader": True}),
+                          "order_key": dossier_order.rank(db, actor, topic_id, root)["key"]}
+                revision = previous_revision + 1
                 self._clear_archive_new(db, actor, message, through)
                 done = {"ask_id": ask_id, "reply_id": reply["message_id"]}
                 version = self._record_act(db, "aside", message, actor, actor, {
                     "through": through, "done": done,
                 }, revision)
-                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision}
+                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision, "before": before}
                 affected.append({"kind": "acts", "id": topic_id, "version": version})
                 result.update(self._wiki_dossier_marked_done(db, actor, topic, message, done))
         return result, affected

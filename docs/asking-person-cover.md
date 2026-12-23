@@ -42,11 +42,17 @@ still applies. Its delivery is settled for that person and the archive
 boundary advances in the same transaction. A later Ask, a different
 author, or a reply to other writing follows the ordinary return rules.
 
-The choice receipt includes `archived: {root_id, through, aside_revision}`
-when it archives the dossier. Done is recorded on the chooser’s archive
-entry. The shelf shows ✓ Done. Undo uses `stack.aside` with
-`through: null` at that revision and restores the pre-choice order key
-([dossier-order.md](dossier-order.md)). If an acknowledgement advances the
+When the choice archives the dossier, the receipt includes
+`archived: {root_id, through, aside_revision, before}`. Core captures
+`before` for the chooser in the same transaction, just before archiving.
+`before.below` is true if the dossier was still archived. A newer directed
+reply or Ask can already have returned it to the feed. `before.order_key`
+is the original numeric [order key](dossier-order.md), including any fraction.
+Replay returns the stored receipt, so older receipts can lack `before`.
+
+The shelf shows ✓ Done. Offer Undo only when `before.below` is false.
+Undo sends `stack.aside` for `root_id` with `through: null` and
+`key: before.order_key` at the returned `aside_revision`. If an acknowledgement advances the
 revision, Undo can retry while the archived entry still names the same Ask
 and choice reply. The answer stays recorded.
 
