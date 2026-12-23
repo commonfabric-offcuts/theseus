@@ -226,7 +226,7 @@ try {
     const moveInPage = async (target, back = false) => {
       const marker = await page.evaluate(() => (window.dossierFixtureMarker ??= Math.random()));
       if (back) await page.evaluate(() => history.back());
-      else await page.locator(`#rail a[href$="topic=${target}"]`).first().evaluate(node => node.click());
+      else await page.locator(`#outline a.nav-item[data-topic-id="${target}"]`).first().evaluate(node => node.click());
       await page.waitForURL(url => url.searchParams.get('topic') === target);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.evaluate(() => window.dossierFixtureMarker), marker, 'the topic changes within the page');

@@ -2234,7 +2234,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const start = await placeOf(p);
       // What the person would see ringed: anything in either rail that matches :focus-visible, and the heading's own outline.
       const rings = () => p.evaluate(`(()=>{const h=document.getElementById('topic-title');
-        return {rails:[...document.querySelectorAll('#rail :focus-visible, #things :focus-visible')].map(e=>e.getAttribute('href')??e.dataset.topicId??e.className??e.tagName),heading:getComputedStyle(h).outlineStyle}})()`);
+        return {rails:[...document.querySelectorAll('#rail :focus-visible, #things :focus-visible')].map(e=>e.dataset.href??e.getAttribute('href')??e.dataset.topicId??e.className??e.tagName),heading:getComputedStyle(h).outlineStyle}})()`);
       // The mouse: the piece's topic opens in place, the focus on its heading; Space, a key that scrolls, then rings nothing.
       await p.evaluate(`document.querySelector('${row}').scrollIntoView({block:'center'})`);
       await p.point(row);
@@ -2408,7 +2408,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // ---- Keyboard polish (items 288-292) ----
   // What the person would see ringed in the rails, by keyedAt's names for the
   // rails' rows, and whether the focused element wears a ring itself.
-  const railRings = p => p.evaluate(`[...document.querySelectorAll('#rail :focus-visible, #things :focus-visible')].map(e=>e.getAttribute('href')??e.dataset.topicId??e.className??e.tagName)`);
+  const railRings = p => p.evaluate(`[...document.querySelectorAll('#rail :focus-visible, #things :focus-visible')].map(e=>e.dataset.href??e.getAttribute('href')??e.dataset.topicId??e.className??e.tagName)`);
   const ringed = p => p.evaluate('getComputedStyle(document.activeElement).outlineStyle');
 
   await check('rail → on a folded outcome opens it, the next → lands on its pencil with a ring, and the next goes into the messages; Return on the pencil opens the New topic line; ↑ from the first outcome lands on the Outcomes pencil, where Return opens the New outcome line', async () => {
