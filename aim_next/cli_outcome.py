@@ -166,6 +166,14 @@ def register(verb):
     note.add_argument("piece")
     note.add_argument("text")
     note.add_argument("--progress")
+    for name in ("express-set", "express-clear"):
+        express = verb(name)
+        express.add_argument("outcome")
+        express.add_argument("--expected", type=int, required=True)
+        express.add_argument("--authority")
+        if name == "express-set":
+            express.add_argument("item", type=int)
+            express.add_argument("--reason", required=True)
     combine = verb("combine")
     combine.add_argument("outcome")
     combine.add_argument("--release", type=int)
@@ -335,6 +343,12 @@ class PipelineVerbs:
                 # As the page draws Now: the release being put together, then each piece in the order the view gives
                 # them (nearest to live first, item 567), then the items not in a piece, in their placed order.
                 head = self.last_page
+                plan = head["facts"].get("release_options") or {}
+                if plan.get("express"):
+                    mark = plan["express"]
+                    self.out.plain("Express %d · %s · %s · %s" % (mark["item"], mark["status"], mark["by"], mark["reason"]))
+                if plan.get("revision"):
+                    self.out.plain("Release plan revision %d" % plan["revision"])
                 pieces = ([head["release_piece"]] if head.get("release_piece") else []) + list(head.get("pieces") or [])
                 at = {number: (rank, index) for rank, piece in enumerate(pieces) for index, number in enumerate(piece["items"])}
                 items = sorted(items, key=lambda item: at.get(item["number"], (len(pieces), 0)))
@@ -414,6 +428,12 @@ class PipelineVerbs:
             # A set-aside says so with its note (183); a move made on the owner's word says so, with the message when the
             # reader can open it (170).
             payload, because = event.get("payload") or {}, event.get("because") or {}
+            if event["kind"] == "edited" and "express" in payload.get("after", {}):
+                mark = payload["after"]["express"]
+                action = "set" if mark else "cleared"
+                self.out.plain("     event %d: Express %s by %s%s · %s" % (
+                    event["seq"], action, event["by"], ": " + mark["reason"] if mark else "", _at(event["ms"])))
+                continue
             aside = payload.get("set_aside") if event["kind"] == "moved" else None
             what = "set aside to %s" % payload["after"]["section"] if aside else event["kind"]
             word = (" on %s's word%s" % (payload["go_ahead"], " (%s)" % because["message_id"] if because.get("readable") else "")
@@ -697,6 +717,21 @@ class PipelineVerbs:
             args["progress"] = json.loads(Path(options.progress).read_text(encoding="utf-8"))
         self.command("pipeline.stage_note", {"piece_id": options.piece}, args)
         self.out.plain("noted on %s" % options.piece)
+
+    def do_express_set(self):
+        self._express("set", {"item": self.options.item, "reason": self.options.reason})
+
+    def do_express_clear(self):
+        self._express("clear", {})
+
+    def _express(self, action, args):
+        options = self.options
+        if options.authority is not None:
+            args["authority_message_id"] = options.authority
+        result = self.command("pipeline.express_" + action, {"workspace_id": options.outcome}, args,
+                              {"release_plan_revision": options.expected})
+        self.out.plain("Express %s · release plan revision %d" % (
+            "set" if action == "set" else "cleared", result["release_plan"]["revision"]))
 
     def do_combine(self):
         options = self.options

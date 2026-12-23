@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+"""One owner-authorized priority change, bound to an approved source."""
+
+from .contract import Refusal, _json
+from .delivery import _now_ms
+from .message_edit import words
+from .release_options import read_plan, save_plan
+from .removal import value as removal_value
+
+
+RELEASE_KEY = "pipeline.express_release.v1:"
+
+
+class ExpressDelivery:
+    def _express_source(self, db, workspace_id, item):
+        # Membership alone survives a finish. Require the one open, approved
+        # Wait entry and all of the piece's items, including any companions.
+        piece = self._open_piece_of(db, workspace_id, item)
+        if not piece or piece["kind"] != "piece" or self._members(db, piece["id"]) != [item]:
+            return None
+        entry = self._open_entry(db, piece["id"])
+        stages = [s for s in self._stages(db, workspace_id) if s["scope"] == "piece"]
+        if not entry or not stages or entry["stage_id"] != stages[-1]["stage_id"]:
+            return None
+        freeze = self._piece_freeze(db, piece["id"])
+        approval = self._piece_approval(db, piece["id"], freeze)
+        if approval:
+            return {"item": item, "piece_id": piece["id"], "head_commit": freeze["head_commit"],
+                    "approved_at_ms": approval["at_ms"]}
+        return None
+
+    def _current_express(self, db, workspace_id, record):
+        mark = record.get("express")
+        if mark:
+            source = self._express_source(db, workspace_id, mark["item"])
+            if source and all(mark[key] == value for key, value in source.items()):
+                return mark
+        return None
+
+    def _express_authority(self, db, actor, workspace, item, message_id):
+        if actor == workspace["owner_id"] and message_id is None:
+            return
+        refusal = Refusal("EXPRESS_AUTHORITY", "Cite a readable message from the outcome owner naming this item")
+        try:
+            message = self._because(db, actor, message_id)
+        except Refusal:
+            raise refusal from None
+        if message["author_id"] != workspace["owner_id"] or removal_value(db, message_id) is not None:
+            raise refusal
+        row = db.execute("SELECT " + words("m", plain=True) + " AS body FROM messages m "
+                         "JOIN topics t ON t.id=m.topic_id WHERE m.id=? AND t.workspace_id=? AND m.sent_ms IS NOT NULL",
+                         (message_id, workspace["id"])).fetchone()
+        if not row or not self._body_names_item(row["body"], item):
+            raise refusal
+
+    def _visible_express(self, db, actor, mark):
+        if mark and mark["authority_message_id"]:
+            try:
+                self._message_access(db, actor, mark["authority_message_id"])
+            except Refusal:
+                return dict(mark, authority_message_id=None)
+        return mark
+
+    def _command_pipeline_express_set(self, db, actor, envelope):
+        return self._change_express(db, actor, envelope, setting=True)
+
+    def _command_pipeline_express_clear(self, db, actor, envelope):
+        return self._change_express(db, actor, envelope, setting=False)
+
+    def _change_express(self, db, actor, envelope, *, setting):
+        from .pipeline import _number
+
+        target, args = envelope["target"], envelope["args"]
+        required = {"item", "reason"} if setting else set()
+        if set(target) != {"workspace_id"} or set(args) - {"authority_message_id"} != required:
+            raise Refusal("INVALID_ARGUMENT", "Name the outcome and the Express action's inputs")
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        wid = workspace["id"]
+        if not self._pipeline_on(db, wid)["ships_in_releases"]:
+            raise Refusal("NOT_A_RELEASE_PIPELINE", "This pipeline does not ship in releases")
+        record = read_plan(db, wid)
+        self._check_revision(envelope, "release_plan_revision", record["revision"])
+        previous = record.get("express")
+        if setting:
+            item = _number(args["item"], "item")
+            reason = args["reason"]
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
+                raise Refusal("INVALID_ARGUMENT", "Give an Express reason of 1 to 200 characters")
+        else:
+            if not previous:
+                raise Refusal("EXPRESS_EMPTY", "There is no Express mark to clear")
+            item = previous["item"]
+        authority = args.get("authority_message_id")
+        self._express_authority(db, actor, workspace, item, authority)
+        now = _now_ms()
+        if setting:
+            if previous:
+                raise Refusal("EXPRESS_TAKEN", "Clear the existing Express mark first")
+            source = self._express_source(db, wid, item)
+            if not source:
+                raise Refusal("PIECE_NOT_APPROVED", "Express needs one frozen, approved item waiting to combine")
+            record["express"] = dict(source, by=actor, reason=reason.strip(), authority_message_id=authority,
+                                     at_ms=now, operation_id=envelope["operation_id"])
+        else:
+            del record["express"]
+        # A gate already admitted the original offer. Changing the next
+        # release must preserve its message key and merge receipt revision.
+        if record.get("merge_gate"):
+            record["merge_gate"].setdefault("plan_revision", record["revision"])
+        record["revision"] += 1
+        save_plan(db, wid, record)
+        self._event(db, wid, item, "edited", actor,
+                    {"before": {"express": previous}, "after": {"express": record.get("express")},
+                     "because_message_id": authority}, now)
+        self._touch_item(db, wid, item)
+        version = self._bump(db, wid, item)
+        return {"release_plan": record, "pipeline_revision": version}, []
+
+    def _ship_express(self, db, workspace_id, release):
+        record = read_plan(db, workspace_id)
+        mark = record.get("express")
+        if mark and mark["item"] in release["items"]:
+            del record["express"]
+            record["revision"] += 1
+            save_plan(db, workspace_id, record)
+        # An in-flight Express release keeps the decision made at Combine,
+        # even if someone clears the next mark before this shipment.
+        if len(release["items"]) != 1:
+            return
+        piece = self._open_piece_of(db, workspace_id, release["items"][0])
+        if piece and piece["kind"] == "release":
+            fact = self._combine_fact(db, workspace_id, piece["id"])
+            admitted = fact.get("express")
+            if admitted and release["items"] == [admitted["item"]]:
+                db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
+                           (RELEASE_KEY + str(release["release"]), _json(admitted)))

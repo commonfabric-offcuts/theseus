@@ -459,12 +459,17 @@ def group_folder(work, spec):
     return Path(work).resolve() / ("-".join(map(str, items)) + "-land")
 
 
+def _offer_revision(options):
+    # Express can change the next plan while this merge owns the slot.
+    return (options.get("merge_gate") or {}).get("plan_revision", options["revision"])
+
+
 def checked_group(folder, spec, options, *, require_message):
     selected = options.get("selected") or {}
     offer = options.get("selected_offer") or {}
     group = selected.get("group") or {}
     if (selected.get("option") != "group" or selected.get("status") not in {"ready", "merge_admitted"}
-            or offer.get("status") != "ready" or offer.get("plan_revision") != options["revision"]
+            or offer.get("status") != "ready" or offer.get("plan_revision") != _offer_revision(options)
             or (require_message and not offer.get("message_id"))
             or (offer.get("items"), offer.get("source_piece_ids"), offer.get("base"), offer.get("head"))
             != (spec["items"], spec["source_piece_ids"], spec["base"], spec["source"])):
@@ -504,7 +509,7 @@ def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, iden
     if not gate:
         return
     offer, _ = premerge_packet(folder, spec)
-    if (gate["message_id"], gate["base"], options["revision"]) != (
+    if (gate["message_id"], gate["base"], _offer_revision(options)) != (
             offer["message_id"], spec["base"], offer["plan_revision"]):
         raise Refused("The pending group merge belongs to another offer")
     if (pr.get("number"), pr.get("baseRefName"), pr.get("headRefOid")) != (spec["pr"], branch, spec["source"]):
@@ -581,7 +586,7 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
     saved = json.loads(proof.read_text()) if not gate else None
     if saved is not None and any(saved[key] != value for key, value in seen.items()):
         raise Refused("The saved restored merge proof differs from the current evidence")
-    reservation, revision = (saved["gate"], saved["plan_revision"]) if saved is not None else (gate, options["revision"])
+    reservation, revision = (saved["gate"], saved["plan_revision"]) if saved is not None else (gate, _offer_revision(options))
     if (reservation["message_id"], reservation["base"], reservation["by"], revision) != (
             offer["message_id"], spec["base"], settings["seat"], offer["plan_revision"]):
         raise Refused("The pending group merge belongs to another offer or landing seat")

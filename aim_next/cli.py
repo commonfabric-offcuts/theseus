@@ -1644,6 +1644,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 item["release"], item["commit"][:7], item["deployed_at"],
                 ", ".join(str(n) for n in item["items"]) or "no pipeline item",
                 "  (%s)" % ", ".join(shown) if shown else "", "  [recorded retroactively]" if item["source"] == "backfill" else ""))
+            if item.get("express"):
+                mark = item["express"]
+                self.out.plain("  Express %d by %s · %s%s" % (mark["item"], mark["by"], mark["reason"],
+                               " · " + mark["authority_message_id"] if mark["authority_message_id"] else ""))
         if not items:
             self.out.plain("no releases recorded")
 
