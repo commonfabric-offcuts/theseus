@@ -43,6 +43,12 @@ class OpeningFormats(unittest.TestCase):
             ("([A](https://example.test/a(b(c))(d))) and [B](?topic=two).", "(A) and B."),
             (r"See [A](https://example.test/a\)b) and [B](<https://example.test/c(d).>)", "See A and B"),
             ("See [A](<https://example.test/a)b label>) now.", "See A now."),
+            ("[Map [v2]](https://e.test/a(b))", "Map [v2]"),
+            ("![Map [v2]](https://e.test/a(b)) Next.", "Next."),
+            ("[map](https://e.test/a(b) or use https://e.test/c).",
+             "[map](https://e.test/a(b) or use https://e.test/c)."),
+            ("[map](https://e.test/a(b)\tor use [the coast](https://e.test/c)).",
+             "[map](https://e.test/a(b) or use the coast)."),
             ("![Plan](https://example.test/map_(tide).png)\n## [Harbor](https://example.test/a(b))", "Harbor"),
             ("![Plan](<https://example.test/map(older.png>)\nHistory", "History"),
         )

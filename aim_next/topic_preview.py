@@ -16,8 +16,7 @@ from .message_edit import mark, revision, withheld, words
 OPENING_CHARS = 180
 _OPENING_MARKER = re.compile(r"^\s*(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)")
 _TABLE_DASHES = re.compile(r":?-+:?")
-_WRITTEN_LINK_START = re.compile(r"(!)?\[([^\[\]]*)\]\(")
-_DESTINATION_DELIMITER = re.compile(r"\\[!-/:-@\[-`{-~]|[()<>]")
+_LINK_DELIMITER = re.compile(r"\\[!-/:-@\[-`{-~]|[\[\]()<>\s\ufeff]")
 # Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
 TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
                     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
@@ -51,40 +50,55 @@ def next_loose_table_row(lines, index, width):
 
 
 def _strip_written_links(line):
-    first = _WRITTEN_LINK_START.search(line)
-    if first is None:
+    if "](" not in line:
         return line
 
-    # Pair delimiters once, so incomplete destinations cannot rescan the line
-    # for every possible link. Wrapped addresses can contain literal parens.
+    # Pair brackets and destinations once, including on malformed lines.
+    # An ordinary destination stops at whitespace. An angled destination
+    # has its own closing delimiter and can contain spaces and parentheses.
+    brackets = []
+    labels = {}
     opens = []
     ends = {}
     angle_open = None
-    for match in _DESTINATION_DELIMITER.finditer(line, first.end() - 1):
+    for match in _LINK_DELIMITER.finditer(line):
         token, pos = match[0], match.start()
-        if token == "(":
+        following = line[pos + 1:pos + 2]
+        if token == "[":
+            brackets.append(pos)
+            labels[pos] = None
+        elif token == "]" and brackets:
+            label_start = brackets.pop()
+            if following == "(":
+                labels[label_start] = pos
+        elif token == "(":
             opens.append(pos)
         elif token == ")" and opens:
             start = opens.pop()
             if line[start + 1:start + 2] != "<":
-                ends[start] = match.end()
+                ends[start] = pos + 1
         elif token == "<":
             angle_open = pos - 1 if line[pos - 1:pos] == "(" else None
         elif token == ">":
-            if angle_open is not None and line[pos + 1:pos + 2] == ")":
+            if angle_open is not None and following == ")":
                 ends[angle_open] = pos + 2
             angle_open = None
+        elif token.isspace() or token == "\ufeff":
+            opens.clear()
 
     parts = []
     copied = 0
-    for link in _WRITTEN_LINK_START.finditer(line, first.start()):
-        picture, label = link.groups()
-        end = ends.get(link.end() - 1)
-        if link.start() >= copied and end is not None and (picture or label):
-            parts.append(line[copied:link.start()])
-            if not picture:
-                parts.append(label)
-            copied = end
+    for start, label_end in labels.items():
+        if label_end is None or start < copied:
+            continue
+        end = ends.get(label_end + 1)
+        picture = line[start - 1:start] == "!"
+        if end is None or (label_end == start + 1 and not picture):
+            continue
+        parts.append(line[copied:start - int(picture)])
+        if not picture:
+            parts.append(line[start + 1:label_end])
+        copied = end
     parts.append(line[copied:])
     return "".join(parts)
 
