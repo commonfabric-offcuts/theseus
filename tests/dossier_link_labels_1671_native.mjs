@@ -34,7 +34,7 @@ try {
   };
   const topic = 'route-map-1671';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Planning walking routes', participants: [agent] }] });
-  const body = 'See [the _map_](https://example.test/harbor/(west)).';
+  const body = 'See [the _map_](https://example.test/harbor/west).';
   const { message_id: root } = await commit('1671-opening', {
     method: 'agent_message', topic_id: topic, sender: agent, join: true, member: true, read: true,
     whole_topic: true, body, post_args: { intent: 'tell', addressees: [actor], divergence_reason: 'A separate map.' },
