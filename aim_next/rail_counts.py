@@ -27,14 +27,15 @@ class RailCounts:
                 self.waits.update(waits)
                 self.by_workspace[workspace] = set(waits)
 
-        # A paged Build list has a separate whole-list delivery total.
-        # Read details for visible rows and any other topics where an Ask
-        # can overlap a wait, including ones outside the page and Now.
+        # A paged Build list needs unread mentions beyond the visible page,
+        # as well as counts for any displayed rows outside the open list.
         if displayed is not None:
-            topics = sorted(displayed | self.waits.keys())
+            topics = sorted(displayed.union(topics))
         self.overlap = {}
+        self.mentioned = {} if self.timers.human else None
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
-                                    counted_asks=asks, overlap=self.overlap, timers=self.timers)
+                                    counted_asks=asks, overlap=self.overlap, mentioned=self.mentioned,
+                                    timers=self.timers)
         if workspaces is not None:
             for topic, (_, _, workspace) in self.unread.items():
                 self.by_workspace[workspace].add(topic)
@@ -43,7 +44,8 @@ class RailCounts:
         unread, addressed, _ = self.unread.get(topic, (0, 0, None))
         waits = self.waits.get(topic, {"questions": 0, "to_accept": 0})
         # Several pending Asks can supply a single actionable dossier.
-        needs = sum(waits.values()) + addressed - self.overlap.get(topic, 0)
+        named = addressed if self.mentioned is None else self.mentioned.get(topic, 0)
+        needs = sum(waits.values()) + named - self.overlap.get(topic, 0)
         return {"unread": unread, "addressed": addressed, "needs_you": needs, "wait_counts": waits}
 
     def totals(self, topics):
@@ -53,11 +55,6 @@ class RailCounts:
             for field in result:
                 result[field] += row[field]
         return result
-
-    def needs_for_batch(self, addressed):
-        """Include waits beyond the visible page in the whole Build total."""
-        waits = sum(sum(row.values()) for row in self.waits.values())
-        return addressed + waits - sum(self.overlap.values())
 
     def outcome(self, workspace, build):
         topics = self.by_workspace[workspace]

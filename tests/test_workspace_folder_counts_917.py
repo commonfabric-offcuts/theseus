@@ -104,7 +104,7 @@ class FolderCountsCase(ReaderCase):
         self.preview("Isolated draft", "Preview for review")
         folder = self.counts()["folder_counts"]["w1"][home]
         self.assertEqual(folder["wait_counts"], {"questions": 0, "to_accept": 1})
-        self.assertEqual(folder["needs_you"], 2, "the preview Tell is not an Ask")
+        self.assertEqual((folder["unread"], folder["addressed"], folder["needs_you"]), (2, 1, 1))
 
     def test_moving_a_folder_preserves_topic_totals_and_rolls_counts_up_the_new_tree(self):
         old = self.folder("Old ancestor")["id"]

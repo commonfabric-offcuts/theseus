@@ -253,7 +253,7 @@ class BuildTopicsCase(PipelineCase):
         self.committed(self.start(numbers=(1,), topic="t1"))
         self.committed(self.start(numbers=(2,), topic="t3"))
         self.post("Built the first part", topic="t1")
-        self.post("This one is for you", topic="t1", addressees=["owner"], intent="tell")
+        self.post("@owner, this one is for you", topic="t1", addressees=["owner"], intent="tell")
         self.post("Built the other part", topic="t3")
         question = self.post("What changed?", topic="t3", actor="owner")
         self.post("Here is the change", topic="t3", reply_to=question,
@@ -377,6 +377,11 @@ class BuildTopicsCase(PipelineCase):
         partial = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
         self.assertNotIn("t-0", {item["id"] for item in partial["items"] + partial["building"]})
         self.assertEqual(partial["builds"], {"unread": 1, "addressed": 1, "needs_you": 2})
+        self.assertEqual(self.build_count(), partial["builds"])
+        self.post("A heads-up for @owner", topic="t-0", addressees=["owner"], intent="tell")
+        self.post("A direct Tell", topic="t-0", addressees=["owner"], intent="tell")
+        partial = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
+        self.assertEqual(partial["builds"], {"unread": 3, "addressed": 3, "needs_you": 3})
         self.assertEqual(self.build_count(), partial["builds"])
         # A finished piece's topic is no row of Now; a Done topic is the outline's, its piece under way or not.
         self.say("t1", state="done")

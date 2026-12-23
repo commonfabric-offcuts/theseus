@@ -6,10 +6,11 @@ import time
 import uuid
 from collections import Counter
 
+from . import addressing
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
 from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
-from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
+from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words, words_at
 from .removal import ACTIVE
 
 
@@ -484,7 +485,7 @@ class Delivery:
         return [row["id"] for row in rows]
 
     def _unread(self, db, actor, topics=None, workspaces=None, *, quiet=(), exceptions=(),
-                counted_asks=(), overlap=None, timers=None):
+                counted_asks=(), overlap=None, mentioned=None, timers=None):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.
 
         Unread is what has not been acknowledged, which for a person means not
@@ -590,14 +591,23 @@ class Delivery:
         for row in subscriptions:
             entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
-        # Count the intersection in the same scoped pass over named deliveries.
-        # One JSON parameter avoids a variable per Ask or a query per dossier.
+        # Collect mention candidates in the same scoped pass over named deliveries.
         snoozed = timers.active
         intersection, parameters = "", (actor,) + values
         if snoozed:
             intersection = ",COUNT(*) FILTER (WHERE m.id IN (SELECT value FROM json_each(?))) AS sleeping"
             parameters = (_json(list(snoozed)),) + parameters
-        if counted_asks:
+        if mentioned is not None:
+            name = db.execute("SELECT name FROM actors WHERE id=?", (actor,)).fetchone()[0]
+            needles = tuple(dict.fromkeys("@" + value.lower() for value in (actor, name) if value))
+            # Prose tokens are ASCII. Lowercase the roster keys in Python, as the
+            # resolver does, and leave Markdown and token boundaries to the resolver.
+            body = words(plain=True)
+            prefilter = " OR ".join(f"instr(lower({body}),?)" for _ in needles)
+            intersection = (f",json_group_array(json_array(m.id,m.author_id,{body}))"
+                            " FILTER (WHERE " + prefilter + ") AS candidates" + intersection)
+            parameters = needles + parameters
+        elif counted_asks:
             intersection = ",COUNT(*) FILTER (WHERE m.id IN (SELECT value FROM json_each(?))) AS overlap" + intersection
             parameters = (_json(sorted(counted_asks)),) + parameters
         for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending" + intersection +
@@ -606,9 +616,21 @@ class Delivery:
                               "CROSS JOIN messages m ON m.id=d.message_id CROSS JOIN topics t ON t.id=m.topic_id "
                               "WHERE " + ADDRESSED + " AND g.pending_count>0"
                               + direct_scope + " GROUP BY m.topic_id", parameters):
-            if counted_asks and row["overlap"]:
-                overlap[row["topic_id"]] = row["overlap"]
-            entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
+            topic = row["topic_id"]
+            if mentioned is not None:
+                members = {}
+                for message, author, body in json.loads(row["candidates"]):
+                    if message in snoozed:
+                        continue
+                    if author not in members:
+                        members[author] = addressing.topic_members(db, topic, author)
+                    if actor in addressing.prose_names(body, members[author], ignore_broadcast=True):
+                        mentioned[topic] = mentioned.get(topic, 0) + 1
+                        if message in counted_asks:
+                            overlap[topic] = overlap.get(topic, 0) + 1
+            elif counted_asks and row["overlap"]:
+                overlap[topic] = row["overlap"]
+            entry = counts.setdefault(topic, [0, 0, row["workspace_id"]])
             entry[0] += row["pending"]
             entry[1] += row["pending"] - (row["sleeping"] if snoozed else 0)
         for row in db.execute("SELECT k.topic_id,t.workspace_id,COUNT(*) AS marked FROM message_marks k INDEXED BY reader_marks "

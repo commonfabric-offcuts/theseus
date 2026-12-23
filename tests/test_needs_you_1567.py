@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from unittest.mock import patch
 
-from aim_next import store as storage
+from aim_next import addressing, store as storage
 from reader_fixture import ReaderCase
 import test_for_you_721 as fixtures
 import test_workspace_topic_folders_916 as folders
@@ -41,7 +41,7 @@ class NeedsYouCase(ReaderCase):
         self.read(ask)
         self.assert_rail(1, 0, 1)
         tell = self.post("Updated", intent="tell", addressees=["owner"])
-        self.assert_rail(2, 1, 1)
+        self.assert_rail(1, 1, 1)
         self.read(tell)
         self.assert_rail(1, 0, 1)
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
@@ -75,25 +75,53 @@ class NeedsYouCase(ReaderCase):
             self.committed(self.check_ask(ask))
         self.assertEqual(ack.call_args.args[2]["message_id"], ask)
 
-    def test_checking_does_not_discount_a_pending_ask(self):
-        ask = self.ask("Still needed?")
+    def test_checking_does_not_discount_a_pending_mention(self):
+        ask = self.ask("@owner, still needed?")
+        self.assert_rail(1, 1, 1)
         self.check_without_reading(ask)
         self.assert_rail(1, 1, 0)
         self.read(ask)
         self.assert_rail(0, 0, 0)
 
     def test_all_asks_of_one_counted_dossier_are_discounted(self):
-        first = self.ask("Which day?")
-        self.ask("What time?", root=first, author="agent-b")
+        first = self.ask("@owner, which day?")
+        self.ask("@owner, what time?", root=first, author="agent-b")
         self.assert_rail(1, 2, 1)
         self.check_without_reading(first)
         self.assert_rail(2, 2, 1)
+
+    def test_direct_rows_use_current_prose_mentions(self):
+        # The resolver can match an ASCII token to a name with a non-ASCII
+        # uppercase letter.
+        with closing(storage._connect(self.path, write=True)[0]) as db:
+            db.execute("UPDATE actors SET name='Kate' WHERE id='owner'")
+        mention = self.post("For @KATE and @kate.", addressees=["owner"], intent="tell")
+        self.post("> Quote for @owner\n\n`@owner`\n\n~~~\n@owner\n~~~", addressees=["owner"], intent="tell")
+        self.post("Email someone@owner or try @owner-extra.", addressees=["owner"], intent="tell")
+        self.post("Sent directly", addressees=["owner"], intent="tell")
+        self.post("For @owner without a direct delivery")
+        with patch.object(addressing, "prose_names", wraps=addressing.prose_names) as resolve:
+            topic = self.view("workspace_topics", workspace_id="w1")["items"][0]
+        self.assertEqual(resolve.call_count, 3)
+        self.assertEqual((topic["addressed"], topic["needs_you"]), (4, 1))
+        self.assertGreaterEqual(topic["unread"], 4)
+        self.read(mention)
+        self.assert_rail(0, 3, 0)
+
+    def test_a_pending_tell_uses_its_latest_revision(self):
+        tell = self.post("Hello", intent="tell", addressees=["owner"])
+        self.assert_rail(0, 1, 0)
+        for revision, body, needs in [(1, "Hello @owner.", 1), (2, "> Hello @owner.", 0)]:
+            self.committed(self.command("message.edit", {"body": body},
+                                        target={"message_id": tell}, expected={"message_revision": revision},
+                                        actor="agent-a"))
+            self.assert_rail(needs, 1, 0)
 
     def test_visibility_and_archive_follow_the_existing_counts(self):
         self.ask("Will this work?")
         private = self.post("Private", actor="owner", addressees=["agent-a"], whisper=True)
         self.post("Private reply", addressees=["owner"], whisper=True, reply_to=private)
-        self.assert_rail(2, 2, 1)
+        self.assert_rail(1, 2, 1)
         for name, args in (("workspace_topics", {"workspace_id": "w1"}), ("workspaces", {}),
                            ("workspace_counts", {"workspace_ids": ["w1"]})):
             other = self.store.view("agent-b", name, args)["items"][0]
@@ -102,19 +130,19 @@ class NeedsYouCase(ReaderCase):
         for row in (self.view("workspace_counts", workspace_ids=["w1"]), self.view("workspaces")):
             self.assertEqual(row["items"][0]["needs_you"], 0)
         archived = self.view("workspace_topics", workspace_id="w1", archived=True)["items"][0]
-        self.assertEqual(archived["needs_you"], archived["addressed"])
+        self.assertEqual((archived["needs_you"], archived["addressed"]), (0, 2))
         self.update("t1", archived=False)
-        self.assert_rail(2, 2, 1)
+        self.assert_rail(1, 2, 1)
 
     def test_conversation_and_workspace_batch_keep_distinct_totals(self):
         conversation = self.conversation("second")
         self.ask("Review?", topic=conversation)
         self.post("Sent", topic=conversation, intent="tell", addressees=["owner"])
         self.ask("Another question?")
-        self.assertEqual(self.view("workspace_topics", workspace_id="second", build=False)["conversation_topic"]["needs_you"], 2)
-        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 2)
+        self.assertEqual(self.view("workspace_topics", workspace_id="second", build=False)["conversation_topic"]["needs_you"], 1)
+        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 1)
         for view in (self.view("workspaces"), self.view("workspace_counts", workspace_ids=["second", "w1"])):
-            self.assertEqual({row["id"]: row["needs_you"] for row in view["items"]}, {"w1": 1, "second": 2})
+            self.assertEqual({row["id"]: row["needs_you"] for row in view["items"]}, {"w1": 1, "second": 1})
 
     def test_direct_conversation_skips_settled_asks(self):
         topic = self.conversation("second")
@@ -185,9 +213,9 @@ class NeedsYouCase(ReaderCase):
                 "SELECT id,topic_id,seq,'star','agent-a','agent-a',1,'true',1 FROM messages WHERE id=?",
                 [(message,) for message in messages])
         self.assertLessEqual(self.payload_ticks(topic, root), before + 3)
-        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 2)
-        self.cover(root, payload=None)
         self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 1)
+        self.cover(root, payload=None)
+        self.assertEqual(self.view("conversation", workspace_id="second")["conversation"]["needs_you"], 0)
 
     def test_scoped_payload_lookup_skips_unacted_openings(self):
         topic = self.conversation("second")
@@ -253,7 +281,7 @@ class NeedsYouCase(ReaderCase):
             return result["conversation"]["needs_you"], len(ticks)
 
         before, small = measure()
-        self.assertEqual(before, 2)
+        self.assertEqual(before, 1)
         # Populate old revisions on a single message, keeping the same
         # current preview and number of acted-on messages.
         self.add_payload_history(root, 3000)

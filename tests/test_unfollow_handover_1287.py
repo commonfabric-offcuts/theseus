@@ -101,9 +101,9 @@ class UnfollowHandover(ReaderCase):
         self.assertGreater(outcome["unread"], 0)
         # Direct rows retain their named deliveries. The quiet rail uses
         # uncovered_waiting, and global attention above stays suppressed.
-        self.assertEqual(outcome["needs_you"], 3)
+        self.assertEqual((outcome["addressed"], outcome["needs_you"]), (3, 1))
         refreshed = self.view("workspace_counts", workspace_ids=["w1"])["items"][0]
-        self.assertEqual((refreshed["needs_you"], refreshed["uncovered_waiting"]), (3, 0))
+        self.assertEqual((refreshed["addressed"], refreshed["needs_you"], refreshed["uncovered_waiting"]), (3, 1, 0))
         self.assertIsNotNone(self.view("topic_unread", topic_id="t1")["oldest_unread"])
         self.assertEqual(self.preview()["waiting_count"], 1)
         self.committed(self.set_choice(1, False))
