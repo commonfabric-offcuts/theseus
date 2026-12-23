@@ -404,7 +404,9 @@ try:
         except github_commands.CommandFailed:
             clear_failed_merge()
             raise
-        except RuntimeError:
+        except Exception:
+            # The retry can also stop on a changed carry proof (ValueError)
+            # or a resource check. Re-read GitHub before releasing the slot.
             if reservation:
                 clear_failed_merge()
             raise

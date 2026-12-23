@@ -107,6 +107,17 @@ class CoreExpress(Mark, Freeze987):
         self.assertEqual(self.options()["express"]["status"], "stale")
         self.assertNotIn("express_required", self.item(1))
 
+    def test_setter_losing_outcome_access_makes_mark_stale(self):
+        self.ready(1)
+        citation = self.post("Express #1", actor="owner")
+        self.committed(self.mark(actor="agent-b", authority_message_id=citation))
+        self.assertEqual(self.options()["express"]["status"], "current")
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": False}, TARGET,
+                                    {"workspace_revision": version}))
+        self.assertEqual(self.options()["express"]["status"], "stale")
+        self.assertNotIn("express_required", self.item(1))
+
     def test_current_words_readability_outcome_and_private_evidence(self):
         self.ready(1)
         edited = self.post("Express 1", actor="owner")
