@@ -116,7 +116,14 @@ focus. On a phone both controls show on an open outcome. Right from an open
 outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
-The outcome and folder menus list New topic first and New folder second.
+In the outcome row menu, New topic and New folder follow Open in new tab.
+The folder menu starts with New topic inside and New folder inside.
+
+Choose **Open in new tab** from a topic, outcome, Conversation balloon or
+starred dossier in the left rail, or from the topic header. The new tab
+follows the link and the original tab stays in place. The action is absent
+when several rows are selected.
+
 The left rail uses three states for topics, folded folders and outcomes.
 
 - **Read** has a muted title and no mark.
@@ -211,9 +218,16 @@ vanishes under the hand.
   An outside save keeps its title in place until the link can be shown.
   The outside control still does its usual job. Return and Escape with a title
   create and open the new topic or outcome. Empty Escape returns focus to its
-  pencil. The folder name box also saves on outside press or focus change,
-  including the box offered after creating a folder. Leaving an empty folder
-  name keeps its current name. If another folder change cannot be confirmed,
+  pencil. In an outcome or folder, Shift-Command-Return (Shift-Ctrl-Return
+  off Mac) creates a topic without leaving the current page. The new row
+  appears and the empty field keeps focus for the next title. In a topic
+  rename field the same shortcut saves and closes, just like Return.
+  In both fields ↑ and ↓ first move the caret to the start or end, including
+  when text is selected. At that edge, the arrow moves focus to the row above
+  or below and settles the name like an outside click. Shift-↑ and Shift-↓
+  keep selecting text. The folder name box also saves on outside press or
+  focus change, including the box offered after creating a folder. Leaving
+  an empty folder name keeps its current name. If another folder change cannot be confirmed,
   the clicked link still opens. The tab keeps the queued name and its
   original write. When the earlier change is resolved, the name can be sent.
 

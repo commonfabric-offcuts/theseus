@@ -199,6 +199,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
+import { revealCoverDetails } from './cover-sections.mjs';
 import { configureCoverActions, copyOfCover, coverLead, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover, sameCoverPicture } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
@@ -5704,6 +5705,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
         if (!current()) return false;
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
         const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
+        if (!inWindow) revealCoverDetails(line);
         if (line?.getClientRects().length) return focusWait(line);
       }
     }
@@ -6940,7 +6942,7 @@ async function replyMessage(id, card, chosen = null, replyTopicId = null) {
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
 }
 const writtenCoverWaits = new WeakMap();
-async function replyToChoice(row, opener, onAnswer) {
+async function replyToChoice(row, opener, onAnswer, drafted = false) {
   const ref = { kind: 'message', id: row.ask_id };
   if (!(reader.dialog.open && reader.source?.source_ref?.id === ref.id)) {
     const opened = await openSource(ref, opener, marks.capture(ref.id), 'reply', null, { land: true });
@@ -6948,7 +6950,8 @@ async function replyToChoice(row, opener, onAnswer) {
   }
   if (reader.dialog.open && reader.source?.source_ref?.id === ref.id) {
     if (onAnswer) reader.presentation.onCoverWaitAnswer = onAnswer;
-    reader.quoteChoiceQuestion(ref.id, row.text);
+    if (drafted) reader.reply(ref);
+    else reader.quoteChoiceQuestion(ref.id, row.text);
   }
 }
 // Reply and the first body click open a message's own composer. A second
@@ -7098,7 +7101,8 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct }) {
+async function transferCoverAsk({ id: rootId, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct, choice, openChoice }) {
+  const id = choice?.ask_id ?? rootId;
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -7151,20 +7155,32 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
-  if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
+  if ((fromReader || direct || choice) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
   const other = p.source.author === bootstrap.actor ? p.source.addressees?.[0] : p.source.author;
-  const recipients = whisper ? (other ? [other] : []) : reachable() ? [keeper] : [];
+  const recipients = whisper || choice ? (other ? [other] : []) : reachable() ? [keeper] : [];
   if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
   if (direct && !recipients.length) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
-  const intent = whisper ? null : 'ask';
-  const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
-  const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, attachments, intent, whisper,
+  // Leave a choice reply on the Reader’s normal Tell / Ask back default.
+  const intent = whisper || choice ? null : 'ask';
+  if (choice) {
+    // Older linked waits can offer only a written reply to a newer message.
+    // Open that message without inserting or attributing the old question.
+    const revision = revisionOf(p.source);
+    const edited = choice.can_reply_after_edit === true && choice.can_choose === false && revision > choice.revision;
+    if ((!edited && revision !== choice.revision) || choice.actor_id !== bootstrap.actor || !recipients.length)
+      throw Error('The Ask changed. Check it again before replying.');
+    quote = edited ? null : { source: { ...p.source.source_ref, revision }, excerpt: choice.text };
+  }
+  // As in the Reader, question wording can differ from the source message.
+  const quotes = !quote || (choice && !p.source.body?.includes(choice.text)) ? [] : [quote];
+  const block = quote?.excerpt.split('\n').map(line => '> ' + line).join('\n');
+  const quoted = quote ? `${block}\n\n${body}` : body;
+  const writing = { ...noWriting(), body: quoted, quotes, addressees: recipients, attachments, intent, whisper: choice ? null : whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
-  const openComposer = opener.closest('.topic-pin-cover') ?
-    () => replyFromPin(id, topicId, opener) : () => replyInCard(id, card);
+  const openComposer = openChoice ?? (opener.closest('.topic-pin-cover') ?
+    () => replyFromPin(id, topicId, opener) : () => replyInCard(id, card));
   if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
@@ -7221,7 +7237,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
         installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
         snapshot = session.snapshot();
       } finally { Object.assign(editor, prior); }
-      const kept = await owner.journal.transferCover(row, clear, snapshot, current);
+      const kept = await owner.journal.transferCover(row, clear, snapshot, current, choice && { rootId, askId: id });
       if (kept && ownsEditor() && editor.localVersion === before) {
         Object.assign(editor, installed);
         installedVersion = editor.localVersion;
@@ -12172,7 +12188,7 @@ async function initialize() {
     prepareArchive: (row, group, current) => stackFeed?.prepareDoneChoice(row.ask_id, group, current),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
-    other: (row, opener) => run(() => replyToChoice(row, opener)) });
+    other: (row, opener, drafted) => run(() => replyToChoice(row, opener, null, drafted)) });
   configureAskChoices(() => askChoices);
   const withdrawalPage = shell.page;
   withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
@@ -12448,7 +12464,7 @@ async function initialize() {
     // visible button so closing it restores focus to the same place.
     more: (item, anchor) => menu.bylineTools(menu.lit) ? openTopicDossierMenu(item, anchor) : openMessageMore(item, anchor),
     copy: copyMessage,
-    expand: (card, item) => cardScroll.expand(card, item),
+    expand: (card, item, intent) => cardScroll.expand(card, item, undefined, { intent }),
     // The reaction row's Show all uses the same whole-message action as ⋯.
     clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
     showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });

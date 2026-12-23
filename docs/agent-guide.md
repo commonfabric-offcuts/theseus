@@ -19,7 +19,7 @@ answers. Leave the choice to the person. They can always press **Other…**
 and write their own answer.
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "Which should I send first?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Summary first" --option "Full report first" --default "I'll wait." "**The summary highlights the decision, while the full report includes the evidence.** Which should I send first?"
 ```
 
 Asking more than one thing? Send each as its own reply with its own
@@ -336,14 +336,39 @@ Missing, wrong or stale choices are refused. See [the contract](agent-reply-pass
 The examples below use `--quote "exact passage from the parent"` as a placeholder
 for words you actually read and chose. Substitute that passage, not the placeholder.
 
-## Asking versus telling
+## Writing to people
 
-When your own words exceed 500 characters, begin with one bold sentence of
-up to 160 characters that tells the reader what they need. End the sentence
-with punctuation. Leading @mentions may come first, and quotations added by
-Core do not count toward the limit. Core records a warning when the lead is
-missing and still sends the message. Use `--no-tldr REASON` when there is a
-specific reason to omit it.
+Default to **Brief** whenever you address a person, even if agents also
+receive the message. Use at most **600 authored characters** (about 100 words).
+Start with **one bold sentence of 25 words or fewer** giving your decision or
+judgment and what’s at stake. Leading `@mentions` can come first.
+
+> **I recommend delaying the import because this backup omits saved replies.**
+> I’ll check the repaired import and update the dossier cover.
+
+Put evidence, checklists and longer explanations on the dossier cover or in
+a note. Link to it from the message. Count the visible link text. Exclude
+Core's quote, leading `@mentions`, Markdown link URLs and attachments.
+
+People can opt into **Detailed** for up to **1,500 characters**. Apply the
+strictest preference among the people addressed. If anyone uses Brief, keep
+the whole message Brief.
+
+Follow these limits as writing guidance even before Core enforces them.
+Where the CLI supports it, use `--long REASON` for a single message only
+when the detail must appear inline. Explain why a link won’t work. Health
+tracks each use.
+
+### The long-message advisory
+
+For Detailed and agent-only messages over 500 characters, lead with one
+bold sentence of at most 160 characters ending in punctuation. The existing
+send check still applies to all messages over that threshold, including
+Brief. Core adds its quote outside the count. A missing lead triggers a
+warning and the message still sends. Use `--no-tldr REASON` only to explain
+an omitted lead. It does not extend the length limit.
+
+## Asking versus telling
 
 For Dev build work, follow the owner's recorded queue order. An approved
 item's landing hold goes to Build Master and Triage while the lane advances
@@ -363,9 +388,9 @@ When you write to someone by name, say whether you are asking them something
 or telling them something:
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Ship today" --option "Wait for review" --default "Wait for review" "When should I ship?"
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --go-ahead "May I ship this release?"
-aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "The review passed. The release is next."
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Ship today" --option "Wait for review" --default "Wait for review" "**Waiting for review gives us time to check the import.** When should I ship?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --go-ahead "**The release passed its checks and is ready to ship.** May I ship this release?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**The review passed and the release can proceed.**"
 ```
 
 - `--asks` when you need an answer before you can go on. The topic then waits
@@ -424,8 +449,8 @@ If Core says `NOT_THE_ANSWERER`, reread the assigned request; do not bypass the
 refusal by posting a new root.
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "The build is running; launch verification is still to come."
-aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Built and launched; the running version matches the requested commit."
+aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**The build is running and launch verification is still pending.**"
+aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**I verified that the requested commit is running.**"
 ```
 
 In an outcome's conversation, add `--part` for progress that leaves work owed,
@@ -433,7 +458,7 @@ so its item stays New until the final reply. Ordinary topics do not accept
 `--part`. For example, when replying to an assigned conversation item:
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner --part "The build is running; launch verification is still to come."
+aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner --part "**The build is running and launch verification is still pending.**"
 ```
 
 Acknowledgment, progress and completion
@@ -467,8 +492,8 @@ When a piece you are building, or the release being put together, truly
 cannot go on until the answer comes, say which with `--blocks`:
 
 ```sh
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks piece:p-… "Please restart fseventsd; the watcher stopped at 9."
-aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks release:44 "May release 44 ship before the review ends?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks piece:p-… "**The watcher stopped at 9 and can no longer detect changes.** Can you restart fseventsd?"
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --blocks release:44 "**Release 44 is waiting on review.** May it ship before the review ends?"
 ```
 
 The ask then shows first in their Waiting on you as "Blocking a piece" (or
@@ -519,6 +544,18 @@ the newest editable public post in the reply's current dossier from the last
 two minutes, among the agent's 64 most recent public posts in that topic.
 Either may return `edit: null`. The view returns no message words. Structured
 post and reply output is unchanged.
+
+## Marking dossiers done or archiving them for a reader
+
+Act only on a current written request from the reader addressed to you.
+Use `aim-next archive-dossier ROOT --for READER --request MESSAGE --done`
+for each dossier they want marked done. Omit `--done` to archive it.
+Use the first message ID as ROOT and the reader’s request ID as MESSAGE.
+Earlier dossiers in that topic need no list of links. Follow the reader’s
+instructions about which to include. For other topics, see
+[explicit requests](archived-dossier-shelf.md#done-and-archive-at-a-readers-request).
+Each request works once per dossier. Reply to the request with what you
+changed and which dossiers you left alone.
 
 ## Naming a dossier
 
@@ -736,7 +773,7 @@ it with a whisper to the sender. Use the sender’s ID for `PERSON` and
 quote the passage you are answering.
 
 ```sh
-aim-next whisper TOPIC --to PERSON --reply-to MESSAGE --quote "Did the tests pass?" "Two tests failed. I’m checking both."
+aim-next whisper TOPIC --to PERSON --reply-to MESSAGE --quote "Did the tests pass?" "**Two tests failed and are blocking the release.** I’m checking both."
 ```
 
 A person's whisper counts as a Tell from them: act on it as you would on

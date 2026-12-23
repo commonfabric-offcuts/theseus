@@ -841,6 +841,131 @@ test('an empty For you window folds once at 600 ms and stays open if deliberatel
   } finally { fy.dispose(); }
 });
 
+test('draining a desktop outcome folds with just the nonzero counts, then manual reopen stays open', async () => {
+  const { fy, timers, setAnswer } = makeEnv(sampleItems());
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    await fy.load();
+    const { title, state, byline } = fy.frame;
+    dispatch(title, 'click');
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere: 9, elsewhere_deadlines: 1 };
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    fold.fn();
+    assert.equal(state.folded, true);
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here ·', ' 9 elsewhere ·', ' 1 deadline']);
+    setAnswer({ ...empty, elsewhere: 0, elsewhere_releases: 1, elsewhere_deadlines: 2 });
+    await fy.load();
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here ·', ' 1 release ·', ' 2 deadlines']);
+    dispatch(title, 'click');
+    await fy.load();
+    assert.equal(fy.emptyTimer, null);
+    assert.equal(state.folded, false);
+    assert.equal(fy.outcomeScopeButton.hidden, false);
+  } finally { fy.dispose(); }
+});
+
+test('a folded topic shows elsewhere counts only after the whole outcome reads empty', async () => {
+  const { fy, doc, setAnswer, timers } = makeEnv(sampleItems().slice(0, 1));
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    fy.setTopic('t1', 'Here', 1);
+    await fy.load();
+    assert.equal(fy.openTopic(doc.createElement('button')), true);
+    timers.get(fy.refreshTimer).fn();
+    await fy.reload();
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere_releases: 1 };
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    fold.fn();
+    const { byline, state } = fy.frame;
+    assert.equal(state.folded, true);
+    assert.equal(byline.children.map(part => part.textContent).join(''), ' — Nothing here · 1 release');
+    // The topic still has zero waits, but another topic in this outcome has one.
+    setAnswer({ ...empty, count: 1, items: sampleItems().slice(1) });
+    await fy.load();
+    assert.equal(byline.classList.contains('for-you-empty-byline'), false);
+    // A page of notices can have zero counted waits and a continuation.
+    setAnswer({ ...empty, next_cursor: [100, 0, 1] });
+    await fy.load();
+    assert.equal(byline.classList.contains('for-you-empty-byline'), false);
+  } finally { fy.dispose(); }
+});
+
+test('returning to an empty outcome arms a fresh fold that new rows can cancel', async () => {
+  const { fy, timers, setAnswer } = makeEnv([]);
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  const empty = { count: 0, items: [], next_cursor: null, elsewhere_releases: 2 };
+  const switchTo = async answer => {
+    setAnswer(answer);
+    fy.changeOutcomeScope();
+    timers.get(fy.refreshTimer).fn();
+    await fy.reload();
+  };
+  try {
+    setAnswer(empty);
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    assert.equal(fy.emptyTimer, null);
+    for (const cancel of [true, false]) {
+      await switchTo({ count: 1, items: sampleItems().slice(1), next_cursor: null });
+      await switchTo(empty);
+      const id = fy.emptyTimer;
+      assert.equal(timers.get(id)?.ms, 600);
+      if (cancel) {
+        setAnswer({ count: 1, items: sampleItems().slice(0, 1), next_cursor: null });
+        await fy.load();
+        assert.equal(timers.has(id), false);
+        assert.equal(fy.frame.state.folded, false);
+      } else {
+        timers.get(id).fn();
+        assert.equal(fy.frame.state.folded, true);
+        assert.deepEqual(fy.frame.byline.children.map(part => part.textContent), [' — Nothing here ·', ' 2 releases']);
+      }
+    }
+  } finally { fy.dispose(); }
+});
+
+test('an empty desktop outcome still waits for a complete successful read and Done confirmation', async () => {
+  const { fy, timers, setAnswer } = makeEnv(sampleItems());
+  fy.workspace = 'w1';
+  fy.now = () => 0;
+  try {
+    await fy.load();
+    dispatch(fy.frame.title, 'click');
+    const done = fy.rows.get('r1');
+    const empty = { count: 0, items: [], next_cursor: null, elsewhere: 3 };
+    setAnswer({ ...empty, next_cursor: [1, 0, 1] });
+    await fy.load();
+    assert.equal(fy.emptyTimer, null, 'an unread page could still contain a wait');
+    setAnswer({ count: 2, items: sampleItems(), next_cursor: null });
+    await fy.load();
+    setAnswer(empty);
+    await fy.load();
+    const fold = timers.get(fy.emptyTimer);
+    assert.equal(fold?.ms, 600);
+    for (const flag of ['readFailed', 'readingList', 'refreshPending', 'wantsMore', 'wantsCheckingMore']) {
+      fy[flag] = true;
+      assert.equal(fy.canMinimizeEmpty(), false, flag);
+      fy[flag] = false;
+    }
+    done.donePosition = 0;
+    fy.rows.set('r1', done);
+    fold.fn();
+    assert.equal(fy.frame.state.folded, false, 'Done is still visible');
+    fy.rows.delete('r1');
+    fy.paint();
+    assert.equal(timers.get(fy.emptyTimer)?.ms, 600);
+  } finally { fy.dispose(); }
+});
+
 test('new asks, reply drafts, refreshes, close and dispose interrupt a pending For you fold', async () => {
   for (const interrupt of ['arrival', 'draft', 'refresh', 'close', 'dispose']) {
     const { fy, timers, setAnswer, doc } = makeEnv(sampleItems().slice(0, 1));
@@ -889,6 +1014,7 @@ test('a new ask in the settling dossier also cancels the fold while its saved ma
 
 test('ending an active draft after another surface answers cannot restart the empty timer', async () => {
   const { fy, doc, answered, setAnswer } = makeEnv(sampleItems().slice(0, 1));
+  fy.workspace = 'w1';
   let now = 0;
   fy.now = () => now;
   try {
@@ -899,7 +1025,7 @@ test('ending an active draft after another surface answers cannot restart the em
     fy.rows.get('r1').element.append(composer);
     fy.replyChanged('m1');
     answered.add('m1');
-    setAnswer({ count: 0, items: [], next_cursor: null });
+    setAnswer({ count: 0, items: [], next_cursor: null, elsewhere: 3 });
     await fy.load();
     assert.equal(fy.rows.get('r1').superseded, true);
     assert.equal(fy.emptyTimer, null);
@@ -910,4 +1036,26 @@ test('ending an active draft after another surface answers cannot restart the em
     assert.equal(fy.emptyTimer, null);
     assert.equal(fy.frame.state.folded, false);
   } finally { fy.dispose(); }
+});
+
+test('1634 For you offers Snooze after Reply for a preview and never for an OK notice', async t => {
+  const { configureAskChoices } = await import('../web/ask-choice-controls.mjs');
+  t.after(() => configureAskChoices(null));
+  const preview = sampleItems()[1];
+  for (const human of [true, false]) {
+    configureAskChoices(() => ({ human }));
+    for (const kind of ['preview', 'page', 'release']) {
+      const { fy } = makeEnv([{ ...preview, wait: { ...preview.wait, payload_kind: kind } }]);
+      try {
+        await fy.load();
+        fy.frame.state.folded = false;
+        fy.paint();
+        const actions = fy.rows.get('r2').actions;
+        const snooze = actions.querySelector('.ask-snooze');
+        assert.equal(Boolean(snooze), human && kind !== 'release');
+        assert.equal(actions.querySelector('.cover-accept').text, kind === 'release' ? 'OK' : '👍 Accept');
+        if (snooze) assert.match(actions.text, /👍 AcceptReply…Snooze/);
+      } finally { fy.dispose(); }
+    }
+  }
 });
