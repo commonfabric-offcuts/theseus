@@ -132,6 +132,10 @@ try {
               for (const part of ['.wh-step', '.wh-move', '.wh-people']) await card.locator(part).first().waitFor();
             }
           } else if (scope === 'feed') assert.equal(await card.locator('.wh-waits').count(), 1);
+          if (rich) {
+            assert.equal(await card.getAttribute('aria-label'), 'Wheelhouse');
+            assert.equal(await card.locator('.wh-mark, .wh-title').count(), 0);
+          }
           const box = await depth.boundingBox();
           assert.ok(box.height >= (phone ? 44 : rich ? 36 : 28) && box.x >= 0 && box.x + box.width <= width);
           assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
