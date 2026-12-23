@@ -46,6 +46,33 @@ test('Pins mount no rows before the topic starts and request one summary for sev
   assert.equal(f.calls.length, 1, 'showing the summary overflow does not fetch content');
 });
 
+test('a folded page pin refreshes the hover title with the full heading and reuses it on reopen', async t => {
+  const title = 'Bridge inspection '.padEnd(300, 'W');
+  const summary = title.slice(0, 256);
+  const { pins } = setup(t, [source('page', { kind: 'page', title: summary, title_cut: true })]);
+  await pins.start();
+  const [row] = pins.rows.values();
+  let pending, reads = 0;
+  pins.run = action => { pending = action(); };
+  pins.currentPage = async () => { ++reads; return { title }; };
+  pins.openMenu = ({ heading }) => {
+    const root = pins.doc.createElement('div');
+    root.append(Object.assign(pins.doc.createElement('div'), { className: 'menu-heading', textContent: heading, title: heading }));
+    pins.host.append(root);
+    return { root, close: () => root.remove() };
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    pins.menu(row, row.button);
+    const caption = pins.menuState.menu.root.querySelector('.menu-heading');
+    assert.equal(caption.title, attempt ? title : summary);
+    await pending;
+    assert.equal(caption.textContent, title);
+    assert.equal(caption.title, title);
+    pins.closeMenu();
+  }
+  assert.equal(reads, 1);
+});
+
 test('Fold cancels a fading tile and returns focus without changing either pin’s position', async t => {
   const { pins, items } = setup(t, [source('one'), source('two')]);
   await pins.start();

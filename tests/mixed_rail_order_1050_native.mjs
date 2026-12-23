@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { waitForRail } from './wait_for_rail.mjs';
 
 const { chromium } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const [out] = process.argv.slice(2);
@@ -57,7 +58,7 @@ try {
     await heading(folder).waitFor();
   };
   const expected = async (list, ids) => {
-    await page.waitForFunction(({ list, ids }) => {
+    await waitForRail(page, ({ list, ids }) => {
       const rows = [...document.querySelector(list).children].map(node => node.dataset.topicId ?? node.dataset.folderId);
       return JSON.stringify(rows.filter(id => ids.includes(id))) === JSON.stringify(ids);
     }, { list: list === root ? '#outline .ol-outcome[data-workspace-id=w1] .ol-topic-list'
