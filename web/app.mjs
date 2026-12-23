@@ -5242,7 +5242,8 @@ function dossierDestinations(target, closeFloating) {
   ];
 }
 function dossierCoverChoice(item, stack) {
-  if (item.withheld || item.removal || item.withdrawal || !coverWritingAvailable(item.topic_id)) return null;
+  // Withdrawing the opening question leaves an independent cover in place.
+  if (item.withheld || item.removal || !coverWritingAvailable(item.topic_id)) return null;
   const update = dossierCoverUpdateMenuItem(document, stack, displayActor);
   if (!update) return null;
   const roster = openDossiers;

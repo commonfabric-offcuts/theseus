@@ -1,4 +1,4 @@
-// node tests/update_cover_1650_native.mjs OUT chromium|webkit [--before] [WIDTH-LOOK]
+// node tests/update_cover_1650_native.mjs OUT chromium|webkit [--before] [--withdrawn] [WIDTH-LOOK]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,7 +13,8 @@ const build = pencilBuild(['message-palette.mjs', 'cover-refresh.mjs', 'message-
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const report = { engine, before, cases: [] };
+const withdrawn = flags.includes('--withdrawn');
+const report = { engine, before, withdrawn, cases: [] };
 let browser, serial = 0;
 
 async function check({ origin, actor, agent }, width, look, kept) {
@@ -26,11 +27,19 @@ async function check({ origin, actor, agent }, width, look, kept) {
     assert.equal(reply.status, 'committed', JSON.stringify(reply));
     return reply.result;
   };
-  const post = body => commit({ method: 'agent_message', source: 'topic', sender: agent, body, read: true,
-    intent: 'tell', addressees: [actor], divergence_reason: 'A separate site survey.' });
+  const post = () => {
+    const body = 'Which bridge should we use?', divergence_reason = 'A separate site survey.';
+    if (withdrawn) return commit({ method: 'agent_message', sender: agent, body, whole_topic: true, read: true,
+      post_args: { intent: 'ask', addressees: [actor], divergence_reason, ask_wait: {
+        root_id: null, cover_revision: 0, questions: [
+          { actor_id: actor, text: body, options: ['East', 'West'], default: 'East', reason: null },
+        ] } } });
+    return commit({ method: 'agent_message', source: 'topic', sender: agent, body: 'Creek crossing', read: true,
+      intent: 'tell', addressees: [actor], divergence_reason });
+  };
   let resultRevision;
   const seed = async covered => {
-    const { message_id } = covered ? await post('Creek crossing') :
+    const { message_id } = covered ? await post() :
       await commit({ method: 'agent_message', source: 'topic', sender: 'person', body: 'Coastal trail' });
     const { seq } = await commit({ method: 'agent_message', source: 'topic', sender: 'person',
       reply_to: message_id, body: 'I’ll check the route.' });
@@ -38,6 +47,12 @@ async function check({ origin, actor, agent }, width, look, kept) {
     if (covered) {
       const written = await act('stack.cover', { nature: 'Tracking', stands: 'The new bridge is open.', waiting: [] }, agent);
       resultRevision = written.cover_revision;
+      if (withdrawn) {
+        // Another reader still has a dossier with a reply and an independent cover.
+        const removed = await act('message.withdraw', {}, agent);
+        assert.equal(removed.changed, true);
+        assert.equal(removed.withdrawal.by, agent);
+      }
     }
     if (kept) {
       // Cover both ways a closed dossier can stay in the rail.
@@ -50,7 +65,7 @@ async function check({ origin, actor, agent }, width, look, kept) {
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, isMobile: phone,
     colorScheme: look === 'black' ? 'dark' : 'light', reducedMotion: 'reduce' });
   await context.addInitScript(mode => localStorage.setItem('theseus-look', mode), look);
-  const page = await context.newPage(), result = { label, writes: [], errors: [], navigationCancellations: [] };
+  const page = await context.newPage(), result = { label, resultRevision, writes: [], errors: [], navigationCancellations: [] };
   report.cases.push(result);
   page.setDefaultTimeout(9000);
   // WebKit reports canceled reads on document replacement (also seen in the 1278 fixture).
@@ -131,7 +146,8 @@ async function check({ origin, actor, agent }, width, look, kept) {
       resume();
       const response = await received, receipt = await response.json();
       assert.equal(receipt.status, 'committed');
-      assert.equal(response.request().postDataJSON().expected.cover_revision, resultRevision);
+      result.requestedRevision = response.request().postDataJSON().expected.cover_revision;
+      assert.equal(result.requestedRevision, resultRevision);
       assert.equal(receipt.result.refresh.state, 'pending');
       await open(root, true);
       assert.match(await refresh.innerText(), /^Awaiting .+’s new cover/);

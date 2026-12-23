@@ -14,7 +14,9 @@ Right-click an open dossier or a kept dossier in the right rail and choose
 the section with File to wiki and Tags. In the kept menu it comes just before
 Tags. While a request is sending or awaiting the writer, the row shows its
 status and cannot send a second request. An open dossier without a written
-cover keeps its **Ask for a cover** action.
+cover keeps its **Ask for a cover** action. When someone withdraws the opening
+question, readers who can still see the dossier and its independent cover can
+continue to request updates to that cover.
 
 `stack.cover_refresh` targets the dossier's first `message_id`, takes empty
 `args`, and requires `expected.cover_revision`. CLI `cover MESSAGE --refresh`
