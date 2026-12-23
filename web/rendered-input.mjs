@@ -94,8 +94,8 @@ function visibleDeletion(field, at, type) {
 
 // formatWords omits blank lines between blocks and at either edge. Give
 // each such line its own caret position, including Return after a heading.
-function draw(field, value) {
-  formatWords(field, value, {showChanges: false});
+function draw(field, value, cardTitle) {
+  formatWords(field, value, {showChanges: false, cardTitle});
   const doc = field.ownerDocument;
   let from = 0;
   function blanks(until, before) {
@@ -203,7 +203,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste, cardTitl
   // Refuse the edit before moving the history cursor or painting anything.
   let surfaceReadOnly = () => false;
   const locked = () => field.readOnly || field.disabled || signal.aborted || surfaceReadOnly();
-  let {runs, units} = draw(field, body);
+  let {runs, units} = draw(field, body, cardTitle);
   let saved = bounds(body, units, caret?.start ?? body.length, caret?.end ?? body.length);
   let restored = null;
   let composing = null, pending = null;
@@ -211,7 +211,7 @@ export function renderedInput(field, {body = '', caret, normalizePaste, cardTitl
 
   function redraw(body) {
     const offsets = tables.offsets();
-    ({runs, units} = draw(field, body));
+    ({runs, units} = draw(field, body, cardTitle));
     tables.draw(offsets);
   }
 

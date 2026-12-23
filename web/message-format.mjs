@@ -985,6 +985,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
   const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges });
   const span = { start: block.start, end: block.end };
   if (block.kind === 'heading') return el(doc, 'span', `md-block md-heading md-h${Math.min(block.level, 4)}`, inline(block.words), span);
+  if (block.kind === 'card-title') return el(doc, 'span', 'md-block deck-editor-title', inline(block.words), span);
   if (block.kind === 'rule') return el(doc, 'span', 'md-block md-rule', [], span);
   if (block.kind === 'code') {
     if (html && block.html) {
@@ -1139,9 +1140,25 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
-export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false } = {}) {
+// A Notebook card's title ends at its first authored break, even when
+// the title wraps. Both parts still map into the same Markdown source.
+function cardEditorBlocks(text, partial, meter) {
+  const source = Mapped.of(String(text ?? ''));
+  const first = source.text.search(/\S/);
+  if (first < 0) return [];
+  const start = source.text.lastIndexOf('\n', first - 1) + 1;
+  const newline = source.text.indexOf('\n', first);
+  const end = newline < 0 ? source.text.length : newline;
+  return [
+    {kind: 'card-title', start: source.at(start), end: source.at(end), words: source.slice(start, end)},
+    ...blocksOf(source.slice(end + 1), partial, 0, meter),
+  ];
+}
+
+export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false, cardTitle = false } = {}) {
   const basis = replyBasisPresentation(text, { replyBasis, agentReply });
-  const parsed = basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
+  const parsed = cardTitle ? cardEditorBlocks(text, partial, meter)
+    : basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
   const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges));

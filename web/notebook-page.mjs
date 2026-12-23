@@ -716,7 +716,11 @@ export class NotebookPage extends DeckPage {
     for(const id of this.namedImages(body))if(this.images.released.has(id))
       this.images.restore(id).catch(error=>{this.imageError=error.message;this.writingChanged();});
   }
-  editorField() { return notebookField(this, 'deck-editor', {cardTitle: true}); }
+  editorField({restingActions}) {
+    const field = notebookField(this, 'deck-editor', {cardTitle: true});
+    if (restingActions) field.style.setProperty('--deck-rest-actions-height', `${restingActions.height}px`);
+    return field;
+  }
   finishCard(discard) {
     if (this.editing?.field.composing || this.readOnly || this.writing?.conflict) return;
     const split = this.editing?.selectionSplit;
@@ -731,11 +735,19 @@ export class NotebookPage extends DeckPage {
     }
     this.writing.flush();
   }
-  open(editing) {
+  open(editing, row) {
     this.stopCaret?.(); this.stopCaret = null;
     this.cardImages?.close();this.cardImages?.list?.remove();
     // A refusal said for the card before goes as another opens.
     if(this.imageError){this.imageError=null;this.writingChanged();}
+    // Editing drops the reply bubbles. Keep the space of controls beside the
+    // title. A separate action row may span the entire card on a narrow screen.
+    const controls = row?.querySelector(':scope > .notebook-card-actions');
+    const style = controls && this.doc.defaultView?.getComputedStyle?.(controls);
+    if (style?.gridRowStart === '1') {
+      const {width, height} = controls.getBoundingClientRect();
+      if (width > 0 && height > 0) editing = {...editing, restingActions: {width, height}};
+    }
     super.open(editing);
     if(!this.editing)return;
     this.writing.active=true;
@@ -844,7 +856,10 @@ export class NotebookPage extends DeckPage {
     return this.cardActions(super.bubbles(index, stacks), index);
   }
   editingControls(index) {
-    return this.cardActions(super.editingControls(index), index);
+    const controls = this.cardActions(super.editingControls(index), index);
+    const resting = this.editing?.restingActions;
+    if (resting) controls.style.setProperty('--deck-rest-actions-width', `${resting.width}px`);
+    return controls;
   }
   cardActions(controls, index) {
     const ref = this.cardRef(index);

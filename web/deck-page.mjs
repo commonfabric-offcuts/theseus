@@ -680,7 +680,7 @@ export class DeckPage {
       const lines = [...range.getClientRects()], extra = lines.length ? lines[lines.length - 1].top - lines[0].top : 0;
       bodyStart = body.getBoundingClientRect().top - title.getBoundingClientRect().top - extra;
     }
-    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart });
+    this.open({ text: cardText(card), shown: cardText({ title: card.title, words }), stacks, images, details, kept: images.join('\n'), shownAt, depth: card.depth, near: this.picked, fresh: false, at, height, bodyStart }, row);
   }
   written(card) {
     const meta = cardDetails(card.words);
@@ -737,7 +737,7 @@ export class DeckPage {
     const putBack = !this.keyed ? this.holdPage() : () => {};
     if (this.editing) this.finish();
     this.selected = new Set(); this.anchor = null;
-    const field = this.editorField();
+    const field = this.editorField(editing);
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
     field.value = editing.shown ?? editing.text;
