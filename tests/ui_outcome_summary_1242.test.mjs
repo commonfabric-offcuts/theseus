@@ -278,3 +278,56 @@ test('1242 waiting shows Feed previews and a stale question never claims a send'
   assert.equal(line.list.childElementCount, 1);
   assert.match(line.list.text, /Which route should stay open/);
 });
+
+test('1242 after a dossier moves the next Answer and the topic link use the refreshed destination', async () => {
+  const moved = { ...time, topic_id: 'new', title: 'New topic', question: '**What time** on Sunday?' };
+  const replies = [], links = [];
+  const line = fixture(async args => args.section
+    ? { items: [replies.length ? moved : time], next_cursor: null }
+    : { counts: { waiting: 1 } }, {
+    reply: async item => { replies.push(item.topic_id); return item.topic_id === moved.topic_id; },
+    keepReply: async () => true,
+    navigate: (section, item) => links.push([section, item.topic_id, item.message_id]),
+  });
+  await line.show('waiting', line.buttons.get('waiting'));
+  await answer(line);
+  assert.equal(line.dialog.open, true);
+  await answer(line);
+  assert.deepEqual(replies, ['t', 'new']);
+  const link = line.list.querySelector('button');
+  assert.equal(link.text, 'New topic');
+  assert.equal(line.list.querySelector('p').text, 'What time on Sunday?');
+  await link.onclick();
+  assert.deepEqual(links, [['waiting', 'new', 'time']]);
+});
+
+test('1242 a moved wait updates beside a focused draft only when the full refresh succeeds', async () => {
+  const moved = { ...time, title: 'Moved topic', topic_id: 'moved' };
+  const refresh = Promise.withResolvers();
+  let reads = 0, draft, send;
+  const line = fixture(async args => {
+    if (!args.section) return { counts: { waiting: 2 } };
+    if (args.cursor) return ++reads === 2 ? refresh.promise : { items: [day], next_cursor: null };
+    return { items: [reads ? moved : time], next_cursor: 1 };
+  }, { reply: async (item, host, opener, owns, settle) => {
+    if (item === time) send = settle;
+    else {
+      draft = host.ownerDocument.createElement('textarea');
+      host.append(draft);
+      draft.value = 'Keep this reply';
+      draft.focus();
+    }
+  } });
+  await line.show('waiting', line.buttons.get('waiting'));
+  await line.more.onclick();
+  await answer(line);
+  const pending = send();
+  await answer(line, 1);
+  assert.equal(line.list.querySelector('button').text, 'Topic');
+  refresh.resolve({ items: [day], next_cursor: null });
+  await pending;
+  assert.equal(line.list.querySelector('button').text, 'Moved topic');
+  assert.ok(line.list.contains(draft));
+  assert.equal(draft.ownerDocument.activeElement, draft);
+  assert.equal(draft.value, 'Keep this reply');
+});

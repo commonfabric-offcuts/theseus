@@ -149,7 +149,9 @@ have no access. This read never acknowledges a delivery or moves a bookmark.
   The preview uses the Feed’s first line of the author’s own words, without
   Markdown emphasis or code marks. When a reply is confirmed, the disabled
   button reads “Sent” while the sheet refreshes the pages the reader loaded.
-  A question that already closed triggers the same refresh without a send.
+  A question that already closed or moved triggers the same refresh without
+  a send. If the dossier moved to another readable topic, the title and the
+  next Answer action use that topic without reopening the sheet.
   The reader can answer an older question in that dossier in the same
   sheet. A reply being written in another row stays in place.
 * `building` lists the numbers and titles of items in open pieces while

@@ -130,19 +130,21 @@ try {
       const preview = () => sheet.locator('li > p').first().textContent();
       if (paired) assert.match(await preview(), /^[^>*`]* · Which route should stay open\?$/);
       await page.screenshot({ path: join(output, key + '-waiting.png') });
-      const answerHere = async (id, words) => {
+      const answerHere = async (id, words, title = 'Path closures') => {
         await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
         await sheet.locator(`[id="reply-${id}-writing-body"]`).fill(words);
         await press(sheet.locator(`[id="reply-${id}-send"]`));
         const confirm = page.getByRole('dialog', { name: 'Send to a different topic?' });
-        await confirm.getByText('This reply goes to “Path closures”.', { exact: false }).waitFor();
+        await confirm.getByText(`This reply goes to “${title}”.`, { exact: false }).waitFor();
         const send = page.waitForResponse(response => {
           try { return response.request().postDataJSON()?.kind === 'message.send'; }
           catch { return false; }
         });
         send.catch(() => {});
         await press(confirm.getByRole('button', { name: 'Send reply' }));
-        assert.equal((await (await send).json()).status, 'committed');
+        const receipt = await (await send).json();
+        assert.equal(receipt.status, 'committed');
+        return receipt.result;
       };
       if (paired) {
         // Hold the first refresh after the editor closes. An in-flight
@@ -194,6 +196,34 @@ try {
       assert.equal(await sheet.getByRole('button', { name: 'Answer', exact: true }).count(), 0);
       await press(sheet.getByRole('button', { name: 'Close', exact: true }));
       await summary.getByRole('button', { name: /waits on you/ }).waitFor({ state: 'hidden' });
+      if (paired) {
+        // The move keeps the message ID. The first Answer discovers the
+        // stale destination. The next must open the new one in this sheet.
+        const target = key + '-detour', title = 'Detour decisions';
+        const opening = { opening_id: target + '-opening' };
+        await command('opening.save', opening, {
+          workspace_id: key, topic_id: target, title, participants: team, body: title, attachments: [],
+        }, { opening_revision: 0 });
+        await command('opening.publish', opening, {}, { opening_revision: 1 });
+        const moved = await askRoute('Which detour should open?');
+        await press(summary.getByRole('button', { name: '1 waits on you' }));
+        await sheet.getByRole('button', { name: 'Path closures', exact: true }).waitFor();
+        await command('stack.move', { message_id: moved }, { topic_id: target },
+          { source_topic_id: topic, move_revision: 0 });
+        await press(sheet.getByRole('button', { name: 'Answer', exact: true }));
+        await sheet.getByRole('button', { name: title, exact: true }).waitFor();
+        assert.equal(await sheet.getByRole('button', { name: 'Path closures', exact: true }).count(), 0);
+        await page.screenshot({ path: join(output, key + '-moved.png') });
+        const posted = await answerHere(moved, 'The south path goes first.', title);
+        assert.equal(posted.topic.id, target);
+        const reply = await control({ method: 'agent_view', actor, name: 'source',
+          args: { source_ref: { kind: 'message', id: posted.message_id } } });
+        assert.equal(reply.reply_to, moved);
+        assert.equal(reply.intent, 'tell');
+        await sheet.getByText('Nothing to show.', { exact: true }).waitFor();
+        await press(sheet.getByRole('button', { name: 'Close', exact: true }));
+        result.answeredMoved = true;
+      }
       if (auditCases) {
         const firstWords = 'Which route should open on Monday?';
         const secondWords = 'Which route should open on Friday?';

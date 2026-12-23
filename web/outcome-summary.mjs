@@ -8,6 +8,8 @@ const sections = {
   new: { heading: 'New in its topics', label: count => `${count} new in its topics` },
 };
 
+const canAnswer = (section, item) => section === 'waiting' && Boolean(item.message_id) && item.question !== undefined;
+
 export class OutcomeSummary {
   constructor(host, dialog, { read, current, navigate, reply, keepReply, named }) {
     this.host = host;
@@ -133,26 +135,28 @@ export class OutcomeSummary {
     await this.page(section, ++this.generation);
   }
 
-  reconcile(rows) {
+  reconcile(items, section, current) {
+    // A move keeps the message ID. Apply the latest target and preview
+    // together, only after the entire refresh has succeeded.
+    const rows = new Map();
+    for (const [key, item] of items) {
+      const prior = this.rows.get(key);
+      if (prior && prior.answerable === canAnswer(section, item)) {
+        prior.update(item);
+        rows.set(key, prior);
+      } else rows.set(key, this.row(section, item, current));
+    }
     // Remaining waits keep their sequence order. Insert only
     // new siblings, leaving a focused editor connected even mid-refresh.
-    for (const [key, row] of this.rows) {
-      if (rows.has(key)) {
-        if (row.inert) {
-          const answer = row.querySelector('[data-answer]');
-          answer.textContent = 'Answer';
-          answer.disabled = false;
-          row.inert = false;
-        }
-        continue;
-      }
-      if (key === this.openReply) rows.set(key, row);
-      else row.remove();
+    for (const [key, entry] of this.rows) {
+      if (rows.get(key) === entry) continue;
+      if (key === this.openReply) rows.set(key, entry);
+      else entry.node.remove();
     }
     let before = null;
-    for (const row of [...rows.values()].reverse()) {
-      if (!this.list.contains(row)) this.list.insertBefore(row, before);
-      before = row;
+    for (const { node } of [...rows.values()].reverse()) {
+      if (!this.list.contains(node)) this.list.insertBefore(node, before);
+      before = node;
     }
     this.rows = rows;
   }
@@ -167,24 +171,25 @@ export class OutcomeSummary {
     try {
       // A dossier can have more than one Ask. Settling its representative
       // can move it to an older page, so refresh through the loaded depth.
-      const rows = new Map();
+      const items = new Map();
       let next = cursor, loaded = 0;
       do {
         const page = await this.read({ section, ...(next === null ? {} : { cursor: next }), limit: 20 });
         if (!current() || request !== this.pageRead) return;
         for (const item of page.items) {
           const key = item.message_id ?? item.topic_id ?? item.number;
-          if (!rows.has(key)) rows.set(key, this.rows.get(key) ?? this.row(section, item, current));
+          if (!items.has(key)) items.set(key, item);
         }
         next = page.next_cursor;
         loaded += 1;
       } while (next !== null && loaded < depth);
 
-      if (cursor === null) this.reconcile(rows);
-      else for (const [key, row] of rows) {
+      if (cursor === null) this.reconcile(items, section, current);
+      else for (const [key, item] of items) {
         if (this.rows.has(key)) continue;
-        this.rows.set(key, row);
-        this.list.append(row);
+        const entry = this.row(section, item, current);
+        this.rows.set(key, entry);
+        this.list.append(entry.node);
       }
       this.loadedPages = cursor === null ? loaded : this.loadedPages + loaded;
       showLine(this.notice, this.list.childElementCount ? '' : 'Nothing to show.');
@@ -196,9 +201,9 @@ export class OutcomeSummary {
     } catch (error) {
       if (!current() || request !== this.pageRead) return;
       if (['forbidden', 'authority'].includes(readFailure(error).kind)) return this.fence();
-      for (const [key, row] of this.rows) {
-        if (!row.inert) continue;
-        row.remove();
+      for (const [key, { node }] of this.rows) {
+        if (!node.inert) continue;
+        node.remove();
         this.rows.delete(key);
       }
       showLine(this.notice, error);
@@ -212,19 +217,33 @@ export class OutcomeSummary {
 
   row(section, item, current) {
     const row = this.make('li');
-    const label = section === 'building' ? `${item.number} · ${item.title}`
-      : section === 'new' ? `${item.title} · ${item.unread} new` : item.title;
-    const open = this.make('button', label);
+    const open = this.make('button');
     open.type = 'button';
     open.className = 'link-button';
     open.onclick = async () => {
       if (current() && await this.close() && this.current()) this.navigate(section, item, this.opener);
     };
     row.append(open);
-    if (section !== 'waiting' || !item.message_id || item.question === undefined) return row;
-    const question = this.make('p', messagePreview({ body: item.question }));
-    if (item.by) question.prepend(this.make('strong', `${this.named(item.by)} · `));
-    const answer = this.make('button', 'Answer');
+    const answerable = canAnswer(section, item);
+    const question = answerable && this.make('p');
+    const answer = answerable && this.make('button', 'Answer');
+    const update = next => {
+      item = next;
+      open.textContent = section === 'building' ? `${item.number} · ${item.title}`
+        : section === 'new' ? `${item.title} · ${item.unread} new` : item.title;
+      if (!answerable) return;
+      const preview = messagePreview({ body: item.question });
+      if (item.by) question.replaceChildren(this.make('strong', `${this.named(item.by)} · `), preview);
+      else question.replaceChildren(preview);
+      if (row.inert) {
+        answer.textContent = 'Answer';
+        answer.disabled = false;
+        row.inert = false;
+      }
+    };
+    const entry = { node: row, answerable, update };
+    update(item);
+    if (!answerable) return entry;
     answer.type = 'button';
     answer.dataset.answer = '';
     const replyHost = this.make('div');
@@ -261,6 +280,6 @@ export class OutcomeSummary {
       }
     };
     row.append(question, answer, replyHost);
-    return row;
+    return entry;
   }
 }
