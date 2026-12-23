@@ -255,8 +255,10 @@ def identity(pid):
 
 def processes():
     """(pid, parent pid, command line) of every process, from one listing."""
+    listing = run(["ps", "-axo", "pid=,ppid=,command="])
+    require(listing.returncode == 0, "cannot verify the process list")
     rows = []
-    for line in run(["ps", "-axo", "pid=,ppid=,command="]).stdout.splitlines():
+    for line in listing.stdout.splitlines():
         pid, parent, command = line.split(None, 2)
         rows.append((int(pid), int(parent), command))
     return rows
@@ -293,13 +295,39 @@ def running_servers(config, rows):
     return [pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command)]
 
 
-def live_processes(config, supervisor_args, runner_args):
+def launcher_pids():
+    # A background command can outlive its shell but still belong to the
+    # hosted turn's process group or session.
+    return {os.getpid(), os.getpgrp(), os.getsid(0)}
+
+
+def require_independent_runner(rows, target):
+    """Stopping a runner also cuts its hosted turns, including a nested deploy."""
+    parents = collections.defaultdict(list)
+    for pid, parent, _ in rows:
+        parents[pid].append(parent)
+    require(target > 1 and len(parents[target]) == 1, 'cannot verify the runner stop target')
+    for pid in launcher_pids():
+        seen = set()
+        while pid != 1:
+            require(pid != target, 'the launcher depends on the runner it would stop; '
+                    'use tools/landing/land_detached.py from a hosted turn')
+            require(pid > 1 and pid not in seen and len(parents[pid]) == 1,
+                    'cannot verify the launcher parent chain before runner stop')
+            seen.add(pid)
+            pid = parents[pid][0]
+
+
+def live_processes(config, supervisor_args, runner_args, *, stopping_runner):
     rows = processes()
     servers, supervisors = running_servers(config, rows), find(rows, supervisor_args[1:])
     # A supervisor's child can use a different interpreter or checkout spelling.
     children = [pid for pid, parent, _ in rows if parent in supervisors]
     bare = [pid for pid in find(rows, ["/bin/aim-next-runner"] + runner_args[3:]) if pid not in children]
     runners = children if supervisors else bare
+    if stopping_runner:
+        for target in supervisors or bare:
+            require_independent_runner(rows, target)
     return {"server": [(p, identity(p)) for p in servers],
             "supervisor": [(p, identity(p)) for p in supervisors],
             "runner": [(p, identity(p)) for p in runners]}, bare
@@ -892,13 +920,13 @@ def recheck_scoped_live(config, trained):
             'scoped release record moved before stop')
 
 
-def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop):
+def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop, *, stopping_runner):
     current = run(['git', '-C', str(config.live), 'rev-parse', 'HEAD'])
     dirty = run(['git', '-C', str(config.live), 'status', '--porcelain', '--untracked-files=no'])
     require(current.returncode == 0 and current.stdout.strip() == head
             and dirty.returncode == 0 and not dirty.stdout.strip(),
             'the live checkout moved or became dirty before stop')
-    require(live_processes(config, supervisor_args, runner_args) == (live, bare)
+    require(live_processes(config, supervisor_args, runner_args, stopping_runner=stopping_runner) == (live, bare)
             and all(value for entries in live.values() for _, value in entries)
             and live['server'][0][0] == recorded(config, 'server')
             and stop in ([], [recorded(config, 'runner')]),
@@ -1235,7 +1263,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
 
     # 1. The live processes, by exact command line, and nothing else matching. The runner runs
     # under its supervisor, or bare as one started before supervision did.
-    live, bare = live_processes(config, supervisor_args, runner_args)
+    live, bare = live_processes(config, supervisor_args, runner_args, stopping_runner=not dry and not keep_host)
     server_pids, supervisors, runner_pids = ([p for p, _ in live[kind]] for kind in ("server", "supervisor", "runner"))
     record(evidence, "01-live", live)
     require(len(server_pids) == 1 and len(supervisors) <= 1 and len(runner_pids) <= 1,
@@ -1389,7 +1417,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
         require(backup_database(config) == database, 'the server profile database changed after backup admission; nothing was stopped')
-        recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
+        recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop, stopping_runner=not keep_host)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
         if keep_host:

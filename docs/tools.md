@@ -532,6 +532,16 @@ the online snapshot, deploy rechecks the checkout, process identities and
 applicable release and runner guards. A refusal before the server stop removes the
 bundle that attempt created.
 
+Before a runner restart, the deploy checks that the process making the stop
+and its process group and session leaders are independent of the target
+runner or supervisor. It follows the parent PIDs to PID 1 when reading the
+plan and again after backup. An attached launcher or an incomplete parent
+chain refuses before either stop signal. The resumed-supervisor swap uses
+the same check before stopping its supervisor. For a hosted landing use
+the [detached launcher](landing-on-dev.md#start-a-detached-landing) so the
+worker owns the landing lock and log after the initiating turn ends.
+Dry runs and deployments that keep the runner do not need this check.
+
 `04-backup.json` records the backup mode, any fallback reason, and the
 seconds from the online SQLite snapshot to the server stop. Writes in that
 interval remain live. Restoring that bundle brings back the earlier snapshot.

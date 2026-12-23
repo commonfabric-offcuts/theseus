@@ -47,6 +47,12 @@ if len(resumed) != 1:
 pid = resumed[0][0]
 if CHECK:
     say('RESUMED', 3, supervisor=pid, command_tail=resumed[0][1][-40:])
+if not hasattr(deployment, 'require_independent_runner'):
+    say('REFUSED', 2, why='the installed deploy guard cannot verify the launcher before a runner stop')
+try:
+    deployment.require_independent_runner(rows, pid)
+except deployment.Refused as error:
+    say('REFUSED', 2, why=str(error))
 hold = pathlib.Path(landing.get('work')) / '.runner-hold'
 held_before = hold.exists()
 hold.touch()
