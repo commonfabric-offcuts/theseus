@@ -77,7 +77,23 @@ try {
   await visit();
   await choice(question).waitFor();
   await capture('record-choice');
-  const selected = await submit(choice(question), 'message.choose');
+  // A label alone does not prove that Core will record a Wiki fact.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const holdChoice = async route => {
+    if (route.request().postDataJSON().kind === 'message.choose') await held;
+    await route.continue();
+  };
+  await page.route('**/api/command', holdChoice);
+  const pending = submit(choice(question), 'message.choose');
+  try {
+    await choice(question).waitFor({ state: 'hidden' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    assert.equal(await page.locator('.kept-dossier-toast').count(), 0, 'no Undo until Core confirms a recording');
+    await capture('record-pending');
+  } finally { release(); }
+  const selected = await pending;
+  await page.unroute('**/api/command', holdChoice);
   assert.equal(selected.result.message_id, askId);
   assert.equal(selected.result.wiki_record.facts[0].fact_id, review.first.fact_id);
   const notice = page.locator('.kept-dossier-toast').filter({ hasText: label + ' › Ferries' });

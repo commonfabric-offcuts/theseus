@@ -6959,17 +6959,49 @@ function thumbFromReader(closeOnGive = true, expected = null) {
     } catch (error) { reader.notice(error); } finally { paintReaderThumb$(); }
   });
 }
-// Reader answers (including linked Waiting-on cover choices) use the normal
-// close/save owner after Core records success. A late answer owns only the
-// presentation and reading gesture captured at the press.
+// The Reader owns the presentation, not the command. A bare choice can
+// start the normal close/save path at press. Writing waits for its receipt.
 function readerAnswerCompletion(presentation) {
-  const gesture = readingGesture;
-  return (receipt, { followUp = false } = {}) => {
-    if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
+  const gesture = readingGesture, owner = registry, pin = owner.runtime.current;
+  const source = presentation.source, ref = source.source_ref;
+  const active = () => !retired && registry === owner && !owner.disposed && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && samePin(pin, owner.runtime.current);
+  let closing;
+  const complete = async (receipt, { followUp = false } = {}) => {
+    if (receipt?.status !== 'committed' || gesture !== readingGesture || !active()) return;
     const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
-    return closeReaderAfterAction(presentation, { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
-      current: () => gesture === readingGesture });
+    const answer = { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
+      current: () => gesture === readingGesture && active() };
+    if (!closing) return closeReaderAfterAction(presentation, answer);
+    await closing;
+    if (answer.current()) await landReaderAnswer(presentation, answer);
   };
+  complete.leave = () => {
+    const current = () => gesture === readingGesture && active();
+    if (!closing && current()) closing = closeReaderAfterAction(presentation, { current });
+  };
+  complete.reopen = () => {
+    if (active()) return run(() => openSource(ref, presentation.opener, null, 'reply', null, { still: active }));
+    // Route through the current page after a topic switch. The old
+    // registry and its opener have retired, even for the same authority.
+    const now = shell.handles?.bootstrap;
+    if (!retired || shell.peopleFenced || api.signedOut || !samePin(pin, now?.authority) ||
+        now.actor !== bootstrap.actor || now.instance_id !== bootstrap.instance_id || ref.kind !== 'message') return;
+    return shell.open(topicTarget(source.topic_id, ref.id), 'the question');
+  };
+  return complete;
+}
+
+async function landReaderAnswer(p, answer) {
+  if (!answer?.messageId || answer.topicId !== topic?.id) return;
+  const current = () => answer.current() && !registry.current && !registry.pendingOpen;
+  // A linked Ask can be beyond the feed window. A failed focus return
+  // must not look like a failed answer or delay closing the Reader.
+  const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
+    ? p.source : null;
+  if (current() && !topicUnavailable) {
+    await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
+  }
 }
 
 function wikiChoiceFollowUp(row, ordinal) {
@@ -12284,16 +12316,7 @@ async function initialize() {
       const p = reader.presentation;
       try {
         if (!await registry.close(p, { explicit: true, current: answer?.current })) return false;
-        if (answer?.messageId && answer.topicId === topic.id) {
-          const current = () => answer.current() && !registry.current && !registry.pendingOpen;
-          // The Reader may have opened a same-topic link beyond the feed window.
-          const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
-            ? p.source : null;
-          if (current() && !topicUnavailable) {
-            // A failed focus return must not look like a failed answer.
-            await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
-          }
-        }
+        if (answer?.messageId) await landReaderAnswer(p, answer);
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
           const current = () => accessEpoch === listAccessEpoch && !topicUnavailable && !registry.current;

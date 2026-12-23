@@ -486,12 +486,12 @@ test('closing a popped-out window after a confirmed answer while the for_you vie
   assert.equal(row1.hidden, false);
   assert.equal(env.fy.frame.name.text, 'For you · 2');
 
-  // Unconfirmed ('sending') or refused ('refused') attempt returns immediately when the window closes.
+  // A pending choice stays hidden across windows until a refusal or unknown outcome.
   const sending = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
-  assert.equal(row1.hidden, false, 'unconfirmed in-flight choice still returns if the window closes early');
-  assert.equal(env.fy.frame.name.text, 'For you · 2');
+  assert.equal(row1.hidden, true, 'the in-flight choice stays hidden when the window closes early');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
   finishAnswerFeedback(sending, 'refused', null, 'Refused');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, false);
