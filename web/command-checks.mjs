@@ -64,6 +64,7 @@ export function commandAction({ kind, args = {} }) {
       args.done ? 'marking the dossier done' : 'archiving the dossier';
     case 'stack.batch': return args.act === 'stack.aside' && args.done ? 'marking dossiers done' :
       args.notices_only ? 'archiving notices' : args.act === 'stack.aside' ? 'archiving dossiers' :
+      args.act === 'stack.cover_refresh' ? 'requesting cover updates' :
       args.act === 'stack.trash' ? 'moving dossiers to Trash' :
       args.act === 'message.star' ? (args.starred ? 'starring dossiers' : 'unstarring dossiers') :
       args.act === 'stack.clear_new' ? 'putting notices away' : 'changing the selected dossiers';

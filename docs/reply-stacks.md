@@ -182,7 +182,13 @@ and cleared assignments.
 The things rail uses this read when a selected Dock, Archived or
 Tags row receives a context-menu gesture. An answer belongs to the selection
 that requested it. The menu closes if a selected dossier leaves that section.
-It copies links in selection order. A mixed tag can be applied to the whole
+After Star or Unstar, Update N covers counts only eligible covers without a
+pending request. The row is absent at zero. It sends one refresh batch with
+the observed revisions. The notice distinguishes new requests from ones
+already pending. An unconfirmed send retries the same operation. A confirmed
+refresh creates no Undo entry.
+
+The menu copies links in selection order. A mixed tag can be applied to the whole
 set, and a fully applied tag can be removed from the whole set. Before writing,
 the picker reads the revisions for the chosen tag. A batch refusal leaves
 the set unchanged in Core and offers an explicit choice after refreshing the
