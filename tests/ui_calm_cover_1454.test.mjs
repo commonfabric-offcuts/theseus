@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { choiceControls } from '../web/ask-choice-controls.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { configureCoverActions, coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { TopicSharedLinks } from '../web/topic-shared-links.mjs';
@@ -13,7 +14,9 @@ const track = '| Step | State |\n| --- | --- |\n| Draw | done |\n| **Check** pat
 const slot = '| Slot | Work |\n| --- | --- |\n| Now | Paint tiles |\n| Next | Check legend |';
 function sheet(patch = {}, context = ctx) {
   const doc = miniDocument(), create = doc.createElement;
-  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  doc.createElement = tag => Object.defineProperties(create(tag), {
+    ownerDocument: { value: doc }, childNodes: { get() { return this.children; } },
+  });
   return coverSheet(doc, { ...example, ...patch }, context);
 }
 
@@ -89,18 +92,19 @@ test('1454 two current questions retain their choices and Reply action without c
   const card = sheet({ waiting }, { ...ctx, waitActions: () => ({ choices }) });
   const area = card.querySelector('.cover-reader-waits');
   assert.equal(area.getAttribute('role'), 'group');
-  assert.equal(area.querySelector('.cover-wait-block-title, .ask-review-trigger, .ask-choice-close'), null);
+  assert.equal(area.querySelector('.cover-wait-block-title, .ask-review-trigger'), null);
   assert.doesNotMatch(area.text, /Waits on you|oldest first|Other…/);
   assert.deepEqual(area.children.map(n => n.dataset.questionSource), ['first', 'second']);
   const row = area.children[0];
   assert.match(row.querySelector('.cover-wait-byline').text, /^guide · /);
   assert.match(row.querySelector('.cover-wait-source').href, /message=first/);
   assert.equal(row.querySelector('.cover-wait-question').text, ask.text);
-  assert.deepEqual(row.querySelectorAll('button.ask-choice-chip').map(n => n.text), ['East\u00a0· default', 'West', 'Reply…']);
+  assert.deepEqual(row.querySelectorAll('button.ask-choice-chip:not(.ask-choice-close)').map(n => n.text), ['East\u00a0· default', 'West', 'Reply…']);
   const reply = row.querySelector('.ask-choice-other');
   reply.onclick({ stopPropagation() {} });
   assert.deepEqual(replies, [['first', reply]]);
   assert.ok(waiting.every(row => row.can_close_stale));
+  assert.deepEqual(area.querySelectorAll('.ask-choice-close').map(n => n.text), ['Close as stale', 'Close as stale']);
 });
 
 function mountedLinks(t) {
@@ -355,4 +359,66 @@ test('1454 the first shared link after an empty snapshot is news even when it cr
   f.check(true, 1);
   f.press();
   f.check(false, 1);
+});
+
+const check = { can_check: true, author_id: 'guide', reader_id: 'ranger', sent_ms: 1700000000000 };
+const question = { actor_id: 'ranger', author_id: 'guide', ask_id: 'q1', text: 'Which trail?',
+  sent_ms: check.sent_ms, default: 'East', options: ['East', 'West'], revision: 1,
+  can_choose: true, can_close_stale: true, stale_generation: 0, check };
+
+test('1688 cover actions use the card operations, with a text close after Snooze in the arrow loop', async () => {
+  const calls = [];
+  const choices = { learn() {}, state() {}, staleState() {},
+    changeStale: row => calls.push(['close', row.ask_id, row.stale_generation]),
+    review: (_, kind, target) => calls.push([kind, target.ask_id]) };
+  const context = { ...ctx, choices };
+  const row = sheet({ waiting: [question] }, context).querySelector('.cover-reader-wait');
+  const buttons = row.querySelectorAll('button.ask-choice-chip, button.ask-choice-close');
+  assert.deepEqual(buttons.map(b => b.text), ['East\u00a0· default', 'West', 'Reply…', 'Snooze', 'Close as stale', 'Still needed?']);
+  const event = { stopPropagation() {}, preventDefault() {} };
+  for (const [index, button] of buttons.entries()) {
+    button.onkeydown({ ...event, key: 'ArrowRight' });
+    assert.equal(row.ownerDocument.activeElement, buttons[(index + 1) % buttons.length]);
+  }
+  await buttons[4].onclick(event);
+  await buttons[5].onclick(event);
+  assert.deepEqual(calls, [['close', 'q1', 0], ['for_you.check', 'q1']]);
+  const cardClose = choiceControls(row.ownerDocument, question, context).querySelector('.ask-choice-close');
+  assert.equal(cardClose.text, '×');
+  assert.equal(cardClose.getAttribute('aria-label'), 'Close as stale');
+});
+
+test('1688 cover honors snooze, read-only, independent permissions and the go-ahead button order', () => {
+  const choices = { learn() {}, state() {}, staleState() {} };
+  const paint = (changes, context = {}) => sheet({ waiting: [{ ...question, ...changes }] },
+    { ...ctx, choices, ...context }).querySelector('.cover-reader-wait');
+  assert.equal(paint({}, { readOnly: true }).querySelector('.ask-choice-close,.ask-review-trigger'), null);
+  assert.equal(paint({ snoozed: [{ actor_id: 'ranger', until_ms: Date.now() + 3600000 }] }).querySelector('.ask-review-trigger'), null);
+  assert.equal(paint({ check: { ...check, can_check: false } }).querySelector('.ask-review-trigger'), null);
+  const open = paint({ can_choose: false, can_close_stale: false, default: null, options: [] });
+  assert.equal(open.querySelector('.ask-choice-close'), null);
+  assert.equal(open.querySelectorAll('.ask-review-trigger').length, 1);
+  assert.ok(open.querySelector('.cover-wait-reply'));
+  const go = paint({ go_ahead: true, answer_revision: 1, options: [], default: 'Go ahead', can_choose: false },
+    { answerWait() {} });
+  const buttons = go.querySelectorAll('button.cover-answer, .ask-snooze, .ask-choice-close, .ask-review-trigger');
+  assert.deepEqual(buttons.map(b => b.dataset.answer || b.text), ['yes', 'no', 'Snooze', 'Close as stale', 'Still needed?']);
+  buttons[2].onkeydown({ key: 'ArrowLeft', preventDefault() {}, stopPropagation() {} });
+  assert.equal(go.ownerDocument.activeElement, buttons[1]);
+});
+
+test('1688 a retained question ages with its message and keeps only one review trigger', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: check.sent_ms });
+  const context = { ...ctx, choices: { learn() {}, state() {}, staleState() {} } };
+  const data = { ...example, waiting: [question] };
+  const cover = sheet(data, context);
+  const trigger = () => cover.querySelector('.ask-review-trigger');
+  assert.equal(trigger().getAttribute('aria-label'), 'Ask if still needed');
+  for (const hours of [4, 24]) {
+    t.mock.timers.setTime(check.sent_ms + hours * 3600000);
+    coverSheet(cover.ownerDocument, data, context, cover);
+    assert.equal(cover.querySelectorAll('.ask-review-trigger').length, 1);
+    assert.equal(trigger().text, 'Still needed?');
+    assert.equal(trigger().classList.contains('for-you-still-needed-aged'), hours === 24);
+  }
 });
