@@ -60,7 +60,7 @@ try {
       if (!await rail(topic).isVisible()) await disclosure.click();
       const waiting = rail(topic);
       const assertWaiting = async id => {
-        await page.locator(`#outline a[data-topic-id="${topic}"][href*="land=waiting"][href*="message=${id}"]:visible`).waitFor();
+        await page.locator(`#outline a[data-topic-id="${topic}"][data-href*="land=waiting"][data-href*="message=${id}"]:visible`).waitFor();
       };
       const place = () => page.evaluate(() => window.scrollY);
       const isFolded = panel => panel.getAttribute('data-folded');
@@ -142,7 +142,7 @@ try {
         await titleWait.waitFor({ state: 'hidden' });
       } finally { releaseChoice(); }
       await askCard.locator('[data-result=chosen]').waitFor();
-      await page.locator(`#outline a[data-topic-id="${topic}"][href*="land=waiting"]`).waitFor({ state: 'hidden' });
+      await page.locator(`#outline a[data-topic-id="${topic}"][data-href*="land=waiting"]`).waitFor({ state: 'hidden' });
       await pillWait.waitFor({ state: 'hidden' });
       await page.unroute('**/api/command');
 
@@ -158,7 +158,7 @@ try {
         addressees: [actor], body: longBody,
       });
       await notes.locator('.message-window-new').filter({ hasText: /1 new/ }).waitFor();
-      await page.locator(`#outline a[data-topic-id="${topic}"][href*="at=unread"]`).waitFor();
+      await page.locator(`#outline a[data-topic-id="${topic}"][data-href*="at=unread"]`).waitFor();
       const sighted = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.args?.seen_revisions?.[unread] === 1);
       await waiting.click();

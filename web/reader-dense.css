@@ -23,8 +23,8 @@ dialog#reader[open]:not([data-card-reply]){
   .reader-heading{padding-top:.05rem}
   .reader-title-row{gap:.3rem}
   #reader-title{font-size:.95rem;font-weight:650;line-height:1.35}
-  .reader-title-row>button{min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
-  .reader-title-row>button:hover{background:var(--soft);color:var(--ink)}
+  .reader-title-row>button:not(.connection-dot){min-width:0;min-height:0;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:.35rem;font-size:.85rem;color:var(--sheet-quiet);background:transparent}
+  .reader-title-row>button:not(.connection-dot):hover{background:var(--soft);color:var(--ink)}
   .reader-title-row>button svg{width:.95rem;height:.95rem}
   .reader-title-row>button .aside-count{font-size:.7rem;font-weight:600}
   .reader-title-row>button[aria-pressed=true]{color:var(--ink)}
@@ -36,7 +36,8 @@ dialog#reader[open]:not([data-card-reply]){
 
   /* The words, at reading size. */
   .reading-pane{padding:.8rem 1.25rem 0}
-  .reading-pane article{font-size:.95rem;line-height:1.6}
+  .reading-pane article{font-size:.95rem}
+  #source-body[data-designed]:not([data-designed-plain]){line-height:1.6}
 
   &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head{margin:0}
   &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head>:not(.review-chips){display:none}
@@ -74,6 +75,8 @@ dialog#reader[open]:not([data-card-reply]){
     & .who-chip-label:has(.who-chip-name:not(:empty)){grid-template-columns:minmax(0,max-content) minmax(0,1fr) minmax(0,max-content)}
     & .who-chip-label>span{min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
     & .who-chip-label>span:empty{display:none}
+    & .who-chip.recipient-prompt{height:auto;min-height:var(--sheet-chip-h)}
+    & .who-chip.recipient-prompt .who-chip-action{white-space:normal;line-height:1.2;text-wrap:balance}
     & .who-chip-audience:not(:empty){margin-inline-start:.3em}
     &>.compose-head>.who-chip:hover,&>.compose-head>.who-chip[aria-expanded=true]{background:var(--soft)}
     &>.compose-head>.who-chip.whispering{border-style:dashed;border-color:var(--whisper-line)}

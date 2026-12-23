@@ -3,7 +3,7 @@ import { revealSelection } from './reveal.mjs';
 import { CardTextProjection, cardTextValue } from './notebook-card-text.mjs';
 import { stripDetails } from './card-details.mjs';
 import { pageLink } from './links.mjs';
-import { copyText, sayOn, unsay } from './message-menu.mjs';
+import { copyText, openMessageMenu, sayOn, unsay } from './message-menu.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -15,8 +15,9 @@ import { notebookField, notebookTools } from './notebook-editor.mjs';
 import { NotebookEditHistory } from './notebook-edit-history.mjs';
 import { NotebookWriting, notebookStore, mergeCardContent } from './notebook-writing.mjs';
 import { NotebookImages } from './notebook-images.mjs';
-import { ImagePick, paintThumb, readInTurn } from './image-pick.mjs';
+import { ImagePick, openThumbnail, paintThumb, readInTurn } from './image-pick.mjs';
 import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { attachmentMenuItems } from './image-rail-menu.mjs';
 import { lineText } from './lines.mjs';
 import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
@@ -25,6 +26,9 @@ import { chooseNotebookDestination } from './notebook-transfer.mjs';
 import { notebookCitation, citationRange } from './notebook-passages.mjs';
 import { drawnText, drawnRevision, formatWords, literalWords, composeFormattedWords } from './message-format.mjs';
 import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
+
+// A view choice for this tab's lifetime, shared by sheet, dock and full page.
+const expandedImages = new Set();
 
 // The draft mark's words (docs/notebook-pages.md, "A draft page").
 const DRAFT = { off: 'Mark as a draft: agents see its title and that it is a draft, never its words',
@@ -132,16 +136,7 @@ export class NotebookPage extends DeckPage {
     this.textPanel.append(label,this.text);
     if (this.textTools) this.textPanel.append(this.textTools.bar);
     this.conflictPanel=this.node('section','notebook-conflict'); this.conflictPanel.hidden=true;
-    this.imagePanel=this.node('div','notebook-images'); this.imageRows=this.node('div','notebook-image-rows'); this.imageNodes=new Map();
-    this.addImage=this.node('button','',this.attachFiles?'Attach file':'Add image');this.addImage.type='button';
-    this.imageFile=this.node('input');this.imageFile.type='file';
-    if(!this.attachFiles)this.imageFile.accept='image/png,image/jpeg,image/gif,image/webp';
-    this.imageFile.hidden=true;
-    this.addImage.onclick=()=>{if(this.readOnly||this.writing?.reading)return;this.imageFile.value='';this.imageFile.click();};
-    this.imageFile.onchange=()=>{if(this.imageFile.files?.[0])this.captureImage(this.imageFile.files[0]);};
-    this.cardImageFile=this.node('input');this.cardImageFile.type='file';this.cardImageFile.accept=this.imageFile.accept;this.cardImageFile.hidden=true;
-    this.cardImageFile.onchange=()=>{const ref=this.imageCardRef,file=this.cardImageFile.files?.[0];this.imageCardRef=null;if(file&&ref)this.imageIntoCard(ref,file);};
-    this.imagePanel.append(this.imageRows,this.addImage,this.imageFile,this.cardImageFile);
+    this.setupPageImages();
     // The draft mark: a toggle beside Text / Cards for someone Core lets write the page, a quiet mark for someone
     // who reads it, shown while the page is a draft. The composer takes both with the views (notebook-sheet.mjs).
     this.draft=this.node('span','notebook-draft');
@@ -1410,9 +1405,101 @@ export class NotebookPage extends DeckPage {
     for(const card of parseDeck(body).cards)for(const image of cardImages(card.words).images)ids.add(image.id);
     return ids;
   }
+  setupPageImages() {
+    this.imagePanel=this.node('div','notebook-images'); this.imageRows=this.node('div','notebook-image-rows'); this.imageNodes=new Map();
+    this.imageKey=JSON.stringify([this.bootstrap?.instance_id,this.bootstrap?.actor,this.item]);
+    this.narrowImages=this.doc.defaultView?.matchMedia?.('(max-width: 760px)');
+    this.narrowImages?.addEventListener('change',()=>this.paintImages(),{signal:this.listening.signal});
+    this.imageFold=this.node('button','notebook-image-fold');
+    this.imageFold.type='button';
+    this.imageLabel=this.node('span');
+    this.imageFold.append(this.imageLabel);
+    this.imageFold.onclick=()=>{
+      if(expandedImages.has(this.imageKey))expandedImages.delete(this.imageKey);
+      else expandedImages.add(this.imageKey);
+      this.paintImages();
+    };
+    this.addImage=this.node('button','',this.attachFiles?'Attach file':'Add image');this.addImage.type='button';
+    this.imageFile=this.node('input');this.imageFile.type='file';
+    if(!this.attachFiles)this.imageFile.accept='image/png,image/jpeg,image/gif,image/webp';
+    this.imageFile.hidden=true;
+    this.addImage.onclick=()=>{if(this.readOnly||this.writing?.reading)return;this.imageFile.value='';this.imageFile.click();};
+    // A sheet removes the page-level picker button whenever it adopts a
+    // window. The strip's button travels with it, even without a repaint.
+    this.stripAdd=this.node('button','',this.addImage.textContent);
+    this.stripAdd.type='button';this.stripAdd.hidden=true;
+    this.stripAdd.onclick=this.addImage.onclick;
+    this.imageFile.onchange=()=>{if(this.imageFile.files?.[0])this.captureImage(this.imageFile.files[0]);};
+    this.cardImageFile=this.node('input');this.cardImageFile.type='file';this.cardImageFile.accept=this.imageFile.accept;this.cardImageFile.hidden=true;
+    this.cardImageFile.onchange=()=>{const ref=this.imageCardRef,file=this.cardImageFile.files?.[0];this.imageCardRef=null;if(file&&ref)this.imageIntoCard(ref,file);};
+    this.imagePanel.append(this.imageRows,this.stripAdd,this.addImage,this.imageFile,this.cardImageFile);
+  }
+  paintImageTile(item,folded,previews) {
+    const w=this.writing;
+    let row=this.imageNodes.get(item.id);
+    if(!row?.words){
+      row=this.node('div','notebook-image');this.imageNodes.set(item.id,row);
+      row.thumb=this.node('span','notebook-image-thumb');
+      row.words=this.node('span','notebook-image-name');
+      row.picture=this.node('button','notebook-image-picture');
+      row.picture.type='button';row.picture.append(row.thumb,row.words);
+      row.state=this.node('span','notebook-image-state');
+      row.removeButton=this.node('button','notebook-image-remove');
+      row.removeButton.append(this.node('span','','×'));
+      row.retryButton=this.node('button','notebook-image-retry','Retry image');
+      row.openButton=this.node('button','notebook-file-open');row.openButton.type='button';
+      row.removeButton.type=row.retryButton.type='button';
+      row.removeButton.onclick=()=>this.images.remove(row.item.id).catch(error=>{this.imageError=error.message;this.writingChanged();});
+      row.retryButton.onclick=()=>this.images.run(row.item.own);
+      row.append(row.picture,row.openButton,row.removeButton,row.state,row.retryButton);
+    }
+    row.item=item;
+    const descriptor=item.descriptor;
+    row.title=item.name;
+    row.words.textContent=item.name.replace(/\.[^.]+$/,'')||item.name;
+    row.failure=item.own?.error;
+    row.state.textContent=row.failure??(item.own&&!item.own.ready?'Uploading…':'');
+    row.removeButton.setAttribute('aria-label','Remove '+item.name);
+    row.removeButton.disabled=row.retryButton.disabled=this.readOnly||w.readOnly;
+    row.removeButton.hidden=w.reading;
+    row.retryButton.hidden=!row.failure||w.reading;
+    const published = descriptor && w.base?.source.attachments.some(file => file.id === descriptor.id && !file.removal);
+    row.openButton.hidden = !published || descriptor.inline !== false;
+    row.picture.hidden=!row.openButton.hidden;
+    if (!row.openButton.hidden) sentFileTile(row.openButton, this.attachmentOptions(row, descriptor, w));
+    const inline=(item.own?.bytes && item.own.type.startsWith('image/')) || descriptor?.inline;
+    // Move the same decorative thumbnail between two buttons. Never fetch
+    // a second copy for a preview or nest an interactive link in the fold.
+    const preview=folded&&!this.narrowImages?.matches&&inline&&previews.length<5;
+    if(preview)previews.push(row.thumb);
+    else if(row.thumb.parentNode!==row.picture)row.picture.prepend(row.thumb);
+    if(inline&&(!folded||preview))paintThumb(row.thumb,item.id,async()=>
+      item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):
+        (await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob,
+      undefined,{decorative:true});
+    row.picture.disabled=!inline;
+    row.picture.setAttribute('aria-label',item.name);
+    if(published&&descriptor.inline){
+      const actions=attachmentActions(this.attachmentOptions(row.picture,descriptor,w,true));
+      bindAttachmentMenu(row.picture,actions);
+      row.picture.setAttribute('aria-haspopup','menu');
+      row.picture.onclick=event=>{
+        if(event.defaultPrevented||!actions.current())return;
+        const doc=this.doc, image=row.thumb.querySelector('img');
+        const items=attachmentMenuItems({...actions,doc});
+        if(image?.src)items.unshift({label:'Open in new tab',glyph:'openpage',act:()=>{
+          if(actions.current())openThumbnail(image);
+        }});
+        openMessageMenu({anchor:row.picture,items,label:actions.label,sheet:true,requirePress:true,doc,win:doc.defaultView});
+      };
+    } else {
+      row.picture.removeAttribute('aria-haspopup');
+      row.picture.onclick=event=>openThumbnail(row.thumb.querySelector('img'),event);
+    }
+    return row;
+  }
   paintImages() {
     const w=this.writing;if(!w?.value||!this.imageRows)return;
-    this.addImage.disabled=w.readOnly; this.addImage.hidden=w.reading;
     // An image a card shows is the card's: it is listed here only while it needs the person (Retry).
     const named=this.namedImages(w.value.body);
     const attached=w.value.attachments.map(ref=>{
@@ -1423,32 +1510,35 @@ export class NotebookPage extends DeckPage {
     }).filter(item=>!named.has(item.mediaId)||item.descriptor?.inline===false);
     const removed=attached.filter(item=>item.descriptor?.removal);
     const pending=w.images.filter(i=>!i.removed&&!i.associated&&(i.error||!named.has(i.media))).map(own=>({id:own.id,name:own.name,own}));
-    const rows=[];
-    for(const item of [...attached.filter(item=>!item.descriptor?.removal),...pending]) {
-      let row=this.imageNodes.get(item.id);
-      if(!row?.words){
-        row=this.node('div','notebook-image');this.imageNodes.set(item.id,row);
-        row.words=this.node('span');row.removeButton=this.node('button','','Remove');row.retryButton=this.node('button','','Retry image');
-        row.openButton=this.node('button','notebook-file-open');row.openButton.type='button';
-        row.removeButton.type=row.retryButton.type='button';
-        row.removeButton.onclick=()=>this.images.remove(row.item.id).catch(error=>{this.imageError=error.message;this.writingChanged();});
-        row.retryButton.onclick=()=>this.images.run(row.item.own);
-        row.append(row.words,row.openButton,row.removeButton,row.retryButton);
-      }
-      row.item=item;
-      const descriptor=item.descriptor;
-      row.words.textContent=item.name+(item.own&&!item.own.ready?' · '+(item.own.error??'Uploading…'):'');
-      row.removeButton.disabled=row.retryButton.disabled=w.readOnly;
-      row.removeButton.hidden=w.reading;
-      row.retryButton.hidden=!item.own?.error||w.reading;
-      const published = descriptor && w.base?.source.attachments.some(file => file.id === descriptor.id && !file.removal);
-      row.openButton.hidden = !published || descriptor.inline !== false;
-      row.words.hidden=!row.openButton.hidden;
-      if (!row.openButton.hidden) sentFileTile(row.openButton, this.attachmentOptions(row, descriptor, w));
-      if((item.own?.bytes && item.own.type.startsWith('image/')) || descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
-      if (published && descriptor.inline) this.attachmentMenu(row, descriptor, w, true);
-      rows.push(row);
+    const tiles=[...attached.filter(item=>!item.descriptor?.removal),...pending];
+    // Open once on arrival or failure. An unrelated autosave must not undo a
+    // deliberate fold while a slow upload or retry is outstanding.
+    const attention=pending.find(item=>{
+      const previous=this.imageNodes.get(item.id);
+      return !previous || previous.failure!==item.own.error;
+    }) ?? (this.imagesPainted && tiles.find(item=>!this.imageNodes.has(item.id)));
+    this.imagesPainted=true;
+    if(attention)expandedImages.add(this.imageKey);
+    const folded=tiles.length>0&&!expandedImages.has(this.imageKey);
+    if(tiles.length){
+      if(!this.imageFold.parentNode)this.imagePanel.prepend(this.imageFold);
+      const files=this.attachFiles||tiles.some(({descriptor,own})=>
+        descriptor ? !descriptor.inline : !own?.type?.startsWith('image/'));
+      this.imageLabel.textContent=(folded?'▶ ':'▼ ')+(files?'FILES':'IMAGES')+' · '+tiles.length;
+      this.imageFold.setAttribute('aria-expanded',String(!folded));
+    } else this.imageFold.remove();
+    this.imageRows.hidden=folded;
+    this.stripAdd.disabled=this.addImage.disabled=this.readOnly||w.readOnly;
+    this.stripAdd.hidden=w.reading||!tiles.length||folded;
+    this.addImage.hidden=w.reading||tiles.length>0;
+    const rows=[], previews=[];
+    for(const item of tiles) {
+      rows.push(this.paintImageTile(item,folded,previews));
     }
+    previews.forEach((thumb,i)=>{
+      if(this.imageFold.children[i+1]!==thumb)this.imageFold.insertBefore(thumb,this.imageFold.children[i+1]??null);
+    });
+    while(this.imageFold.children.length>previews.length+1)this.imageFold.lastElementChild.remove();
     for(const {id,descriptor} of removed){
       let caption=this.imageNodes.get(id);
       if(!caption||caption.words){
@@ -1462,6 +1552,10 @@ export class NotebookPage extends DeckPage {
     // and thumbnail completion must not swallow the corresponding click.
     rows.forEach((row,i)=>{if(this.imageRows.children[i]!==row)this.imageRows.insertBefore(row,this.imageRows.children[i]??null);});
     for(const row of [...this.imageRows.children])if(!rows.includes(row))row.remove();
+    if(attention){
+      const tile=this.imageNodes.get(attention.id);
+      this.imageRows.scrollLeft=tile.offsetLeft+tile.offsetWidth-this.imageRows.clientWidth;
+    }
     for(const [id]of this.imageNodes)if(!rows.includes(this.imageNodes.get(id)))this.imageNodes.delete(id);
   }
 }

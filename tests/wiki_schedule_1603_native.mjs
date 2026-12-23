@@ -61,6 +61,32 @@ async function run(width, look, scene) {
     const frame = page.locator('.wiki-page-frame');
     const settings = frame.getByRole('form', { name: 'Wiki settings', exact: true });
     const next = frame.locator('.research-home-next-run');
+    const inspectPicker = async (form, name) => {
+      const fonts = {};
+      for (const field of ['Who researches', 'How often', 'Timing', 'Time']) {
+        fonts[field] = await label(form, field).evaluate(el => getComputedStyle(el).fontFamily);
+      }
+      const friday = button(form, 'Friday');
+      await press(friday);
+      assert.equal(await friday.getAttribute('aria-pressed'), 'false');
+      await press(friday);
+      await shot(name + '-pressed');
+      assert.equal(await friday.getAttribute('aria-pressed'), 'true');
+      const fills = () => form.locator('.wiki-schedule-days [aria-pressed=true]').evaluateAll(
+        chips => chips.map(chip => getComputedStyle(chip).backgroundColor));
+      const pressed = await fills();
+      const highlight = await friday.evaluate(el => getComputedStyle(el).webkitTapHighlightColor);
+      await button(form, 'Thursday').focus();
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const ring = await friday.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none');
+      const focused = await fills();
+      report[name] = { fonts, pressed, highlight, focused, ring };
+      assert.equal(pressed.length, 3);
+      assert.equal(new Set(pressed).size, 1, name + ' selected days share the same fill after pressing Friday');
+      assert.notEqual(pressed[0], await button(form, 'Tuesday').evaluate(el => getComputedStyle(el).backgroundColor));
+      assert.deepEqual(focused, pressed);
+      assert.ok(ring, name + ' shows the keyboard focus ring on Friday');
+    };
     const edit = async preset => {
       await press(button(frame, 'Wiki actions'));
       await press(page.getByRole('menuitem', { name: 'Wiki settings…', exact: true }));
@@ -134,6 +160,7 @@ async function run(width, look, scene) {
       if (!i) {
         await fit(dialog.locator('.wiki-schedule'));
         await shot('create');
+        await inspectPicker(dialog, 'create');
       }
       await press(button(dialog, 'Create wiki'));
       await frame.locator('.wiki-page-title').filter({ hasText: name }).waitFor();
@@ -147,6 +174,13 @@ async function run(width, look, scene) {
       if (!i) {
         await fit(settings.locator('.wiki-schedule'));
         await shot('edit');
+        await inspectPicker(settings, 'edit');
+        assert.deepEqual(report.edit.fonts, report.create.fonts, 'Wiki settings use the same faces as New wiki');
+        for (const family of Object.values(report.create.fonts)) assert.match(family, /sans-serif/);
+        // The native touch overlay can tint the tapped chip even with identical computed fills.
+        if (phone) for (const picker of [report.create, report.edit]) {
+          assert.equal(picker.highlight, 'rgba(0, 0, 0, 0)');
+        }
         await label(settings, 'Time').fill('08:30');
         await press(button(settings, 'Save'));
         await settings.waitFor({ state: 'detached' });

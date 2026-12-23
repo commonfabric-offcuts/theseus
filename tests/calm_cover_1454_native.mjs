@@ -201,7 +201,9 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
     assert.equal(row.status.text, title);
     assert.equal(row.step.text, current);
     assert.ok(await sheet.locator('.cover-wait-question').isVisible());
-    assert.equal(await sheet.locator('.cover-wait-block-header,.ask-review-trigger,.ask-choice-close').count(), 0);
+    assert.equal(await sheet.locator('.cover-wait-block-header').count(), 0);
+    assert.equal(await sheet.locator('.cover-reader-wait .ask-choice-close').innerText(), 'Close as stale');
+    assert.equal(await sheet.locator('.cover-reader-wait .ask-review-trigger').getAttribute('aria-label'), 'Ask if still needed');
     assert.equal(await sheet.locator('.cover-wait-question').evaluate(n => getComputedStyle(n).fontWeight), '650');
     assert.match(await sheet.locator('.ask-choice-chip').first().innerText(), /East trail.*default/);
     await ask.fill('Can you check the new bridge?');

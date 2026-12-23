@@ -128,7 +128,9 @@ export class WikiProposed {
     this.selected = new Map();
     this.proposed = queueState();
     this.aside = queueState();
-    this.tonight = !options.showSetAside && !options.offerPage && !options.table && !options.focus;
+    // Scheduled runs advance last_run_ms past the proposals they just made.
+    // The completion Ask counts all pending proposals, including those rows.
+    this.tonight = options.tonight !== false && !options.showSetAside && !options.offerPage && !options.table && !options.focus;
     this.focusPending = Boolean(options.focus);
     this.asideOpen = Boolean(options.showSetAside);
 

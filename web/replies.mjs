@@ -34,8 +34,11 @@ export function replyLine(item, context) {
 export function paintReplyLine(line, item, context) {
   const words = item?.reply_to ? excerpt(item, context) : '';
   const section = item?.reply_cover_section;
+  // Even if the first line is unchanged, an edit can close a label or code
+  // span on the next line and change which IDs are prose.
+  const idSource = words ? String(item.reply_to_excerpt) : null;
   const author = parentName(item, context);
-  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, author, words, section,
+  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, author, words, section, idSource,
     item?.reply_to_removal?.kind ?? null, item?.reply_to_removal?.at_ms ?? null]);
   if (paintedReplies.get(line) === key) return line;
   paintedReplies.set(line, key);
@@ -48,7 +51,7 @@ export function paintReplyLine(line, item, context) {
     const original = doc.createElement('span');
     original.className = 'reply-parent-words';
     original.classList.toggle('retracted-words', item.reply_to_removal?.kind === 'retracted');
-    linkWords(original, words, { partial: true });
+    linkWords(original, words, { partial: true, idSource });
     line.append(': ', original);
   }
   paintRemoval(line, { removal: item.reply_to_removal });

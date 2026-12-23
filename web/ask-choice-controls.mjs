@@ -416,7 +416,7 @@ export class AskChoices {
     const replacement = groups.find(candidate => choiceSurface(candidate) === oldSurface) ??
       groups.find(candidate => surfaceKind && choiceSurface(candidate)?.matches(surfaceKind));
     if (!replacement) return;
-    const first = replacement.querySelector('button.ask-choice-chip:not(:disabled)') ??
+    const first = replacement.querySelector('button.cover-answer:not(:disabled), button.ask-choice-chip:not(:disabled)') ??
       choiceSurface(replacement)?.querySelector('button[data-react="yes"]:not(:disabled), button.cover-answer:not(:disabled)') ??
       replacement.querySelector('.ask-choice-close:not(:disabled)');
     if (first) {
@@ -721,15 +721,16 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
   current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
-  otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
+  inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
   const stale = answer?.kind === 'stale';
   const canClose = !answer && row.can_close_stale === true && row.actor_id === viewer && Boolean(owner);
   const canReopen = stale && row.can_reopen_stale === true && Boolean(owner);
-  const lines = canClose ? text(doc, '', 'ask-choice-lines') : group;
-  if (canClose) group.append(lines);
+  // Only the corner × needs a positioning wrapper. Cover actions wrap with the choices.
+  const lines = canClose && !inlineClose ? text(doc, '', 'ask-choice-lines') : group;
+  if (lines !== group) group.append(lines);
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
@@ -737,7 +738,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
-  const controls = [];
+  const controls = [...leadingControls];
   let other, close, reopen, timer;
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
@@ -791,10 +792,23 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       }
     };
     controls.push(other); lines.append(other);
-    if (snooze) {
-      timer = snoozeChip(doc, row.ask_id, owner, current);
-      controls.push(timer);
-      lines.append(timer);
+  }
+  if (snooze && (otherActionable || (inlineClose && canClose))) {
+    timer = snoozeChip(doc, row.ask_id, owner, current);
+    controls.push(timer);
+    lines.append(timer);
+  }
+  if (canClose) {
+    close = staleButton(doc, inlineClose ? 'Close as stale' : '×', 'ask-choice-close');
+    close.setAttribute('aria-label', 'Close as stale');
+    close.onclick = event => {
+      event.stopPropagation();
+      if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
+    };
+    if (inlineClose) {
+      close.classList.add('ask-choice-chip');
+      controls.push(close);
+      lines.append(close);
     }
   }
   if (review?.button) {
@@ -812,15 +826,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (cursor >= 0) enabled[(cursor + direction + enabled.length) % enabled.length].focus();
     };
   }
-  if (canClose) {
-    close = staleButton(doc, '×', 'ask-choice-close');
-    close.setAttribute('aria-label', 'Close as stale');
-    close.onclick = event => {
-      event.stopPropagation();
-      if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
-    };
-    lines.append(close);
-  }
+  if (close && !inlineClose) lines.append(close);
   if (stale) {
     const status = text(doc, 'Closed as stale', 'ask-choice-status');
     if (Number.isSafeInteger(answer.at_ms)) status.append(' · ', timeNode(answer.at_ms, doc));
@@ -869,7 +875,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
           ? `You · ${row.options[visible.selection]}` : 'Answer saved.';
       }
       const staleAct = owner.staleState(row);
-      if (staleAct?.notice) return staleAct.notice;
+      // A duplicate summary without the action must not take the only retry notice.
+      if (staleAct?.notice && (close || reopen)) return staleAct.notice;
       if (!edited || !state?.request) return state?.notice ?? '';
       return state.checkFailed ? 'Couldn’t check the earlier choice. Try again.' : 'The earlier choice is unconfirmed.';
     };
@@ -900,8 +907,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         if (chosen) other.dataset.result = 'other'; else delete other.dataset.result;
         other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : otherLabel;
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
-        if (timer) timer.disabled = Boolean(stalePending || busy || saved || unresolved);
       }
+      if (timer) timer.disabled = Boolean(stalePending || busy || saved || unresolved);
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
       if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);

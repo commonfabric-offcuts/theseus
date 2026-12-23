@@ -33,6 +33,16 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // Item 1351 names a failed view and offers Try again. Keep this wording exact.
   const failedView = 'api.mjs: Couldn’t refresh ';
   assert.deepEqual(said.filter(words => words === failedView), [failedView]);
+  // Item 1682 reports a failed read. The action is Try now. Check the
+  // two approved labels and the warning kind at each producer and consumer.
+  const railRead = [
+    'connection-panel.mjs: refresh failed',
+    'lines.mjs: refresh',
+    'read-notices.mjs: refresh',
+    'release-toasts.mjs: refresh',
+    'release-toasts.mjs: A refresh didn’t finish',
+  ];
+  assert.deepEqual(said.filter(words => railRead.includes(words)), railRead);
   // Item 1381 reuses the cover's eligibility check and refresh glyph in
   // the header and menu. The user-facing action is Ask for update.
   const imageActions = ['image-update.mjs: ./cover-refresh.mjs', 'image-windows.mjs: refresh', 'image-windows.mjs: refresh'];
@@ -43,10 +53,13 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   // Item 1299 uses the same glyph once. Its button says Update now.
   const wheelhouseGlyph = 'wheelhouse.mjs: refresh';
   assert.deepEqual(said.filter(words => words === wheelhouseGlyph), [wheelhouseGlyph]);
+  // The selected dossier menu shares one icon between Update N covers and its pending state.
+  const coversGlyph = 'dossier-set-menu.mjs: refresh';
+  assert.deepEqual(said.filter(words => words === coversGlyph), [coversGlyph]);
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
-  assert.deepEqual(said.filter(words => words !== failedView && words !== wheelhouseGlyph && words !== pinImport &&
-    !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
+  assert.deepEqual(said.filter(words => words !== failedView && words !== coversGlyph && words !== wheelhouseGlyph && words !== pinImport &&
+    !railRead.includes(words) && !imageActions.includes(words) && !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
     "cover-refresh.mjs: The saved refresh request could not be read safely.",
@@ -84,8 +97,8 @@ test('the page has no header bar and no Refresh button; the logo block tops the 
   assert.doesNotMatch(html, /<header class="app-header"/);
   assert.doesNotMatch(html, /id="refresh"/);
   const rail = html.match(/<nav\b[^>]*\bclass="rail"[^>]*>\s*([\s\S]*?)<\/nav>/)[1];
-  assert.match(rail, /^<div class="brand">\s*<a class="wordmark" href="\/" aria-label="Theseus Outcomes">Theseus<span class="presence-dot" aria-hidden="true"><\/span><\/a>\s*<button id="rail-close" type="button" aria-label="Close">✕<\/button>\s*<\/div>/,
-    'the wordmark with its presence dot and phone Close top the rail');
+  assert.match(rail, /^<div class="brand">\s*<span class="connection-brand">\s*<a class="wordmark" data-href="\/" role="link" tabindex="0" aria-label="Theseus Outcomes">Theseus<\/a>\s*<\/span>\s*<button id="rail-close" type="button" aria-label="Close">✕<\/button>\s*<\/div>/,
+    'the wordmark beside its connection control and phone Close top the rail');
   assert.match(rail, /<section id="skills-navigation"[\s\S]*?<\/section>\s*<div class="rail-foot">\s*<button [^>]*id="settings-open"[^>]*>\s*<span class="person-initial"[^>]*><\/span>\s*<\/button>\s*<\/div>\s*$/,
     'the account monogram is the only Settings opener at the foot after Skills and tools');
   assert.doesNotMatch(rail, /id="notify"|id="health-link"|rail-prefs/);
