@@ -2077,6 +2077,19 @@ dialog.wiki-fact-card-host[open] { animation: none; }
     > .save-status { grid-column: 2; min-inline-size: 0; }
     > .compose-actions { grid-column: 3; }
     > :is(.review-chips, .to-note) { grid-column: 1 / -1; }
+
+    /* Keep the save sign compact. A message that needs reading gets a line. */
+    > .save-status:has(> :is([data-save=saved], [data-save=saving])) {
+      max-inline-size: .8rem;
+      overflow: hidden;
+      > .save-time { display: none; }
+    }
+    > .save-status:has(> span:not(:empty, [data-save=saved], [data-save=saving])) {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      justify-content: flex-start;
+      > span { white-space: normal; overflow-wrap: anywhere; }
+    }
   }
   /* The hidden taller-writing button shouldn't take room from the recipient. */
   :is(.wiki-fields-row > .wiki-discussion, .wiki-field-row > dd > .wiki-discussion)

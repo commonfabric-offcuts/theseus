@@ -60,9 +60,17 @@ try {
         };
         const chip = root.querySelector('.who-chip');
         const head = root.querySelector('.compose-head');
+        const actions = head.querySelector('.compose-actions');
+        const status = head.querySelector('.save-status');
+        const statusText = document.createRange();
+        statusText.selectNodeContents(status.firstElementChild);
+        const statusStyle = getComputedStyle(status);
+        const textRight = statusStyle.overflowX === 'hidden' ?
+          Math.min(box(status).right, box(statusText).right) : box(statusText).right;
         const thread = root.closest('.wiki-discussion');
         return {
           chip: box(chip), send: box(root.querySelector('.compose-send')), head: box(head),
+          actions: box(actions), status: box(status), statusTextRight: textRight,
           field: box(root.querySelector('.field-box')), chipWidth: chip.clientWidth, chipScroll: chip.scrollWidth,
           viewport: document.documentElement.clientWidth, pageScroll: document.documentElement.scrollWidth,
           headWidth: head.clientWidth, headScroll: head.scrollWidth,
@@ -98,7 +106,7 @@ try {
         row.remove();
       });
 
-      const check = ({ chip, send, head, field, chipWidth, chipScroll, viewport, pageScroll,
+      const check = ({ chip, send, head, actions, status, statusTextRight, field, chipWidth, chipScroll, viewport, pageScroll,
         headWidth, headScroll, composerWidth, composerScroll, threadWidth, threadScroll }, surface, longRecipient) => {
         const label = `${engine} ${width} ${look} ${surface}`;
         assert.ok(Math.abs((chip.top + chip.bottom) - (send.top + send.bottom)) <= 2,
@@ -108,6 +116,8 @@ try {
         assert.ok(chip.left >= head.left - 1 && chip.right <= send.left && send.right <= head.right + 1 &&
           head.right - send.right <= 6, `${label}: controls fit and Send sits at the row end`);
         assert.ok(field.top >= send.bottom, `${label}: writing goes below Send`);
+        assert.ok(status.top >= actions.bottom || status.bottom <= actions.top || statusTextRight <= actions.left,
+          `${label}: save status words do not overlap the action`);
         if (longRecipient) assert.ok(chipScroll > chipWidth, `${label}: the long recipient name truncates`);
         assert.ok(head.left >= 0 && head.right <= viewport && viewport === width && pageScroll <= viewport &&
           headScroll <= headWidth + 1 && composerScroll <= composerWidth + 1 && threadScroll <= threadWidth + 1,
