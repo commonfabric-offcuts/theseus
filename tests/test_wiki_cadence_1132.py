@@ -301,7 +301,7 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         clock = {"at": "02:30", "timezone": "America/New_York", "aim": "start"}
         # Sunday 02:30 is in the spring gap. Monday wins over the next Sunday.
         with self.clock("2026-03-07T19:00:00Z"), patch(
-                "aim_next.wiki_cadence.plan_local_slot", wraps=plan_local_slot) as plan:
+                "aim_next.cadence_plan.plan_local_slot", wraps=plan_local_slot) as plan:
             wiki = self.create("learns", cadence="weekly", schedule=dict(clock, days=[7, 1, 7]))
             self.assertEqual(plan.call_count, 2)
             self.assertEqual(self.records(wiki)["schedule"], dict(clock, days=[1, 7]))
@@ -309,7 +309,11 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
             plan.reset_mock()
             result = self.update(wiki, schedule=dict(clock, days=[7, 6, 5, 4, 3, 2, 1, 2]))
             self.assertEqual(plan.call_count, 7)
-            self.assertEqual(result, self.update(wiki, schedule=dict(clock, days=list(range(1, 8)))))
+            self.assertEqual(result["previous_plan"]["state"]["schedule"], dict(clock, days=[1, 7]))
+            changed = self.schedule(wiki)
+            repeated = self.update(wiki, schedule=dict(clock, days=list(range(1, 8))))
+            self.assertEqual(repeated, {"wiki_id": wiki["wiki_id"], "topic_revision": result["topic_revision"]})
+            self.assertEqual(self.schedule(wiki), changed)
             self.assertEqual(plan.call_count, 7)
             self.update(wiki, schedule=dict(clock, days=[1, 2, 3, 4, 5], at="08:00"))
             self.assertEqual(self.header(wiki)["next_due_ms"], utc_ms("2026-03-09T12:00:00Z"))
@@ -342,6 +346,43 @@ class WikiCadenceCase(test_agent_cli.AgentCLIBase):
         self.renew("2026-03-09T03:30:00Z")
         self.assertEqual(len(self.tells(wiki)), 1)
         self.assertEqual(self.header(wiki)["ready_by_ms"], utc_ms("2026-03-16T04:30:00Z"))
+
+    def test_time_only_undo_keeps_first_implicit_weekly_slot(self):
+        with self.clock("2026-12-14T09:00:00Z"):
+            wiki = self.create("learns", cadence="weekly")
+            self.committed(self.command("wiki.tell_keeper", {}, wiki))
+            original = self.schedule(wiki)
+            self.assertEqual(original["next_due_ms"], utc_ms("2026-12-21T11:00:00Z"))
+            row = self.store.view("owner", "knowledge_wiki", wiki)
+            clock = dict(row["wiki"]["schedule"], at="04:00")
+            changed = self.committed(self.command("wiki.update", {"cadence": "weekly", "schedule": clock}, wiki,
+                                                  {"topic_revision": row["topic_revision"]}, op="later"))
+            self.assertTrue(self.records(wiki)["schedule_explicit"])
+            self.assertIn("previous_plan", changed)
+            self.update(wiki, restore_cadence_from="later")
+            self.assertFalse(self.records(wiki)["schedule_explicit"])
+            self.assertEqual(self.schedule(wiki), original)
+
+    def test_time_only_undo_skips_completed_target_and_keeps_duration(self):
+        clock = {"at": "08:00", "timezone": "UTC", "aim": "ready"}
+        with self.clock("2026-12-14T06:00:00Z"):
+            wiki = self.create("learns", cadence="daily", schedule=clock)
+        self.renew("2026-12-14T06:00:00Z")
+        self.renew("2026-12-14T07:00:00Z")
+        self.read_tell(self.records(wiki)["keeper_tell"]["message_id"])
+        with self.clock("2026-12-14T07:10:00Z"):
+            ran = self.committed(self.command("wiki.ran", {}, wiki, actor="agent-a"))
+            original = self.schedule(wiki)
+            args = {"schedule": dict(clock, at="09:00")}
+            changed = self.committed(self.command("wiki.update", args, wiki,
+                                                  {"topic_revision": ran["topic_revision"]}, op="later"))
+            self.assertNotEqual(self.records(wiki)["schedule"], clock)
+            self.assertIn("previous_plan", changed)
+            self.update(wiki, restore_cadence_from="later")
+            self.assertEqual(self.schedule(wiki), original)
+        self.renew("2026-12-14T07:35:00Z")
+        self.assertEqual(len(self.tells(wiki)), 1)
+        self.assertEqual(self.header(wiki)["ready_by_ms"], utc_ms("2026-12-15T08:00:00Z"))
 
     def test_schedule_active_undo_skips_a_target_that_already_finished(self):
         clock = {"at": "08:00", "timezone": "UTC", "aim": "ready"}

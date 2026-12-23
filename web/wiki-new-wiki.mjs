@@ -1,3 +1,4 @@
+import { wikiSchedulePicker } from './wiki-schedule.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
@@ -213,9 +214,9 @@ export class NewWikiSheet {
       return;
     }
     this.modeFields.append(this.questionFields(form.questions), choices.host);
+    this.schedule = wikiSchedulePicker(this.doc, { draft: form, edited: () => this.edited() });
     this.modeFields.append(
-      this.select('How often', [['nightly', 'Nightly'], ['weekly', 'Weekly'], ['on_request', 'When I ask']],
-        form.cadence, value => { form.cadence = value; }),
+      this.schedule.root,
       this.select('Recording', [['record', 'Record with sources, weekly digest'], ['ask', 'Ask before recording']],
         form.approveFirst ? 'ask' : 'record', value => { form.approveFirst = value === 'ask'; }),
     );
@@ -418,7 +419,7 @@ export class NewWikiSheet {
       this.row.create = this.command('wiki.create', { topic_id: this.topic.id }, {
         name, purpose: form.purpose, keeps: description,
         keeper_id: (learns ? form.researcher : form.keeper) || null,
-        cadence: learns ? form.cadence : 'nightly',
+        ...(learns ? this.schedule.args() : { cadence: 'nightly' }),
         approve_first: learns && form.approveFirst,
         ...(learns && form.questions.some(words => words.trim()) && { defer_keeper_tell: true }),
         ...(fromSuggestion ? { from_suggestion: fromSuggestion } : {}),

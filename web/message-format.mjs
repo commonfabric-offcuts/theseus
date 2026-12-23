@@ -481,7 +481,7 @@ export function copyPassageText(body, start, end, { replyBasis, agentReply, note
 // A link's target with its escapes read: \) is ).
 const unescaped = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
-function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls, keepRejectedLinks = false } = {}) {
+function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls, keepRejectedLinks = false, labelsOnly = false } = {}) {
   const text = m.text, n = text.length;
   const escapes = k => text[k] === '\\' && isEscapable(text[k + 1]);
   // Each run of backticks, by its length: where code that opens with a run of
@@ -578,7 +578,8 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         // fragment as data, without giving the ordinary link renderer a URL.
         const fragment = (coverFragments || coverFragmentControls?.has(m.at(opener.at))) && /^#[^\s#\x00-\x1f\x7f]+$/u.test(target);
         const link = fragment ? { fragment: target.slice(1) } : target && writtenLink(target, { meter, localReference: angled });
-        if (link) {
+        // Plain excerpts need the label even for a destination this page cannot open.
+        if (link || (labelsOnly && target)) {
           named[opener.at] = { words: k, end: u + 1, link };
           // Those open around it hold it; the ones below the first that already did, too.
           for (let o = open.length - 1; o >= 0 && !open[o].holdsLink; o--) { tick(meter); open[o].holdsLink = true; }
@@ -800,10 +801,21 @@ export function inlineLinkNodes(input, { limit, ...options }) {
 // Leave other markup, including the literal contents of code spans, intact.
 export function withoutInlineEmphasis(text) {
   if (!/[*_]/u.test(text)) return text;
-  const source = Mapped.of(text);
+  return stripInlineMarks(Mapped.of(text), true);
+}
+
+// Drop paired delimiters, never the literal marks inside code or bare URLs.
+// Work from the same spans as the renderer without building interactive nodes.
+export function inlineWords(input) {
+  return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
+}
+
+function stripInlineMarks(source, emphasisOnly) {
   const marks = new Uint8Array(source.text.length);
-  for (const span of readInlineSpans(source)) {
-    if (span?.kind !== 'em' && span?.kind !== 'strong') continue;
+  for (const span of readInlineSpans(source, { labelsOnly: !emphasisOnly })) {
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
+    if (span.kind === 'escape') marks[span.start] = 1;
+    if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
     marks.fill(1, span.inner[1], span.end);
   }

@@ -2,6 +2,7 @@ import { attemptOf } from './api.mjs';
 import { shortNoticeTitle, showDossierUndo } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
+import { book, levelScope, orderOf } from './outline-order.mjs';
 import { onMac } from './writing-input.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
 import { railRenameOverlay } from './rail-rename.mjs';
@@ -24,8 +25,8 @@ export function placementWords(topics, folders) {
 }
 
 const keptKind = mode => mode === 'inside' ? 'folder.create' : kindOf(mode);
-const keptAction = ({ outcome, envelope, mode, name, creationId, anchors }) => ({
-  workspaceId: outcome.id, envelope, mode, name, creationId, anchors,
+const keptAction = ({ outcome, envelope, mode, name, creationId, anchors, orderScope }) => ({
+  workspaceId: outcome.id, envelope, mode, name, creationId, anchors, orderScope,
 });
 
 function restoredAction(saved, bootstrap) {
@@ -41,7 +42,9 @@ function restoredAction(saved, bootstrap) {
       !Number.isSafeInteger(envelope.expected.folder_revision))) return null;
   const anchors = saved.mode === 'create' && Array.isArray(saved.anchors)
     ? saved.anchors.slice(0, 500).filter(key => typeof key === 'string' && /^(folder|topic):.+$/s.test(key)) : [];
-  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId, anchors, restored: true };
+  const orderScope = typeof saved.orderScope === 'string' ? saved.orderScope : undefined;
+  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId,
+    anchors, orderScope, restored: true };
 }
 
 export function leavesPlacement({ before, after }, dest, scope) {
@@ -177,7 +180,8 @@ export class FolderSelection {
     const undo = saved?.undo;
     if (typeof undo?.workspaceId === 'string' && typeof undo.operationId === 'string' &&
         typeof undo.words === 'string' && undo.expires > Date.now()) {
-      const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId };
+      const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId,
+        orderScope: typeof undo.orderScope === 'string' ? undo.orderScope : undefined };
       this.undoNotice = { words: undo.words, expires: undo.expires, change };
     }
   }
@@ -191,6 +195,7 @@ export class FolderSelection {
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
     const undo = notice?.change?.operationId && notice.expires > Date.now() && {
       workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
+      orderScope: notice.change.orderScope,
     };
     try {
       if (pending || undo || renames.length) storage.setItem(key, JSON.stringify({ pending, undo, ...(renames.length ? { renames } : {}) }));
@@ -256,14 +261,21 @@ export class FolderSelection {
       this.paint();
     }
     const ids = [...this.ids];
+    const homes = new Map([[item.id, item.home]]);
     // A selection spanning lists cannot be reordered in just one of them.
     // Count each selected topic once, even if it also appears as an alias.
     if (ids.length > 1) {
       const local = new Set();
-      for (const row of this.marked) if (row.parentElement === link.parentElement) local.add(row.dataset.topicId);
-      return { outcome, ids, mixed: ids.some(id => !local.has(id)) };
+      for (const row of this.marked) {
+        const id = row.dataset.topicId;
+        if (row.parentElement === link.parentElement) local.add(id);
+        if (!this.ids.has(id) || homes.has(id)) continue;
+        const shown = this.outline.loadedTopic(row);
+        if (hasPlacement(shown)) homes.set(id, shown.home);
+      }
+      return { outcome, ids, homes, mixed: ids.some(id => !local.has(id)) };
     }
-    return { outcome, ids };
+    return { outcome, ids, homes };
   }
 
   click(outcome, item, link, event, { surface = null, touch = false, hold = false, folder = false } = {}) {
@@ -504,17 +516,25 @@ export class FolderSelection {
       kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } };
   }
 
-  place(mode, dest, name, selection = null) {
+  place(mode, dest, name, selection = null, position = null) {
     const handles = this.outline.handles, outcome = selection?.outcome ?? this.outcome;
     const topic_ids = selection?.ids ?? [...this.ids];
     const folder_ids = selection ? selection.folderIds ?? [] : [...this.folderIds];
     if (!outcome || !(topic_ids.length || folder_ids.length) || !this.ready(handles) ||
         mode === 'alias' && folder_ids.length) return;
+    const orderScope = position ? levelScope(outcome.id, dest) : undefined;
+    if (position && (book.isSaving(orderScope) || book.entry(orderScope).revision !== position.revision)) {
+      this.say('Wait for the current order to save, then try the drop again.');
+      return;
+    }
     const entries = folder_ids.length ? { topic_ids, folder_ids } : { topic_ids };
+    const expected = position ? { order_revision: position.revision } : {};
+    if (selection?.folderRevision !== undefined) expected.folder_revision = selection.folderRevision;
     const envelope = this.envelope(handles, kindOf(mode), { workspace_id: outcome.id },
-      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries });
+      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries, ...position?.args },
+      expected);
     const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
-    void this.submit({ outcome, envelope, mode, name, anchors });
+    void this.submit({ outcome, envelope, mode, name, anchors, orderScope });
   }
 
   ready(handles) {
@@ -674,6 +694,12 @@ export class FolderSelection {
       return;
     }
     const result = answer.result;
+    const order = result.order && orderOf(result, true);
+    const orderScope = order?.level ? levelScope(outcome.id, result.dest) : undefined;
+    if (orderScope && book.entry(orderScope).revision <= order.revision) {
+      book.forgetScope(orderScope);
+      book.learn(orderScope, order);
+    }
     if (mode === 'move-folder' || mode === 'undo-folder-move') {
       await this.outline.folderMoves.finish(action, result, sameRun);
       return;
@@ -734,9 +760,9 @@ export class FolderSelection {
     }
     if (mode === 'undo') {
       this.keep();
-      const restoredFolders = result.folder_changes?.length > 0;
-      const restored = restoredFolders || result.changes.length > 0;
-      const restoredWords = restoredFolders ? 'Restored the original placements.' : 'Restored the original topic placements.';
+      const restored = result.folder_changes?.length > 0 || result.changes.length > 0 || !!result.order;
+      const restoredWords = result.order ? 'Restored the original placement and order.'
+        : result.folder_changes?.length ? 'Restored the original placements.' : 'Restored the original topic placements.';
       this.outline.tree.say(restored ? restoredWords : 'Removed the new folder.');
       await this.refresh(outcome, result);
       if (!restored && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
@@ -751,14 +777,15 @@ export class FolderSelection {
       if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) returnTo?.focus({ preventScroll: true });
     }
     const placed = placementWords(result.changes?.length, result.folder_changes?.length);
-    if (!placed && !inside) {
+    if (!placed && !inside && !result.order) {
       this.keep();
       this.outline.tree.say(action.envelope.args.folder_ids?.length ? 'The selection is already there.' : 'The topics are already there.');
       return;
     }
-    const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
+    const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder, orderScope };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${placed}`
       : inside ? `Made a folder inside “${name}”`
+      : !placed ? `Reordered items in ${name}`
       : mode === 'move' ? `Moved ${placed} to ${name}`
       : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${placed} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
@@ -815,9 +842,13 @@ export class FolderSelection {
   }
 
   undo(change) {
-    const { outcome, operationId, edit } = change;
+    const { outcome, operationId, edit, orderScope } = change;
     const handles = this.outline.handles;
     if (!operationId || !this.admits(handles)) return false;
+    if (orderScope && book.isSaving(orderScope)) {
+      this.say('Wait for the current order to save.');
+      return false;
+    }
     if (this.pending) {
       if (this.pending.creationId !== operationId) return false;
       this.pending.undoCreation = change;
@@ -827,7 +858,7 @@ export class FolderSelection {
     this.cancelRename?.();
     const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});
-    void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
+    void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id, orderScope });
   }
 
   closeIdleRename() {

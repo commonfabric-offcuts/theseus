@@ -158,7 +158,7 @@ async function exercise(context, key, topic, phone, origin, reader, data) {
     assert.equal(await row.locator('[title]').count(), 0);
     assert.deepEqual(await row.locator('.cover-action-mark').allTextContents(), ['✓', '✗', '✓']);
     assert.match(await row.innerText(), /last run 2 h ago/);
-    assert.match(await row.locator('a').getAttribute('href'), new RegExp((await view()).runs.at(-1).run_message_id));
+    assert.match(await row.locator('a').getAttribute('href'), new RegExp((await view()).runs[0].run_message_id));
     assert.ok(await sheet.evaluate(node => {
       const actions = node.querySelector('.cover-actions');
       return actions.previousElementSibling.matches('.cover-reader-waits') && actions.nextElementSibling.matches('.cover-ask');

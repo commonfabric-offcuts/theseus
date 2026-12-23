@@ -206,6 +206,7 @@ COMMANDS = {
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
+    "action.schedule": "_command_action_schedule",
     "action.run": "_command_action_run", "action.result": "_command_action_result",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "cover_trial.set": "_command_cover_trial_set",
@@ -286,7 +287,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
             "stack.batch_undo": set(), "stack.hide": set(),
-            "action.run": {"cover_revision"}, "action.result": set(),
+            "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
@@ -351,6 +352,7 @@ EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
+EXPECTED["folder.place"] = {"folder_revision", "order_revision"}
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
@@ -397,7 +399,7 @@ REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
-REQUIRED_EXPECTED["action.run"] = "cover_revision"
+REQUIRED_EXPECTED["action.schedule"] = REQUIRED_EXPECTED["action.run"] = "cover_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"

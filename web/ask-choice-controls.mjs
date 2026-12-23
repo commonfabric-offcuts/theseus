@@ -8,7 +8,7 @@ import { withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
+import { ANSWER_UNCONFIRMED, answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
@@ -156,7 +156,7 @@ export class AskChoices {
       onNotice: notice => notice.classList.add('wiki-record-notice'),
     });
   }
-  async choose(row, ordinal, changed, group, answered, committed) {
+  async choose(row, ordinal, changed, group, answered, committed, writing) {
     const key = keyOf(row), previous = this.state(row), doc = group?.ownerDocument;
     const shared = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
     if (shared?.phase === 'sending' || shared?.phase === 'saved') return;
@@ -184,13 +184,16 @@ export class AskChoices {
         request.expected.message_revision !== row.revision)) return;
     const retry = previous?.retry;
     if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision &&
-        samePin(retry.expected.authority, this.authority())) request = retry;
+        samePin(retry.expected.authority, this.authority()) &&
+        !writing && !answerWriting.has(retry)) request = retry;
     if (!request) {
       const { authority_id, authority_epoch } = this.authority();
       request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.choose',
         target: { message_id: row.ask_id }, expected: { message_revision: row.revision, authority: { authority_id, authority_epoch } },
-        args: { ordinal } };
+        args: { ordinal, ...writing?.args } };
+      if (writing) answerWriting.set(request, writing);
     }
+    const note = answerWriting.get(request);
     const anchor = group ? new WeakRef(group) : previous?.anchor;
     const focus = doc?.activeElement;
     const pressed = group?.contains?.(focus) ? focus : null;
@@ -214,7 +217,7 @@ export class AskChoices {
     }
     // A refused retry can leave the result of the earlier attempt unknown.
     const recordOption = /^record(?:ed)?(?: in .+)?$/iu.test(row.options[ordinal].trim());
-    const recoverable = (pending.archive || followUp || recordOption) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
+    const recoverable = (note || pending.archive || followUp || recordOption) && (!receipt?.operation_id || failure && unconfirmed(failure) ||
       uncertain && !receipt.recorded);
     if (recoverable && current()) {
       const saved = await this.readChoiceReceipt(request);
@@ -244,6 +247,8 @@ export class AskChoices {
         recordAnswerForWaitCount(pending.feedback, seen, saved.result.reply_commit_seq);
         this.states.delete(key);
         finishAnswerFeedback(pending.feedback, 'clear');
+        if (note) await note.committed();
+        if (!current()) return;
         confirmChoice(saved);
         changed();
         this.refresh(row.ask_id);
@@ -251,11 +256,19 @@ export class AskChoices {
       };
       this.states.set(key, state);
     };
+    if (accepted && note) await note.committed();
     const afterPaint = accepted && complete ? () => {
       if (this.current() && !this.removed(reply)) return complete(receipt);
     } : null;
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
+    const recorded = exact && receipt.recorded === true;
+    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
+    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (this.state(row) !== pending) {
+      // An edit can replace the row before the command returns. The original
+      // writing still owns its refusal, guarded against newer drafts.
+      if (refused && note) note.refused(uncertain && !recorded ? ANSWER_UNCONFIRMED :
+        answerRefusal(receipt.error, missed?.kind, note).words);
       // A fresh read can paint this same answer before its command returns.
       if (pending.confirmedReply && pending.confirmedReply === reply) {
         finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
@@ -274,9 +287,6 @@ export class AskChoices {
       }
       return;
     }
-    const recorded = exact && receipt.recorded === true;
-    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
-    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     const confirmedReply = pending.confirmedReply;
     if (!reply && confirmedReply && !this.removed(confirmedReply)) {
       // A current read has already confirmed this choice. Its saved state
@@ -304,13 +314,15 @@ export class AskChoices {
       } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind);
+      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind, note);
+      note?.refused(notice);
       this.states.set(key, { notice, canRetry, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
       keepUncertain();
+      note?.refused(ANSWER_UNCONFIRMED);
       finishAnswerFeedback(pending.feedback, 'uncertain');
     }
     if (accepted) {
@@ -433,6 +445,8 @@ export class AskChoices {
       recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
       this.states.set(key, { reply, ordinal: request.args.ordinal, changed, anchor, feedback: pending.feedback });
       finishAnswerFeedback(pending.feedback, 'saved', reply);
+      const note = answerWriting.get(request);
+      if (note) await note.committed();
     }
     else if (unknown || rejected || reply) {
       // Core has already fenced this choice revision with the newer Ask edit.
@@ -706,7 +720,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, review, snooze = false,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
   otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -754,7 +768,9 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.onclick = event => {
         event.stopPropagation();
         if (!current()) return;
-        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.());
+        const send = writing => current() &&
+          owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.(), writing);
+        return withCoverNote ? withCoverNote(chip, send) : send();
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);
@@ -770,8 +786,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
       if (!state?.request && !state?.reply && !owner.staleState(row)?.request) {
-        if (otherReply) otherReply(row, other);
-        else owner.other(row, other);
+        const reply = drafted => otherReply ? otherReply(row, other, drafted) : owner.other(row, other, drafted);
+        return withCoverReply ? withCoverReply(other, row, reply) : reply();
       }
     };
     controls.push(other); lines.append(other);
