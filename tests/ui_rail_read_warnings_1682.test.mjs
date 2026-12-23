@@ -26,7 +26,7 @@ function setup(t) {
     line.parentElement = host;
     host.append(line);
     line.hidden = true;
-    connectionRow(line, (text, quiet) => panel.transport(line, text, undefined, quiet));
+    connectionRow(line, (text, kind) => panel.transport(line, text, undefined, kind));
   }
   follow({ state: 'live', listen() {} });
   t.after(() => {
@@ -69,6 +69,25 @@ for (const [name, status, code, subject] of [
     }
   });
 }
+
+test('1682 a live feed with only failed reads does not claim to be reconnecting', async t => {
+  const { lines: [app], panel } = setup(t);
+  showLine(app, await read());
+  panel.panel.open();
+  assert.equal(panel.panel.title.textContent, 'A refresh didn’t finish');
+  assert.match(panel.panel.detail.textContent, /Live updates are on\./);
+  assert.match(panel.panel.dot.title, /refresh failed/);
+  assert.equal(panel.panel.dot.getAttribute('aria-label'), panel.panel.dot.title);
+  panel.start(false);
+  const later = panel.gap.began + 4000;
+  panel.now = () => later;
+  panel.paint();
+  assert.equal(panel.panel.title.textContent, 'Reconnecting to Theseus');
+  assert.doesNotMatch(panel.panel.detail.textContent, /Live updates are on/);
+  panel.recovered();
+  await api(200).view('workspace');
+  assert.equal(panel.panel.title.textContent, 'All good');
+});
 
 test('1682 concurrent failures survive each other until a successful read, never a pending read', async t => {
   const { lines: [app, navigation], panel, messages } = setup(t);

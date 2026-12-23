@@ -1,5 +1,6 @@
 // Use the existing live feed and health_light release observation. The
 // timer only changes the notice and never makes a request.
+import { contact } from './api.mjs';
 import { ConnectionPanel } from './connection-panel.mjs';
 
 const phases = new Set(['starting', 'live', 'failed']);
@@ -77,21 +78,21 @@ export class ReleaseToasts {
     this.warning('updates', text, this.updateAction);
   }
 
-  transport(key, text, retry = () => this.retry(), quiet = true) {
+  transport(key, text, retry = () => this.retry(), kind = 'transport') {
     const action = text && (this.warnings.get(key)?.action ?? this.panel.button('connection-action', 'Try now', retry));
-    this.warning(key, text, action, quiet);
+    this.warning(key, text, action, kind);
   }
 
-  warning(key, text, action, quiet = false) {
+  warning(key, text, action, kind = 'updates') {
     if (this.disposed) return;
     const prior = this.warnings.get(key);
     if (text) {
-      if (prior?.text === text && prior.action === action && prior.quiet === quiet) return;
+      if (prior?.text === text && prior.action === action && prior.kind === kind) return;
       const began = prior?.began ?? this.now();
       if (prior && prior.action === action) {
-        prior.text = text; prior.quiet = quiet;
+        prior.text = text; prior.kind = kind;
         prior.row.children[0].textContent = text;
-      } else this.warnings.set(key, { text, began, action, quiet, row: this.panel.row(text, began, [action]) });
+      } else this.warnings.set(key, { text, began, action, kind, row: this.panel.row(text, began, [action]) });
     } else if (!this.warnings.delete(key)) return;
     this.paint();
   }
@@ -107,7 +108,7 @@ export class ReleaseToasts {
       .filter(entry => {
         if (visible) return true;
         if (gap && entry.began >= gap.began) return false;
-        if (!entry.quiet || now - entry.began >= 3000) return true;
+        if (entry.kind !== 'transport' || now - entry.began >= 3000) return true;
         due.push(entry.began + 3000);
         return false;
       })
@@ -120,12 +121,15 @@ export class ReleaseToasts {
       this.interrupted = undefined;
     }
     const tone = red ? 'red' : active ? 'warn' : 'good';
+    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === 'refresh');
     const title = red ? 'Can’t reach Theseus' : !active ? 'All good'
+      : refreshOnly ? 'A refresh didn’t finish'
       : age >= 20000 ? gap.updating ? 'Still updating' : 'Still reconnecting'
       : visible && gap.updating ? 'Theseus is updating' : 'Reconnecting to Theseus';
     const rows = warnings.map(entry => entry.row);
     if (this.info) rows.push(this.info);
-    this.panel.paint({ tone, title, began, now, held: gap?.proven, last: this.last, rows, reload: this.reload });
+    this.panel.paint({ tone, title, began, now, held: gap?.proven, last: this.last, rows, reload: this.reload,
+      refreshOnly, live: refreshOnly && contact.live });
     // Refresh the elapsed tooltip, without imposing a polling loop on the network.
     if (gap && !visible) due.push(gap.began + 3000);
     if (visible && age < 20000) due.push(gap.began + 20000);

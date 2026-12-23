@@ -6884,7 +6884,7 @@ function wikiChoiceFollowUp(row, ordinal) {
         }
       };
     } catch (error) {
-      if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki.');
+      if (current()) stayedWhy(error.message ? error : 'Couldn’t open the Wiki.');
     }
   };
 }
@@ -6916,7 +6916,7 @@ async function openContestedWiki(topicId, wikiId, { question, current = () => tr
     }
     return true;
   } catch (error) {
-    if (here()) stayedWhy(error.message || 'Couldn’t open the Wiki page.');
+    if (here()) stayedWhy(error.message ? error : 'Couldn’t open the Wiki page.');
   }
 }
 
@@ -6937,7 +6937,7 @@ async function wikiCompletionFollowUp(topicId, ids, current) {
           reader.source.body === ask.body) reader.quoteChoiceQuestion(ask.id, ask.body, action.keeper);
     };
   } catch (error) {
-    if (current()) stayedWhy(error.message || 'Couldn’t open the Wiki.');
+    if (current()) stayedWhy(error.message ? error : 'Couldn’t open the Wiki.');
   }
 }
 
@@ -11315,7 +11315,7 @@ async function initialize() {
   api.readNotices.connect(releaseToasts);
   for (const id of ['app-status', 'topic-navigation-status']) {
     const line = $(id);
-    connectionRow(line, (text, quiet) => releaseToasts.transport(line, text, undefined, quiet));
+    connectionRow(line, (text, kind) => releaseToasts.transport(line, text, undefined, kind));
   }
   window.addEventListener('pagehide', event => { if (!event.persisted) releaseToasts.dispose(); });
   if (liveOffered(bootstrap) && !live) {

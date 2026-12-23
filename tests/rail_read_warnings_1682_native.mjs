@@ -10,10 +10,10 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine, mode] = process.argv.slice(2);
 const before = mode === '--control';
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['api.mjs', 'lines.mjs', 'release-toasts.mjs', 'connection-panel.mjs', 'read-notices.mjs']);
+const build = pencilBuild(['api.mjs', 'lines.mjs', 'release-toasts.mjs', 'connection-panel.mjs', 'read-notices.mjs', 'wiki-completion.mjs']);
 const report = { engine, before, cases: [], errors: [] };
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-completion-fixture']);
 const { control, exit, errors } = fixtureControl(child);
 let browser, page;
 
@@ -74,6 +74,10 @@ try {
       };
     });
     const probe = data => page.evaluate(data => window.probe(data), data);
+    await page.waitForFunction(async () => {
+      const entry = document.querySelector('script[type=module][src$="/app.mjs"]').src;
+      return (await import(new URL('api.mjs', entry))).contact.live;
+    });
     for (const [id, name, status, code, subject] of [
       ['app-status', 'pipeline', 500, 'REQUEST_UNCONFIRMED', 'the pipeline'],
       ['topic-navigation-status', 'topic', 500, 'REQUEST_UNCONFIRMED', 'this topic'],
@@ -101,10 +105,15 @@ try {
         const warning = panel.getByText('Couldn’t refresh ' + subject + '.', { exact: true });
         await warning.waitFor();
         assert.equal(await warning.count(), 1);
-        assert.doesNotMatch(await panel.innerText(), /this view|Refusal detail/);
+        assert.match(await panel.innerText(), /A refresh didn’t finish/);
+        assert.match(await panel.innerText(), /Live updates are on/);
+        assert.doesNotMatch(await panel.innerText(), /this view|Refusal detail|reconnecting|paused/i);
+        assert.match(await dot.getAttribute('aria-label'), /refresh failed/);
         if (status === 500) await shot(name);
       }
-      await probe({ id, name: 'workspace', status: 200 });
+      if (!before && name === 'topic_pins') {
+        await press(panel.getByRole('button', { name: 'Try now', exact: true }));
+      } else await probe({ id, name: 'workspace', status: 200 });
       if (before) {
         assert.equal(await dot.getAttribute('data-state'), 'good');
         assert.equal(await page.locator('#' + id).isVisible(), true, 'stale banner after successful read');
@@ -113,6 +122,7 @@ try {
         await panel.getByText('No warnings.').waitFor();
         assert.equal(await dot.getAttribute('data-state'), 'good');
         if (name === 'pipeline') await shot('recovered');
+        if (name === 'topic_pins') await shot('try-now');
         await press(panel.locator('.connection-close'));
       }
     }
@@ -138,6 +148,53 @@ try {
     await page.close();
     console.log(width, look, 'passed');
   }
+  // Exercise the actual follow-up after a committed choice. Converting
+  // its read error to a string here used to bypass the registered line.
+  const { ask } = await control({ method: 'wiki_completion_setup', proposed: true, before: false });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => report.errors.push(error.message));
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+  await page.waitForLoadState('networkidle');
+  await verifyPencilBuild(page, build);
+  const card = page.locator('#messages .message-card[data-id="' + ask + '"]');
+  await card.waitFor();
+  if (!await card.locator(':scope > .message-preview').isVisible()) await card.locator('.stack-head .stack-who').click();
+  const earlier = [], resume = Promise.withResolvers();
+  page.once('close', resume.resolve);
+  await page.route('**/api/view*', async route => {
+    if (!report.failedWiki && route.request().postDataJSON().name === 'knowledge_wiki') {
+      report.failedWiki = true;
+      // A choice also refreshes the feed. Finish those earlier reads
+      // before failing the follow-up, then hold later ones for the frame.
+      await Promise.all(earlier.map(async request => (await request.response())?.finished()));
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'Fixture' } } });
+    }
+    if (report.failedWiki) await resume.promise;
+    else earlier.push(route.request());
+    await route.continue().catch(() => {});
+  });
+  const choice = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    response.request().postDataJSON().kind === 'message.choose');
+  await card.locator('.message-ask-choices button[data-option="Review proposals"]').first().click();
+  const receipt = await (await choice).json();
+  assert.equal(receipt.status, 'committed');
+  assert.equal(receipt.result.message_id, ask);
+  const notice = page.locator('#topic-navigation-status');
+  if (before) {
+    await notice.waitFor();
+    assert.match(await notice.textContent(), /Couldn’t refresh Knowledge/);
+  } else {
+    await page.locator('#rail .connection-dot[data-state=warn]').click();
+    await page.locator('.connection-panel').getByText('Couldn’t refresh Knowledge.', { exact: true }).waitFor();
+    assert.equal(await notice.isVisible(), false);
+  }
+  assert.equal(report.failedWiki, true);
+  await page.screenshot({ path: join(output, 'wiki-choice.png') });
+  resume.resolve();
+  await page.close();
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;

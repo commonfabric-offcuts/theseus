@@ -67,7 +67,7 @@ const settle = (element, { given, at, refresh }) => {
     const cleared = refreshedAfter(at);
     if (cleared) connection.delete(element);
     // No local paint here. A previous save notice may still own the line.
-    row(cleared ? '' : refresh, false);
+    row(cleared ? '' : refresh, 'refresh');
     return;
   }
   if (answeredAfter(at)) connection.delete(element);
