@@ -21,6 +21,19 @@ SPOOL = Path("/Users/Shared/TheseusMessages")
 MAX_FRAME = 512 * 1024
 
 
+def image_outbox():
+    # _CS_DARWIN_USER_TEMP_DIR from <unistd.h>. Python on macOS omits
+    # this name from os.confstr_names. Do not honor TMPDIR or use /tmp.
+    directory = os.confstr(65537)
+    if not directory or not os.path.isabs(directory):
+        raise OSError("Missing user temporary directory")
+    root = Path(directory).resolve(strict=True)
+    if root.name != "T" or not root.is_relative_to("/private/var/folders"):
+        raise OSError("Unexpected user temporary directory")
+    helper.check_outbox(root)
+    return root / "local.theseus.imessage.outbox"
+
+
 class TransportLost(RuntimeError):
     """Abort the locked drain. The helper treats OSError as a single failed ID."""
 
@@ -61,7 +74,7 @@ class Parent:
             raise OSError("Delivery unconfirmed")
 
 
-def serve(spool, state, incoming, outgoing):
+def serve(spool, state, incoming, outgoing, *, outbox):
     parent = Parent(incoming, outgoing)
     while True:
         # EOF detects parent shutdown even while idle. Unsolicited input
@@ -69,7 +82,7 @@ def serve(spool, state, incoming, outgoing):
         if select.select([incoming], [], [], 0)[0]:
             return 1
         try:
-            helper.drain(spool, state, runner=parent)
+            helper.drain(spool, state, runner=parent, outbox=outbox)
         except TransportLost:
             # The interrupted ID already has a private failed receipt. A fresh
             # worker will publish it without dispatching that ID again.
@@ -87,7 +100,7 @@ def main():
             or (SPOOL / "receipts").lstat().st_uid != uid):
         return 1
     state = Path(pwd.getpwuid(uid).pw_dir) / ".theseus-messages"
-    return serve(SPOOL, state, sys.stdin.buffer, sys.stdout.buffer)
+    return serve(SPOOL, state, sys.stdin.buffer, sys.stdout.buffer, outbox=image_outbox())
 
 
 if __name__ == "__main__":
