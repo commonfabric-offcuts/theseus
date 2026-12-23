@@ -122,6 +122,21 @@ try {
           continue;
         }
         assert.equal(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+        assert.equal(await root.locator('.research-home-lead-question').innerText(), 'Why did the eelgrass return?');
+        const questions = root.locator('.research-home-lead-question, .research-home-open-card .research-home-question');
+        assert.equal(await questions.count(), overview.header.question_counts.total);
+        assert.equal(await root.locator('.research-home-headline-button').count(), overview.header.question_counts.answered);
+        const flow = await meta.evaluate(el => {
+          const name = el.querySelector('.wiki-keeper strong').getBoundingClientRect();
+          const state = el.querySelector('.research-home-keeper-state');
+          const range = document.createRange();
+          range.selectNodeContents(state);
+          const first = range.getClientRects()[0];
+          return { overlap: Math.min(name.bottom, first.bottom) - Math.max(name.top, first.top),
+            digest: el.querySelector('a').parentElement.textContent };
+        });
+        assert.ok(flow.overlap > 0, JSON.stringify(flow));
+        assert.equal(flow.digest, 'Digest ›');
         assert.deepEqual(await findings.getByRole('heading', { level: 3 }).allTextContents(), ['Also found']);
         assert.equal(await findings.evaluate(el => Boolean(el.compareDocumentPosition(
           document.querySelector('.research-home-rows')) & Node.DOCUMENT_POSITION_PRECEDING)), true);
@@ -136,6 +151,8 @@ try {
         } else if (key === 'complete') {
           assert.ok(status.includes('Updated ' + time.format(completed) + ' · 3 of 4 questions answered'), status);
           await root.getByText('Not answered in the ' + time.format(completed) + ' run', { exact: true }).waitFor();
+          await root.locator('.research-home-lead-question').evaluate(el => el.scrollIntoView({ block: 'start' }));
+          await page.screenshot({ path: path('questions.png') });
           await findings.locator('h3').evaluate(el => el.scrollIntoView({ block: 'center' }));
           await page.screenshot({ path: path('findings.png') });
           const read = page.waitForRequest(request => request.url().endsWith('/api/view') &&

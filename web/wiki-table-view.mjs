@@ -285,7 +285,8 @@ export function renderView({ host, view, items, hasMore, openFact, openPage }) {
   return section;
 }
 
-export function createSentences({ host, page, section, wiki, pressHold, renderSentences, closeNames, readPage, unavailable }) {
+export function createSentences({ host, page, section, wiki, pressHold, renderSentences, closeNames, readPage, unavailable,
+  visibilityChanged }) {
   const doc = host.ownerDocument;
   const prose = node(doc, 'div', '', 'wiki-section-prose wiki-table-sentences');
   const more = node(doc, 'button', 'More sentences', 'wiki-control');
@@ -361,7 +362,11 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
       more.hidden = false;
       more.onclick = () => load(append);
     } finally {
-      if (allowed()) more.disabled = false;
+      if (allowed()) {
+        more.disabled = false;
+        // A retry or More sentences can remove the last visible item on Research Home.
+        visibilityChanged?.(!host.hidden);
+      }
     }
   }
 

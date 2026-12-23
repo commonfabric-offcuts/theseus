@@ -43,7 +43,7 @@ export function unlinkedFindings(items, answers) {
     if (!item.cells) return keep(item) ? [item] : [];
     const cells = item.cells.map(cell => ({ ...cell, values: cell.values.filter(keep) }));
     const first = cells.find(cell => cell.values.length)?.values[0];
-    if (!first && !keep(item)) return [];
+    if (!first && (!keep(item) || item.cells.some(cell => cell.values.length))) return [];
     return [{ ...item, cells, ...(!keep(item) && { fact_id: first.fact_id }),
       ...(item.disputed && { disputed: item.disputed.filter(keep) }) }];
   });
@@ -147,8 +147,12 @@ export class ResearchHomeSections {
       if (links.facts.length) items.set(questionSection, { kind: 'sentences' });
       if (first.has_notes) items.set('Notes', { kind: 'sentences' });
       this.total = first.total_sections;
-      if (previous && (links.answers.size !== this.links.answers.size ||
-          [...links.answers].some(id => !this.links.answers.has(id)))) previous.clear();
+      if (previous) {
+        if (!this.links || links.answers.size !== this.links.answers.size ||
+            [...links.answers].some(id => !this.links.answers.has(id))) previous.clear();
+        // The links read already returned fresh facts filed alongside the questions.
+        previous.delete(this.panels.get(questionSection));
+      }
       this.links = links;
       this.list.hidden = false;
       this.status.textContent = '';
@@ -304,6 +308,13 @@ export class ResearchHomeSections {
     }
   }
 
+  paintPanelVisibility(panel) {
+    panel.root.hidden = !panel.items.length && !panel.cursor && !panel.chartProblem &&
+      !panel.hasSentences && !panel.controls?.snapshot?.().length && !panel.status.textContent &&
+      !panel.root.contains(this.frame.discussions?.active?.host ?? null);
+    this.paintVisibility();
+  }
+
   tableSentences(panel, createSentences, current) {
     if (panel.sentences) return panel.sentences;
     const host = this.home.node('div', 'wiki-table-prose');
@@ -313,6 +324,11 @@ export class ResearchHomeSections {
       pressHold: this.frame.proposals?.pressHold,
       renderSentences: (prose, facts) => appendWikiSentences(this.frame, prose, facts),
       closeNames: () => this.frame.closeNameIn(host),
+      visibilityChanged: visible => {
+        if (!current()) return;
+        panel.hasSentences = visible;
+        this.paintPanelVisibility(panel);
+      },
       readPage: async (args, allowed) => this.filteredPage(await this.frame.view('knowledge_page', args,
         this.home.abort.signal, () => current() && allowed())),
       unavailable: () => this.clear(true),
@@ -455,16 +471,17 @@ export class ResearchHomeSections {
       panel.more.textContent = sentences ? 'More facts' : 'More rows';
       const table = renderer?.createSentences && this.tableSentences(panel, renderer.createSentences, mounted);
       const opener = table && panel.root.contains(this.frame.card.cardOpener) ? this.frame.card.cardOpener : null;
-      panel.root.hidden = !items.length && !next && !response.chartProblem && !table && !controls &&
-        !panel.root.contains(this.frame.discussions?.active?.host ?? null);
-      this.paintVisibility();
+      panel.chartProblem = response.chartProblem;
+      if (table) panel.body.hidden = !items.length;
       const sectionFacts = table?.update(response, Boolean(cursor),
         read && (async (name, query) => this.filteredPage(await read(name, query))));
       if (!cursor) void panel.deadline.load(args, sentences ? response : sectionFacts);
       if (table) {
         await sectionFacts;
-        if (current()) this.frame.restoreFactOpener(panel.root, opener);
+        if (!current()) return;
+        this.frame.restoreFactOpener(panel.root, opener);
       }
+      this.paintPanelVisibility(panel);
     } catch (error) {
       if (!current()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {

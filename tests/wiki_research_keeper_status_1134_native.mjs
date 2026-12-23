@@ -91,7 +91,7 @@ try {
         await meta.getByText('Robin hasn’t been told yet', { exact: true }).waitFor();
         assert.equal(homeReads, 1);
         await press(meta.getByRole('button', { name: 'Tell Robin', exact: true }));
-        await meta.getByText(/^is looking into this · started /).waitFor();
+        await meta.getByText(/^is looking into this\s· started /).waitFor();
         const told = (await view()).wiki.keeper_tell;
         assert.equal(told.keeper_id, 'fixture-keeper-b');
         assert.equal(commands.filter(command => command.kind === 'wiki.tell_keeper').length, 1);
@@ -134,8 +134,8 @@ try {
       // The scheduler ships separately. These fixtures supply its agreed Home fields.
       for (const [fields, status, action] of [
         [{ keeper_tell: null }, 'Robin hasn’t been told yet', 'Tell Robin'],
-        [{ keeper_tell: receipt }, /^is looking into this · started /, null],
-        [{ keeper_tell: { ...receipt, read: true } }, /^is looking into this · started /, null],
+        [{ keeper_tell: receipt }, /^is looking into this\s· started /, null],
+        [{ keeper_tell: { ...receipt, read: true } }, /^is looking into this\s· started /, null],
         [{ keeper_tell: null, cadence: 'on_request' }, 'Looks when you ask', 'Ask Robin'],
         [{ keeper_tell: null, cadence: 'weekly', next_due_ms: now - 2 * day }, /^Was due /, 'Ask Robin'],
         [{ keeper_tell: null, cadence: 'paused' }, 'Paused', null],

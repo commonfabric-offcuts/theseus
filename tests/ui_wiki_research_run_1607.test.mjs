@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { matches, miniDocument } from './fixtures/mini_dom.mjs';
 import { ResearchHome } from '../web/wiki-research-home.mjs';
+import { createSentences } from '../web/wiki-table-view.mjs';
 import * as sections from '../web/wiki-research-sections.mjs';
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -28,11 +29,11 @@ test('A Tell starts the run, including unread and manual receipts. Its own deadl
   const show = (receipt, extra = {}) => home.paintHeader({ ...agent, keeper_tell: receipt, ...extra });
   const told = now - 3 * hour;
   show({ told_ms: told, deadline_ms: now + hour }, { next_due_ms: now - 48 * hour });
-  assert.equal(home.keeperState.textContent, 'is looking into this · started ' + clock.format(told));
+  assert.equal(home.keeperState.textContent, 'is looking into this\u00a0· started ' + clock.format(told));
   assert.equal(home.keeperAction.hidden, true);
   show({ told_ms: now - hour, read: true, deadline_ms: now - 1000 },
     { next_due_ms: now + 23 * hour, ready_by_ms: now + 24 * hour });
-  assert.equal(home.keeperState.textContent, "didn't finish ·");
+  assert.equal(home.keeperState.textContent, "didn't finish\u00a0·");
   assert.equal(home.keeperAction.textContent, 'Ask again');
   assert.deepEqual(home.keeperRequest.args, { keeper_id: 'k', ask_again: true });
   show({ told_ms: now - hour }, { ready_by_ms: now - 500 });
@@ -65,7 +66,7 @@ test('A completion wins ties and uses the Core totals even when only one questio
   const completed = { ...agent, last_run_ms: last, question_counts: { answered: 3, total: 4 },
     keeper_tell: { told_ms: last, deadline_ms: last } };
   home.paintOpening(question, completed);
-  assert.equal(home.keeperState.textContent, 'Updated ' + clock.format(last) + ' · 3 of 4 questions answered');
+  assert.equal(home.keeperState.textContent, 'Updated ' + clock.format(last) + '\u00a0· 3\u00a0of\u00a04 questions answered');
   const note = 'Not answered in the ' + clock.format(last) + ' run';
   assert.ok(home.openingDetails.text.includes(note));
   assert.ok(home.questionContent(question, question.words).text.includes(note));
@@ -73,9 +74,20 @@ test('A completion wins ties and uses the Core totals even when only one questio
     home.host.children.indexOf(home.homeSections.host));
   home.paintHeader({ ...completed, keeper_tell: null, cadence: 'on_request' });
   assert.equal(home.keeperAction.textContent, 'Ask Kiran');
-  assert.match(home.keeperState.textContent, /3 of 4/);
+  assert.match(home.keeperState.textContent, /3\sof\s4/);
   home.paintHeader({ ...completed, cadence: 'paused', paused_ms: last });
   assert.equal(home.keeperAction.textContent, 'Start again');
+});
+
+test('The lead question stays visible exactly once when its answer takes over the headline', t => {
+  const home = fixture(t);
+  const answer = { id: 'a', words: 'The tide rose.', source_count: 0, sources: [] };
+  home.paintOpening({ ...question, status: 'answered', answer }, agent);
+  assert.equal(home.leadQuestion.text, question.words);
+  assert.equal(home.openAnswer.text, answer.words);
+  home.paintOpening(question, agent);
+  assert.equal(home.leadQuestion.text, '');
+  assert.equal(home.headline.textContent, question.words);
 });
 
 test('Secondary previews open their own answer and keep source numbers', t => {
@@ -119,4 +131,70 @@ test('Also found excludes older and off-page answers, including table values, wi
   assert.equal(row.fact_id, 'other');
   assert.deepEqual(row.cells[0].values, [{ fact_id: 'other' }]);
   assert.equal(items.length, 4);
+});
+
+test('Page-backed rows disappear only if filtering removed every value', () => {
+  const page = { page_id: 'p', cells: [{ values: [{ fact_id: 'linked' }] }] };
+  const empty = { page_id: 'other', cells: [{ values: [] }] };
+  assert.deepEqual(sections.unlinkedFindings([page, empty], new Set(['linked'])), [empty]);
+});
+
+function overview(t, read) {
+  const home = fixture(t), list = home.homeSections;
+  const create = home.node.bind(home);
+  const node = home.node = (...args) => {
+    const el = create(...args);
+    el.ownerDocument = home.doc;
+    el.matches = selector => matches(el, selector);
+    return el;
+  };
+  Object.assign(list.frame, { node, button: home.button.bind(home), doc: home.doc, writing: {},
+    canPaintWikiList: (_, current) => current(), restoreFactOpener() {}, view: read,
+    factWords: fact => node('span', '', fact.words),
+    readSectionView: (run, args) => run('view', args) });
+  list.renderers = {
+    table: async () => ({ renderView() {}, createSentences }),
+    checklist: async () => ({ renderView() {}, createControls: () => ({ holding: () => false }) }),
+  };
+  return list;
+}
+
+test('Linked rows, checklist controls and empty table prose do not keep Also found visible', async t => {
+  const page = { id: 'home' }, linked = { fact_id: 'linked', words: 'Already answered.' };
+  const items = [{ kind: 'table', name: 'Sites' }, { kind: 'checklist', name: 'Work' }];
+  let prose = [linked];
+  const list = overview(t, (name, args) => {
+    if (name === 'knowledge_wiki_sections') return { page, items, total_sections: 2 };
+    if (args.section === 'Open questions') return { page, items: [{ kind: 'question', answer: linked }] };
+    if (name === 'knowledge_page') return { page, items: prose };
+    const table = args.section === 'Sites';
+    return { page_id: page.id, section: args.section, view: { kind: table ? 'table' : 'checklist', rows: 'records' },
+      items: table ? [{ ...linked, cells: [{ values: [linked] }] }] : [linked] };
+  });
+  await list.load(page.id);
+  assert.equal(list.panels.size, 2);
+  assert.equal(list.host.hidden, true);
+  prose = [linked, { fact_id: 'new', words: 'A separate finding.' }];
+  await list.load(page.id);
+  assert.equal(list.host.hidden, false);
+  assert.equal(list.panels.get('Work').root.hidden, true);
+  assert.match(list.list.text, /A separate finding/);
+  assert.doesNotMatch(list.list.text, /Already answered/);
+});
+
+test('Expanding the catalog updates non-question findings filed in Open questions', async t => {
+  const page = { id: 'home' }, facts = [{ fact_id: 'a', words: 'An earlier finding.' }];
+  const catalog = ['A', 'B', 'C', 'D', 'E'].map(name => ({ name, kind: 'sentences' }));
+  const list = overview(t, (name, args) => {
+    if (name === 'knowledge_wiki_sections') return { page, total_sections: catalog.length,
+      items: args.cursor ? catalog.slice(4) : catalog.slice(0, 4), next_cursor: args.cursor ? null : [4] };
+    return { page, items: args.section === 'Open questions' ? facts.slice() : [] };
+  });
+  await list.load(page.id);
+  assert.match(list.list.text, /An earlier finding/);
+  facts.push({ fact_id: 'b', words: 'A later finding.' });
+  assert.equal(list.more.hidden, false);
+  await list.expand();
+  assert.equal(list.more.hidden, true);
+  assert.match(list.list.text, /A later finding/);
 });

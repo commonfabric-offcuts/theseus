@@ -251,7 +251,8 @@ a manager can choose **Ask again**. An unread Tell keeps its original clock.
 
 When `last_run_ms` reaches or passes the Tell time, Home shows the update
 time and the header’s answered and total counts. Each opening question
-previews the first line of its linked answer. Open the preview to read
+previews the first line of its linked answer. The lead question stays
+above the headline when its answer becomes the headline. Open the preview to read
 the whole fact. Questions without an answer show the last run time.
 
 Home keeps each section's continuation separate. Frontier Keep records the proposal

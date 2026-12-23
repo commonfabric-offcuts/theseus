@@ -54,6 +54,7 @@ export class ResearchHome {
     this.abort = new AbortController();
     this.opening = this.node('div', 'research-home-opening');
     this.hero = this.node('div', 'research-home-lead');
+    this.leadQuestion = this.node('p', 'research-home-lead-question');
     this.headline = this.node('h2', 'research-home-headline');
     this.headline.tabIndex = -1;
     this.openAnswer = this.factControl('opening-answer');
@@ -66,7 +67,7 @@ export class ResearchHome {
       fallback: () => this.headline.hidden ? frame.pageBody.querySelector('.wiki-page-title') : this.headline,
       visit: target => frame.visitPicture(target, this),
     });
-    this.hero.append(this.headline, this.picture.root, this.openingDetails);
+    this.hero.append(this.leadQuestion, this.headline, this.picture.root, this.openingDetails);
     this.header = this.node('div', 'research-home-meta');
     this.keeperState = this.node('span', 'research-home-keeper-state');
     this.nextRun = this.node('span', 'research-home-next-run');
@@ -79,7 +80,9 @@ export class ResearchHome {
     this.digest = this.node('span');
     this.changed = this.node('span', 'research-home-recent');
     const statusWords = this.node('div', 'research-home-status-words');
-    statusWords.append(keeper.root, this.keeperState, this.keeperAction, this.digest, this.changed,
+    const keeperRun = this.node('div', 'research-home-keeper-run');
+    keeperRun.append(keeper.root, this.keeperState);
+    statusWords.append(keeperRun, this.keeperAction, this.digest, this.changed,
       this.policyText, this.policyButton, this.keeperFeedback, this.nextRun);
     this.header.append(statusWords);
     this.opening.append(this.hero, this.header);
@@ -310,6 +313,8 @@ export class ResearchHome {
     this.openingDrawn = drawn;
     const lead = answer && headlineOf(answer.words);
     this.openingAnswerId = answer?.id ?? null;
+    // The lead answer is part of the count, even when it takes the headline.
+    this.leadQuestion.textContent = lead ? question : '';
     this.headline.hidden = !item;
     this.openingDetails.replaceChildren();
     if (!lead) this.headline.textContent = question ?? '';
@@ -348,7 +353,7 @@ export class ResearchHome {
     this.headerDrawn = drawn;
     this.keeper.setResearchOverview(true, header?.keeper_id ? null : header?.research_agent_name);
     this.digest.replaceChildren();
-    if (header?.digest) this.digest.append('· ', this.dossier('Digest ›', header.digest));
+    if (header?.digest) this.digest.append(this.dossier('Digest ›', header.digest));
   }
 
   paintKeeperStatus() {
@@ -395,7 +400,7 @@ export class ResearchHome {
       words = 'Updated ' + keeperTime.format(lastRun);
       if (counts) {
         const noun = counts.total === 1 ? 'question' : 'questions';
-        words += ` · ${counts.answered} of ${counts.total} ${noun} answered`;
+        words += ` · ${counts.answered}\u00a0of\u00a0${counts.total} ${noun} answered`;
       }
       if (header.cadence === 'on_request' || due) request = ask;
     } else if (due) {
@@ -421,6 +426,8 @@ export class ResearchHome {
     if (!interactive) this.keeperPolicy?.close(false);
     this.keeperRequest = request;
     this.keeperState.classList.toggle('research-home-keeper-overdue', overdue);
+    // Keep the separator attached to the preceding word across line breaks.
+    words = words.replace(' ·', '\u00a0·');
     if (this.keeperState.textContent !== words) this.keeperState.textContent = words;
     this.keeperAction.hidden = !(interactive && (request || pending));
     const actionLabel = pending ? (this.keeperSaving ? 'Saving…' : 'Retry ' + pending.label) : request?.label ?? '';

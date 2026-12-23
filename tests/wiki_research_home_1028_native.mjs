@@ -50,7 +50,7 @@ try {
   assert.equal(modules.filter(path => path.endsWith('.mjs')).length, 1);
   assert.equal(modules.filter(path => path.endsWith('.css')).length, 1);
   assert.equal(views.filter(name => name === 'knowledge_research').length, 1);
-  assert.match(await home.locator('.research-home-meta').innerText(), /Kiran\s*▾?\s+Updated .+ · 1 of 2 questions answered/);
+  assert.match(await home.locator('.research-home-meta').innerText(), /Kiran\s*▾?\s+Updated .+\s· 1\sof\s2 questions answered/);
   assert.match(await home.getByRole('link', { name: 'Digest ›' }).getAttribute('href'), new RegExp(seeded.digest));
   const answered = home.locator('.research-home-opening');
   await answered.getByRole('button', { name: 'Early surveys point to restored tidal flow.', exact: true }).waitFor();

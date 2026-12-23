@@ -17,6 +17,13 @@
   color: var(--knowledge-ink);
 }
 
+.research-home-lead-question {
+  margin: 0 0 .35rem;
+  font: 600 17px / 1.35 var(--knowledge-serif);
+  overflow-wrap: anywhere;
+}
+.research-home-lead-question:empty { display: none; }
+
 .research-home-headline {
   margin: 0;
   font: 600 36px / 1.14 var(--knowledge-serif);
@@ -73,7 +80,15 @@
 }
 .research-home-status-words > :empty { display: none; }
 .research-home-next-run { flex-basis: 100%; font-variant-numeric: tabular-nums; }
-.research-home-status-words > .wiki-keeper { margin: 0; }
+.research-home-keeper-run {
+  display: flex;
+  align-items: baseline;
+  column-gap: .35rem;
+  max-inline-size: 100%;
+}
+.research-home-keeper-run > .wiki-keeper { margin: 0; flex: none; max-inline-size: 50%; }
+.research-home-keeper-run:has(.research-home-keeper-state:empty) > .wiki-keeper { max-inline-size: 100%; }
+.research-home-keeper-state { text-wrap: balance; overflow-wrap: anywhere; }
 .research-home-recent,
 .research-home-keeper-overdue {
   color: color-mix(in srgb, var(--knowledge-amber) 70%, var(--knowledge-ink));
