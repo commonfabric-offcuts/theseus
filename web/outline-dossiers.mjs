@@ -671,7 +671,7 @@ export class OutlineDossiers {
       state.notices = notices;
       notices.offer(state, 'starred ' + noun, () => this.load(state, false, null, { foreground: true }),
         () => { state.notices = null; },
-        { message: 'Starred ' + noun + ' could not be read.', label: 'Retry starred ' + noun, immediate: true });
+        { message: 'Starred ' + noun + ' could not be read.', label: 'Retry starred ' + noun, immediate: true, quiet: true });
     }
     if (state.error?.kind === 'retry' && state.error.more) {
       const line = state.box.querySelector('.ol-star-retry') ?? doc.createElement('span');

@@ -19,7 +19,7 @@ export class ReadNotices {
   }
   connect(indicator) {
     this.indicator = indicator;
-    for (const row of this.rows.values()) if (row.line) this.show(row);
+    for (const row of this.rows.values()) if (row.line || row.immediate) this.show(row);
   }
   show(row) {
     if (!row.line) {
@@ -39,7 +39,7 @@ export class ReadNotices {
         group = { rows: new Set(), button: row.button };
         this.groups.set(row.name, group);
         group.button.onclick = () => Promise.all([...group.rows].map(entry => entry.run()));
-        this.indicator.warning(group, row.message, group.button);
+        this.indicator.warning(group, row.message, group.button, row.quiet);
       }
       group.rows.add(row);
       row.group = group;
@@ -85,8 +85,8 @@ export class ReadNotices {
   dispose() {
     for (const [key, row] of this.rows) { this.clear(key); row.cancel(); }
   }
-  offer(key, name, retry, cancel, { message = readMessage(name), label = 'Try again', immediate = false } = {}) {
-    const row = { name, message, label, cancel, failures: 1 }, began = Date.now();
+  offer(key, name, retry, cancel, { message = readMessage(name), label = 'Try again', immediate = false, quiet = false } = {}) {
+    const row = { name, message, label, cancel, immediate, quiet, failures: 1 }, began = Date.now();
     this.rows.set(key, row);
     // Count failed attempts, not callers sharing one read. Fast live
     // invalidations can exhaust both retries before a short restart ends.
@@ -103,7 +103,10 @@ export class ReadNotices {
       try { await retry(); }
       finally { row.busy = false; this.busy(row); }
     };
-    if (immediate) this.show(row);
+    // A contact warning can precede both the socket close and the
+    // indicator. Let the panel time its grace period without flashing
+    // a local line during startup.
+    if (immediate && (!quiet || this.indicator)) this.show(row);
     return row;
   }
 }

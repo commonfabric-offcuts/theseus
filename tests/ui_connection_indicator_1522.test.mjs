@@ -231,12 +231,11 @@ test('1522 a Reader removed in the close turn returns its button without a focus
   owner.dispose();
 });
 
-test('1522 lost contact groups visible first pages and leaves answered failures to the list', async () => {
-  const { doc, owner } = setup();
+function starredFixture() {
+  const { doc, owner, at } = setup();
   const host = doc.byId('page-notices');
   host.ownerDocument = doc;
   const readNotices = new ReadNotices(host, () => true);
-  readNotices.connect(owner);
   const outline = { doc, handles: { api: { readNotices } } };
   const stars = Object.assign(Object.create(OutlineDossiers.prototype), { outline, states: new Map(), epoch: 0 });
   const calls = [];
@@ -248,10 +247,38 @@ test('1522 lost contact groups visible first pages and leaves answered failures 
     stars.paint(state);
     return state;
   };
+  return { doc, owner, at, host, readNotices, stars, calls, add };
+}
+
+test('1522 a lost starred read before socket close stays quiet through a short restart', () => {
+  for (const opening of [false, true]) {
+    const { owner, at, host, readNotices, stars, add } = starredFixture();
+    if (!opening) readNotices.connect(owner);
+    const state = add('early');
+    assert.equal(host.children.length, 0);
+    if (opening) readNotices.connect(owner);
+    assert.equal(at(0).tone, 'good');
+    at(100); owner.start(false, true);
+    assert.equal(at(950).tone, 'good');
+    assert.equal(owner.panel.view.rows.length, 0);
+    owner.recovered();
+    state.error = null;
+    stars.paint(state);
+    assert.equal(at(3100).tone, 'good');
+    assert.equal(owner.panel.view.last, undefined);
+    owner.dispose();
+  }
+});
+
+test('1522 lost contact groups visible first pages and leaves answered failures to the list', async () => {
+  const { doc, owner, at, readNotices, stars, calls, add } = starredFixture();
+  readNotices.connect(owner);
   const first = add('first'), second = add('second');
   stars.paint(first);
   assert.equal(first.box.children.length, 0);
   assert.equal(second.box.children.length, 0);
+  assert.equal(at(2999).tone, 'good');
+  assert.equal(at(3000).tone, 'warn');
   assert.equal(owner.panel.view.rows.length, 1);
   const button = owner.panel.view.rows[0].querySelector('button');
   assert.equal(button.textContent, 'Retry starred dossiers');
@@ -274,6 +301,7 @@ test('1522 lost contact groups visible first pages and leaves answered failures 
   stars.place = () => {};
   stars.viewport = { observe() {}, disconnect() {} };
   stars.sync();
+  assert.equal(at(6000).tone, 'warn');
   const restored = owner.panel.view.rows[0].querySelector('button');
   await restored.onclick();
   assert.deepEqual(calls[3], ['second', false, true]);
