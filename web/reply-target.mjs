@@ -10,11 +10,11 @@ export function replyTarget(presentation, { sourceRef, topicId }, topic) {
   };
 }
 
-export function paintReplyTarget(host, target) {
+export function paintReplyTarget(host, target, dossier = null) {
   host.hidden = !target;
   if (!target) { host.replaceChildren(); return; }
   const title = host.ownerDocument.createElement('strong');
-  title.textContent = target.title;
+  title.textContent = dossier && dossier !== target.excerpt ? target.title + ' › ' + dossier : target.title;
   host.replaceChildren('Reply in ', title, target.archived ? ' · Archived' : '',
     ' · ', target.excerpt ? `“${target.excerpt}”` : 'Attached or empty message');
 }

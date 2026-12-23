@@ -1178,3 +1178,24 @@ test('1505 first enable after reloading with the switch Off also includes the cu
   f.outline.paint();
   assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
 });
+
+test('1626 Waiting follows private totals even when no active outcomes are listed', async t => {
+  const { outline } = await fixture(t, { outcomes: [], here: null });
+  const people = outline.peopleRail;
+  const update = count => people.refreshPrivateWaiting({
+    ...outline.handles,
+    view: async () => ({ instance_id: outline.handles.bootstrap.instance_id, count }),
+  }, () => true);
+  await update(1);
+  outline.setFilter('waiting');
+  assert.equal(outline.waitingCount.textContent,'1');
+  assert.equal(outline.empty.hidden,true);
+  await update(0);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'Nothing is waiting on you.');
+  await update(1);
+  assert.equal(outline.empty.hidden,true);
+  outline.setFilter(null);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'No outcomes are available yet.');
+});

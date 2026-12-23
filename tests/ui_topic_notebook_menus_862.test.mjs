@@ -368,7 +368,7 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   const pin = { key: 'pin-page', label: 'Pin to top' };
   let inTopic = false;
   env.forYouDismissals = () => new Map();

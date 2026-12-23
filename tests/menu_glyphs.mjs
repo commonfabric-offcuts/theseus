@@ -62,6 +62,7 @@ export const APPROVED = Object.freeze({
   // their final page in #6045.
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
+  activity: { d: 'M4 6h.01 M8 6h12 M4 12h.01 M8 12h12 M4 18h.01 M8 18h8' },
   add: { d: 'M12 5v14M5 12h14' },
   // Item 1382's emoji picker magnifier, approved in #33164.
   search: { d: 'M15.75 15.75 20 20 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z' },

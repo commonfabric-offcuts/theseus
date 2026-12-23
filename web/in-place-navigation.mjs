@@ -41,7 +41,7 @@ const sameFileReader = (left, right) => Boolean(left && right &&
 // home keeps its full-main list while retaining the outline for the next move.
 export const FEEDS = new Set(['topic', 'conversation']);
 export const isFeed = route => Boolean(route && FEEDS.has(route.kind));
-export const hasRails = route => isFeed(route) || route?.kind === 'workspace';
+export const hasRails = route => isFeed(route) || route?.kind === 'workspace' || route?.kind === 'person';
 const isPlace = route => hasRails(route) || route?.kind === 'root';
 export const movesInPlace = (from, to) => isPlace(from) && isPlace(to);
 
