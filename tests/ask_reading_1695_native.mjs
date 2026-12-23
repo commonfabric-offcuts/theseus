@@ -111,11 +111,14 @@ try {
       await capture('cover', cover, '.cover-wait-question', '.cover-choice-message');
       const wheel = page.locator('.wh-wait[data-ask="' + id + '"]');
       const more = wheel.locator('.wh-disclosure');
+      // Compare resting controls. Touch WebKit can keep More hovered after
+      // a tap until the changed line height moves it away from that point.
       for (let pass = 0; pass < 2; pass++) {
-        await press(more);
+        await more.press('Enter');
         await wheel.locator('.wh-explanation').waitFor();
-        if (!pass) await press(more);
+        if (!pass) await more.press('Enter');
       }
+      await more.blur();
       await capture('wheelhouse', wheel, '.wh-question', '.wh-explanation');
       const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
       await press(phone ? page.locator('.for-you-chip[aria-haspopup="dialog"]') : panel.locator('.floating-window-title'));
