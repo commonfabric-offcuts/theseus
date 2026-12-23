@@ -38,6 +38,7 @@ function fixture(bootstrap = offered, openingMessageLink = false) {
   const context = { bootstrap, topic: { id: 't', workspace_id: 'w' }, retired: false, denied: false, shell: { page: 1 }, thisRun: 1,
     registry: { disposed: false, current: null, runtime: { current: { ...offered.authority } } },
     attention: { refresh() {} }, Marks, openingMessageLink,
+    outcomeSummary: null, outcomeFeedHeader: null,
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
     refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),

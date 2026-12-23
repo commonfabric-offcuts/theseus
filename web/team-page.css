@@ -1276,6 +1276,21 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   }
   > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
+/* The open count can disappear while a dossier is selected. Keep the
+   color swatch alongside the title in either layout. */
+.topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden])):has(> .outcome-color-control:not([hidden])):not(:has(> .open-dossiers-count:not([hidden]))) {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content;
+  align-items: center;
+  > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
+  > .operator-writing-button { grid-column: 1 / -1; justify-self: start; }
+}
+.topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])):has(> .outcome-color-control:not([hidden])) {
+  grid-template-columns: minmax(0, max-content) repeat(3, max-content);
+  @media (max-width: 760px), (pointer: coarse) {
+    > .outcome-color-control { align-self: end; margin-block-end: 12px; }
+  }
+}
 .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
   padding-block-end: 8px;
 }

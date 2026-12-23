@@ -531,9 +531,9 @@ class Covers(VisualParts, CoverRuns):
             waiting_topics = "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
         else:
             waiting_topics = "topics t CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id"
-        # Rail topic batches can include the full set of open Build topics
-        # or a long-running Conversation. Skip settled history as For you does.
-        current_asks = asks_only or (workspace_id is None and topic_id is None)
+        # A whole outcome, like rail batches and For you, can include a
+        # long-running Conversation. Skip settled history on these reads.
+        current_asks = asks_only or (topic_id is None and not outcome_topics)
         conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
                               if current_asks else "")
         outcome = ("CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1"

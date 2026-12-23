@@ -488,6 +488,7 @@ VIEWS = {
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
     "folder_topic_count": {"workspace_id", "folder_id"},
+    "outcome_summary": {"workspace_id", "section", "cursor", "limit"},
     "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id",
                          "order_scope", "selected_topic_id"},
@@ -733,6 +734,12 @@ def _view_arguments(name, args):
         elif name == "workspace_team_card_output_history":
             from .team_outputs import _output_cursor
             _output_cursor(cursor)
+        elif name == "outcome_summary":
+            if args.get("section") == "new":
+                _identifier(cursor, "unread topic")
+            elif (args.get("section") not in ("waiting", "building") or type(cursor) is not int
+                  or not 0 < cursor < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding summary sheet page")
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
