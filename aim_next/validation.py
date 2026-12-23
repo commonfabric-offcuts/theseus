@@ -42,6 +42,7 @@ COMMANDS = {
     "knowledge.page_rename": "_command_knowledge_page_rename",
     "knowledge.page_retire": "_command_knowledge_page_retire",
     "knowledge.page_restore": "_command_knowledge_page_restore",
+    "knowledge.page_star": "_command_knowledge_page_star",
     "knowledge.page_done": "_command_knowledge_page_done",
     "knowledge.page_description_set": "_command_knowledge_page_description_set",
     "knowledge.page_link": "_command_knowledge_page_link",
@@ -367,6 +368,8 @@ EXPECTED["knowledge.add"] = EXPECTED["knowledge.recall"] = EXPECTED["knowledge.r
 EXPECTED["knowledge.page_notes_open"] = set()
 EXPECTED["knowledge.page_restore"] = {"page_revision"}
 REQUIRED_EXPECTED["knowledge.page_restore"] = "page_revision"
+EXPECTED["knowledge.page_star"] = {"star_revision"}
+REQUIRED_EXPECTED["knowledge.page_star"] = "star_revision"
 EXPECTED["knowledge.page_notes_pause"] = {"item_revision"}
 REQUIRED_EXPECTED["knowledge.page_notes_pause"] = "item_revision"
 for kind in ("knowledge.page_create", "knowledge.wiki_page_create", "knowledge.wiki_page_create_undo",
@@ -513,6 +516,7 @@ VIEWS = {
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
     "image_stars": {"topic_id", "cursor", "limit"},
+    "wiki_page_stars": {"topic_id", "cursor", "limit"},
     "outline_star_pages": {"topic_ids"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},

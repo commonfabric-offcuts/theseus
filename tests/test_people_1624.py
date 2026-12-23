@@ -258,6 +258,8 @@ class PeopleCase(ReaderCase):
         def change(version):
             return migrate(self.path, "test-instance", self.binding, version)
 
+        # Keep this comparison at the People migration even after later schema changes.
+        change(after)
         fresh = schema(self.path)
         change(before)
         previous = everything(self.path)
@@ -269,8 +271,10 @@ class PeopleCase(ReaderCase):
             change(before)
             self.assertEqual(everything(self.path), previous)
             self.assertEqual(self.sql("SELECT id FROM search_documents WHERE source_id='w-people'"), [])
-        change(after)
+        # Core writes at the current schema. Check the People guard at its own boundary.
+        migrate(self.path, "test-instance", self.binding)
         self.dm()
+        change(after)
         records = self.records()
         with self.assertRaises(MigrationError) as refusal:
             change(before)

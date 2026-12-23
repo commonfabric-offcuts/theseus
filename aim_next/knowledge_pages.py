@@ -794,6 +794,8 @@ class WikiPages(WikiNotes, WikiFactLinks, WikiPhotos):
         if not wiki_page and not disputed and not page_subject and pinned is None and fields is None:
             answer["total_count"] = (len(rows) if cursor is None and len(rows) <= limit else
                                      db.execute(PAGE_FACT_TOTAL + total_scope, params).fetchone()[0])
+        if wiki_page:
+            answer["page"].update(self._wiki_page_star(db, actor, args["wiki_id"], page["id"]))
         if cursor is None and not ({"section", "pinned", "fact_id"} & args.keys()):
             answer.update(self._page_picture(db, actor, page, args.get("wiki_id")))
         result = _bounded_page(answer, rows, limit, project, key)
