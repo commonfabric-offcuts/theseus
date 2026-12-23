@@ -151,7 +151,9 @@ try {
         await toggleState(expanded);
         assert.equal(page.url(), before);
         assert.equal(await name.getAttribute('title'), null);
-        assert.equal(await name.getAttribute('href'), await balloon.getAttribute('href'));
+        const destination = await name.getAttribute('data-href');
+        assert.ok(destination);
+        assert.equal(destination, await balloon.getAttribute('data-href'));
         const activate = async () => {
           if (!keyboard) return open(name.locator('.ol-title'));
           // Move the keyboard ring onto the name. A pointer-opened drawer
