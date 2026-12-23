@@ -458,7 +458,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
     if value.get("actions"):
         actions = [shown_action(action) for action in value["actions"]]
-        cover["actions"] = action_schedules.project(db, root, actions, delivery._now_ms())
+        cover["actions"] = action_schedules.project(db, actor, root, actions, delivery._now_ms())
     if closed_asks:
         cover["closed_asks"] = closed_asks
     chart_asks, release_by_workspace = [], {}
