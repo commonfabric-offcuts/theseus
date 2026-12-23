@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { RecoveryCleanup } from '../web/cleanup.mjs';
 import { RecoveryJournal, interruptedReply } from '../web/journal.mjs';
 import { Uploads } from '../web/uploads.mjs';
-import { canClear, clearEarlierReply, copyId, discardCopy, pendingReplies, DiscardReview } from '../web/recovery-discard.mjs';
+import { canClear, clearEarlierReply, earlierId, copyId, discardCopy, pendingReplies, DiscardReview } from '../web/recovery-discard.mjs';
 
 function fixture() {
   const context = { instanceId: 'fixture', actor: 'person', kind: 'reply', topicId: 'topic', sourceRef: { kind: 'topic', id: 'topic' } };
@@ -98,25 +98,33 @@ test('1684 clear only a settled earlier entry through the real uploads transitio
   editor.uploadState = { revision: 5, entries: [entry, other] };
   const session = { editor, journal: writing.journal, snapshot: () => structuredClone(editor) };
   const uploads = new Uploads(session, { sessions: new Map([['key', session]]), changed() {} });
-  assert.equal(await clearEarlierReply(uploads, entry), false);
+  assert.equal(await clearEarlierReply(uploads, earlierId(entry)), false);
   item.receipt = { recorded: false, status: 'rejected' };
   assert.equal(canClear(uploads, entry), false);
   item.receipt.recorded = true;
   assert.equal(canClear(uploads, entry), true);
   item.status = 'confirmed'; item.receipt.status = 'committed';
   entry.bytes_ref = 'bytes';
-  assert.equal(await clearEarlierReply(uploads, entry), false);
+  assert.equal(await clearEarlierReply(uploads, earlierId(entry)), false);
   entry.bytes_ref = null;
   uploads.running.set('a', true);
-  assert.equal(await clearEarlierReply(uploads, entry), false);
+  assert.equal(await clearEarlierReply(uploads, earlierId(entry)), false);
   uploads.running.clear();
   const before = structuredClone(item);
   let persisted;
   writing.journal.backend.put = row => { persisted = row.snapshot; };
-  assert.equal(await clearEarlierReply(uploads, entry), true);
+  const key = earlierId(entry);
+  editor.uploadState.entries[0] = { ...entry, version: 3 };
+  assert.equal(await clearEarlierReply(uploads, key), false);
+  editor.uploadState.entries[0] = { ...entry, owner: { kind: 'submission', id: 'newer' } };
+  editor.submissions.push({ id: 'newer', status: 'confirmed' });
+  assert.equal(await clearEarlierReply(uploads, key), false);
+  editor.submissions.pop();
+  editor.uploadState.entries[0] = structuredClone(entry);
+  assert.equal(await clearEarlierReply(uploads, key), true);
   assert.deepEqual(persisted.uploadState, { revision: 6, entries: [other] });
   assert.deepEqual(editor.submissions, [before]);
-  assert.equal(await clearEarlierReply(uploads, entry), false);
+  assert.equal(await clearEarlierReply(uploads, earlierId(entry)), false);
 });
 test('1684 Undo is lossless, duplicate cards retire once, and refusal is reported once on reopening', async () => {
   const { editor, candidate } = fixture();

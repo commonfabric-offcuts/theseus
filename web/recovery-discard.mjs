@@ -65,19 +65,25 @@ export function canClear(uploads, entry) {
     settledReply(uploads.editor.submissions.find(item => item.id === entry.owner.id));
 }
 
-export async function clearEarlierReply(uploads, entry) {
-  const state = uploads.editor.uploadState;
-  const current = () => state === uploads.editor.uploadState && state.entries.includes(entry) && canClear(uploads, entry);
-  if (!current()) return false;
-  let index;
+// A refresh may replace every object. Only an unchanged selection owned by
+// the same submission may follow the original action across a refresh.
+export const earlierId = entry => JSON.stringify(['earlier', entry.owner.id, entry.selection_id, entry.version]);
+
+export async function clearEarlierReply(uploads, key) {
+  const find = () => uploads.editor.uploadState?.entries.find(entry =>
+    entry.owner?.kind === 'submission' && earlierId(entry) === key && canClear(uploads, entry));
+  if (!find()) return false;
+  let state, entry, index;
   try {
     await uploads.transition(() => {
-      if (!current()) return;
+      entry = find();
+      if (!entry) return;
+      state = uploads.editor.uploadState;
       index = state.entries.indexOf(entry);
       state.entries.splice(index, 1);
     });
   } catch (error) {
-    if (index !== undefined && state === uploads.editor.uploadState && !state.entries.includes(entry))
+    if (index !== undefined && state === uploads.editor.uploadState && !state.entries.some(e => e.selection_id === entry.selection_id))
       state.entries.splice(index, 0, entry);
     throw error;
   }
@@ -121,7 +127,7 @@ export class DiscardReview {
     return task;
   }
   draw({ $, make, current, retry, node }) {
-    const actions = new Map(), cards = new Map();
+    const actions = new Map(), cards = new Map(), pending = this.pending;
     const all = $('review-discard-all'), status = $('review-undo'), undo = $('review-undo-button');
     const empty = node('h3', 'Nothing left to recover');
     let more = false, other = true, heading;
@@ -161,6 +167,7 @@ export class DiscardReview {
       offer(section, key, label, remove) {
         cards.set(section, key);
         actions.set(key, remove);
+        section.hidden = pending.has(key);
         section.append(make(label, () => stage([[key, remove]])));
       },
       page(continued) { more = continued; paint(); },

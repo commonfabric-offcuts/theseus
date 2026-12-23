@@ -22,7 +22,7 @@ import { OlderFeed } from './older-feed.mjs';
 import { NOTICE_DOCK_ROOT, OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, questionPill, Resolutions, terminalQuestion } from './question-state.mjs';
-import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, settledReply } from './recovery-discard.mjs';
+import { DiscardReview, copyId, readableCopy, pendingReplies, discardCopy, canClear, clearEarlierReply, earlierId, settledReply } from './recovery-discard.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railPrefs } from './rail-prefs.mjs';
@@ -362,10 +362,14 @@ const paintVersionButton = (button, editor) => {
 };
 let discardReview = null;
 function endDiscardReview(next = null) {
-  if (discardReview !== next) discardReview?.finish();
+  $('review-discard-all').hidden = true;
+  $('review-discard-all').onclick = null;
+  // Retry rebuilds the list, but Undo must stay usable throughout its reads.
+  if (next && discardReview === next) return;
+  discardReview?.finish();
   discardReview = next;
-  $('review-discard-all').hidden = $('review-undo').hidden = true;
-  $('review-discard-all').onclick = $('review-undo-button').onclick = null;
+  $('review-undo').hidden = true;
+  $('review-undo-button').onclick = null;
 }
 function closeReview() {
   endDiscardReview();
@@ -476,9 +480,9 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   const current = () => serial === reviewSerial && review.open && writing.isCurrent(presentation);
   const action = run => () => { if (current() && writing.isCurrent(presentation, editor)) return run(); };
   const make = (label, run) => button(label, action(run));
+  const sheet = discard.draw({ $, make, current, retry: () => run(retry), node });
   const notice = await discard.notice();
   if (!current()) return;
-  const sheet = discard.draw({ $, make, current, retry: () => run(retry), node });
   const protect = (section, check) => {
     section.append(make('Check confirmation', check), node('p', "Can't be cleared until Theseus confirms it.", 'muted'));
   };
@@ -560,7 +564,8 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
         }
         if (canClear(uploads, entry)) {
           section.append(node('p', item.status === 'confirmed' ? 'The reply stays sent.' : 'Your writing stays on this device.', 'muted'));
-          sheet.offer(section, entry, 'Clear from this list', () => clearEarlierReply(uploads, entry));
+          const key = earlierId(entry);
+          sheet.offer(section, key, 'Clear from this list', () => clearEarlierReply(uploads, key));
         } else section.append(node('p', 'Discarding the local file does not remove it from the earlier reply.', 'muted'));
       } else if (entry.attempts.length) section.append(make('Check confirmation', async () => { await uploads.check(entry.selection_id); if (current()) await retry(); }));
       if (entry.bytes_ref && !uploads.running.has(entry.selection_id)) {

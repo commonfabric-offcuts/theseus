@@ -145,6 +145,14 @@ async function check(facts, width, look) {
       assert.ok(await card('Sending').isVisible());
       assert.equal(await action('Discard this copy').count(), 0);
       assert.deepEqual(await read(), initial);
+      if (i === 1) {
+        await press(action('Retry'));
+        await undo.waitFor();
+        await card('Sending').waitFor();
+        assert.equal(await card('Pine').isVisible(), false);
+        assert.equal(await card('Oak').isVisible(), false);
+        report.undoAcrossRetry = true;
+      }
       await press(undo);
       await all.waitFor();
       assert.deepEqual(await read(), initial);
@@ -181,6 +189,23 @@ async function check(facts, width, look) {
     assert.ok(Object.values(report.after).every(value => value === null));
     const deleted = await page.evaluate(() => window.deletions);
     assert.ok(rows.filter(row => row.bytesId).every(row => deleted.some(keys => keys.includes(row.id) && keys.includes(row.bytesId))));
+    if (width === 390 && look === 'black') {
+      // A reload without an explicit sheet close releases writer locks.
+      // No deferred delete may be replayed by the incoming document.
+      const fresh = await writer.evaluate(seed, facts.token);
+      const retained = () => writer.evaluate(inspect, { rows: fresh.rows });
+      const saved = await retained();
+      await page.reload();
+      await press(pill);
+      await press(all);
+      await undo.waitFor();
+      await page.reload();
+      await pill.waitFor();
+      await press(pill);
+      await card('Pine').waitFor();
+      assert.deepEqual(await retained(), saved);
+      report.reloadKept = true;
+    }
     assert.deepEqual(errors, []);
     report.passed = true;
   } catch (error) {

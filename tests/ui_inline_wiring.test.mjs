@@ -9503,9 +9503,10 @@ test('1684 clear only the confirmed record, never the private version or pending
   editor.authorityRecovery = { authority: {}, remote: { ...editor.draft, body: 'Saved privately' } };
   const entries = editor.uploadState.entries = editor.submissions.map(({ id }) => ({
     selection_id: id, owner: { kind: 'submission', id }, attempts: [], file: { name: id + '.jpg' },
+    bytes_ref: id === 'pending' ? 'retained' : null,
   }));
   const uploads = { editor, running: new Map(), status: () => 'Uploaded', transition: async fn => { fn(); editor.uploadState.revision++; } };
-  f.registry.sessionFor = () => ({ attempts: [], uploads });
+  f.registry.sessionFor = () => ({ attempts: [], uploads, retryAuthority: async () => {} });
   f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [], nextCursor: null }, false);
   const review = f.get('version-review');
   review.showModal = () => { review.open = true; };
@@ -9516,6 +9517,7 @@ test('1684 clear only the confirmed record, never the private version or pending
   assert.equal(named('Saved privately').length, 1);
   assert.equal(named('Discard this copy').length, 0);
   assert.equal(named('The reply stays sent.').length, 1);
+  assert.equal(named('Discard retained file').length, 0);
   assert.equal(named('Check confirmation').length, 1);
   assert.equal(named('Clear from this list').length, 1);
   assert.equal(f.get('review-discard-all').hidden, true);
@@ -9525,10 +9527,33 @@ test('1684 clear only the confirmed record, never the private version or pending
   f.get('review-undo-button').onclick();
   assert.equal(clear.parent.hidden, false);
   assert.equal(entries.length, 2);
+  // A detached card must stay hidden through a refresh, even while the
+  // candidate page is still outstanding. The footer must keep a live Undo.
   await clear.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => {
+    await slow;
+    shown({ items: [], nextCursor: null }, false);
+  };
+  const refreshing = f.get('review-retry').onclick();
+  await drain();
+  const [refreshed] = named('Clear from this list');
+  assert.notEqual(refreshed, clear);
+  assert.equal(f.get('review-undo').hidden, false);
+  assert.equal(refreshed.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(refreshed.parent.hidden, false);
+  release();
+  await refreshing;
+  await refreshed.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  await f.get('review-retry').onclick();
+  assert.equal(named('Clear from this list')[0].parent.hidden, true);
   f.get('review-keep').onclick();
   await drain();
-  assert.deepEqual(entries.map(entry => entry.selection_id), ['pending']);
+  assert.deepEqual(editor.uploadState.entries.map(entry => entry.selection_id), ['pending']);
   assert.deepEqual(editor.submissions, [confirmed, pending]);
   assert.equal(editor.authorityRecovery.remote.body, 'Saved privately');
 });
