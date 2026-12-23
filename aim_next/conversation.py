@@ -4,7 +4,7 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
-from . import agent_tldr, reply_passages
+from . import agent_prose, agent_tldr, reply_passages
 from . import addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
@@ -227,7 +227,7 @@ IMAGE_WINDOW = 200
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "cover_check", "wiki_done"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr", "long_reason", "cover_check", "wiki_done"}
 
 
 def _preview(value, size=1024):
@@ -696,7 +696,7 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None):
+                 wiki_receipt=None, own_attachments_only=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -783,7 +783,7 @@ class Conversation:
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private) if cover_check is None else None
         snapshot["attachments"] = self._attachment_refs(
             db, writer, snapshot["attachments"], ready=True, mail=mail,
-            workspace_id=None if mail else topic["workspace_id"])
+            workspace_id=None if mail or own_attachments_only else topic["workspace_id"])
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):
@@ -892,6 +892,9 @@ class Conversation:
         message_id = message_id or "m-" + uuid.uuid4().hex
         sent_ms = _now_ms()
         advisory = {}
+        if (actor != HEALTH_ACTOR and not (internal_notice or record_only or run_notice)
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            agent_prose.enforce(db, [private] if private else addressees, authored, snapshot.get("long_reason"), sent_ms)
         if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
                 and self._actor_kind(db, writer) == "agent"):
             advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
@@ -976,7 +979,8 @@ class Conversation:
         # still pending where it counts, is settled as reading it on screen
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
-        if parent is not None and not health_recovery and self._actor(db, actor)["kind"] == "human":
+        # A scheduled Run can be authored by the disabled internal notice agent.
+        if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "
@@ -1019,6 +1023,8 @@ class Conversation:
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
+                self._clear_answered_preview_timer(db, actor, parent["id"],
+                                                   decision_id=message_id if decision_reply else None)
             reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
@@ -1533,8 +1539,8 @@ class Conversation:
                                      collect_open=notice_summary)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits = self._dossier_wait_kinds(db, actor, topic["id"], question_counts) if roots else {}
-        items = open_list_items(db, actor, topic, roots[:limit], waits,
+        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots else ({}, {})
+        items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
         if question_counts is not None:
@@ -1550,7 +1556,7 @@ class Conversation:
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
         if notice_summary is not None:
             if len(roots) > limit:
-                result.update(notice_read_counts(db, actor, topic, notice_summary, waits,
+                result.update(notice_read_counts(db, actor, topic, notice_summary, waits, wakes,
                                                  moving=args.get("include_moving", False)))
             else:
                 visible_notices = [row for row in items if "notice" in row]

@@ -68,7 +68,22 @@ def _bare_ends(line, start, escaped):
     return trimmed, end
 
 
-def _line_targets(line):
+def _usable_web_target(target):
+    # The reader leaves malformed web links literal. Reuse the browser host
+    # rules without imposing a saved workspace link's path or length limits.
+    from .workspace_links import _host
+    try:
+        parts = urlsplit(target)
+        # Older urlsplit accepts signed ports and ignores junk after IPv6.
+        authority = parts.netloc.rpartition("@")[2]
+        if not re.fullmatch(r"(?:\[[0-9a-fA-F]*:[0-9a-fA-F:.]*\]|[^:\[\]]+)(?::[0-9]*)?", authority):
+            return False
+        return bool(_origin(parts) and _host(parts.hostname))
+    except ValueError:
+        return False
+
+
+def _line_targets(line, *, named_only=False):
     """Raw spans of named and bare links, skipping escapes and inline code."""
     ticks = {match.start(): match.end() for match in _RUN.finditer(line)}
     next_run, code_end = {}, {}
@@ -115,7 +130,8 @@ def _line_targets(line):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if (target.startswith(("?", "/?")) or _SCHEME.match(target)
+                    if (target.startswith(("?", "/?"))
+                            or (_SCHEME.match(target) and (not named_only or _usable_web_target(target)))
                             or (angled and target.lower().startswith(("/", "~", "file:")))):
                         named[opening] = (start, stop, angled, end)
                         last_link_end = end
@@ -132,13 +148,14 @@ def _line_targets(line):
             n = code_end[n] or ticks[n]
         elif line[n] in "hH" and _SCHEME.match(line, n) and not _word_before(line, n):
             stop, end = _bare_ends(line, n, escaped)
-            yield n, stop, False
+            if not named_only:
+                yield n, stop, False
             n = end
         else:
             n += 1
 
 
-def _written_targets(body):
+def _written_targets(body, *, named_only=False):
     """The raw destination spans outside fenced code blocks."""
     offset, fence = 0, None
     lines = body.splitlines(keepends=True)
@@ -151,11 +168,16 @@ def _written_targets(body):
             following = lines[index + 1].rstrip("\r\n") if index + 1 < len(lines) else ""
             marker = _fence_open(line, following)
             if marker is None:
-                for start, end, angled in _line_targets(line):
+                for start, end, angled in _line_targets(line, named_only=named_only):
                     yield offset + start, offset + end, angled
             else:
                 fence = marker or None
         offset += len(raw)
+
+
+def named_link_overhead(body):
+    """Code points hidden by named links, including [](), and <> when present."""
+    return sum(end - start + 4 + 2 * angled for start, end, angled in _written_targets(body, named_only=True))
 
 
 def _might_link(body, start):

@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { waitForRail } from './wait_for_rail.mjs';
 
 const [out, mode] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
@@ -70,12 +71,13 @@ try {
   const tag = page.locator('.ol-topic-drag-tag');
   const line = page.locator('.ol-topic-drop-line');
   const undo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
-  const flushFoot = () => page.waitForFunction(() => {
+  const flushFoot = () => waitForRail(page, () => {
     const rail = document.getElementById('rail'), bar = rail.querySelector('.ol-selection-bar');
     return Math.abs(rail.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom) < 1;
   });
 
   currentRead = { id: ids[2], reads: [] };
+  await page.addInitScript(() => localStorage.setItem('theseus-rail-spacing', 'roomy'));
   await page.goto(origin + '/?topic=' + ids[2]);
   await ready();
   report.opens.cold = currentRead.reads;
@@ -102,7 +104,8 @@ try {
       await tag.waitFor();
       if (alt) await page.keyboard.down('Alt');
       const b = await to.boundingBox();
-      let yTarget = after || afterGroup ? b.y + b.height - 2 : b.y + b.height / 2;
+      const end = afterGroup ? await afterGroup.boundingBox() : b;
+      let yTarget = after || afterGroup ? end.y + end.height - 2 : b.y + b.height / 2;
       if (edge) {
         const next = await edge.boundingBox();
         yTarget = Math.round((b.y + b.height + next.y) / 2);
@@ -179,9 +182,8 @@ try {
       .then(answer => answer.order);
     const beforeOrder = await order();
     const beforePlaced = await placedOrder();
-    await page.getByRole('button', { name: 'Roomy', exact: true }).click();
     await page.locator('html[data-rail-roomy]').waitFor();
-    const stars = box(home.id).locator(`.ol-dossiers[data-parent-topic-id="${ids[2]}"]:not(.ol-pages)`);
+    const stars = box(home.id).locator(`.ol-dossiers[data-parent-topic-id="${ids[2]}"]:not(.ol-pages):has(.ol-dossier)`);
     await stars.waitFor();
     await startDrag(link(home.id, ids[0]), link(home.id, ids[2]), { afterGroup: stars });
     await page.mouse.move(500, 300);

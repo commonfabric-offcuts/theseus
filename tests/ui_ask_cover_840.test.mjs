@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
-import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { configureCoverRefresh, coverUpdateMenuItem, dossierCoverUpdateMenuItem } from '../web/cover-refresh.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { arrangeStacks } from '../web/reply-stacks.mjs';
 import { openLinksWith } from '../web/links.mjs';
@@ -268,4 +268,44 @@ test('840 pending menu opens the dots canonical request through the shared link 
     assert.match(f.opened.at(-1).href, /message=kept-request/);
   }
   assert.equal(f.sent.length, 0);
+});
+
+test('1650 open and kept cover rows share busy, retry and pending state without relabeling pins', async t => {
+  const f = fixture(t, { cover });
+  const row = () => dossierCoverUpdateMenuItem(f.doc,
+    { id: 'root', dossier: 'root', head: f.messages.get('root'), replies: [] }, () => 'Sam');
+  assert.equal(coverUpdateMenuItem(f.doc, cover).label, 'Ask for update');
+  const offer = row();
+  assert.equal(offer.label, 'Update cover');
+  assert.equal(offer.glyph, 'refresh');
+  assert.equal(offer.awaiting, false);
+  const sending = offer.act();
+  const busy = row();
+  assert.equal(busy.label, 'Requesting an update');
+  assert.equal(busy.awaiting, true);
+  await Promise.all([sending, busy.act()]);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].kind, 'stack.cover_refresh');
+  assert.deepEqual(f.sent[0].target, { message_id: 'root' });
+  assert.equal(f.sent[0].expected.cover_revision, 1);
+  assert.match(row().state().error, /not confirmed/);
+  f.response.run = async envelope => ({ instance_id: envelope.instance_id, operation_id: envelope.operation_id,
+    kind: envelope.kind, status: 'committed', recorded: true,
+    result: { refresh_revision: 1, refresh: { state: 'pending', operation_id: envelope.operation_id,
+      observed_revision: 1, recipient: 'writer', request_id: 'request' } } });
+  await row().act();
+  assert.deepEqual(f.sent[1], f.sent[0]);
+  assert.equal(row().label, 'Awaiting Sam’s new cover');
+  assert.equal(row().awaiting, true);
+  await offer.act();
+  assert.equal(f.sent.length, 2);
+});
+
+test('1650 no update row for a missing or unwritten cover', t => {
+  const f = fixture(t);
+  for (const value of [null, { ...cover, by: null, stands: '' }]) {
+    const head = { id: 'root', acts: { cover: value, cover_revision: 1 } };
+    assert.equal(dossierCoverUpdateMenuItem(f.doc, { head, replies: [] }, String), null);
+  }
+  assert.equal(f.menu(false).first.find(item => item.key === 'cover-refresh').label, 'Ask for a cover');
 });

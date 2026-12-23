@@ -24,7 +24,7 @@ export class OutlineMenus {
   constructor(outline, { show = openMessageMenu, copy = copyText } = {}) {
     Object.assign(this, { outline, show, copy }); this.serial = 0; this.commands = new RailMenuCommands();
     this.cancelDoor = menuDoor(outline.list, target => this.row(target), (row, at) => this.open(row, at),
-      { clearSecondarySelection: true, ignoreOutsideSelection: row => Boolean(row.dataset.topicId) });
+      { clearSecondarySelection: true, guardSheetRelease: true, ignoreOutsideSelection: row => Boolean(row.dataset.topicId) });
     this.dismissPointer = event => {
       if (this.pending && !this.pending.contains(event.target)) { ++this.serial; this.pending = null; }
     };
@@ -43,7 +43,7 @@ export class OutlineMenus {
   }
   row(target) {
     if (!this.outline.handles || target.closest?.('[inert], input, textarea, select, [contenteditable]')) return null;
-    const row = target.closest?.('a.ol-name, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], a.ol-image[data-image-key], button.reference[data-page-id]');
+    const row = target.closest?.('a.ol-name, a.ol-conversation-control, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], a.ol-image[data-image-key], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() {
@@ -91,6 +91,18 @@ export class OutlineMenus {
         }
       } };
   }
+  linkItems(row, items, current) {
+    // The header is a button. Rail links already encode their landing, including
+    // unread or waiting messages and the exact starred dossier.
+    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : row.href;
+    if (!href) return items;
+    const { doc, drawerMedia } = this.outline;
+    const open = { key: 'open-link-tab', label: 'Open in new tab', glyph: 'openpage',
+      ...(!drawerMedia?.matches && { keys: '⌘-click' }),
+      act: () => { if (current()) doc.defaultView.open(href, '_blank', 'noopener'); } };
+    if (items.length) items[0] = { ...items[0], separator: true };
+    return [open, ...items];
+  }
   showFolderMenu(row, at, items, label, options = {}) {
     const { doc } = this.outline;
     this.pending = null;
@@ -135,7 +147,8 @@ export class OutlineMenus {
         if (ids.length + folderIds.length === 1) return this.open(row, at, { topicOnly: true });
         return this.openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection);
       } });
-    this.showFolderMenu(row, at, items, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
+    const menu = selection.size === 1 && !folderIds.length ? this.linkItems(row, items, sameSelection) : items;
+    this.showFolderMenu(row, at, menu, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
   }
   async openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection) {
     const { handles, folderSelection: selection } = this.outline;
@@ -295,6 +308,10 @@ export class OutlineMenus {
     const folder = this.folderAt(row, outcome);
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
+    if (row.matches?.('a.ol-conversation-control')) {
+      this.showFolderMenu(row, at, this.linkItems(row, [], current), 'Conversation');
+      return;
+    }
     if (row.starredPicture) {
       const items = starredPictureMenu(outline.doc, handles, row.starredPicture, current, words => this.notice(words, row));
       this.showFolderMenu(row, at, items, 'Image');
@@ -357,7 +374,7 @@ export class OutlineMenus {
       const alias = topicId ? this.aliasAction(row, outcome, current) : null;
       if (alias) items.push(alias);
       items.push(...(hotkeys?.menuItems(row, current) ?? []));
-      return items;
+      return pageId ? items : this.linkItems(row, items, current);
     };
     let pageTitle;
     const show = (items, status = null) => {
@@ -384,7 +401,7 @@ export class OutlineMenus {
           // Hold every action's place from the first paint. The fresh topic
           // decides which actions can run and supplies their field fences.
           const actions = withRailActions(topicItems(cached, true)).map(item =>
-            ({ ...item, awaiting: item.key !== 'settings' && item.key !== 'copy' }));
+            ({ ...item, awaiting: !['open-link-tab', 'settings', 'copy'].includes(item.key) }));
           this.menu = provisional = show(actions, 'Checking…');
           if (provisional) this.pending = null;
         }
@@ -414,7 +431,7 @@ export class OutlineMenus {
         items = handles.dossierMenu(item, row, (key, label) => this.perform(handles, () => this.dossierAction(item, key, label, row, handles)), words => this.notice(words));
       }
       if (!current()) return;
-      withRailActions(items);
+      items = withRailActions(items);
       if (provisional) provisional.settle(items);
       else if (items.length) this.menu = show(items);
     } catch (error) {
