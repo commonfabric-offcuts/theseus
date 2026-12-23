@@ -118,13 +118,15 @@ class NeedsYouCase(ReaderCase):
             self.assert_rail(needs, 1, 0)
 
     def test_plain_word_probe_keeps_mention_and_quote_boundaries(self):
-        mentions = [self.post(body, intent="tell", addressees=["owner"])
-                    for body in ("For @owner", "> For @owner")]
+        mention = self.post("For @owner", intent="tell", addressees=["owner"])
+        with patch.object(message_edit, "PLAIN_PROBE", True):
+            self.assert_rail(1, 1, 0)
+        quote = self.post("> For @owner, please read this.", intent="tell", addressees=["owner"])
         with patch.object(message_edit, "PLAIN_PROBE", True), \
                 patch.object(message_edit, "marked_words", wraps=message_edit.marked_words) as words:
             result = self.view("workspace_counts", workspace_ids=["w1"])["items"][0]
         self.assertEqual((result["needs_you"], result["addressed"]), (1, 2))
-        for message in mentions:
+        for message in (mention, quote):
             self.assertEqual(sum(call.args[0] == message for call in words.call_args_list), 1)
 
     def test_visibility_and_archive_follow_the_existing_counts(self):
