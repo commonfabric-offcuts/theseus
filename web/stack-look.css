@@ -965,7 +965,6 @@
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
 .cover-wait-lead,.cover-wait-question{display:block}
-.cover-wait-lead{line-height:1.45}
 .cover-wait-lead:not([data-expanded]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .cover-wait-more{-webkit-tap-highlight-color:transparent}
 .cover-wait-more:not([hidden]){display:block}
@@ -1903,7 +1902,7 @@ a.cover-wait-source{text-decoration:none}
 a.cover-wait-source:hover{text-decoration:underline}
 .cover-wait-byline time{font:.68rem ui-monospace,SFMono-Regular,Consolas,monospace}
 .cover-reader-wait :is(.cover-wait-question,.cover-payload-text){
-  font-size:.9rem;font-weight:650;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line
+  font-size:.9rem;overflow-wrap:anywhere;white-space:pre-line
 }
 .cover-wait-preview .cover-delivery-link{display:inline-block;align-content:center}
 .cover-wait-preview .cover-delivery-arrow::before{content:'\00a0'}

@@ -204,7 +204,7 @@ async function run(page, origin, root, topic, sample, key, phone, actor, agent) 
     assert.equal(await sheet.locator('.cover-wait-block-header').count(), 0);
     assert.equal(await sheet.locator('.cover-reader-wait .ask-choice-close').innerText(), 'Close as stale');
     assert.equal(await sheet.locator('.cover-reader-wait .ask-review-trigger').getAttribute('aria-label'), 'Ask if still needed');
-    assert.equal(await sheet.locator('.cover-wait-question').evaluate(n => getComputedStyle(n).fontWeight), '650');
+    assert.equal(await sheet.locator('.cover-wait-question').evaluate(n => getComputedStyle(n).fontWeight), '600');
     assert.match(await sheet.locator('.ask-choice-chip').first().innerText(), /East trail.*default/);
     await ask.fill('Can you check the new bridge?');
     assert.equal(await sheet.locator('.cover-ask button.cover-answer').isEnabled(), true);
