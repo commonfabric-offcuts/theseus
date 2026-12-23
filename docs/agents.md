@@ -144,11 +144,14 @@ activity first, done topics apart ([topic-list.md](topic-list.md)).
   other topics, messages outside the range, or deliveries whose subscription
   was already cancelled.
 - The result is `{topic_id, seq, acknowledged}`, the count it settled, with
-  `from_seq` when the request gave it. The read position is recorded by those
-  acknowledgments and by this recorded receipt; there is no separate
-  read-position table, since nothing reads a position the acknowledgments do
-  not already answer.
-- It settles deliveries only. A message the actor marked unread
+  `from_seq` when the request gave it. A person's read also records the
+  revision seen for [scheduled action replies](dossier-covers.md) in this
+  topic and range, even without a pending delivery. This can hide a result
+  notice while `acknowledged` remains zero. An explicit revision list covers
+  only its matching current words. An older range without revisions covers
+  only first revisions. A whole-topic read through a sequence covers the
+  current words up to it.
+- A message the actor marked unread
   (`message.mark`, [attention.md](attention.md)) stays marked and counted;
   `delivery.ack` leaves a mark as well.
 - The browser reports what a person has seen: while the page is visible and

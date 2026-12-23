@@ -109,6 +109,8 @@ class Covers(VisualParts, CoverRuns):
             body = (value["payload"] or {}).get("text")
         elif part == "done_when":
             body = (value.get("birth") or {}).get("done_when")
+        elif part.startswith("action."):
+            body = next((a["text"] for a in value.get("actions", ()) if a["id"] == part[7:]), None)
         elif part.startswith("section.") and part[8:] in COVER_SECTIONS:
             body = value.get("sections", {}).get(part[8:])
         elif part.startswith("decision.") and 9 < len(part) <= 209:
@@ -991,6 +993,11 @@ class Covers(VisualParts, CoverRuns):
         if envelope["expected"]["cover_revision"] != current:
             raise Refusal("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed", {"cover_revision": current})
         before = stored_value(self._act_value(db, message["id"], "cover", ""))
+        if "actions" in fields and before.get("actions"):
+            from .action_confirmations import definitions_changed
+            definitions_changed(self, db, message["id"], before["actions"], fields["actions"])
+            current = self._act_revision(db, message["id"], "cover", "")
+            before = stored_value(self._act_value(db, message["id"], "cover", ""))
         if note is not None and not changes_cover and current == 0:
             raise Refusal("INVALID_ARGUMENT", "Write the first cover before adding a note on its own")
         if "waiting" in fields:
