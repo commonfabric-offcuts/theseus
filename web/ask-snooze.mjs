@@ -1,7 +1,8 @@
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { glyph } from './glyphs.mjs';
 import { clock, dayStart } from './times.mjs';
-import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { samePin } from './upload-state.mjs';
+import { DOSSIER_UNDO_MS, showDossierUndo } from './dossier-undo-notice.mjs';
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 const time = (ms, minutes = false) => new Date(ms).toLocaleTimeString('en-US', {
@@ -83,47 +84,77 @@ export function retireReplacedTimers(owner, items) {
   }
 }
 
-function timerNotice(doc, owner, id, until, words, label, tone) {
+// In-place navigation retires the tray and its command owner. Carry only
+// the remaining Undo offer, never the old topic's selection or command.
+const inTransit = new WeakMap();
+export function keepSnoozeUndos(doc, owner) {
+  const entries = notices.get(owner);
+  if (!entries?.size) return;
+  const { instanceId, viewer } = owner;
+  const offers = [];
+  for (const [id, { until, expires }] of entries) {
+    if (expires > clock.now()) offers.push({ id, until, expires });
+  }
+  if (offers.length) inTransit.set(doc, { instanceId, viewer, authority: owner.authority(), offers });
+}
+
+export function resumeSnoozeUndos(doc, owner) {
+  const prior = inTransit.get(doc);
+  inTransit.delete(doc);
+  if (!prior || !owner.human || owner.viewer !== prior.viewer || owner.instanceId !== prior.instanceId ||
+      !samePin(owner.authority(), prior.authority)) return;
+  for (const { id, until, expires } of prior.offers) {
+    if (Math.min(until, expires) > clock.now()) snoozeUndo(doc, owner, id, until, undefined, expires);
+  }
+}
+
+function snoozeUndo(doc, owner, id, until, restore, expires = clock.now() + DOSSIER_UNDO_MS) {
+  timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo', 'done', restore, expires);
+}
+
+function timerNotice(doc, owner, id, until, words, label, tone, restore, expires) {
   if (!doc?.body) return;
   if (!notices.has(owner)) notices.set(owner, new Map());
   const active = notices.get(owner);
   active.get(id)?.dismiss();
-  const entry = { until, actionable: Boolean(label) };
+  const entry = { until, expires, actionable: Boolean(label) };
   active.set(id, entry);
-  const action = label ? () => wakeAsk(doc, owner, id, until) : null;
+  const action = label ? () => wakeAsk(doc, owner, id, until, restore) : null;
   entry.dismiss = showDossierUndo(doc, words, action, undefined, label, {
-    tone,
+    tone, duration: expires && Math.max(0, expires - clock.now()),
     removed: () => { if (active.get(id) === entry) active.delete(id); },
   });
 }
 
-export async function wakeAsk(doc, owner, id, until) {
+export async function wakeAsk(doc, owner, id, until, restore) {
   try {
     if (await sendTimer(owner, id, until, true)) {
       const notice = notices.get(owner)?.get(id);
       if (notice?.until === until) notice.dismiss();
+      owner.woke?.(id);
+      restore?.();
     }
   } catch (error) {
     if (!owner.current()) return;
     const notice = notices.get(owner)?.get(id);
     if (notice && notice.until !== until) return;
-    timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble');
+    timerNotice(doc, owner, id, until, error.message, error.recorded ? null : 'Retry', 'trouble', restore);
     if (error.recorded) await owner.refresh();
   }
 }
 
-export function snoozeChip(doc, id, owner, current) {
+export function snoozeChip(doc, id, owner, current, rootId) {
   const chip = node(doc, 'button', 'ask-choice-chip ask-choice-other ask-snooze', 'Snooze');
   chip.prepend(glyph('clock', doc, 15));
   chip.setAttribute('aria-haspopup', 'dialog');
   chip.onclick = event => {
     event.stopPropagation();
-    if (current()) openSnooze(chip, id, owner, current);
+    if (current()) openSnooze(chip, id, owner, current, rootId);
   };
   return chip;
 }
 
-export function openSnooze(opener, id, owner, current = () => true) {
+export function openSnooze(opener, id, owner, current = () => true, rootId) {
   const doc = opener.ownerDocument, win = doc.defaultView;
   const dialog = node(doc, 'dialog', 'message-menu-list ask-snooze-menu');
   dialog.setAttribute('aria-label', 'Snooze until');
@@ -162,10 +193,12 @@ export function openSnooze(opener, id, owner, current = () => true) {
     saving = true;
     dialog.setAttribute('aria-busy', 'true');
     try {
+      const committed = owner.prepareSnooze?.(id, rootId);
       const saved = await sendTimer(owner, id, until);
       if (saved && owner.current()) {
         dialog.close();
-        timerNotice(doc, owner, id, until, 'Snoozed until ' + snoozeTime(until, clock.now()) + ' ·', 'Undo', 'done');
+        const restore = committed?.();
+        snoozeUndo(doc, owner, id, until, restore);
       }
     } catch (error) {
       if (dialog.open) {
