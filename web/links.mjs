@@ -264,8 +264,12 @@ export function wordNodes(text, { doc = globalThis.document, partial = false, li
   return nodes;
 }
 
-// Puts text, with its links, in host in place of what host held.
+// Replace the host's words. A preview can provide its text and source links
+// together, including an empty link list when none of its words should link.
 export function linkWords(host, text, options = {}) {
-  host.replaceChildren(...wordNodes(text, { doc: host.ownerDocument ?? globalThis.document, ...options }));
+  const preview = Array.isArray(text?.links) ? text : { text, links: options.links };
+  host.replaceChildren(...wordNodes(preview.text, {
+    doc: host.ownerDocument ?? globalThis.document, ...options, links: preview.links,
+  }));
   return host;
 }
