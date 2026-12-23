@@ -61,7 +61,7 @@ def lone_notice_roots(db, actor, topic, roots, waits):
     return {root for root in alone if not (covers.get(root, {}).get("cover") or {}).get("waiting")}
 
 
-def notice_read_counts(db, actor, topic, roots, waits, *, moving=False):
+def notice_read_counts(db, actor, topic, roots, waits, wakes, *, moving=False):
     topic_id = topic["id"]
     notices = lone_notice_roots(db, actor, topic_id, roots, waits)
     ancestry = StackRoots(db, actor)
@@ -71,11 +71,11 @@ def notice_read_counts(db, actor, topic, roots, waits, *, moving=False):
         # Only grouped notices leave Moving. A single notice keeps its ordinary place.
         ordered = [root for root in roots if root not in notices] if len(notices) > 1 else roots
         unread = dossier_unread_for_roots(db, actor, topic_id, ancestry, ordered, eligible=eligible)
-        result["moving"] = _moving_summary(db, actor, topic, ordered, waits, unread)
+        result["moving"] = _moving_summary(db, actor, topic, ordered, waits, wakes, unread)
     return result
 
 
-def _moving_summary(db, actor, topic, ordered, waits, unread):
+def _moving_summary(db, actor, topic, ordered, waits, wakes, unread):
     # Dossiers order already excludes kept and archived roots. Read no member
     # pages or drafts here. Only a current cover with sections and no
     # payload can be Working. Resolve waits for those candidates as usual.
@@ -87,7 +87,7 @@ def _moving_summary(db, actor, topic, ordered, waits, unread):
     working = set()
     for start in range(0, len(covered), OPEN_LIST_SIZE):
         batch = [root for root in covered[start:start + OPEN_LIST_SIZE]
-                 if not unread[root]["unread"] and root not in waits and not withheld(root)]
+                 if not unread[root]["unread"] and root not in waits and root not in wakes and not withheld(root)]
         acts = current_acts(db, actor, batch, source_items=False, section_times=False)
         working.update(root for root, current in acts.items() if _stage(current.get("cover"), None) == "Working")
     arrivals = [root for root in ordered if unread[root]["unread"]]
@@ -96,7 +96,7 @@ def _moving_summary(db, actor, topic, ordered, waits, unread):
     acts = current_acts(db, actor, shown, source_items=False, section_times=False)
     _, titles = dossier_openings(db, actor, topic, shown, acts)
     items = [{"root_id": root, **titles[root], "unread": unread[root]["unread"],
-              "stage": _stage(None if withheld(root) else acts.get(root, {}).get("cover"), waits.get(root))}
+              **_list_stage(root, acts.get(root, {}).get("cover"), waits.get(root), wakes)}
              for root in shown]
     return {"items": items, "total": total, "more": len(ordered) - total}
 
@@ -582,9 +582,10 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     return first, titles
 
 
-def _stage(cover, wait_kind):
+def _stage(cover, wait_kind, snoozed=False):
     reader_stage = ("Checking" if wait_kind == "checking" else
-                    "Waiting on you" if wait_kind in ("questions", "to_accept") else None)
+                    "Waiting on you" if wait_kind in ("questions", "to_accept") else
+                    "Snoozed" if snoozed and wait_kind is None else None)
     if not cover:
         return reader_stage
     payload = cover.get("payload")
@@ -603,7 +604,15 @@ def _stage(cover, wait_kind):
     return "Working" if cover.get("sections") else "Open"
 
 
-def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False,
+def _list_stage(root, cover, wait_kind, wakes):
+    if withheld(root):
+        return {"stage": _stage(None, wait_kind)}
+    if wait_kind is None and root in wakes:
+        return {"stage": _stage(cover, None, snoozed=True), "snoozed_until_ms": wakes[root]}
+    return {"stage": _stage(cover, wait_kind)}
+
+
+def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archive_state=False, include_placement=False,
                     include_notices=False, newest_unread=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
@@ -643,12 +652,11 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = _stage(None if hidden else cover, wait_kind)
         if cover and not hidden:
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
         author = source["author_id"]
         item = {"root_id": root, **titles[root], "unread": unread, "waits": waits,
-                "starred": starred, "kind": kind, "stage": stage}
+                "starred": starred, "kind": kind, **_list_stage(root, cover, wait_kind, wakes)}
         outside = outside_authors.get(author)
         if outside is not None and not hidden:
             item.update(outside=True, outside_owner=outside["owner_label"],

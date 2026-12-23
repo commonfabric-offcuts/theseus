@@ -637,8 +637,9 @@ export class ArchiveShelf {
     const acts = stack.head.acts;
     const placed = projected ?? ((position?.aside_revision ?? -1) >= (acts?.aside_revision ?? -1) ? position : acts);
     const by = placed?.archived_by;
-    const attribution = by ? `Archived by ${this.nameOf(by) || by}` : '';
-    return { title, starred, attribution, done: Boolean(placed?.aside_done), count: projected?.count ?? 1 + stack.replies.length,
+    const done = Boolean(placed?.aside_done);
+    const attribution = by ? `${done ? 'Done' : 'Archived'} by ${this.nameOf(by) || by}` : '';
+    return { title, starred, attribution, done, count: projected?.count ?? 1 + stack.replies.length,
       fresh: projected?.unread ?? [stack.head, ...stack.replies].filter(this.unread).length,
       colours: [['--replica-card', style(card, 'background-color')], ['--replica-edge', style(card, 'border-top-color')],
         ['--replica-folder', style(section, '--stack-folder')], ['--stack-star', style(section, '--stack-star')]] };
