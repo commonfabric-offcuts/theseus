@@ -30,7 +30,7 @@ class OutlineCountsCase(fixtures.ReaderCase):
                                     target={"topic_id": "t1"}, expected={"topic_revision": version}))
         arrived = self.counts()[0]
         self.assertEqual((arrived["unread"], arrived["addressed"]), (before["unread"] + 1, before["addressed"] + 1))
-        self.assertEqual(arrived["needs_you"], 1)
+        self.assertEqual(arrived["needs_you"], 0)
         self.assertEqual(arrived["light"]["light"], "waiting")
         self.assertEqual(arrived["light"]["short"]["count"], 1)
         listed = self.store.view("owner", "workspaces", {})["items"][0]

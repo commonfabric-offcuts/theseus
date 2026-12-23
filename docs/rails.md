@@ -124,8 +124,9 @@ The left rail uses three states for topics, folded folders and outcomes.
   With monograms on, the pip sits on the tree guide for topics and folders.
   The open outcome's title row has no pip in that layout.
 - **Needs you** keeps the bright title and pip and adds one gold count.
-  Core's `needs_you` counts unread messages sent to you by name and open
-  requests for you, counting an unread Ask once. Reading clears a Tell.
+  Core's `needs_you` counts unread messages that @mention you and open Asks
+  for you, including Accepts, counting an unread Ask once. A message only
+  addressed to you gets the half-dot.
   An Ask stays until answered, withdrawn or settled. Older pages without
   this field use their waiting count. The two header chips still count
   new messages and waits separately. On a highlighted topic or a folded

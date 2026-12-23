@@ -1443,7 +1443,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             answer["conversation_topic"] = conversation_item
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
-            if displayed == open_builds:
+            if displayed == open_builds or rail.timers.human:
                 answer["builds"] = rail.totals(open_builds)
             else:
                 answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
