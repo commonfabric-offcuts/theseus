@@ -4,10 +4,12 @@ import { barsMarker, drawBarTable, shapeCoverTable } from './cover-visuals.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverRowChoiceCount, prepareCoverRowChoices } from './cover-row-choices.mjs';
 
-// One preference per viewer and dossier. The former section choices belong to
-// a separate namespace and are never read or changed by this switch.
+// Outer and inner folds use their original, independent preference keys.
 const documents = new WeakMap();
+const dives = new WeakMap();
+const disclosures = new WeakMap();
 const PREFIX = 'theseus:cover-deep-dive:1:';
+const SECTIONS = 'theseus:cover-sections:1:';
 let nextDive = 0;
 
 function show(button, body, open) {
@@ -38,6 +40,12 @@ function preferences(doc) {
   doc.defaultView?.addEventListener?.('storage', event => {
     if (event.key !== null && !kept.has(event.key)) return;
     for (const key of kept.keys()) if (event.key === null || event.key === key) {
+      if (key.startsWith(SECTIONS)) {
+        const choices = readChoices(doc, key);
+        kept.set(key, choices);
+        syncSections(doc, key, choices);
+        continue;
+      }
       const open = event.newValue === 'open';
       kept.set(key, open);
       sync(doc, key, open);
@@ -72,9 +80,9 @@ export function coverDeepDive(doc, { viewer, rootId }) {
   button.onkeydown = event => {
     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
   };
-  const setOpen = open => {
+  const setOpen = (open, { save = true } = {}) => {
     show(button, body, open);
-    if (!key) return;
+    if (!key || !save) return;
     kept.set(key, open);
     try {
       const storage = doc.defaultView?.localStorage;
@@ -87,20 +95,95 @@ export function coverDeepDive(doc, { viewer, rootId }) {
     event.stopPropagation();
     setOpen(body.hidden);
   };
-  return { row, button, body, open: () => setOpen(true), news: () => setNews(button, body.hidden && !!body.children.length) };
+  const open = options => setOpen(true, options);
+  dives.set(body, open);
+  return { row, button, body, open, news: () => setNews(button, body.hidden && !!body.children.length) };
 }
 
-export function coverSection(doc, heading) {
-  const section = doc.createElement('div');
-  section.className = 'cover-section';
-  const summary = doc.createElement('div');
-  summary.className = 'cover-section-heading';
-  summary.setAttribute('role', 'heading');
-  summary.setAttribute('aria-level', '3');
-  summary.append(heading);
-  const body = doc.createElement('div');
-  body.className = 'cover-section-body';
-  section.append(summary, body);
+function readChoices(doc, key) {
+  try {
+    const value = JSON.parse(doc.defaultView?.localStorage.getItem(key) ?? 'null');
+    const choices = new Map();
+    for (const entry of Array.isArray(value) ? value : []) {
+      if (typeof entry === 'string') choices.set(entry, false); // 1006 closed choices.
+      else if (entry && typeof entry.section === 'string' && entry.open === true) choices.set(entry.section, true);
+    }
+    return choices;
+  } catch { return new Map(); }
+}
+
+// Jumps reveal only the destination in this copy. A preview already above
+// Deep dive must leave the switch and all the sections where they were.
+export function revealCoverDetails(target) {
+  const body = target?.closest?.('.cover-deep-body');
+  if (!body) return;
+  if (body.hidden) dives.get(body)?.({ save: false });
+  for (let node = target.parentNode; node && node !== body; node = node.parentNode) {
+    disclosures.get(node)?.reveal();
+  }
+}
+
+function syncSections(doc, key, choices, changed) {
+  for (const node of doc.querySelectorAll?.('.cover-section') ?? []) {
+    const id = node.dataset.coverFoldSection;
+    if (node.dataset.coverFoldScope !== key || (changed && changed !== id)) continue;
+    disclosures.get(node)?.show(choices.get(id) ?? node.dataset.coverFoldDefault === 'true');
+  }
+}
+
+// Authored sections and generated items share exactly one preference owner.
+export function coverDisclosure(heading, { doc, viewer, topicId, rootId, sectionId, initiallyOpen = true }) {
+  const key = viewer && rootId ? SECTIONS + JSON.stringify([viewer, topicId ?? null, rootId]) : null;
+  const kept = preferences(doc);
+  if (key && !kept.has(key)) kept.set(key, readChoices(doc, key));
+  const section = doc.createElement('details'); section.className = 'cover-section';
+  const summary = doc.createElement('summary'); summary.className = 'cover-section-heading'; summary.append(heading);
+  const body = doc.createElement('div'); body.className = 'cover-section-body';
+  section.append(summary, body); section.dataset.coverFoldDefault = String(initiallyOpen);
+  section.open = (key ? kept.get(key).get(sectionId) : undefined) ?? initiallyOpen;
+  // Native toggle is queued and can coalesce with a second change. Ignore
+  // the jump's opening event, but still honor a reader who already reversed it.
+  let transient = false, lastOpen = section.open;
+  const restoreFocus = () => {
+    if (body.contains?.(doc.activeElement)) summary.focus({ preventScroll: true });
+  };
+  const show = open => {
+    if (!open) restoreFocus();
+    lastOpen = section.open = open;
+  };
+  const reveal = () => {
+    if (section.open) return;
+    transient = true;
+    section.open = true;
+  };
+  const remember = () => {
+    if (!key || (transient && section.open) || section.open === lastOpen) return;
+    lastOpen = section.open;
+    const current = kept.get(key);
+    if (section.open === (current.get(sectionId) ?? section.dataset.coverFoldDefault === 'true')) return;
+    current.set(sectionId, section.open);
+    try {
+      doc.defaultView?.localStorage.setItem(key, JSON.stringify([...current].map(([id, open]) => open ? { section: id, open: true } : id)));
+    } catch { /* A refused preference write keeps the in-document choice. */ }
+    syncSections(doc, key, current, sectionId);
+  };
+  if (key) {
+    section.dataset.coverFoldScope = key; section.dataset.coverFoldSection = sectionId;
+  }
+  section.addEventListener('toggle', () => {
+    if (!section.open) restoreFocus();
+    remember();
+    lastOpen = section.open;
+    transient = false;
+  });
+  const setDefault = open => {
+    if (section.dataset.coverFoldDefault === String(open)) return;
+    // A native toggle may precede its event. Save that choice under the old default.
+    remember();
+    section.dataset.coverFoldDefault = String(open);
+    show(kept.get(key)?.get(sectionId) ?? open);
+  };
+  disclosures.set(section, { initiallyOpen, setDefault, show, reveal, count: null });
   return { section, summary, body };
 }
 
@@ -114,6 +197,27 @@ export function coverChoiceSections(sheet) {
     }
   }
   return counts;
+}
+
+export function refreshCoverChoiceSections(doc, sheet, counts) {
+  for (const section of sheet.querySelectorAll('.cover-section')) {
+    const disclosure = disclosures.get(section);
+    const rows = counts?.get(section);
+    if (!disclosure || !rows && !disclosure.count) continue;
+    disclosure.setDefault(Boolean(rows) || disclosure.initiallyOpen);
+    if (!rows) {
+      disclosure.count.remove();
+      disclosure.count = null;
+      continue;
+    }
+    if (!disclosure.count) {
+      disclosure.count = markSourceDecoration(doc.createElement('span'));
+      disclosure.count.className = 'cover-choice-count';
+      section.children[0].append(disclosure.count);
+    }
+    const label = `· ${rows} ${rows === 1 ? 'row' : 'rows'} to choose`;
+    if (disclosure.count.textContent !== label) disclosure.count.textContent = label;
+  }
 }
 
 // Decorate the formatter's own nodes so words, links and source positions
@@ -278,12 +382,12 @@ export function refreshCoverItemStages(sheet, items) {
 
 // Group the existing painter's nodes, keeping their source maps/links/marks.
 // A heading owns through the next heading of the same or higher level (14897).
-export function coverSectionNodes(text, { doc }) {
+export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
   const nodes = formatNodes(text, { doc, copyFences: true });
   const blocks = parseBlocks(text, { coverFragments: true });
   coverShapeNodes(doc, nodes, blocks);
   const evidence = foldCoverEvidence(doc, nodes, blocks);
-  const output = [], parents = [];
+  const output = [], parents = [], occurrences = new Map();
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
     if (evidence.has(index)) continue;
@@ -291,14 +395,18 @@ export function coverSectionNodes(text, { doc }) {
     if (!heading) { append(node); continue; }
     while (parents.length && parents.at(-1).level >= heading.level) parents.pop();
     const marker = /[ \t]+\{folded\}$/.exec(heading.words.text);
-    let label = node;
+    let label = node, source = text.slice(heading.start, heading.end);
     if (marker && marker.index > 0) {
       // Reuse mapped inline words from the parser. Never shift the remaining
       // source or retain a parent source span that includes the annotation.
       label = doc.createElement('span'); label.className = node.className;
       label.append(...inlineNodes(heading.words.slice(0, marker.index), { doc }));
+      source = text.slice(heading.start, heading.words.at(marker.index)) + text.slice(heading.words.end(), heading.end);
     }
-    const { section, body } = coverSection(doc, label);
+    const name = JSON.stringify([heading.level, source]);
+    const occurrence = occurrences.get(name) ?? 0; occurrences.set(name, occurrence + 1);
+    const sectionId = JSON.stringify([name, occurrence]);
+    const { section, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
     append(section); parents.push({ level: heading.level, body });
   }
   return output;

@@ -62,7 +62,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
       if (externalSource) {
         const notice = panel.locator(`[data-release-item="${seed.item}"]`);
         try {
-          await title.getByText('— Nothing here needs you', { exact: true }).waitFor();
+          await title.getByText('— Nothing here · 1 release', { exact: true }).waitFor();
         } catch (error) {
           throw new Error(JSON.stringify({ url: page.url(), panel: await panel.allTextContents(), reads, errors }), { cause: error });
         }
@@ -110,7 +110,7 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
         results.push({ label, lastLocalWaitPopped: true, releaseNoticeReached: true });
         continue;
       }
-      const emptyByline = title.getByText('— Nothing here needs you', { exact: true });
+      const emptyByline = title.getByText('— Nothing here · 1 release', { exact: true });
       await emptyByline.waitFor();
       await title.click();
       await emptyByline.waitFor({ state: 'hidden' });
