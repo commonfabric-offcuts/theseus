@@ -218,6 +218,11 @@ async function check(width, look, strip) {
       if (pair) assert.equal(id, pair);
       pair = id;
       await sheet.waitFor({ state: 'hidden' });
+      // The sheet can close while a send is still pending. Confirm the
+      // committed card in the private feed before using the pencil again.
+      const card = page.locator('#messages .message-card[data-id="' + receipt.result.message_id + '"]');
+      await card.waitFor();
+      assert.equal((await card.locator('.message-preview').innerText()).trim(), words);
     }
     if (!report.synthetic) {
       // End the send scenario before starting a reader with no active outcomes.
