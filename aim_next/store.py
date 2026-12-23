@@ -700,10 +700,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             reading = None
             if (kind == "topic.read_through" and receipt["status"] == "committed"
                     and writer is None and identity["kind"] == "human"):
-                # This command's visible domain effect is acknowledging the
-                # signed-in reader's deliveries. Health notices still count
-                # as content changes in the same commit.
-                reading = actor, result["acknowledged"]
+                # Reading a scheduled result can hide a notice even if the
+                # reader received no delivery. Advance only their read stamp.
+                reading = actor, result["acknowledged"] or bool(affected)
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
             opening_sample = completion_sample = False

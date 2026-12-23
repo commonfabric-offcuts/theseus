@@ -102,6 +102,8 @@ class CoverRuns:
             action["superseded"] = (action.get("superseded", []) + [previous["run_message_id"]])[-RUN_HISTORY:]
             details = dict(action.get("superseded_runs", {}))
             details[previous["run_message_id"]] = previous
+            for expired in details.keys() - set(action["superseded"]):
+                action_notices.forget_candidates(db, details[expired])
             action["superseded_runs"] = {key: details[key] for key in action["superseded"] if key in details}
         private = root["private_to"] is not None
         if schedule is not None:

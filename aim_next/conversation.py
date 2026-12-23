@@ -5,7 +5,7 @@ from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, rec
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
 from . import agent_prose, agent_tldr, reply_passages
-from . import addressing, dossier_wakes, pulse_cadence
+from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
 from . import data_subjects, wiki_done
@@ -588,7 +588,8 @@ class Conversation:
                           "CROSS JOIN messages m ON m.id=d.message_id WHERE p.topic_id=? AND p.actor_id=? "
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
-        if self._actor_kind(db, actor) == "agent":
+        agent = self._actor_kind(db, actor) == "agent"
+        if agent:
             rows.extend(db.execute("SELECT d.* FROM delivery_groups g "
                                    "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
                                    "ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
@@ -621,7 +622,12 @@ class Conversation:
             result["from_seq"] = start
         if "seen_revisions" in args:
             result["seen_revisions"] = seen
-        return result, []
+        affected = []
+        if not agent:
+            affected = action_notices.read_through(self, db, actor, topic["id"], start, through,
+                                                   seen if "seen_revisions" in args else None,
+                                                   original_only="from_seq" in args and "seen_revisions" not in args)
+        return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
         """The actor's pending addressed deliveries for one topic's messages in [start, through].
@@ -913,6 +919,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if agent_post and private is None and parent is not None and parent["author_id"] == HEALTH_ACTOR and parent["reply_to"]:
+            action_notices.watch_reply(self, db, parent, sequence, message_id)
         if wiki_receipt is not None:
             wiki_done.record(db, message_id, sent_ms, wiki_receipt)
         if keep_watch:
@@ -986,6 +994,8 @@ class Conversation:
         # itself (delivery.ack), so its replies settle nothing.
         # A scheduled Run can be authored by the disabled internal notice agent.
         if parent is not None and not health_recovery and self._actor_kind(db, actor) == "human":
+            if actor == writer:
+                action_notices.read_through(self, db, actor, topic_id, parent["seq"], parent["seq"])
             # A human cannot receive the synthetic answer delivery for an agent's Ask.
             answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
                                   "CROSS JOIN delivery_groups g ON g.id=d.group_id "

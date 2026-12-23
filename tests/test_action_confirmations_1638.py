@@ -55,7 +55,281 @@ class ScheduledActions(ScheduleCase):
         self.assertFalse(self.committed(self.seen(second))["changed"])
         self.assertFalse(self.page().get("action_notices"))
 
-    def test_read_reply_hides_notice_without_a_read_hook(self):
+    def sight(self, reply, version=1, actor="owner", **args):
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0]
+        sighting = dict(seq=seq, from_seq=seq, seen_revisions={reply: version})
+        return self.committed(self.command("topic.read_through", dict(sighting, **args), {"topic_id": "t1"}, actor=actor))
+
+    def result_reply(self, *, addressed=False, subscriber=True):
+        if not subscriber:
+            self.participation("owner", False)
+        self.committed(self.config(HOURLY))
+        self.tick(NOW + HOUR)
+        run = self.notices()[0][0]
+        args = dict(intent="tell", addressees=["agent-b"]) if addressed else {}
+        reply = self.post("Result", actor="agent-a", reply_to=run, **args)
+        states = self.sql("SELECT state FROM deliveries WHERE recipient_id='owner' AND message_id=?", (reply,))
+        self.assertEqual(states, ([("acknowledged" if addressed else "pending",)] if subscriber else []))
+        return run, reply
+
+    def record_result(self, run, reply):
+        with self.clock(NOW + HOUR + MINUTE):
+            return self.committed(self.command("action.result", dict(action_id="check", run_message_id=run,
+                                                reply_message_id=reply, outcome="done"), self.target, actor="agent-a"))
+
+    def test_settled_subscription_copy_is_not_a_sighting(self):
+        run, reply = self.result_reply(addressed=True)
+        result = self.record_result(run, reply)
+        self.assertEqual(self.page()["count"], 0)
+        self.assertEqual(self.page()["action_notices"][0]["reply_id"], reply)
+        self.sight(reply, actor="agent-b")
+        self.assertTrue(self.page()["action_notices"])
+        self.assertEqual(self.sight(reply)["acknowledged"], 0)
+        self.assertFalse(self.page().get("action_notices"))
+        self.assertEqual(self.page()["count"], 0)
+        self.assertTrue(self.committed(self.seen(result))["changed"])
+
+    def test_sighting_without_delivery_hides_only_the_displayed_revision(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        self.sight(reply, seen_revisions={run: 1})
+        self.assertTrue(self.page()["action_notices"])
+        self.assertEqual(self.sight(reply)["acknowledged"], 0)
+        self.assertFalse(self.page().get("action_notices"))
+        words = self.source({"kind": "message", "id": reply})["body"]
+        self.committed(self.command("message.edit", {"body": words + " revised"}, {"message_id": reply},
+                                    {"message_revision": 1}, "agent-a"))
+        self.sight(reply)
+        self.assertTrue(self.page()["action_notices"])
+        self.sight(reply, 2)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_before_result_sighting_without_delivery_is_remembered(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.sight(reply)
+        self.record_result(run, reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_read_range_without_delivery_observes_first_revision_only(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0]
+        self.committed(self.command("topic.read_through", {"seq": seq - 1}, {"topic_id": "t1"}))
+        self.assertTrue(self.page()["action_notices"])
+        self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq}, {"topic_id": "t1"}))
+        self.assertFalse(self.page().get("action_notices"))
+        words = self.source({"kind": "message", "id": reply})["body"]
+        self.committed(self.command("message.edit", {"body": words + " revised"}, {"message_id": reply},
+                                    {"message_revision": 1}, "agent-a"))
+        self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq}, {"topic_id": "t1"}))
+        self.assertTrue(self.page()["action_notices"])
+        self.committed(self.command("topic.read_through", {"seq": seq}, {"topic_id": "t1"}))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_sighting_advances_only_the_setters_read_stamp_once(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        def stamps():
+            return dict(self.sql("SELECT key,value FROM metadata WHERE key LIKE 'browser_read_seq:%'"))
+        before = stamps()
+        self.sight(reply)
+        after = stamps()
+        self.assertGreater(int(after["browser_read_seq:owner"]), int(before.get("browser_read_seq:owner", "0")))
+        self.assertEqual(dict(before, **{"browser_read_seq:owner": after["browser_read_seq:owner"]}), after)
+        self.sight(reply)
+        self.assertEqual(stamps(), after)
+
+    def test_sighting_follows_a_moved_result(self):
+        from test_moved_dossiers_1170 import MovedPointersCase
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        MovedPointersCase.quiet_topic(self, "destination")
+        MovedPointersCase.move(self, self.root)
+        self.sight(reply)
+        self.assertEqual(self.page()["action_notices"][0]["topic_id"], "destination")
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0]
+        self.committed(self.command("topic.read_through", {"seq": seq}, {"topic_id": "destination"}))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_only_current_result_keeps_a_sighting_record(self):
+        run, reply = self.result_reply(subscriber=False)
+        other = self.post("Waiting for the cable", actor="agent-a", reply_to=run)
+        self.sight(other)
+        def records():
+            return self.sql("SELECT value FROM metadata WHERE key GLOB 'action-sight:*'")
+        self.assertEqual(len(records()), 2)
+        self.record_result(run, reply)
+        self.assertEqual(records(), [("owner",)])
+        self.assertTrue(self.page()["action_notices"])
+        self.tick(NOW + 2 * HOUR)
+        replacement = self.finish(self.notices()[1][0], NOW + 2 * HOUR + MINUTE)
+        self.assertEqual(records(), [("owner",)])
+        self.sight(reply)
+        self.assertTrue(self.page()["action_notices"])
+        self.assertTrue(self.committed(self.seen(replacement))["changed"])
+        self.assertFalse(records())
+
+    def test_deliberate_ack_counts_as_reading_the_result(self):
+        run, reply = self.result_reply()
+        self.record_result(run, reply)
+        delivery, = self.sql("SELECT id FROM deliveries WHERE recipient_id='owner' AND message_id=?", (reply,))[0]
+        self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_reply_and_thumb_read_the_exact_result_without_a_delivery(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        self.post("Thanks", reply_to=reply)
+        self.assertFalse(self.page().get("action_notices"))
+        self.tick(NOW + 2 * HOUR)
+        replacement = self.finish(self.notices()[1][0], NOW + 2 * HOUR + MINUTE)
+        self.assertTrue(self.page()["action_notices"])
+        self.committed(self.thumb(replacement["reply_message_id"]))
+        self.assertFalse(self.page().get("action_notices"))
+
+    def legacy_reply(self):
+        run, reply = self.result_reply(addressed=True)
+        # Simulate a C1 launch and reply from before sighting tracking existed.
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("DELETE FROM metadata WHERE key GLOB 'action-sight:*' "
+                                        "OR key GLOB 'action-unseen:*'").rowcount, 2)
+        return run, reply
+
+    def test_other_readers_thumb_cannot_overwrite_an_upgrade_read(self):
+        run, reply = self.legacy_reply()
+        self.sight(reply)
+        self.committed(self.thumb(reply, actor="agent-b"))
+        self.record_result(run, reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def legacy_move(self, topic):
+        from test_moved_dossiers_1170 import MovedPointersCase
+        run, reply = self.legacy_reply()
+        MovedPointersCase.quiet_topic(self, "destination")
+        self.committed(self.command("participation.set", {"actor_id": "agent-a", "present": True},
+                                    target={"topic_id": "destination"}))
+        self.committed(self.command("topic.read_through", {"seq": 10**9}, {"topic_id": topic}))
+        MovedPointersCase.move(self, self.root)
+        self.record_result(run, reply)
+
+    def test_legacy_range_seen_before_move_counts_in_the_source(self):
+        self.legacy_move("t1")
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_legacy_range_seen_before_move_cannot_count_in_the_destination(self):
+        self.legacy_move("destination")
+        self.assertTrue(self.page().get("action_notices"))
+
+    def test_read_across_upgrade_before_recording_the_result(self):
+        run, reply = self.legacy_reply()
+        self.sight(reply)
+        self.record_result(run, reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_thumb_across_upgrade_before_recording_the_result(self):
+        run, reply = self.legacy_reply()
+        self.committed(self.thumb(reply))
+        self.record_result(run, reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_read_across_upgrade_does_not_hide_a_later_edit(self):
+        run, reply = self.legacy_reply()
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0]
+        self.committed(self.command("topic.read_through", {"seq": seq}, {"topic_id": "t1"}))
+        words = self.source({"kind": "message", "id": reply})["body"]
+        self.committed(self.command("message.edit", {"body": words + " revised"}, {"message_id": reply},
+                                    {"message_revision": 1}, "agent-a"))
+        self.sight(reply)
+        self.record_result(run, reply)
+        self.assertTrue(self.page()["action_notices"])
+        self.sight(reply, 2)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_earlier_high_water_mark_does_not_read_a_future_reply(self):
+        self.committed(self.command("topic.read_through", {"seq": 10**9}, {"topic_id": "t1"}))
+        run, reply = self.legacy_reply()
+        self.sight(reply, seen_revisions={run: 1})
+        self.sight(reply, actor="agent-b")
+        self.record_result(run, reply)
+        self.assertTrue(self.page()["action_notices"])
+
+    def test_range_read_across_upgrade_before_recording_the_result(self):
+        run, reply = self.legacy_reply()
+        seq, = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0]
+        self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": 1}, {"topic_id": "t1"}))
+        self.record_result(run, reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_result_for_an_already_posted_reply_can_still_be_read(self):
+        run, reply = self.legacy_reply()
+        self.record_result(run, reply)
+        self.assertTrue(self.page()["action_notices"])
+        self.sight(reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_removed_action_discards_unfinished_reply_watch(self):
+        run, reply = self.result_reply(subscriber=False)
+        self.sight(reply)
+        self.assertTrue(self.sql("SELECT 1 FROM metadata WHERE key GLOB 'action-sight:*'"))
+        self.committed(self.cover(self.root, {"actions": [SEND]}, 2))
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key GLOB 'action-sight:*'"))
+
+    def test_delegate_reply_does_not_read_for_the_setter(self):
+        from test_delegated_post_303 import DelegatedPost
+        run, reply = self.result_reply()
+        self.record_result(run, reply)
+        with patch("aim_next.delegation.ENABLED", True):
+            self.committed(DelegatedPost.grant(self, writer="agent-b"))
+            envelope = DelegatedPost.request(self, "delegate", body="An update", reply_to=reply,
+                                             reply_without_quote="Reporting progress on behalf of the setter")
+            self.committed(self.store.command("agent-b", envelope))
+        self.assertTrue(self.page()["action_notices"])
+        self.sight(reply)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_old_delivery_cannot_read_a_result_moved_beyond_the_setters_reach(self):
+        from test_moved_dossiers_1170 import MovedPointersCase
+        MovedPointersCase.quiet_topic(self, "destination")
+        self.participation("other-reader", True)
+        self.committed(self.config(HOURLY, actor="other-reader"))
+        self.tick(NOW + HOUR)
+        result = self.finish(self.notices()[0][0], NOW + HOUR + MINUTE)
+        reply = result["reply_message_id"]
+        delivery, = self.sql("SELECT id FROM deliveries WHERE recipient_id='other-reader' AND message_id=?", (reply,))[0]
+        self.assertTrue(self.page("other-reader")["action_notices"])
+        MovedPointersCase.move(self, self.root)
+        self.assertFalse(self.page("other-reader").get("action_notices"))
+        ack = self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="other-reader")
+        self.committed(ack)
+        self.assertEqual(ack["affected"], [])
+        self.committed(self.command("participation.set", {"actor_id": "other-reader", "present": True},
+                                    target={"topic_id": "destination"}))
+        self.assertTrue(self.page("other-reader")["action_notices"])
+
+    def test_settled_sightings_leave_the_reader_range_and_edits_rearm_it(self):
+        from aim_next import action_notices
+        run, reply = self.result_reply(subscriber=False)
+        self.record_result(run, reply)
+        self.sight(reply)
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key GLOB 'action-unseen:*'"), [(0,)])
+        words = self.source({"kind": "message", "id": reply})["body"]
+        self.committed(self.command("message.edit", {"body": words + " revised"}, {"message_id": reply},
+                                    {"message_revision": 1}, "agent-a"))
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key GLOB 'action-unseen:*'"), [(1,)])
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            steps = []
+            db.executemany("INSERT INTO metadata(key,value) VALUES (?,?)",
+                           (("action-sight:old-%d" % i, "owner") for i in range(5000)))
+            db.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            for versions in ({}, {"unknown": 1}, None):
+                action_notices.read_through(self.store, db, "owner", "t1", 0, 10**9, versions, original_only=True)
+            db.set_progress_handler(None, 0)
+            self.assertLess(len(steps), 12)
+        self.sight(reply, 2)
+        self.assertFalse(self.page().get("action_notices"))
+
+    def test_read_reply_hides_notice_but_retains_exact_dismissal(self):
         self.committed(self.config(dict(kind="once", once_at=NOW + HOUR, tz="UTC")))
         self.tick(NOW + HOUR)
         result = self.finish(self.notices()[0][0], NOW + HOUR + MINUTE)

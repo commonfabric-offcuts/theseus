@@ -260,6 +260,8 @@ class DossierMove:
                            ("message_blocks", "message_id"), ("message_reactions", "message_id"), ("message_addressees", "seq")):
             values = [item["seq"] for item in found] if key == "seq" else ids
             db.execute("UPDATE %s SET topic_id=? WHERE %s IN (%s)" % (table, key, marks), [destination["id"]] + values)
+        from . import action_notices
+        action_notices.move_replies(db, source["id"], destination["id"], found)
         # Preserve each reader's personal position with the dossier. The root
         # identity stays the same; a previous visit's dormant row is replaced.
         db.execute("INSERT INTO dossier_order SELECT actor_id,?,root_id,key,entry_key,tie FROM dossier_order "

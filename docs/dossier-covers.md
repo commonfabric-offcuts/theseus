@@ -427,7 +427,15 @@ Each row has `root_id`, `action_id`, `topic_id`, `workspace_id`, `text`,
 `owner`, `reply_id`, `outcome` (`done` or `failed`) and `at_ms`. A newer
 result replaces the previous notice for the same reader and action.
 The text names the action at launch even if its title changes later.
-These rows add no waits or badges. Reading the reply hides its notice.
+These rows add no waits or badges. Reading the current reply hides its
+notice, including a read before the owner records the result. A subscription
+copy that starts settled does not count as a read. The setter can read a
+reply even without a delivery. Replying, thumbing up and explicitly
+acknowledging a delivery also count as reads. An edit makes the new words
+eligible again unless the notice has already been dismissed or replaced.
+For replies posted before notice tracking was installed, Core can recover
+earlier `topic.read_through` receipts when recording the result. It does
+not infer older reads from reactions, replies or delivery state.
 To open or dismiss one, send `action.notice_seen` with target
 `{message_id: root_id}` and arguments `{action_id, reply_id}`. A stale
 dismissal returns `changed: false` and preserves the newer result.

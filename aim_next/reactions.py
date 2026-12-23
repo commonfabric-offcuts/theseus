@@ -158,6 +158,9 @@ class Reactions:
                              (message["id"], actor)).fetchone()
         if pending is not None:
             self._acknowledge(db, actor, pending)
+        if reads:
+            from . import action_notices
+            action_notices.read_through(self, db, actor, message["topic_id"], message["seq"], message["seq"])
         cleared = self._clear_mark(db, actor, message) if reads else None
         version = self._publish_reactions(db, message, actor)
         # Whether this act read the message for the reactor: a page places its New line afresh only then.

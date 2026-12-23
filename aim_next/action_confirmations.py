@@ -72,11 +72,16 @@ def discard(store, db, state, now):
 def definitions_changed(store, db, root, previous, definitions):
     # Do this before writing the new cover. Withdrawing an Ask itself writes
     # a revision, and the new cover must not copy its old wait back in.
+    from . import action_notices
     new = {a["id"]: a for a in definitions}
     for action in previous:
         key = action["id"]
         if new.get(key) == action_definition(action):
             continue
+        if key not in new:
+            action_notices.forget_candidates(db, action.get("open") or {})
+            for run in action.get("superseded_runs", {}).values():
+                action_notices.forget_candidates(db, run)
         prior = schedules.read_state(db, root, key)
         if "confirmation" in prior:
             state = dict(prior)
