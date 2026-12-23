@@ -74,11 +74,11 @@ function dossierPaletteParts(items, showRename) {
   return {
     leading: pick(['reply']),
     retract: byKey.get('retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    marks: pick(['star', 'Mark unread', 'Mark read', 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
       pick(['Snooze', 'keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+      groupRows(pick([COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
         ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],

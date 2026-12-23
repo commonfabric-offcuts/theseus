@@ -926,8 +926,8 @@ name opens their card in expanded and folded message or cover windows. In a
 delegated message the writer's pill opens the writer's card. The card scrolls
 vertically and wraps long links in questions. A still press elsewhere on the
 header folds or unfolds the window and clears an older selection. A drag
-keeps its selection or moves the window. Folding moves Ask for update into
-⋯. A cover with only standing
+keeps its selection or moves the window. When folded, the cover window offers **Update cover** in
+the ⋯ menu. A cover with only standing
 words has a separate window header so its sentence can still be selected
 and quoted. Its feed card opens with ⧉.
 

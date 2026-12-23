@@ -49,7 +49,7 @@ import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { canSnooze, openSnooze, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
+import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
@@ -5241,6 +5241,18 @@ function dossierDestinations(target, closeFloating) {
     { key: 'open-window', label: 'Window', glyph: 'openpage', act: () => open(true) },
   ];
 }
+function dossierCoverChoice(item, stack) {
+  if (item.withheld || item.removal || item.withdrawal || !coverWritingAvailable(item.topic_id)) return null;
+  const update = dossierCoverUpdateMenuItem(document, stack, displayActor);
+  if (!update) return null;
+  const roster = openDossiers;
+  return { ...update, key: COVER_REQUEST_KEY, act: async () => {
+    if (roster !== openDossiers || !coverWritingAvailable(item.topic_id)) return;
+    await update.act();
+    const { error } = update.state();
+    if (error && roster === openDossiers) status(Error(error));
+  } };
+}
 function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating = null) {
   const stack = stackFeed?.stackFor(item.id);
   if (!stack || stack.dossier !== item.id) return;
@@ -5249,9 +5261,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover') ??
     messageWindows?.findCover(item.id);
   const items = sharedMessageMenuItems(item, { anchor, dossier: true });
-  const coverRecord = !topicUnavailable && !outcomeReached && !topic?.archived &&
-    stackCover(stack, { alone: true, provenance: true });
-  const refresh = coverRecord && coverUpdateMenuItem(document, coverRecord);
+  const refresh = dossierCoverChoice(item, stack);
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
   const target = new URL(routeHref({ ...topicTarget(item.topic_id, item.id), land: 'dossier' }), location.href);
   const choices = items.flatMap(choice => {
@@ -5277,10 +5287,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
       glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
   }
-  if (refresh) {
-    const { pending, busy } = refresh.state();
-    choices.push({ ...refresh, key: COVER_REQUEST_KEY, awaiting: pending || busy });
-  }
+  if (refresh) choices.push(refresh);
   choices.push(...first.filter(choice => choice.key === 'move-up' || choice.key === 'move-down'));
   if (copy) choices.push(copy);
   if (!topicUnavailable && !outcomeReached && !topic?.archived && !choices.some(choice => choice.key === 'reply')) {
@@ -10080,6 +10087,7 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
       const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
       showUndo(`${action} “${title}”`, undo);
     } }] : []),
+    dossierCoverChoice(item, { id, dossier: id, head: item, replies: [] }),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     wikiFilingChoice(item, row, title),
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
