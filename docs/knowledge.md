@@ -993,6 +993,12 @@ member is checked against its own outcome in the same query. The proposed
 count includes open proposals linked to this wiki, including unplaced
 proposals. Keeps text is a description.
 
+Select a Wiki tile to open it. Its ⋯ button, a secondary click or a long
+press opens the same menu. In a topic, Pin to top and Unpin act on the
+current Home page through the topic pin strip. A Wiki without a current
+Home or an available pin action still offers its Wiki link. Editors can
+rename the Wiki, change its settings and archive it from the same menu.
+
 Wiki Home displays the assigned keeper’s name (`keeper_name`, paired with
 `keeper_id`). The Contents response includes the owning `topic_revision`
 and `can_manage`, along with `home_page_id` for a Learns Wiki’s research Home.

@@ -45,7 +45,7 @@ test('wiki tiles keep the full accessible name, Learns, keeper, count and discus
   const name = '🗺 Trail ' + 'x'.repeat(292);
   const item = { ...wiki('one', name), purpose: 'learns', fact_count: 0 };
   await panel.loadWikis(null, () => ({ ...page, items: [item], wiki_count: 1 }));
-  const tile = panel.wikiRows.children[0];
+  const tile = panel.wikiRows.children[0].querySelector('.topic-wiki-choice');
   assert.equal(tile.getAttribute('aria-label'), name + ' Learns');
   assert.equal(tile.getAttribute('aria-describedby'), tile.querySelector('.topic-wiki-meta').id);
   assert.equal(tile.querySelector('.topic-wiki-meta').text, 'Learns · River keeper · 0 facts');
@@ -70,7 +70,7 @@ test('More wikis reveals the local overflow before paging and keeps the full cou
   assert.deepEqual(rows.map(row => row.hidden), [false, false, true]);
   assert.equal(panel.wikiMore.hidden, false);
   await panel.wikiMore.onclick();
-  assert.equal(panel.doc.activeElement, rows[2]);
+  assert.equal(panel.doc.activeElement, rows[2].querySelector('.topic-wiki-choice'));
   assert.equal(reads.length, 1);
   assert.equal(panel.wikiMore.hidden, false);
   await panel.wikiMore.onclick();
@@ -87,7 +87,7 @@ test('a read-only shelf uses all its slots and narrowing keeps a focused tile vi
   await panel.loadWikis(null, () => ({ ...page, can_create: false }));
   assert.equal(panel.newWikiButton.hidden, true);
   assert.equal(panel.wikiMore.hidden, true);
-  const last = panel.wikiRows.children[2];
+  const last = panel.wikiRows.children[2].querySelector('.topic-wiki-choice');
   last.focus();
   panel.wikiSlots = 2;
   panel.fitWikis();
@@ -99,7 +99,7 @@ test('a refresh that moves a focused wiki into the overflow keeps it visible and
   const panel = home();
   panel.wikiSlots = 3;
   await panel.loadWikis(null, () => ({ ...page, items: [...page.items, wiki('four', 'Boats')], wiki_count: 4 }));
-  panel.wikiRows.children[0].focus();
+  panel.wikiRows.children[0].querySelector('.topic-wiki-choice').focus();
   // Like a browser, ignore focus() on a hidden element.
   const button = panel.button.bind(panel);
   panel.button = (...args) => {
@@ -109,7 +109,7 @@ test('a refresh that moves a focused wiki into the overflow keeps it visible and
     return tile;
   };
   await panel.loadWikis(null, () => ({ ...page, items: [...page.items].reverse() }));
-  const moved = panel.wikiRows.children[2];
+  const moved = panel.wikiRows.children[2].querySelector('.topic-wiki-choice');
   assert.equal(panel.doc.activeElement, moved);
   assert.equal(moved.hidden, false);
   assert.equal(panel.wikiMore.hidden, true);
