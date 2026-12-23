@@ -30,7 +30,7 @@ import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { fenceOpen } from './fences.mjs';
 import { releaseChart } from './release-chart.mjs';
-import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverSection, coverShapeNodes, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
+import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, revealCoverDetails, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, displayedLinkTargets, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
@@ -287,6 +287,14 @@ function waitsLabel(doc, owner, wait, context) {
   return label;
 }
 
+function refreshSectionTime(row, next) {
+  const current = row.querySelector('.cover-section-written');
+  const incoming = next.querySelector('.cover-section-written');
+  if (current?.dataset.ms === incoming?.dataset.ms) return;
+  current?.remove();
+  if (incoming) row.children[0].children[0].append(incoming);
+}
+
 function refreshWaitState(row, next) {
   for (const key of ['dossierAsk', 'askSeq', 'askRevision', 'waitRecorded', 'questionSource']) {
     if (next.dataset[key] !== undefined) row.dataset[key] = next.dataset[key];
@@ -363,11 +371,10 @@ function coverFooter(doc, cover, context, previous) {
     const row = element(doc, 'div', 'cover-footer');
     const links = element(doc, 'div', 'cover-footer-links');
     const title = element(doc, 'span', '', 'How this card works');
-    const section = element(doc, 'details', 'cover-help');
-    const summary = element(doc, 'summary', 'cover-section-heading');
-    summary.append(title);
-    const body = element(doc, 'div', 'cover-section-body');
-    section.append(summary, body);
+    const { section, body } = coverDisclosure(title, {
+      ...context, doc, sectionId: JSON.stringify(['cover-help']), initiallyOpen: false,
+    });
+    section.classList.add('cover-help');
     const keeper = element(doc, 'p');
     body.append(
       keeper,
@@ -470,12 +477,11 @@ function coverCopyWords(cover, context) {
   if (!structured) parts.push(delivery);
   return parts.filter(Boolean).join('\n\n');
 }
-function linkedItems(doc, items, previous) {
+function linkedItems(doc, items, context, previous) {
   if (!items?.length) return null;
   const group = previous ?? (() => {
     const label = element(doc, 'span', 'cover-section-label', 'Items');
-    const disclosure = coverSection(doc, label);
-    disclosure.summary.tabIndex = -1;
+    const disclosure = coverDisclosure(label, { doc, ...context, sectionId: JSON.stringify(['linked-items']), initiallyOpen: false });
     disclosure.section.classList.add('cover-linked-items');
     const row = element(doc, 'div', 'cover-line cover-items'); row.append(disclosure.section);
     return { ...disclosure, row, rows: new Map() };
@@ -763,8 +769,17 @@ function commitWait(doc, state, source, focusWithin) {
 
 function drawDecided(doc, row, decisions, ctx) {
   const title = element(doc, 'span', 'cover-section-label', 'Decided');
-  const { section, body } = coverSection(doc, title);
+  const { section, summary, body } = coverDisclosure(title, {
+    ...ctx, doc, sectionId: JSON.stringify(['decided']), initiallyOpen: false,
+  });
   section.classList.add('cover-structured-section', 'cover-decided');
+  const count = element(doc, 'span', 'cover-decision-count', String(decisions.length));
+  count.setAttribute('aria-label', `${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'}`);
+  const latest = decisions[0].answer;
+  const peek = element(doc, 'span', 'cover-section-peek');
+  const option = element(doc, 'span', 'cover-decision-clip', latest.option);
+  peek.append('·', option, '·', timeNode(latest.at_ms, doc));
+  summary.append(count, peek);
   for (const choice of decisions) {
     const { text, answer } = choice;
     const decision = element(doc, 'div', 'cover-decision-row');
@@ -1056,13 +1071,22 @@ export function coverSheet(doc, cover, context, previous = null) {
   const older = closed.filter(({ check }) => now - check.closed_ms >= checkDayLimit);
   let settledBody = null;
   for (const field of sections) {
-    const { key, label, text } = field;
+    const { key, label, text, at_ms: at } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
     const blocks = parseBlocks(text, { coverFragments: true });
     const nodes = formatNodes(text, { doc, copyFences: true });
     coverShapeNodes(doc, nodes, blocks, key);
-    const { section, body } = coverSection(doc, title);
+    const { section, summary, body } = coverDisclosure(title, {
+      ...ctx, doc, sectionId: JSON.stringify(['structured', key]),
+      initiallyOpen: key !== 'settled' && nodes.some(node =>
+        ['strip', 'timeline', 'status'].includes(node.dataset?.coverShape) || node.classList?.contains('cover-bar-figure')),
+    });
     section.classList.add('cover-structured-section');
+    if (Number.isSafeInteger(at) && at >= 0) {
+      const time = timeNode(at, doc, { dateYesterday: true });
+      time.className = 'cover-section-written';
+      summary.append(time);
+    }
     if (key === 'settled') settledBody = body;
     if (key === 'how') {
       // Read the same step the strip marks, before item-stage badges are added.
@@ -1106,7 +1130,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   if (payload) drawPayload();
   const heroRow = heroImage && line('cover-hero', hero);
   drawLinks();
-  const items = linkedItems(doc, cover.items, sameScope ? kept.items : null);
+  const items = linkedItems(doc, cover.items, ctx, sameScope ? kept.items : null);
   if (items) {
     const placeholder = line('cover-items', cover.items);
     if (sameScope && items === kept.items) preferred.set(placeholder, items.row);
@@ -1186,15 +1210,18 @@ export function coverSheet(doc, cover, context, previous = null) {
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
+    waitContext.withCoverNote = (opener, send) => askField?.answer ? askField.answer(opener, send) : send();
+    waitContext.withCoverReply = (opener, choice, fallback) =>
+      askField?.replyToChoice ? askField.replyToChoice(opener, choice, fallback) : fallback();
     if (inBlock) {
       waitContext.otherLabel = 'Reply…';
       if (coverActions?.replyToChoice) {
-        waitContext.otherReply = (ask, opener) => {
+        waitContext.otherReply = (ask, opener, drafted) => {
           const recorded = commitWait(doc, waitState, order, row);
           return coverActions.replyToChoice(ask, opener, result => {
             const answer = result?.answered_ask;
             if (answer?.id === ask.ask_id && Number.isSafeInteger(answer.at_ms)) recorded('You answered', null, answer.at_ms);
-          });
+          }, drafted);
         };
       }
       waitContext.committing = () => {
@@ -1233,11 +1260,11 @@ export function coverSheet(doc, cover, context, previous = null) {
       cue.onkeydown = event => event.stopPropagation();
       cue.onclick = event => {
         event.stopPropagation();
-        deep.open();
         // Resolve after reconciliation so a retained question still targets
         // the current table when the writer has changed its choices.
         const first = deep.body.querySelector('.cover-row-choice');
         if (!first) return;
+        revealCoverDetails(first);
         const evidence = first.closest('.cover-evidence-row');
         if (evidence?.hidden) deep.body.querySelector(`.cover-evidence-toggle[aria-controls="${evidence.children[0].id}"]`)?.click();
         first.focus({ preventScroll: true });
@@ -1310,7 +1337,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (older.length) {
       if (!settledBody) {
         const title = element(doc, 'span', 'cover-section-label', 'Settled');
-        const fold = coverSection(doc, title);
+        const fold = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', 'settled']), initiallyOpen: false });
         line('cover-closed-settled', older).append(fold.section);
         settledBody = fold.body;
       }
@@ -1366,6 +1393,11 @@ export function coverSheet(doc, cover, context, previous = null) {
         excerpt, start: 0, end: Array.from(excerpt).length, section: 'Decided' } : null;
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
+      // Follow the reader's actual answer buttons, including local settlement before the next cover read.
+      askField.options = readerWaits.some(({ node, answerWait, sourceId }) => answerWait?.ask_id &&
+        !answerWait.answer && !waitState.receipts.has(sourceId) && node.querySelector('button[data-option],button[data-answer]'));
+      askField.editedReply = readerWaits.some(({ node, answerWait, sourceId }) => answerWait?.can_reply_after_edit &&
+        !waitState.receipts.has(sourceId) && node.querySelector('button.ask-choice-other'));
       coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
         keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }
@@ -1389,7 +1421,10 @@ export function coverSheet(doc, cover, context, previous = null) {
       for (const node of [...from.children]) {
         const key = rows.get(node);
         const retained = preferred.get(node) ?? available.get(key)?.shift() ?? node;
-        if (retained !== node) refreshWaitState(retained, node);
+        if (retained !== node) {
+          refreshWaitState(retained, node);
+          if (node.classList.contains('cover-field')) refreshSectionTime(retained, node);
+        }
         desired.set(retained, key);
         children.add(retained);
       }
@@ -1431,7 +1466,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
-    refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+    const showingChoices = refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+    refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
     restoreCoverScroll(previous, scrollTop);
@@ -1439,7 +1475,8 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   sheet.append(deep.row, deep.body);
   refreshCoverItemStages(sheet, cover.items);
-  refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+  const showingChoices = refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+  refreshCoverChoiceSections(doc, sheet, showingChoices ? choiceSections : null);
   refreshSettledCredit(doc, sheet, cover, ctx);
   finishWaits(sheet, rows);
   return sheet;
