@@ -25,6 +25,15 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         permissions();
         if (argc == 1) return 0;
+        if (argc == 3 && !strcmp(argv[1], "--check-directory")) {
+            return privateImageDirectory(argv[2]) ? 0 : 1;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--outbox-fixture")) {
+            NSString *path = imageOutbox();
+            if (!path) return 1;
+            puts(path.fileSystemRepresentation);
+            return 0;
+        }
         if (argc == 5 && !strcmp(argv[1], "--child-fixture")) {
             NSString *root = [NSString stringWithUTF8String:argv[3]];
             NSPipe *requests = [NSPipe pipe], *answers = [NSPipe pipe];
@@ -34,10 +43,11 @@ int main(int argc, const char *argv[]) {
             __block int calls = 0;
             assert(handleOne(requests.fileHandleForReading.fileDescriptor,
                 answers.fileHandleForWriting.fileDescriptor,
-                [root stringByAppendingPathComponent:@"private/outbox"],
+                [root stringByAppendingPathComponent:@"local.theseus.imessage.outbox"],
                 ^OSStatus(BOOL ask) { assert(!ask); return noErr; },
                 ^BOOL(NSArray<NSString *> *payload) {
-                    assert([payload[1] isEqualToString:@"private fixture"]);
+                    assert(payload.count == 3 && [payload[1] isEqualToString:@"private fixture"]);
+                    assert([payload[2].lastPathComponent isEqualToString:@"image-0.png"]);
                     ++calls;
                     return YES;
                 }));

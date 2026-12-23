@@ -72,18 +72,18 @@ static void showPermission(BOOL ask) {
     });
 }
 
-static BOOL startWorker(NSString *state) {
+static BOOL startWorker(void) {
     if (!protectedPath(Library, 0, YES, 0022)) return NO;
     for (NSString *file in @[@"imessage_bridge.py", @"imessage_spool.py", @"imessage_helper.py"]) {
         if (!protectedPath([Library stringByAppendingPathComponent:file], 0, NO, 0022)) return NO;
     }
     NSURL *resource = [NSBundle.mainBundle URLForResource:@"Deliver" withExtension:@"scpt"];
-    if (!resource) return NO;
+    NSString *outbox = imageOutbox();
+    if (!resource || !outbox) return NO;
     NSPipe *requests = [NSPipe pipe], *answers = [NSPipe pipe];
     NSTask *task = queueChild(@[[Library stringByAppendingPathComponent:@"imessage_bridge.py"]],
                               requests, answers);
     if (![task launchAndReturnError:nil]) return NO;
-    NSString *outbox = [state stringByAppendingPathComponent:@"outbox"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int input = requests.fileHandleForReading.fileDescriptor;
         int output = answers.fileHandleForWriting.fileDescriptor;
@@ -138,7 +138,7 @@ int main(int argc, const char *argv[]) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         if (serve) {
-            if (!startWorker(state)) return 78;
+            if (!startWorker()) return 78;
         } else if (status) {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 OSStatus result = messagesPermission(NO);
