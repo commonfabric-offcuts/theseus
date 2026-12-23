@@ -11450,6 +11450,7 @@ async function initialize() {
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
+      canSchedule: () => bootstrap.actor_kind === 'human',
       canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
@@ -13415,6 +13416,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     },
     undoTopicClose: id => topicClosing.undo(id),
     floatStarredPage, floatStarredDossier, captureImageStar, picturePinItems,
+    linkPinItems: (seq, save) => topicPins && topicPins.topicId === handles.topic?.id
+      ? topicPins.linkItems(seq, workspaceId, save) : [],
     floatStarredImage: (ref, opener) => {
       const windows = imageWindowsForPage();
       if (!windows.desktop.matches) return panes.outline?.menus.notice('Widen this page to open picture windows.', opener);

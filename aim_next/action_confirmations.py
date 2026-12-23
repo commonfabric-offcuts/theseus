@@ -6,10 +6,12 @@ import json
 import uuid
 
 from . import action_schedules as schedules, delivery
-from .contract import Refusal, _json
+from .contract import READABLE, Refusal, _json
 from .cover_values import action_definition
+from .message_edit import withheld
 from .operation_records import confirmation_notice, operation_fingerprint, record_operation
 from .outside_agents import record_for as outside_record
+from .removal import ACTIVE
 from .stacks import StackRoots
 
 CONFIRM = "action-confirm:"
@@ -49,6 +51,31 @@ def post(store, db, context, state, now):
 def open_ask(db, pending):
     return db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=? AND active=1",
                       (pending["ask_id"], pending["set_by"])).fetchone() is not None
+
+
+def expired(state, pending, now):
+    # A timed slot expires at the next due instant, even when the runner is
+    # late. Activity polls are not new slots, and once has no successor.
+    return (state.get("kind") not in (None, "after_activity")
+            and (state["last_target_ms"] != pending["slot_ms"] or now >= state["next_due_ms"]))
+
+
+def project_wait(db, actor, state, now):
+    pending = state["confirmation"]
+    if not open_ask(db, pending):
+        return {}
+    ask = pending["ask_id"]
+    wait = dict(waiting_on=pending["set_by"], ask_id=ask)
+    if expired(state, pending, now) or withheld(ask):
+        return wait
+    readable = db.execute(
+        "SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE m.id=:ask AND m.intent='ask' AND m.private_to IS NULL AND " + READABLE + " AND " + ACTIVE
+        + " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id)",
+        {"ask": ask, "actor": actor}).fetchone()
+    if readable:
+        wait["confirmation_slot_ms"] = pending["slot_ms"]
+    return wait
 
 
 def discard(store, db, state, now):
@@ -104,10 +131,7 @@ def choose(store, db, actor, ask, ordinal, stamp):
             or StackRoots(db, actor).root(ask["id"]) != root):
         raise Refusal("QUESTION_NOT_WAITING", "This confirmation no longer matches the scheduled action")
     now = delivery._now_ms()
-    # The runner can be late. A timed slot still expires at the next due
-    # instant. Activity polls are not new slots, and once has no successor.
-    if (state.get("kind") not in (None, "after_activity")
-            and (state["last_target_ms"] != pending["slot_ms"] or now >= state["next_due_ms"])):
+    if expired(state, pending, now):
         raise Refusal("QUESTION_NOT_WAITING", "This confirmation expired at the next scheduled slot")
     if ordinal == 0:
         # Fetch after the reply cleared its linked wait, so the run appends

@@ -389,6 +389,15 @@ automatic run in a private exchange. Send `schedule: null` to remove a
 schedule. The receipt returns the root, action ID, unchanged cover
 revision and schedule. Retry with the same operation ID.
 
+On public Web covers, people who can write in the topic can select the
+clock beside **Run** to create a schedule. Select the schedule itself to
+change the timing, pause or resume it, skip the displayed slot, or remove it.
+The picker shows times in the saved time zone. **Tell me when it's done**
+starts checked. **Ask me before it runs** is required for risky actions.
+Escape, Cancel and an outside press dismiss the picker and return focus to
+the clock. A waiting confirmation is marked **waiting on you** for the person
+who can answer it.
+
 For example, to run on workdays at 7 AM, send these arguments.
 
 ```json
@@ -413,6 +422,10 @@ For example, to run on workdays at 7 AM, send these arguments.
   A due slot requiring confirmation posts a linked Ask from the action
   owner quoting the action. The action shows `waiting_on` (the setter)
   and `ask_id` while open, even after a one-time schedule clears.
+  For a readable, open confirmation, `confirmation_slot_ms` gives the
+  original scheduled slot in Unix milliseconds, even if the runner asked
+  early or late. The field is omitted after closure, expiry, withdrawal
+  or loss of read access.
   Use `message.choose` on that Ask. Run (ordinal 0) starts the quoted
   action once with `{confirmed_by}` credit. Skip (ordinal 1) records
   `said skip`. Text replies and thumbs never authorize execution.
@@ -504,9 +517,16 @@ While the action is **Running**, another press cannot start a second run.
 After an hour without a result, **No result yet** appears and **Run** becomes
 available again. **Done** shows the first line of the owner’s reply for an
 hour, then returns to the owner, the last three marks in completion order
-and the age of the latest result. The newest mark opens its run. **Failed**
-keeps **Show why** available until the next run starts. It expands the
-reply in place. **Open the run** leads back to the notice.
+and the age of the latest result. **Failed** keeps **Show why** available
+until the next run starts. It expands the reply in place. **Open the run**
+leads back to the notice.
+
+Select the marks and age, or **Run history** during another status, to see
+the last ten runs in place, newest first. Each entry gives the local time,
+the run credit when available, and the result. Successful entries link to
+the first line of the reply. **Show why** opens a failure in place. Skips
+and unanswered runs explain what happened without fetching a reply.
+**Show fewer** closes the list.
 
 ### Release charts and payloads
 

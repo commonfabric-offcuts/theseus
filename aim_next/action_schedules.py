@@ -195,7 +195,7 @@ def stale_run(active):
                 credit=active.get("credit", {"by": active["by"]}), at_ms=active["at_ms"] + HOUR_MS)
 
 
-def project(db, root, actions, now):
+def project(db, actor, root, actions, now):
     prefix = STATE + root + ":"
     states = {key[len(prefix):]: json.loads(value) for key, value in db.execute(
         "SELECT key,value FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + ";"))}
@@ -204,10 +204,8 @@ def project(db, root, actions, now):
         if "kind" in state:
             action["schedule"] = schedule_view(state, now)
         if "confirmation" in state:
-            from .action_confirmations import open_ask
-            pending = state["confirmation"]
-            if open_ask(db, pending):
-                action.update(waiting_on=pending["set_by"], ask_id=pending["ask_id"])
+            from .action_confirmations import project_wait
+            action.update(project_wait(db, actor, state, now))
         runs = list(reversed(action["runs"])) + state.get("history", [])
         if action["open"] and now - action["open"]["at_ms"] >= HOUR_MS:
             runs.insert(0, stale_run(action["open"]))

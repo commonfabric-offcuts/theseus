@@ -6,6 +6,7 @@ import json
 import sqlite3
 from unittest.mock import patch
 
+from aim_next import cover_values
 from aim_next.contract import Refusal
 
 from test_action_schedules_1637 import DAILY, HOURLY, HOUR, MINUTE, NOW, ScheduleCase
@@ -365,6 +366,7 @@ class ScheduledActions(ScheduleCase):
         self.assertEqual(receipt, self.choose(ask, 0, op="same-choice"))
         self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
         self.assertNotIn("ask_id", self.action())
+        self.assertNotIn("confirmation_slot_ms", self.action())
         self.assertEqual(self.action()["open"]["credit"], {"confirmed_by": "owner"})
         self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", ("action-confirm:" + ask,)))
         run, = self.notices()
@@ -372,14 +374,51 @@ class ScheduledActions(ScheduleCase):
         self.assertEqual(result["credit"], {"confirmed_by": "owner"})
         self.assertEqual(self.page()["action_notices"][0]["reply_id"], result["reply_message_id"])
 
+    def test_once_confirmation_keeps_the_slot_when_the_runner_is_early(self):
+        slot = NOW + 2 * HOUR
+        plan = dict(kind="once", once_at=slot, tz="UTC", aim="ready", confirm_first=True)
+        due = self.committed(self.config(plan))["schedule"]["next_ms"]
+        self.assertLess(due, slot)
+        self.renew(due)
+        action = self.action(due)
+        self.assertNotIn("schedule", action)
+        self.assertEqual(action.get("confirmation_slot_ms"), slot)
+        self.assertEqual(self.shown(self.root, "agent-b")["actions"][0].get("confirmation_slot_ms"), slot)
+
+    def test_once_confirmation_keeps_the_slot_when_the_runner_is_late(self):
+        slot = NOW + HOUR
+        now = slot + 3 * MINUTE
+        self.committed(self.config(dict(kind="once", once_at=slot, tz="UTC", confirm_first=True)))
+        self.renew(now)
+        action = self.action(now)
+        self.assertNotIn("schedule", action)
+        self.assertEqual(action.get("confirmation_slot_ms"), slot)
+        self.committed(self.choose(action["ask_id"], 1, now=now))
+        self.assertNotIn("confirmation_slot_ms", self.action(now))
+
+    def test_unreadable_confirmation_omits_the_slot(self):
+        ask = self.due()
+        self.assertEqual(self.action(NOW + HOUR).get("confirmation_slot_ms"), NOW + HOUR)
+        self.rejected(self.store.view("outsider", "source", {"source_ref": {"kind": "message", "id": ask}}),
+                      "FORBIDDEN")
+        # Check the projection itself as well as the outer cover read.
+        value, writer, _ = self.rows()[-1]
+        with self.clock(NOW + HOUR), sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            cover = cover_values.shown(db, "outsider", value, writer, NOW, "owner", root=self.root)
+        self.assertNotIn("confirmation_slot_ms", cover["actions"][0])
+
     def test_rollover_withdraws_only_old_slot_and_skip_does_not_run(self):
         ask = self.due()
         self.tick(NOW + HOUR)
         self.assertEqual(ask, self.action()["ask_id"])
+        self.assertEqual(self.action(NOW + HOUR).get("confirmation_slot_ms"), NOW + HOUR)
         self.tick(NOW + 2 * HOUR)
-        action = self.action()
+        action = self.action(NOW + 2 * HOUR)
         other = action["ask_id"]
         self.assertNotEqual(other, ask)
+        self.assertEqual(action.get("confirmation_slot_ms"), NOW + 2 * HOUR)
+        self.assertEqual(action["schedule"]["slot_ms"], NOW + 3 * HOUR)
         self.assertEqual(self.sql("SELECT by FROM message_withdrawals WHERE message_id=?", (ask,)), [("agent-a",)])
         self.assertEqual(self.sql("SELECT ask_id FROM ask_cover_links WHERE active=1"), [(other,)])
         self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
@@ -395,6 +434,7 @@ class ScheduledActions(ScheduleCase):
         self.committed(self.config(None, revision=2, now=NOW + HOUR))
         self.rejected(self.choose(ask, 0), "QUESTION_NOT_WAITING")
         self.assertNotIn("ask_id", self.action())
+        self.assertNotIn("confirmation_slot_ms", self.action())
         self.assertFalse(self.notices())
 
     def test_new_definition_cannot_inherit_consent(self):
@@ -454,6 +494,7 @@ class ScheduledActions(ScheduleCase):
         ask = self.due()
         closed = self.committed(self.command("message.close_stale", {"generation": 0}, {"message_id": ask},
                                              {"message_revision": 1}))
+        self.assertNotIn("confirmation_slot_ms", self.action(NOW + HOUR))
         self.tick(NOW + 2 * HOUR)
         reply = closed["choice"]["reply_id"]
         self.rejected(self.command("message.reopen_stale", {"reply_id": reply}, {"message_id": ask}),
@@ -539,6 +580,8 @@ class ScheduledActions(ScheduleCase):
 
     def test_generated_question_cannot_be_edited_or_used_after_its_slot(self):
         ask = self.due()
+        self.assertEqual(self.action(NOW + 2 * HOUR - 1).get("confirmation_slot_ms"), NOW + HOUR)
+        self.assertNotIn("confirmation_slot_ms", self.action(NOW + 2 * HOUR))
         self.rejected(self.command("message.edit", {"body": "Do something else?"},
                                    {"message_id": ask}, {"message_revision": 1}, "agent-a"), "FORBIDDEN")
         for ordinal in [0, 1]:
