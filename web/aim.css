@@ -1779,10 +1779,41 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .notebook-conflict{padding:1rem;border:1px solid var(--accent);border-radius:.8rem}
 .notebook-conflict h2{font-size:1rem}.notebook-conflict button{margin:.5rem .5rem 0 0}
 .notebook-latest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;font:inherit;padding:.75rem;background:var(--soft)}
-.notebook-images{display:grid;gap:.5rem}.notebook-images>button{justify-self:start}
-.notebook-image-rows{display:grid;gap:.4rem}.notebook-image{display:flex;align-items:center;gap:.65rem;min-width:0;flex-wrap:wrap}
-.notebook-image>span{flex:1;min-width:8rem;overflow-wrap:anywhere}.notebook-image .image-thumb{width:3rem;height:3rem;object-fit:contain;object-position:center}
-.notebook-image>.notebook-file-open{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.notebook-images{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:.5rem}
+.notebook-images>button{justify-self:start}
+.notebook-image-fold{display:flex;align-items:center;gap:3px;max-width:100%;overflow:hidden;min-height:32px;padding:.25rem .4rem;
+  border:0;border-radius:.4rem;background:transparent;color:var(--muted);font-size:.8rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.notebook-image-fold:hover{background:var(--row-hover);color:var(--ink)}
+.notebook-image-fold>span:first-child{margin-right:.3rem}
+.notebook-image-thumb{display:block;flex:none}
+.notebook-image-fold .image-thumb{display:block;width:22px;height:16px;object-fit:cover;border-radius:3px;border:1px solid var(--line)}
+.notebook-image-rows{position:relative;display:flex;flex-wrap:nowrap;align-items:flex-start;gap:.5rem;overflow-x:auto;scrollbar-width:thin;padding-bottom:.25rem}
+.notebook-image-rows>.attachment-removal{flex:0 0 12rem;overflow-wrap:anywhere}
+.notebook-image{position:relative;flex:0 0 7.5rem;min-width:0;display:flex;flex-direction:column;gap:.25rem}
+.notebook-image-picture{display:block;width:100%;padding:0;border:none;background:transparent;min-height:5rem;text-align:left}
+.notebook-image-picture:hover{background:transparent}
+.notebook-image-picture:focus-visible,.notebook-image>.sent-file-tile:focus-visible,.notebook-image-retry:focus-visible{outline-offset:-2px}
+.notebook-image .notebook-image-thumb{height:5rem;border-radius:.45rem;background:var(--soft)}
+.notebook-image .image-thumb{display:block;width:100%;height:5rem;object-fit:cover;border-radius:.45rem;border:1px solid var(--line)}
+.notebook-image-name{display:block;margin-top:.25rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.74rem;color:var(--muted)}
+.notebook-image-picture:hover .notebook-image-name{color:var(--ink)}
+.notebook-image>.sent-file-tile{width:100%;min-width:0;min-height:5rem;text-align:start}
+.notebook-image .file-kind{padding-right:1.7rem}
+.notebook-image-state{overflow-wrap:anywhere;font-size:.8rem}
+.notebook-image-state:empty{display:none}
+.notebook-image-retry{padding:.25rem;font-size:.8rem;white-space:normal}
+.notebook-image-remove,.notebook-image-remove:hover{position:absolute;top:0;right:0;width:34px;height:34px;min-height:0;padding:0;border:0;background:transparent}
+.notebook-image-remove>span{position:absolute;top:4px;right:4px;display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--line);border-radius:50%;
+  background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--ink);font-size:1.15rem;line-height:1}
+.notebook-image-remove:hover>span{background:var(--paper);border-color:var(--muted)}
+@media(pointer:coarse){
+  .notebook-image-fold{min-height:44px}
+  .notebook-image-remove,.notebook-image-remove:hover{width:44px;height:44px}
+  .notebook-image-remove>span{width:32px;height:32px}
+}
+@media(max-width:760px){
+  .notebook-image-fold .notebook-image-thumb{display:none}
+}
 .source-attachment{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.35rem;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .attachment-removal{display:block;min-width:0;overflow-wrap:anywhere}
 #source-attachments>.attachment-removal{flex-basis:100%}
