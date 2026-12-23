@@ -52,12 +52,15 @@ try {
     const phone = width === 390;
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 1000 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme: look === 'black' ? 'dark' : 'light' });
-    const page = await context.newPage();
-    page.setDefaultTimeout(8000);
-    page.on('pageerror', error => failures.push(key + ' ' + error.message));
-    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
+    await context.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const press = node => phone ? node.tap() : node.click();
+    let page;
     const open = async path => {
+      // Isolate each visit so a navigation cannot cancel the previous read.
+      await page?.close();
+      page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => failures.push(key + ' ' + path + ' ' + error.message));
       await page.goto(origin + '/?' + path);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
