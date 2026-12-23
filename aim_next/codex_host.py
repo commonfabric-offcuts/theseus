@@ -499,7 +499,11 @@ def thread_settings(config, endpoint=None):
         settings['config'] = {'permissions': {name: policy}, 'features': {'network_proxy': True}, 'agents': {'enabled': False}}
         settings['developerInstructions'] = hosted_notice.developer_instructions(config.profile.actor_id, config.cli, config.profile_path, endpoint)
     effort = getattr(config, "reasoning_effort", None)
-    settings['developerInstructions'] += '\n\n' + seat_bootstrap(config)
+    settings['developerInstructions'] += (
+        "\n\nA Brief reply to a person might start like this.\n"
+        "**I recommend delaying the import because this backup omits saved replies.**"
+        "\n\n" + seat_bootstrap(config)
+    )
     if effort is not None:
         settings["config"]["model_reasoning_effort"] = effort
     instructions = getattr(config, "instructions", "")

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { waitForRail } from './wait_for_rail.mjs';
 
 const [out] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
@@ -54,14 +55,14 @@ try {
     assert(layout.width <= 320 && layout.noHorizontalScroll && layout.allOneLine, JSON.stringify(layout));
     assert.deepEqual(layout.names, ['Destination', 'Other folder', ...deep.slice(0, 6).map((_, i) => `Depth ${i + 1}`),
       longName, 'Top level · here']);
-    assert.equal(await menu.getByRole('menuitem', { name: longName, exact: true }).getAttribute('title'), longName);
+    assert.equal(await menu.getByRole('menuitem', { name: longName, exact: true }).getAttribute('aria-description'), longName);
   };
   const open = async row => { if (await row.getAttribute('aria-expanded') === 'false') await row.click(); };
-  const expectParent = (page, id, parent) => page.waitForFunction(({ id, parent }) => {
+  const expectParent = (page, id, parent) => waitForRail(page, ({ id, parent }) => {
     const row = document.querySelector(`#outline .ol-folder[data-folder-id="${id}"]`);
     return row && (row.parentElement.closest('.ol-folder')?.dataset.folderId ?? null) === parent;
   }, { id, parent });
-  const expectRoot = (page, ids) => page.waitForFunction(ids => {
+  const expectRoot = (page, ids) => waitForRail(page, ids => {
     const rows = document.querySelectorAll('#outline .ol-outcome[data-workspace-id=w1] .ol-folder-list > .ol-folder');
     return ids.every((id, index) => rows[index]?.dataset.folderId === id);
   }, ids);
@@ -118,12 +119,16 @@ try {
   for (const id of deep.slice(0, -1)) await open(heading(page, id));
   const ownHeader = outcome(page).locator(':scope > .ol-row');
   const otherHeader = page.locator(`#outline .ol-outcome[data-workspace-id="${other}"] > .ol-row`);
-  for (const target of [heading(page, moving), heading(page, child), heading(page, deep.at(-1)), ownHeader, otherHeader]) {
+  const movingHeader = heading(page, moving);
+  for (const target of [movingHeader, heading(page, child), heading(page, deep.at(-1)), ownHeader, otherHeader]) {
     const before = report.commands.length;
     await target.scrollIntoViewIfNeeded();
     await drag(page, heading(page, moving), target);
-    assert.equal(await page.locator('[data-folder-drop]').count(), 0);
-    assert.equal(await line(page).isVisible(), false);
+    // The held block marks its current slot. The root can also stay put.
+    const held = target === movingHeader;
+    assert.equal(await page.locator('[data-folder-drop]').count(), held || target === ownHeader ? 1 : 0,
+      'dragging over ' + await target.textContent() + ', cue on ' + await page.locator('[data-folder-drop]').allTextContents());
+    assert.equal(await line(page).isVisible(), held);
     await page.mouse.up();
     await tag(page).waitFor({ state: 'detached' });
     assert.equal(report.commands.length, before);

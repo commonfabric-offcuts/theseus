@@ -2513,6 +2513,11 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-size:.82rem
 }
 .for-you-window[data-folded="false"] .for-you-empty-byline{display:none}
+/* Keep each count with its label, even in a manually narrowed bar. */
+.for-you-window[data-folded="true"]:has(.for-you-empty-byline){grid-template-rows:minmax(42px,auto)}
+.for-you-window[data-folded="true"] .for-you-empty-byline{
+  display:flex;flex-wrap:wrap;line-height:1.25;padding-block:.2rem
+}
 .phone-header-center {
   display: flex;
   justify-content: center;

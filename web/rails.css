@@ -929,6 +929,9 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 .ol-topic-drop-line { position:fixed;pointer-events:none;z-index:79;block-size:2px;background:var(--accent) }
 .ol-topic-drag-ghost { inset:0 auto auto 0;inline-size:1px;block-size:1px }
 .ol-topic-drag-tag {
+  left:var(--drag-x);
+  top:var(--drag-y);
+  transform:translate(min(0px,100vw - var(--drag-x) - 100% - 8px),min(0px,100vh - var(--drag-y) - 100% - 8px));
   display:flex;
   box-sizing:border-box;
   width:max-content;
