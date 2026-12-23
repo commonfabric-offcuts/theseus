@@ -6,6 +6,7 @@ import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { mountToast } from './toast-tray.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
+const updateCoversItem = { key: 'update-covers', glyph: 'refresh' };
 const coverUpdates = count => `${count} cover update${count === 1 ? '' : 's'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
 const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
@@ -267,8 +268,8 @@ export class DossierSetMenu {
       Number.isSafeInteger(item.cover_revision) && item.cover_revision >= 0)
       .map(({ message_id, cover_revision }) => ({ message_id, cover_revision }));
     if (covers.length) items.push({
-      key: 'cover-refresh', label: `Update ${covers.length} ${covers.length === 1 ? 'cover' : 'covers'}`, glyph: 'refresh',
-      act: () => this.batch(session, 'stack.cover_refresh', {}, covers, 'cover-refresh'),
+      ...updateCoversItem, label: `Update ${covers.length} ${covers.length === 1 ? 'cover' : 'covers'}`,
+      act: () => this.batch(session, 'stack.cover_refresh', {}, covers, updateCoversItem.key),
     });
     if (handles.bootstrap.actor_kind === 'human') {
       items.push({ key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => {
@@ -314,7 +315,7 @@ export class DossierSetMenu {
     const pending = this.pending.get(this.scope(handles));
     if (pending?.running && pending.args.act === 'stack.cover_refresh') {
       session.pendingRefresh = pending;
-      items = [{ key: 'cover-refresh', label: 'Requesting cover updates…', glyph: 'refresh', disabled: true }];
+      items = [{ ...updateCoversItem, label: 'Requesting cover updates…', disabled: true }];
     } else if (pending) {
       items = [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
         act: () => this.send(handles, pending) }];
