@@ -351,12 +351,16 @@ async function scene(width, look) {
       await commit({ method: 'targets', kind: 'outcome.kind_set', args: { kind: 'reach' } });
       await commit({ method: 'targets', kind: 'outcome.reach',
         args: { words: 'The new trail map is ready.', unmet_confirmed: true } });
+      const light = await api.view('outcome_light', { workspace_id: 'w1' });
+      assert.equal(light.lead.kind, 'reached');
       await visit(conversation.topic_id);
-      await page.locator('#outcome-kept').waitFor();
+      const compact = card.locator('.wh-depth[aria-expanded="false"]');
+      await compact.waitFor();
+      await card.locator('.wh-heartbeat, .wh-update').first().waitFor({ state: 'detached' });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const header = card.locator('.wh-top');
       for (const attempt of [1, 2]) {
-        await card.locator('.wh-depth[aria-expanded="false"]').waitFor();
+        await compact.waitFor();
         await press(depth);
         const lighter = header.locator('.wh-depth[aria-expanded="true"]');
         await lighter.waitFor();
@@ -372,7 +376,7 @@ async function scene(width, look) {
         if (attempt === 1) await shot('outcome-reached-rich');
         await press(lighter);
       }
-      await card.locator('.wh-depth[aria-expanded="false"]').waitFor();
+      await compact.waitFor();
     }
     assert.deepEqual(log.failures, []);
     console.log('PASS', key, before ? 'control' : 'candidate');
