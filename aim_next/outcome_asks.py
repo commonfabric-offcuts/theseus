@@ -91,6 +91,22 @@ def record_asks_read(db):
         _record_asks_read.reset(token)
 
 
+_RECORD_ASK = (
+    "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
+    "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1"
+)
+
+
+def record_ask_ids(db, workspaces):
+    """The record_ask test for a batch of {ask ID: outcome ID}."""
+    if not workspaces:
+        return set()
+    receipt = _RECORD_ASK.replace(":workspace", "candidate.value").replace(":ask", "candidate.key")
+    return {mid for (mid,) in db.execute(
+        "SELECT candidate.key FROM json_each(?) candidate WHERE EXISTS (" + receipt + ")",
+        (json.dumps(workspaces),))}
+
+
 def record_ask(db, message_id, workspace_id, topic_id):
     """Whether a record names message_id as its ask, open or settled: a target wording's (D8) or an
     owner-gated stage entry's (D24). Its record answers it, so a thumbs-up never does (item 239).
@@ -102,11 +118,7 @@ def record_ask(db, message_id, workspace_id, topic_id):
         receipts = selected.receipts(workspace_id)
         if receipts is not None:
             return message_id in receipts
-    return db.execute(
-        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
-        "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1",
-        {"workspace": workspace_id, "ask": message_id},
-    ).fetchone() is not None
+    return db.execute(_RECORD_ASK, {"workspace": workspace_id, "ask": message_id}).fetchone() is not None
 
 
 def release_held(store, db, message_id):

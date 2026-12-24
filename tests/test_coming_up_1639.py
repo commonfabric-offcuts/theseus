@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+"""Upcoming work shares one reader fence and one clock with the rail."""
+
+from contextlib import closing
+import http.client
+import json
+from threading import Thread
+import time
+from unittest.mock import patch
+
+from aim_next import action_schedules, delegation, snoozes, store as storage
+from aim_next.server import create_server
+from test_action_schedules_1637 import ScheduleCase, HOUR, MINUTE, NOW, HOURLY
+from test_cover_actions_1449 import CHECK, SEND
+import test_message_edit as edits
+import test_outline_order as outline
+import test_question_resolution_932 as questions
+
+
+class ComingUpCase(ScheduleCase):
+    member = edits.EditCase.member
+
+    def upcoming(self, actor="owner", now=NOW, **args):
+        with self.clock(now):
+            page = self.store.view(actor, "coming_up", args)
+        self.assertNotIn("error", page, page)
+        return page
+
+    def rail(self, actor="owner", now=NOW):
+        with self.clock(now):
+            page = self.store.view(actor, "workspace_topics", {"workspace_id": "w1"})
+        self.assertNotIn("error", page, page)
+        return next(row["coming_up"] for row in page["items"] if row["id"] == "t1")
+
+    def wiki(self, purpose="keeps", at="07:30", name="Ships", topic="t1"):
+        with patch("aim_next.wiki_records._now_ms", return_value=NOW):
+            return self.committed(self.command("wiki.create", dict(
+                name=name, purpose=purpose, keeper_id="agent-a", cadence="daily",
+                schedule=dict(at=at, timezone="UTC", aim="start")), {"topic_id": topic}))["wiki_id"]
+
+    def snooze(self, message, until, now=NOW):
+        with patch("aim_next.snoozes._now_ms", return_value=now):
+            self.committed(self.command("ask.snooze", {"until_ms": until}, {"message_id": message}))
+
+    def traced_read(self, read):
+        statements = []
+        connect = storage._connect
+
+        def traced(*args, **kwargs):
+            db, facts = connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, facts
+
+        with patch.object(storage, "_connect", side_effect=traced):
+            result = read()
+        return result, statements
+
+    def test_store_and_http_match_the_bound_instance_with_and_without_rows(self):
+        instance = self.store.instance_id
+        server = create_server(lambda: storage.Store(self.path, instance, expected_binding=self.binding),
+                               instance, "owner", self.path.parent, token="fixture-session")
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        headers = {"Origin": server.origin, "Authorization": "Bearer fixture-session",
+                   "Content-Type": "application/json"}
+        for total in (0, 1):
+            if total:
+                self.committed(self.config(HOURLY, now=int(time.time() * 1000)))
+            for scope in (None, "reader", "t1", "w1"):
+                args = {"scope": scope} if scope else {}
+                with self.subTest(total=total, scope=scope):
+                    direct = self.store.view("owner", "coming_up", args)
+                    with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                        conn.request("POST", "/api/view", json.dumps({"name": "coming_up", "args": args}), headers)
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        served = json.loads(response.read())
+                    self.assertEqual(served, direct)
+                    self.assertEqual(served.get("instance_id"), instance)
+                    self.assertEqual(served["total"], total)
+                    self.assertEqual(len(served["items"]), total)
+
+    def test_merge_before_limit_and_exclude_another_readers_timers(self):
+        self.committed(self.config(HOURLY))
+        wiki = self.wiki()
+        research = self.wiki("learns", "06:30", "Currents")
+        ask = questions.QuestionResolution932.ask(self, body="Time to leave?")
+        self.snooze(ask, NOW + 15 * MINUTE)
+        delivery = self.post("Draft", actor="agent-a", reply_to=self.root, intent="tell", addressees=["owner"])
+        self.committed(self.cover(self.root, {"payload": dict(kind="preview", message_id=delivery, text="Review")}, 1))
+        self.snooze(delivery, NOW + 2 * HOUR)
+        page = self.upcoming(scope="reader")
+        self.assertEqual(page["total"], 5)
+        items = page["items"]
+        self.assertEqual([(i["kind"], i["next_ms"]) for i in items],
+                         [(kind, NOW + offset * MINUTE) for kind, offset in
+                          [("snooze", 15), ("research", 30), ("action", 60), ("wiki", 90), ("snooze", 120)]])
+        self.assertEqual([i["target"] for i in items], [
+            dict(message_id=ask, until_ms=NOW + 15 * MINUTE, snooze_kind="ask"), dict(wiki_id=research),
+            dict(root_id=self.root, action_id="check", cover_revision=2), dict(wiki_id=wiki),
+            dict(message_id=delivery, until_ms=NOW + 2 * HOUR, snooze_kind="preview")])
+        self.assertIn("Review", items[-1]["what"])
+        for scope in ("w1", "t1", "reader"):
+            limited = self.upcoming(scope=scope, limit=2)
+            self.assertEqual((limited["total"], limited["items"]), (5, items[:2]))
+        self.assertEqual(self.rail(), [{key: row[key] for key in ("what", "next_ms", "waiting")} for row in items[:3]])
+        self.member("other-reader", True)
+        self.assertEqual([row["kind"] for row in self.upcoming("other-reader")["items"]], ["research", "action", "wiki"])
+        self.assertNotIn("Review", str(self.rail("other-reader")))
+
+    def test_risky_removed_paused_skipped_and_polling_plans_are_not_runs(self):
+        for plan in (dict(HOURLY, paused=True), dict(HOURLY, paused=False, skip_next_ms=NOW + HOUR),
+                     dict(kind="after_activity", min_gap_hours=2, tz="UTC")):
+            self.committed(self.config(plan))
+            self.assertEqual(self.upcoming()["total"], 0)
+        self.committed(self.config(HOURLY))
+        self.assertEqual(self.upcoming()["total"], 1)
+        self.committed(self.cover(self.root, {"actions": [dict(CHECK, risky="Check first"), SEND]}, 1))
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.committed(self.cover(self.root, {"actions": [SEND]}, 2))
+        self.assertEqual(self.rail(), [])
+
+    def test_once_confirmation_survives_removal_of_due_key_until_answer(self):
+        due = NOW + HOUR
+        self.committed(self.config(dict(kind="once", once_at=due, tz="UTC", confirm_first=True)))
+        self.tick(due)
+        ask = self.action(due)["ask_id"]
+        now = due + MINUTE
+        item, = self.upcoming(now=now)["items"]
+        self.assertTrue(item["waiting"] and item["can_run"] and item["can_skip"])
+        self.assertFalse(item["can_pause"])
+        self.assertEqual(item["ask_id"], ask)
+        self.assertEqual(self.rail(now=now), [dict(what=CHECK["text"], next_ms=now, waiting=True, ask_id=ask)])
+        self.assertEqual(self.upcoming("agent-b", now)["items"], [])
+        with self.clock(now):
+            self.committed(self.command("message.choose", {"ordinal": 1}, {"message_id": ask}, {"message_revision": 1}))
+        self.assertEqual(self.upcoming(now=now)["total"], 0)
+
+    def test_recurring_confirmation_replaces_successor_until_expiry_and_respects_snooze(self):
+        self.committed(self.config(dict(HOURLY, confirm_first=True)))
+        due = NOW + HOUR
+        self.tick(due)
+        ask = self.action(due)["ask_id"]
+        item, = self.upcoming(now=due)["items"]
+        self.assertEqual(item["ask_id"], ask)
+        self.assertNotIn(ask, str(self.upcoming("agent-b", due)))
+        self.snooze(ask, due + MINUTE, now=due)
+        self.assertEqual([i["kind"] for i in self.upcoming(now=due)["items"]], ["snooze"])
+        self.assertTrue(self.upcoming(now=due + MINUTE)["items"][0]["waiting"])
+        self.assertFalse(self.upcoming(now=due + HOUR)["items"][0]["waiting"])
+
+    def test_rail_rolling_day_is_half_open(self):
+        due = NOW + 24 * HOUR
+        self.committed(self.config(dict(kind="once", once_at=due, tz="UTC")))
+        self.assertEqual(self.upcoming()["total"], 1)
+        self.assertEqual(self.rail(), [])
+        self.assertEqual(self.rail(now=NOW + 1), [dict(what=CHECK["text"], next_ms=due, waiting=False)])
+        self.assertEqual(self.rail(now=due), self.rail(now=NOW + 1))
+        self.assertEqual(self.rail(now=due + 1), [])
+
+    def test_topic_access_and_write_permissions(self):
+        self.committed(self.config(HOURLY))
+        self.wiki()
+        self.assertEqual(self.upcoming("outsider")["total"], 0)
+        for scope in ("w1", "t1"):
+            self.rejected(self.store.view("outsider", "coming_up", {"scope": scope}), "FORBIDDEN")
+        self.member("outsider", True)
+        self.assertEqual(self.upcoming("outsider")["total"], 2)
+        self.assertFalse(any(r[key] for r in self.upcoming("outsider")["items"]
+                             for key in ("can_skip", "can_pause", "can_run")))
+        self.participation("outsider", True)
+        action = self.upcoming("outsider")["items"][0]
+        self.assertTrue(action["can_run"])
+        self.assertFalse(action["can_pause"] or action["can_skip"])
+        self.assertTrue(all(self.upcoming()["items"][0][key] for key in ("can_skip", "can_pause", "can_run")))
+        self.post("I wrote here", actor="outsider")
+        self.participation("outsider", False)
+        self.assertTrue(self.upcoming("outsider")["items"][0]["can_run"])
+        self.member("outsider", False)
+        self.assertEqual(self.upcoming("outsider")["total"], 0)
+        version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"}, {"topic_revision": version}))
+        self.assertEqual(self.upcoming()["total"], 0)
+
+    def test_topic_outcome_and_incremental_rows_have_the_same_scope(self):
+        outline.OutlineOrderCase.topic(self, "t2")
+        self.committed(self.config(HOURLY))
+        self.wiki(topic="t2")
+        self.assertEqual(self.upcoming(scope="w1")["total"], 2)
+        self.assertEqual([r["kind"] for r in self.upcoming(scope="t2")["items"]], ["wiki"])
+        self.assertEqual([r["kind"] for r in self.upcoming(scope="t1")["items"]], ["action"])
+        with self.clock(NOW):
+            scope = {"kind": "workspace", "id": "w1"}
+            cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
+            self.post("A fresh update")
+            delta = self.store.view("owner", "changes", dict(windows=[dict(scope=scope, cursor=cursor)], project=True))
+            changed, = delta["topics"]
+            self.assertEqual(changed["coming_up"], self.rail())
+            page = self.store.view("owner", "workspace_topics", dict(workspace_id="w1", limit=1, build=False))
+            first, = page["items"]
+            self.assertEqual(first["id"], "t2")
+            self.assertEqual([row["what"] for row in first["coming_up"]], ["Ships"])
+            self.assertEqual(page["conversation_topic"]["coming_up"], [])
+
+    def test_topic_only_access_does_not_grant_wiki_access(self):
+        self.committed(self.config(HOURLY))
+        self.wiki()
+        self.participation("other-reader", True)
+        self.assertEqual([i["kind"] for i in self.upcoming("other-reader", scope="t1")["items"]], ["action"])
+        self.rejected(self.store.view("other-reader", "coming_up", {"scope": "w1"}), "FORBIDDEN")
+
+    def test_timer_lookup_seeks_the_cover_payload_index_and_uses_current_words(self):
+        ask = questions.QuestionResolution932.ask(self, body="Original question?")
+        self.snooze(ask, NOW + HOUR)
+        self.committed(self.command("message.edit", {"body": "Revised question?"}, {"message_id": ask},
+                                    {"message_revision": 1}, actor="agent-a"))
+        page, statements = self.traced_read(self.upcoming)
+        item, = page["items"]
+        self.assertEqual(item["what"], "agent-a: Revised question?")
+        query, = [q for q in statements if "INDEXED BY cover_payloads" in q]
+        with closing(storage._connect(self.path)[0]) as db:
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query)]
+        self.assertTrue(any("SEARCH" in line and "cover_payloads" in line for line in plan), plan)
+        self.assertEqual(self.upcoming(now=NOW + HOUR)["total"], 0)
+        self.assertEqual(self.rail(now=NOW + HOUR), [])
+
+    def preview_timer(self, root=None):
+        root = root or self.post("A proposal")
+        mid = self.post("Draft", actor="agent-a", reply_to=root, intent="tell", addressees=["owner"])
+        self.committed(self.cover(root, {"payload": dict(kind="preview", message_id=mid, text="Review")}))
+        self.snooze(mid, NOW + HOUR)
+        return root, mid
+
+    def test_snoozed_preview_requires_current_outcome_owner(self):
+        self.member("other-reader", True)
+        self.preview_timer()
+        root = self.post("Second proposal")
+        other = self.post("Check copy", actor="agent-a", reply_to=root, intent="ask", addressees=["agent-b"])
+        self.committed(self.cover(root, {"payload": dict(kind="preview", message_id=other, text="Ready")}))
+        self.snooze(other, NOW + HOUR)
+        self.assertEqual(self.upcoming()["total"], 2)
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.owner_set", {"owner_id": "other-reader"}, {"workspace_id": "w1"},
+                                    {"workspace_revision": version}))
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.rail(), [])
+        self.assertEqual(self.upcoming("other-reader")["total"], 0)
+
+    def test_hidden_wait_sources_do_not_leave_a_clock(self):
+        ask = questions.QuestionResolution932.ask(self)
+        self.snooze(ask, NOW + HOUR)
+        self.assertEqual(self.upcoming()["total"], 1)
+        with patch("aim_next.message_edit.withheld", side_effect=lambda mid: mid == ask):
+            self.assertEqual(self.upcoming()["total"], 0)
+            self.assertEqual(self.rail(), [])
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": ask}, {"aside_revision": 0}))
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.rail(), [])
+        self.post("Please take a look", actor="agent-a", reply_to=ask, intent="tell", addressees=["owner"])
+        self.assertEqual(self.upcoming()["total"], 1)
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": ask}, {"trash_revision": 0}))
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.rail(), [])
+
+    def test_snoozed_deliveries_and_reader_placements_are_batched(self):
+        def measure():
+            # Trace the clock separately from existing cover wait counts.
+            read_count = len(self.traced_read(self.upcoming)[1])
+            attach, statements = storage.coming_up.attach, []
+
+            def traced(store, db, actor, rows, timers):
+                db.set_trace_callback(statements.append)
+                try:
+                    attach(store, db, actor, rows, timers)
+                finally:
+                    db.set_trace_callback(None)
+
+            with patch.object(storage.coming_up, "attach", side_effect=traced) as clock:
+                self.rail()
+                clock.assert_called_once()
+            self.assertTrue(statements)
+            return read_count, len(statements)
+
+        self.committed(self.command("stack.trash", {"trashed": True}, self.target, {"trash_revision": 0}))
+        self.preview_timer()
+        before = measure()
+        for _ in range(4):
+            self.preview_timer()
+        self.assertEqual(self.upcoming()["total"], 5)
+        self.assertEqual(len(self.rail()), 3)
+        self.assertEqual(measure(), before)
+
+    def test_settled_preview_does_not_return_with_a_stale_timer(self):
+        for method in ("thumb", "reply"):
+            root, delivery = self.preview_timer()
+            ask = questions.QuestionResolution932.ask(self, reply_to=root)
+            timer = snoozes.record_key("owner", delivery)
+            saved = self.sql("SELECT value FROM metadata WHERE key=?", (timer,))[0][0]
+            if method == "thumb":
+                self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask},
+                                            {"thumb_revision": 0}))
+            else:
+                self.post("Looks fine", reply_to=ask, intent="tell", addressees=["agent-a"])
+            self.sql("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (timer, saved))
+            self.assertEqual(self.upcoming()["total"], 0)
+            self.assertEqual(self.rail(), [])
+
+    def test_delegated_reader_does_not_get_schedule_controls(self):
+        self.committed(self.config(HOURLY))
+        token = delegation.current_act.set(delegation.Act("agent-a", "owner", "w1", 1))
+        try:
+            item, = self.upcoming()["items"]
+            self.assertFalse(item["can_skip"] or item["can_pause"])
+        finally:
+            delegation.current_act.reset(token)
+        item, = self.upcoming()["items"]
+        self.assertTrue(item["can_skip"] and item["can_pause"])
+
+    def test_displaced_or_incomplete_recurring_confirmation_is_not_actionable(self):
+        self.committed(self.config(dict(HOURLY, confirm_first=True)))
+        due = NOW + HOUR
+        self.tick(due)
+        self.assertTrue(self.upcoming(now=due)["items"][0]["waiting"])
+        key = action_schedules.STATE + self.root + ":check"
+        for field, value in (("last_target_ms", due - 1), ("next_due_ms", None)):
+            with self.subTest(field=field):
+                with closing(storage._connect(self.path)[0]) as db, db:
+                    state = action_schedules.read_state(db, self.root, "check")
+                    state.update(last_target_ms=due)
+                    state[field] = value
+                    action_schedules._put(db, key, storage._json(state))
+                self.assertFalse(any(item["waiting"] for item in self.upcoming(now=due)["items"]))
+                self.assertFalse(any(item["waiting"] for item in self.rail(now=due)))
+
+    def test_unreadable_scopes_and_missing_ids_have_one_refusal(self):
+        errors = [self.store.view("outsider", "coming_up", {"scope": scope})["error"]
+                  for scope in ("t1", "w1", "no-such-scope")]
+        self.assertEqual(errors[0]["code"], "FORBIDDEN")
+        self.assertEqual(errors, [errors[0]] * 3)
+
+    def test_invalid_arguments(self):
+        for args in (dict(actor="other-reader"), dict(scope=[]), dict(scope=""), dict(limit=True), dict(limit=0)):
+            self.rejected(self.store.view("owner", "coming_up", args), "INVALID_ARGUMENT")
+
+    def test_fixed_query_count_for_many_scheduled_rows(self):
+        def measured(read):
+            _, statements = self.traced_read(read)
+            self.assertEqual(sum("FROM json_each(" in q and "AS writer" in q for q in statements), 1)
+            return len(statements)
+
+        self.wiki()
+        baseline = [measured(read) for read in (self.upcoming, self.rail)]
+        for i in range(8):
+            topic = f"other-{i}"
+            outline.OutlineOrderCase.topic(self, topic)
+            self.wiki(name=f"Ships {i}", topic=topic)
+        self.wiki(name="First")
+        self.wiki(name="Second")
+        self.wiki(name="Third")
+        self.assertEqual(self.upcoming()["total"], 12)
+        self.assertEqual(len(self.rail()), 3)
+        self.assertEqual([measured(read) for read in (self.upcoming, self.rail)], baseline)
