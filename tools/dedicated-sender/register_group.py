@@ -12,13 +12,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE if HERE == Path("/Library/TheseusMessages") else HERE.parent))
 from imessage_helper import approved
-from imessage_spool import GROUP, Refused, publish, read_file, require
+import imessage_spool as wire
+from imessage_spool import Refused, publish, read_file, require
 
 
 def register(state, alias, ask, display):
     info = state.lstat()
+    group_pattern = getattr(wire, 'GROUP', None)
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-            and stat.S_IMODE(info.st_mode) == 0o700 and GROUP.fullmatch(alias))
+            and stat.S_IMODE(info.st_mode) == 0o700)
+    require(group_pattern is not None and group_pattern.fullmatch(alias))
     target = state / "approved-groups.json"
     require(not target.exists() and not target.is_symlink())
     raw = read_file(state / "approved-recipients", 65536, private=True)

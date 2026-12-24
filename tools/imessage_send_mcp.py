@@ -10,35 +10,47 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imessage_spool import GROUP, ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
+import imessage_spool as wire
+from imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
 
 
 FRAME_LIMIT = 1024 * 1024
 PROTOCOL_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 TOOL = {
     'name': 'send_imessage',
-    'description': ('Send an explicitly requested iMessage. For a shared thread supply only group (approved alias). '
-                    'For individual messages supply only recipients. Never substitute individual messages for a group. '
+    'description': ('Send an explicitly requested iMessage separately to each approved recipient. '
                     'Use a unique stable ID per send. Never retry an unconfirmed send under another ID.'),
     'inputSchema': {
         'type': 'object',
         'properties': {
             'id': {'type': 'string', 'pattern': '^' + ID.pattern + '$',
                    'description': 'Opaque request ID. Reuse only to retrieve this same operation.'},
-            'group': {'type': 'string', 'pattern': '^' + GROUP.pattern + '$',
-                      'description': 'Private alias of an approved three-person chat. Omit recipients.'},
             'recipients': {'type': 'array', 'minItems': 1, 'maxItems': 100, 'uniqueItems': True,
                            'items': {'type': 'string', 'description': 'Email or phone number with + and country code.'}},
             'text': {'type': 'string', 'minLength': 1},
             'attachments': {'type': 'array', 'maxItems': 3, 'items': {'type': 'string'},
                             'description': 'Absolute PNG, JPEG or GIF paths, up to 10 MB each and 20 MB total.'},
         },
-        'required': ['id', 'text'],
-        'oneOf': [{'required': ['recipients']}, {'required': ['group']}],
+        'required': ['id', 'recipients', 'text'],
         'additionalProperties': False,
     },
     'annotations': {'readOnlyHint': False, 'destructiveHint': True, 'idempotentHint': True, 'openWorldHint': True},
 }
+GROUP = getattr(wire, 'GROUP', None)
+if GROUP is not None:
+    TOOL['description'] = (
+        'Send an explicitly requested iMessage. For a shared thread supply only group (approved alias). '
+        'For individual messages supply only recipients. Never substitute individual messages for a group. '
+        'Use a unique stable ID per send. Never retry an unconfirmed send under another ID.'
+    )
+    schema = TOOL['inputSchema']
+    schema['properties']['group'] = {
+        'type': 'string', 'pattern': '^' + GROUP.pattern + '$',
+        'description': 'Private alias of an approved three-person chat. Omit recipients.',
+    }
+    schema['required'] = ['id', 'text']
+    schema['oneOf'] = [{'required': ['recipients']}, {'required': ['group']}]
+
 OUTCOMES = {
     'sent': 'sent — Messages accepted the commands. Attachment transfer and device delivery are unverified. Do not resend.',
     'refused': 'refused — Check the ID, recipients or group, text, private approvals and image files.',
@@ -48,8 +60,9 @@ OUTCOMES = {
 
 
 def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
+    wire_options = {'allow_group': True} if GROUP is not None else {}
     try:
-        key = fields(arguments)
+        key = fields(arguments, **wire_options)
     except (Refused, ValueError):
         return 'refused'
     result_path = spool / 'receipts' / (key + '.json')
@@ -61,7 +74,7 @@ def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
         # An unreadable receipt cannot prove that no send took place.
         return 'no receipt'
     try:
-        _, request = pack(arguments)
+        _, request = pack(arguments, **wire_options)
     except (Refused, ValueError, OSError, RecursionError):
         return 'refused'
 

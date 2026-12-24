@@ -44,7 +44,7 @@ class SenderTests(unittest.TestCase):
         self.fname = spool.key_for(self.msg["id"]) + ".json"
 
     def queue(self, seconds=30):
-        key, request = spool.pack(self.msg)
+        key, request = spool.pack(self.msg, allow_group=True)
         spool.publish(self.req / (key + ".json"), dict(expires=time.time()+seconds, request=request))
 
     def fake(self, status=0, fail_at=0, *, outbox=None):
@@ -171,6 +171,35 @@ class SenderTests(unittest.TestCase):
         bridge.helper.drain(self.root, self.state, runner=legacy_runner)
         self.verify("refused")
 
+    def test_group_with_legacy_spool_refuses_and_drains_individual(self):
+        self.register_group()
+        self.queue()
+        key, individual = spool.pack(dict(id="next-individual", recipients=[PHONE], text=TEXT))
+        individual_name = key + ".json"
+        spool.publish(self.req / individual_name, dict(expires=time.time() + 30, request=individual))
+
+        unpack = spool.unpack
+
+        def legacy_unpack(request, key):
+            return unpack(request, key)
+
+        with patch.object(spool, "GROUP", None), patch.object(bridge.helper, "unpack", legacy_unpack):
+            self.assertEqual(self.drain(), b"D")
+        self.verify("refused")
+        self.verify("sent", individual_name)
+
+    def test_group_wire_requires_explicit_codec_opt_in(self):
+        self.register_group()
+        with self.assertRaises(spool.Refused):
+            spool.fields(self.msg)
+        with self.assertRaises(spool.Refused):
+            spool.pack(self.msg)
+
+        key, request = spool.pack(self.msg, allow_group=True)
+        with self.assertRaises(spool.Refused):
+            spool.unpack(request, key)
+        self.assertEqual(spool.unpack(request, key, allow_group=True), [])
+
     def test_group_only_from_private_pair(self):
         self.register_group()
         valid = self.groups.read_text()
@@ -202,9 +231,9 @@ class SenderTests(unittest.TestCase):
         self.assertNotIn("recipients", mcp.TOOL["inputSchema"]["required"])
         self.register_group()
         for alias in ["", "Mixed Case", "../foo", "x" * 49, True, 1, [], None, "ok\n"]:
-            self.assertRaises(spool.Refused, spool.pack, dict(self.msg, group=alias))
-        self.assertRaises(spool.Refused, spool.pack, dict(self.msg, recipients=[PHONE, EMAIL]))
-        self.assertRaises(spool.Refused, spool.pack, dict(id="missing", text=TEXT))
+            self.assertRaises(spool.Refused, spool.pack, dict(self.msg, group=alias), allow_group=True)
+        self.assertRaises(spool.Refused, spool.pack, dict(self.msg, recipients=[PHONE, EMAIL]), allow_group=True)
+        self.assertRaises(spool.Refused, spool.pack, dict(id="missing", text=TEXT), allow_group=True)
 
     def test_denied_then_allowed_does_not_replay(self):
         self.queue()

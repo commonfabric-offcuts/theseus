@@ -16,7 +16,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imessage_spool import (GROUP, HANDLES, check_handles, RECEIPT_TIMEOUT, REQUEST_LIMIT, Refused, key_for,
+import imessage_spool as wire
+from imessage_spool import (HANDLES, RECEIPT_TIMEOUT, REQUEST_LIMIT, Refused, key_for,
                             publish, read_file, read_json, receipt, require, unpack)
 
 
@@ -64,9 +65,9 @@ def approved_group(state, alias):
 
     encoded = read_file(state / 'approved-groups.json', 65536, private=True)
     groups = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
-    require(isinstance(groups, dict) and alias in groups and all(GROUP.fullmatch(k) for k in groups))
+    require(isinstance(groups, dict) and alias in groups and all(wire.GROUP.fullmatch(k) for k in groups))
     pair = groups[alias]
-    check_handles(pair)
+    wire.check_handles(pair)
     require(len(pair) == 2)
     return approved(state, pair)
 
@@ -131,11 +132,13 @@ def process(path, state, runner, *, outbox=None):
         envelope = read_json(path, REQUEST_LIMIT)
         require(isinstance(envelope, dict) and envelope.keys() == {'expires', 'request'})
         request = envelope['request']
-        images = unpack(request, key)
-        if 'group' in request:
-            require(callable(getattr(runner, 'send_group', None)))
+        if isinstance(request, dict) and 'group' in request:
+            require(getattr(wire, 'GROUP', None) is not None
+                    and callable(getattr(runner, 'send_group', None)))
+            images = unpack(request, key, allow_group=True)
             recipients = approved_group(state, request['group'])
         else:
+            images = unpack(request, key)
             recipients = approved(state, request['recipients'])
         require(type(envelope['expires']) in (int, float))
     except INVALID:

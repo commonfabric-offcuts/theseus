@@ -47,12 +47,12 @@ def check_handles(recipients):
     require(len({r.lower() for r in recipients}) == len(recipients))
 
 
-def fields(request):
+def fields(request, *, allow_group=False):
     require(isinstance(request, dict) and {'id', 'text'} <= request.keys()
             and not request.keys() - {'id', 'recipients', 'group', 'text', 'attachments'})
     require(('group' in request) != ('recipients' in request))
     if 'group' in request:
-        require(isinstance(request['group'], str) and GROUP.fullmatch(request['group']))
+        require(allow_group and isinstance(request['group'], str) and GROUP.fullmatch(request['group']))
     else:
         check_handles(request['recipients'])
     key = key_for(request['id'])
@@ -102,9 +102,9 @@ def local_image(name, remaining):
     return suffix, data
 
 
-def pack(request):
+def pack(request, *, allow_group=False):
     """Copy validated images without exposing names or source paths to the helper."""
-    key = fields(request)
+    key = fields(request, allow_group=allow_group)
     images, remaining = [], TOTAL_LIMIT
     for name in request.get('attachments', []):
         suffix, data = local_image(name, remaining)
@@ -113,8 +113,9 @@ def pack(request):
     return key, dict(request, attachments=images)
 
 
-def unpack(request, key):
-    require(fields(request) == key)
+def unpack(request, key, *, allow_group=False):
+    # A helper built for individual delivery still calls the two-argument form.
+    require(fields(request, allow_group=allow_group) == key)
     images, remaining = [], TOTAL_LIMIT
     for image in request.get('attachments', []):
         require(isinstance(image, dict) and image.keys() == {'suffix', 'data'})
