@@ -228,7 +228,7 @@ test('a phone Reply survives a metadata refresh and repeat taps share the pendin
   await row.replyButton.onclick();
   setAnswer({ count: 1, items: [{ ...item, topic_title: 'New topic name' }] });
   await fy.load();
-  assert.equal(fy.rows.get('r1'), row);
+  assert.ok(fy.rows.get('r1') === row, 'the pending reply keeps its original host');
   assert.equal(calls, 1);
   gate.resolve();
   await pending;
