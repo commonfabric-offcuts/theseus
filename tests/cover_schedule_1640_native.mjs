@@ -35,14 +35,14 @@ async function setup(topic, actor, agent, command) {
   const view = async () => (await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } }));
   await act('stack.birth', { nature: 'Tracking', reply_id: answer, stands: 'Fog until 10, then clear.',
     done_when: 'The crew gets a forecast each morning.' });
-  const definitions = [
+  const scheduleActions = [
     { id: 'forecast', owner: agent, text: 'Update the forecast' },
     { id: 'tide', owner: agent, text: 'Check the tide tables' },
     { id: 'winds', owner: agent, text: 'Compare wind forecasts' },
     { id: 'publish', owner: agent, text: 'Send the bulletin', risky: 'The bulletin goes to every crew.' },
   ];
-  await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: definitions });
-  const changeWarning = () => act('stack.cover', { actions: definitions.map(action =>
+  await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: scheduleActions });
+  const changeWarning = () => act('stack.cover', { actions: scheduleActions.map(action =>
     action.id === 'publish' ? { ...action, risky: 'Also sends to visitors.' } : action) });
   for (let i = 0; i < 10; i++) {
     const failed = i === 8;
