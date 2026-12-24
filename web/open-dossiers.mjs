@@ -15,6 +15,7 @@ import { mountToast } from './toast-tray.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
 import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
+import { clock, dayStart, nextDayStart } from './times.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
@@ -22,7 +23,8 @@ const PAGE = 40;
 const rowCursors = new WeakMap();
 export const NOTICE_DOCK_ROOT = '@notices';
 const ROW = 'button[data-open-dossier]';
-const DOCK_STOP = `${ROW}, button[data-open-notices]`;
+const SLEEPING = 'button[data-snoozed-dossier]';
+const DOCK_STOP = `${ROW}, ${SLEEPING}, button[data-open-notices]`;
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const refillReleases = (fold, page) => fold.settled && fold.page === page;
@@ -86,18 +88,28 @@ function movingPage(answer) {
   return { ...moving, commit_seq: answer.commit_seq };
 }
 
+export function dossierWakeTime(ms, now = clock.now()) {
+  const when = new Date(ms);
+  const today = dayStart(ms) === dayStart(now);
+  const time = when.toLocaleTimeString('en-US', { hour: 'numeric',
+    ...(today || when.getMinutes() ? { minute: '2-digit' } : {}) });
+  if (today) return time;
+  if (dayStart(ms) === nextDayStart(now)) return 'Tomorrow ' + time;
+  return when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + time;
+}
+
 function dossierPage(tag = null) {
-  return { tag, items: new Map(), cursor: null, moreRequest: null, dirty: true };
+  return { tag, items: new Map(), snoozed: [], cursor: null, moreRequest: null, dirty: true };
 }
 
 // The popup and rail share the unfiltered page. A selected tag gives only the
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
-  constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
+  constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
     focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, feedInvalidated, openNotices,
     doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
     this.feedInvalidated = feedInvalidated;
@@ -323,8 +335,12 @@ export class OpenDossiers {
     };
     box.append(list, note, more);
     const cancelSwipe = this.listenForSwipe(box);
-    const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
-      (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
+    const cancelMenu = menuDoor(box, target => target.closest?.(`${ROW}, ${SLEEPING}`),
+      (row, at) => {
+        if (!row.dataset.snoozedDossier) return this.openMenu(row, at);
+        this.activeMenu?.close(false);
+        if (this.readCurrent()) this.activeMenu = this.snoozeMenu(row, at, row.snooze);
+      }, { clearSecondarySelection: true });
     const view = { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe, pointerOver: false, orderDeferred: false };
     view.applyOrder = () => queueMicrotask(() => {
       if (!box.isConnected || !this.readCurrent() || this.holdsRowOrder(view)) return;
@@ -379,7 +395,7 @@ export class OpenDossiers {
       if (!box.clientHeight) return null;
       const top = box.getBoundingClientRect().top + box.clientTop;
       const edge = top + box.clientHeight + .5;
-      rows ??= Array.from(list.children).filter(row => !row.hidden);
+      rows ??= [...list.children, ...(box.querySelector('.snoozed-dossier-rows')?.children ?? [])].filter(row => !row.hidden);
       // Search ordered row bottoms, including any row clipped at the edge.
       let first = 0, last = rows.length;
       while (first < last) {
@@ -1066,6 +1082,7 @@ export class OpenDossiers {
     const request = page.moreRequest;
     const append = request && !page.dirty && page.cursor !== null;
     const items = new Map(append ? page.items : []);
+    let snoozed = append ? page.snoozed ?? [] : [];
     const full = Boolean((this.singleDossier || this.noticesOpen || this.noticesLoading) && page === this.unfiltered);
     const want = full ? Infinity : request ? request.offset + PAGE : Math.max(page.items.size, PAGE);
     let cursor = append ? page.cursor : null;
@@ -1087,6 +1104,7 @@ export class OpenDossiers {
           page.dirty = true;
           return;
         }
+        if (!cursor) snoozed = answer.snoozed ?? [];
         if (summary && answer.next_cursor) moving = movingPage(answer);
         for (const row of answer.items) {
           rowCursors.set(row, cursor);
@@ -1130,6 +1148,8 @@ export class OpenDossiers {
         if (full) page.fullRetries = 0;
         // Keep the displayed extent and controls while replaying its pages.
         page.items = items;
+        // A snoozed root is never a candidate for the center or Moving.
+        page.snoozed = snoozed.filter(row => !items.has(row.root_id));
         const notices = cursor === null ? [...items.values()].filter(row => row.notice) : null;
         page.noticeCount = notices?.length ?? noticeCount;
         page.noticeUnread = notices ? notices.reduce((count, row) => count + row.unread, 0) : noticeUnread;
@@ -1996,11 +2016,68 @@ export class OpenDossiers {
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
     this.paintNoticesRow(view, noticeCount);
+    this.paintSnoozed(view, page.snoozed);
     const { words, hideMore, moreWords } = this.listStatus(page);
     if (view.words !== words) { view.words = words; showLine(note, words); }
     if (more.hidden !== hideMore) more.hidden = hideMore;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
     view.below?.schedule();
+  }
+
+  paintSnoozed(view, rows) {
+    if (!rows?.length && !view.sleeping) return;
+    if (!view.sleeping) {
+      const heading = element(this.doc, 'h3', 'snoozed-heading');
+      const list = element(this.doc, 'ul', 'open-dossiers-rows snoozed-dossier-rows');
+      list.setAttribute('aria-label', 'Snoozed dossiers');
+      view.box.append(heading, list);
+      view.sleeping = { heading, list, buttons: new Map() };
+    }
+    const { heading, list, buttons } = view.sleeping;
+    heading.hidden = list.hidden = !rows.length;
+    const label = `Snoozed · ${rows.length}`;
+    if (heading.textContent !== label) heading.textContent = label;
+    const live = new Set(rows.map(row => row.root_id));
+    for (const [id, button] of buttons) if (!live.has(id)) {
+      if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
+      button.parentElement.remove();
+      buttons.delete(id);
+    }
+    let next = list.firstElementChild;
+    for (const row of rows) {
+      const id = row.root_id;
+      let button = buttons.get(id);
+      if (!button) {
+        const item = element(this.doc, 'li');
+        button = element(this.doc, 'button', 'open-dossier-row snoozed-dossier-row');
+        button.type = 'button';
+        if (view === this.rail?.list) button.tabIndex = -1;
+        button.dataset.snoozedDossier = id;
+        button.append(glyph('clock', this.doc, 14), element(this.doc, 'span', 'open-dossier-title'),
+          element(this.doc, 'time', 'snoozed-time'));
+        button.onclick = () => {
+          if (!this.readCurrent()) return;
+          this.close(false);
+          this.jump(id, undefined, { snoozed: true }).catch(this.failed);
+        };
+        item.append(button);
+        buttons.set(id, button);
+      }
+      if (button.snooze?.aside_revision !== row.aside_revision && this.activeMenu?.anchor === button)
+        this.activeMenu.close(false);
+      button.snooze = row;
+      const title = attachmentTitle(row) || row.title;
+      const when = dossierWakeTime(row.until_ms);
+      const caption = button.querySelector('.open-dossier-title'), time = button.querySelector('time');
+      if (caption.textContent !== title) caption.textContent = title;
+      if (time.textContent !== when) time.textContent = when;
+      const iso = new Date(row.until_ms).toISOString();
+      if (time.dateTime !== iso) time.dateTime = iso;
+      const label = title + ', snoozed until ' + when;
+      if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
+      if (button.parentElement !== next) list.insertBefore(button.parentElement, next);
+      next = button.parentElement.nextElementSibling;
+    }
   }
 
   paintNoticesRow(view, count) {
@@ -2039,7 +2116,7 @@ export class OpenDossiers {
     const loadingFirst = !page.items.size && count !== 0 && (busy || count === undefined);
     const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers yet.';
     const words = error ? 'Could not load Dossiers.' : loadingMore ? `Loading ${remaining} more…` :
-      loadingFirst ? 'Loading Dossiers…' : !page.items.size && count === 0 ? empty : '';
+      loadingFirst ? 'Loading Dossiers…' : !page.items.size && !page.snoozed?.length && count === 0 ? empty : '';
     const hideMore = loadingMore || !error && (this.singleDossier || page.cursor === null);
     const moreWords = error ? 'Try again' : `Show ${remaining} more`;
     return { words, hideMore, moreWords };
