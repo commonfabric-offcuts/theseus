@@ -168,6 +168,99 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.upcoming("other-reader")["total"], 0)
         self.assertEqual(self.upcoming("agent-a")["total"], 0)
 
+    def pending_once(self):
+        due = NOW + HOUR
+        self.committed(self.config(dict(kind="once", once_at=due, tz="UTC", confirm_first=True)))
+        self.tick(due)
+        ask = self.action(due)["ask_id"]
+        self.assertEqual(self.upcoming(now=due)["items"][0]["ask_id"], ask)
+        return due, ask
+
+    def assert_hidden_confirmation(self, due):
+        self.assertEqual(self.upcoming(now=due)["total"], 0)
+        self.assertEqual(self.rail(now=due), [])
+
+    def test_archived_or_trashed_confirmation_is_hidden(self):
+        due, ask = self.pending_once()
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, self.target, {"aside_revision": 0}))
+        self.assert_hidden_confirmation(due)
+        self.post("Please check", actor="agent-a", reply_to=ask, intent="tell", addressees=["owner"])
+        self.assertEqual(self.upcoming(now=due)["items"][0]["ask_id"], ask)
+        self.committed(self.command("stack.trash", {"trashed": True}, self.target, {"trash_revision": 0}))
+        self.assert_hidden_confirmation(due)
+
+    def test_displaced_stamp_cannot_offer_confirmation(self):
+        due, ask = self.pending_once()
+        with closing(storage._connect(self.path)[0]) as db, db:
+            db.execute("UPDATE metadata SET value=json_set(value,'$.slot_ms',?) WHERE key=?",
+                       (due - 1, "action-confirm:" + ask))
+        self.assert_hidden_confirmation(due)
+
+    def test_edited_confirmation_is_not_actionable(self):
+        due, ask = self.pending_once()
+        with closing(storage._connect(self.path)[0]) as db, db:
+            db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms) "
+                       "SELECT id,2,author_id,'fixture-edited-confirmation','Changed?',? FROM messages WHERE id=?",
+                       (due, ask))
+        self.assert_hidden_confirmation(due)
+
+    def test_snoozed_words_record_exposure_only_on_the_returned_page(self):
+        self.participation("other-reader", True)
+        ids = [self.post("Ask " + str(i), actor="other-reader", intent="ask", addressees=["owner"])
+               for i in range(2)]
+        for i, mid in enumerate(ids):
+            self.snooze(mid, NOW + HOUR + i)
+        self.post("Newer than both snoozed messages")
+        def seen():
+            return {mid for mid, in self.sql("SELECT message_id FROM message_first_exposures WHERE by='owner'")}
+        self.assertFalse(seen().intersection(ids))
+        first, = self.upcoming(limit=1)["items"]
+        self.assertEqual(first["what"], "other-reader: Ask 0")
+        self.assertEqual(seen().intersection(ids), {ids[0]})
+        self.assertEqual(self.rail()[1]["what"], "other-reader: Ask 1")
+        self.assertEqual(seen().intersection(ids), set(ids))
+
+    def test_reader_snoozes_follow_unfollow_but_local_clocks_keep_previews(self):
+        self.preview_timer()
+        ask = questions.QuestionResolution932.ask(self)
+        self.snooze(ask, NOW + HOUR)
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        self.assertEqual([r["target"]["message_id"] for r in self.upcoming()["items"]], [ask])
+        self.assertEqual(self.upcoming(scope="t1")["total"], 2)
+        self.assertEqual(self.upcoming(scope="w1")["total"], 2)
+        self.assertEqual(len(self.rail()), 2)
+        _, baseline = self.traced_read(self.upcoming)
+        for i in range(4):
+            self.preview_timer()
+            self.snooze(questions.QuestionResolution932.ask(self), NOW + HOUR + i)
+        page, many = self.traced_read(self.upcoming)
+        self.assertEqual(page["total"], 5)
+        self.assertEqual(len(many), len(baseline))
+
+    def test_unfollow_uses_the_actual_stand_in_delivery(self):
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True, "stand_in": "agent-b"},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        ask = questions.QuestionResolution932.ask(self)
+        self.snooze(ask, NOW + HOUR)
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.upcoming(scope="t1")["total"], 1)
+        self.assertEqual(len(self.rail()), 1)
+
+    def test_unfollow_only_keeps_a_preview_that_asks_this_reader(self):
+        first, second = self.post("First"), self.post("Second")
+        own = questions.QuestionResolution932.ask(self, reply_to=first)
+        other = self.post("Check copy", actor="agent-a", reply_to=second, intent="ask", addressees=["agent-b"])
+        for root, message in ((first, own), (second, other)):
+            revision = self.store.view("owner", "dossier_cover", {"message_id": root})["cover_revision"]
+            self.committed(self.cover(root, {"payload": dict(kind="preview", message_id=message, text="Ready")}, revision))
+            self.snooze(message, NOW + HOUR)
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        self.assertEqual([r["target"]["message_id"] for r in self.upcoming()["items"]], [own])
+        self.assertEqual(self.upcoming(scope="t1")["total"], 2)
+
     def test_recurring_confirmation_replaces_successor_until_expiry_and_respects_snooze(self):
         self.committed(self.config(dict(HOURLY, confirm_first=True)))
         due = NOW + HOUR

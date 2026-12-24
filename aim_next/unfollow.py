@@ -95,6 +95,28 @@ class Routes:
             "SELECT 1 FROM messages m WHERE m.id=:ask AND " + COVERED_ASK,
             dict(agents, ask=ask_id)).fetchone()
 
+    def covered_asks(self, asks):
+        """Batch the same stand-in and original-delivery check for {Ask: outcome}."""
+        choices = {workspace: self.choices.get(workspace) for workspace in asks.values() if workspace in self.quiet}
+        if not choices:
+            return set()
+        targets = {}
+        for workspace, agent in self.db.execute(
+                "SELECT w.id,a.id FROM json_each(:choices) s CROSS JOIN workspaces w ON w.id=s.key "
+                "CROSS JOIN actors a ON a.id IN (s.value,w.coordinator_id) "
+                "CROSS JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.actor_id=a.id "
+                "WHERE a.id<>:actor AND a.enabled=1 AND a.kind='agent' AND NOT " + ACTOR_SEAT_ENDED,
+                dict(choices=_json(choices), actor=self.actor)):
+            targets.setdefault(workspace, []).append(agent)
+        pairs = {ask: targets[workspace] for ask, workspace in asks.items() if workspace in targets}
+        if not pairs:
+            return set()
+        covered = COVERED_ASK.replace(":stand_in", "json_extract(s.value,'$[0]')").replace(
+            ":fallback", "json_extract(s.value,'$[1]')")
+        return {mid for (mid,) in self.db.execute(
+            "SELECT m.id FROM json_each(?) s CROSS JOIN messages m ON m.id=s.key WHERE " + covered,
+            (_json(pairs),))}
+
     def entries(self, workspace, authors):
         for sources in authors.values():
             for entry in sources.values():

@@ -468,7 +468,11 @@ appear alongside readable scheduled actions, Wikis and Research Wikis.
 Paused plans, skipped slots, activity polls and risky actions without
 confirmation have no upcoming run. A pending confirmation appears once,
 due now for its recipient, with `waiting: true` and `ask_id`. Snoozing that
-Ask shows its wake time instead. Unavailable Asks never offer Run or Skip.
+Ask shows its wake time instead. Archived, trashed, edited or displaced
+confirmation Asks never offer Run or Skip. The reader-wide view follows
+For you when filtering snoozes in unfollowed outcomes. Explicit topic,
+outcome and rail reads retain local timers. Displaying an Ask snippet
+records exposure only for the words that reach the reader.
 Direct message titles name the other person for this reader. Snoozes
 respect the reader's archive and trash placements. A preview belongs only
 to the current outcome owner and leaves the list when settled.
