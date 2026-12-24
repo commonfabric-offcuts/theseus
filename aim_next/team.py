@@ -1654,7 +1654,7 @@ class Team(TeamOutputs):
                 row["text"] += " (default: %s)" % wait["default"]
             return row
         edit_time = "," + edited() + " AS edited_ms" if for_you else ""
-        result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + words("m", chars=280, plain=True) + " AS prompt "
+        result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + revision() + " AS revision," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
         prompt = " ".join((result["prompt"] or "").split())
         row["text"] = wait.get("text") or prompt or "Open the message"
@@ -1662,10 +1662,17 @@ class Team(TeamOutputs):
                        if answer["actor_id"] == actor and answer["answer"] is None), {})
         row.update(action, kind="go-ahead" if result["go_ahead"] else "ask",
                    ask_id=source["id"], actor_id=actor)
+        if not action and not result["go_ahead"] and self._actor_kind(db, result["author_id"]) == "human":
+            from .no_response import close_fields
+            topic = db.execute("SELECT id,kind,workspace_id FROM topics WHERE id=?", (result["topic_id"],)).fetchone()
+            if self._ask_waits(db, topic, result, actor):
+                fields = close_fields(db, actor, result, topic)
+                if fields:
+                    row.update(fields, revision=result["revision"])
         if result["go_ahead"]:
             reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
                                   "AND kind='answer'", (source["id"], actor)).fetchone()
-            row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
+            row.update(go_ahead=True, revision=1, go_ahead_changed=result["revision"] != 1,
                        answer_revision=reaction[0] if reaction else 0)
         if edit_time and result["edited_ms"] is not None:
             row.update(edited_ms=result["edited_ms"], text=prompt or row["text"])

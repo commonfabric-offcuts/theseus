@@ -1,8 +1,8 @@
 // The card projects a reader's topic or outcome. It has no
 // authority to answer, move or mark anything beyond the normal page actions.
-import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-feedback.mjs';
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
@@ -331,7 +331,7 @@ function cardFor(doc, data, context) {
     };
     return a;
   };
-  const waits = node('div', 'wh-waits');
+  const waits = node('div', 'wh-waits'), visibleAsks = [];
   for (const ask of asks) {
     const item = ask.withheld ? null : messages.get(ask.message_id);
     const question = item && questionOf(item);
@@ -395,22 +395,48 @@ function cardFor(doc, data, context) {
       const more = actions.querySelector('.wh-disclosure');
       if (more) more.before(chip);
       else actions.append(chip);
+      if (question.can_close_no_response) {
+        const row = { ask_id: ask.message_id, actor_id: viewer, revision: item.revision, can_close_no_response: true,
+          no_response_retracted_through: question.no_response_retracted_through };
+        chip.after(noResponseChip(doc, row, owner, controls.current, entry, () => context.refresh));
+      }
     }
     for (const button of actions.querySelectorAll('button, a'))
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
+    visibleAsks.push({ entry, id: ask.message_id, revision: item?.revision });
     waits.append(entry);
   }
-  if (!rich) {
-    const count = waits.childElementCount;
-    const status = node('h4', 'wh-status', count ? count + (count === 1 ? ' question for you' : ' questions for you') : 'All clear');
-    if (!count) {
-      status.classList.add('wh-clear');
-      const check = node('span', '', '✓');
-      check.setAttribute('aria-hidden', 'true');
-      status.prepend(check, ' ');
-    }
+  if (!rich || visibleAsks.length) {
+    const status = node('h4', rich ? 'wh-label' : 'wh-status');
+    let lastCount;
+    watchAnswerFeedback(status, () => {
+      let remaining = 0;
+      for (const { entry, id, revision } of visibleAsks) {
+        const state = answerFeedback(doc, id, viewer, revision);
+        const answered = instantAnswer(state) && (state.phase === 'sending' || state.phase === 'saved');
+        entry.hidden = answered;
+        if (!answered) remaining++;
+      }
+      if (remaining === lastCount) return;
+      lastCount = remaining;
+      waits.hidden = !remaining;
+      if (rich) {
+        status.hidden = !remaining;
+        status.textContent = 'Waiting on you · ' + remaining;
+      } else {
+        status.classList.toggle('wh-clear', !remaining);
+        status.textContent = remaining ? remaining + (remaining === 1 ? ' question for you' : ' questions for you') : 'All clear';
+        if (!remaining) {
+          const check = node('span', '', '✓');
+          check.setAttribute('aria-hidden', 'true');
+          status.prepend(check, ' ');
+        }
+      }
+    });
     card.append(status);
-    if (count) card.append(waits);
+    if (visibleAsks.length) card.append(waits);
+  }
+  if (!rich) {
     if (workspaceId) return { card };
     const section = node('section', 'wh-moving');
     const paint = movingList(section, { node, link, current, openDock: context.openDock,
@@ -420,7 +446,6 @@ function cardFor(doc, data, context) {
     card.append(section);
     return { card, updateMap };
   }
-  if (waits.childElementCount) card.append(node('h4', 'wh-label', 'Waiting on you · ' + waits.childElementCount), waits);
   if (!pulse) return { card };
   if (course.length || missing) {
     card.append(node('h4', 'wh-label', 'Course · next steps'));

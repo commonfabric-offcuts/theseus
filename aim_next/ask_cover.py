@@ -96,6 +96,29 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "Name the displayed position of one choice")
         return self._answer_linked_choice(db, actor, envelope, args["ordinal"])
 
+    def _command_message_no_response(self, db, actor, envelope):
+        from .no_response import plain_ask
+
+        if envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Mark one Ask as needing no reply without adding words")
+        ask = self._reacted_message(db, actor, envelope["target"], with_revision=True)
+        person = self._actor(db, actor)
+        if person["kind"] != "human" or actor == ask["author_id"] or actor not in json.loads(ask["addressees"]):
+            raise Refusal("NOT_ASKED", "Only a person this question asks can close their wait")
+        topic = self._topic(db, actor, ask["topic_id"])
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        _revision(envelope["expected"], "message_revision", ask["message_revision"])
+        if (not plain_ask(db, ask, actor) or topic["replaced_by"] is not None
+                or not self._ask_waits(db, topic, ask, actor)
+                or not self._reply_settles_ask(db, topic, ask, actor, None, False, True)):
+            raise Refusal("QUESTION_NOT_WAITING", "This Ask cannot be marked as needing no reply")
+        reply, affected = self._publish(db, actor, envelope["operation_id"], topic["id"], {
+            "body": f"{person['name']} marked this as needing no reply. Reopen if that's wrong.",
+            "reply_to": ask["id"], "intent": "tell", "addressees": [], "quotes": [], "attachments": [],
+        }, decision_reply=True, fold_answered=False, no_response=True)
+        return {"message_id": ask["id"], "topic_id": topic["id"], "reply_id": reply["message_id"],
+                "reply_commit_seq": self._commit_seq(db) + 1}, affected
+
     def _command_message_close_stale(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"generation"} or type(args["generation"]) is not int or args["generation"] < 0:
@@ -227,8 +250,10 @@ class AskCover:
         return removed, changes
 
     def _command_message_reopen_stale(self, db, actor, envelope):
+        from .no_response import generated
+
         if set(envelope["args"]) != {"reply_id"}:
-            raise Refusal("INVALID_ARGUMENT", "Name the stale reply to reopen")
+            raise Refusal("INVALID_ARGUMENT", "Name the closing reply to reopen")
         ask = self._reacted_message(db, actor, envelope["target"])
         reply_id = _identifier(envelope["args"]["reply_id"], "reply_id")
         reply = self._message_access(db, actor, reply_id)
@@ -245,15 +270,20 @@ class AskCover:
             "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id=m.id AND revision>1)",
             (reply_id, ask["id"], member)).fetchone()
-        if (not link or topic["archived"] or topic["replaced_by"] is not None
+        if (not (link or generated(db, ask, member, reply_id)) or topic["archived"] or topic["replaced_by"] is not None
                 or not self._reply_settles_ask(db, topic, ask, member, None, False, True)):
-            raise Refusal("STALE_ANSWER_CHANGED", "This stale reply no longer reopens the Ask")
+            raise Refusal("STALE_ANSWER_CHANGED", "This reply no longer reopens the Ask")
         if db.execute("SELECT 1 FROM message_edit_sessions WHERE message_id=? AND state='open'", (reply_id,)).fetchone():
-            raise Refusal("MESSAGE_HELD", "An open edit of the stale reply must be finished before it can be reopened.",
+            raise Refusal("MESSAGE_HELD", "Finish editing the closing reply before reopening this Ask.",
                           recorded=False)
         removed, affected = self._record_message_removal(db, actor, reply, envelope["operation_id"], "retracted")
-        if not db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
-                          (ask["id"], member)).fetchone()[0]:
+        if link:
+            restored = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                                  (ask["id"], member)).fetchone()[0]
+        else:
+            restored = self._ask_waits(db, topic, ask, member)
+            self._question_changed(db, actor, ask, topic["version"] + 1)
+        if not restored:
             raise Refusal("STALE_ANSWER_CHANGED", "Another answer already settles this Ask")
         return {"message_id": ask["id"], "topic_id": topic["id"], "reply_id": reply_id,
                 "removal": removed["removal"]}, affected

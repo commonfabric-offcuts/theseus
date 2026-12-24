@@ -19,7 +19,7 @@ import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
-import { askReview, choiceControls, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
+import { askReview, choiceControls, noResponseChip, noResponseLine, snoozeLines, snoozeOwner } from './ask-choice-controls.mjs';
 import { snoozeChip } from './ask-snooze.mjs';
 import { askCheckTier, checkDayLimit } from './ask-check-age.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
@@ -1309,7 +1309,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       const choiceButtons = choices?.querySelector('button.ask-choice-chip');
       const hasAction = choiceButtons || answers && !waitContext.readOnly || destination;
-      const reply = message && !hasAction && !wait.go_ahead_changed && replyToWait(doc, message, ctx, 'Reply');
+      const reply = message && !hasAction && !wait.go_ahead_changed && replyToWait(doc, message, ctx, wait.can_close_no_response ? 'Reply…' : 'Reply');
       if (timerOwner && !choices?.querySelector('.ask-snooze')) {
         const chip = snoozeChip(doc, wait.ask_id, timerOwner, waitContext.current ?? (() => row.isConnected));
         if (answers?.classList.contains('cover-answers')) answers.append(chip);
@@ -1318,6 +1318,8 @@ export function coverSheet(doc, cover, context, previous = null) {
           group.append(reply, chip);
           row.append(group);
         } else row.append(chip);
+        if (wait.can_close_no_response) chip.after(noResponseChip(doc, wait, timerOwner,
+          waitContext.current ?? (() => row.isConnected), row, afterAnswer));
       } else if (reply) row.append(reply);
       readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
     }
@@ -1350,6 +1352,10 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
       appendClosed(settledBody, older);
     }
+  }
+  for (const entry of cover.no_responses ?? []) {
+    const owner = !ctx.readOnly && snoozeOwner(ctx.choices);
+    line('cover-no-response', entry, sheet).append(markSourceDecoration(noResponseLine(doc, entry, ctx, owner)));
   }
   const decided = [];
   const answered = cover.answered_choices ?? [];
@@ -1624,7 +1630,7 @@ const waitReviewTier = wait => wait.check && askCheckTier({ wait: { ...wait.chec
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
-  cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.stands, cover.hero, cover.chart_asks, cover.waiting, cover.answered_choices, cover.no_responses, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.actions?.length && [cover.actions, coverActions?.runs?.canRun(context.topicId),
     cover.actions.map(action => runReplyKey(action, coverActions?.runs))],
   cover.waiting?.map(waitReviewTier),
