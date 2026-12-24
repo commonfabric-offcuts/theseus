@@ -348,9 +348,9 @@ def cover_wait_open(db, wait, owner=None):
                             (wait["ask_id"], wait.get("actor_id"))).fetchone()
         if linked is not None and not linked["active"]:
             return False
-    elif wait.get("message_id") and owner:
+    elif wait.get("message_id") and (wait.get("actor_id") or owner):
         from .no_response import cover_closed
-        if cover_closed(db, wait["message_id"], owner):
+        if cover_closed(db, wait["message_id"], wait.get("actor_id") or owner):
             return False
     source = wait.get("ask_id") or wait.get("message_id")
     return not source or db.execute(
@@ -395,8 +395,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if is_release and payload_wait(each, payload, root, owner):
             continue
         if not cover_wait_open(db, each, owner):
-            if each.get("message_id") and not each.get("ask_id") and not each.get("actor_id"):
-                closing = cover_action(db, actor, each["message_id"], closed_by=owner)
+            if each.get("message_id") and not each.get("ask_id"):
+                closing = cover_action(db, actor, each["message_id"], closed_by=each.get("actor_id") or owner)
                 if closing:
                     no_responses[closing["reply_id"]] = closing
             continue
@@ -440,8 +440,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
                                    human and who == actor and not withheld(wait[key]))
                 if check:
                     wait["check"] = dict(check, sent_ms=source["sent_ms"], edited_ms=source["edited_ms"])
-        if (human and actor == owner and not wait.get("ask_id") and wait.get("message_id")
-                and not wait.get("actor_id")):
+        if human and actor == (wait.get("actor_id") or owner) and not wait.get("ask_id") and wait.get("message_id"):
             wait.update(cover_action(db, actor, wait["message_id"]))
         if outside_owner is not None:
             wait.update(outside=True, outside_owner=outside_owner)

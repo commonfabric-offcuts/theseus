@@ -98,6 +98,44 @@ class NoResponseCase(ReaderCase):
         self.committed(self.reopen(ask, reply, actor="other-reader"))
         self.assertTrue(cover()[0]["can_close_no_response"])
 
+    def test_explicit_cover_waits_for_two_people_close_independently(self):
+        ask = self.ask("other-reader", ["owner", "third"])
+        waits = [{"message_id": ask, "text": name, "default": "Later"} for name in ("Owner", "Third")]
+        self.committed(self.command("stack.cover", {"nature": "Question", "waiting": waits},
+                                    {"message_id": ask}, {"cover_revision": 0}, actor="agent-a"))
+        # Authored manual waits default to the owner. Exercise a carried,
+        # explicitly addressed wait without allowing that field on writes.
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[1].actor_id','third') "
+                 "WHERE message_id=? AND kind='cover' AND revision=1", (ask,))
+
+        def cover(who):
+            return self.store.view(who, "dossier_cover", {"message_id": ask})["cover"]
+
+        first = self.committed(self.close(ask, "owner"))["reply_id"]
+        third = cover("third")
+        self.assertEqual([row["text"] for row in third["waiting"]], ["Third"])
+        self.assertTrue(third["waiting"][0]["can_close_no_response"])
+        self.assertNotIn("no_responses", third)
+        second = self.committed(self.close(ask, "third"))["reply_id"]
+        self.assertEqual(cover("third")["no_responses"][0]["reply_id"], second)
+        self.assertEqual({r["reply_id"] for r in cover("other-reader")["no_responses"]}, {first, second})
+        self.committed(self.reopen(ask, second, actor="third"))
+        self.assertEqual([row["text"] for row in cover("third")["waiting"]], ["Third"])
+
+    def test_unavailable_and_record_questions_do_not_offer_reopen(self):
+        ask = self.ask("owner", ["other-reader"])
+        self.committed(self.close(ask))
+        self.assertTrue(self.question(ask)["can_reopen"])
+        archive = test_question_resolution_932.QuestionResolution932.archive
+        archive(self, True)
+        self.assertFalse(self.question(ask).get("can_reopen"))
+        archive(self, False)
+        self.sql("UPDATE topics SET replaced_by='replacement' WHERE id='t1'")
+        self.assertFalse(self.question(ask).get("can_reopen"))
+        self.sql("UPDATE topics SET replaced_by=NULL WHERE id='t1'")
+        with patch("aim_next.outcome_asks.record_ask", return_value=True), patch("aim_next.no_response.record_ask", return_value=True):
+            self.assertFalse(self.question(ask).get("can_reopen"))
+
     def test_conversation_reopens_for_closer_and_asker(self):
         topic = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
         ask = self.ask("owner", ["other-reader"], topic=topic)

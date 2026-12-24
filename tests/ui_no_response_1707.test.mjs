@@ -73,3 +73,21 @@ test('only a confirmed retraction through this close can revive a wait in anothe
   learnReopenedWait(doc, restarted);
   assert.equal(waitingAnswered(doc, row), false);
 });
+
+test('a recorded refusal restores the wait, explains the failure and retires the failed operation', async () => {
+  const { requests, doc, press, feedback } = fixture();
+  for (const [code, words] of [
+    ['REVISION_CONFLICT', 'This question changed. Read it again before closing.'],
+    ['QUESTION_NOT_WAITING', 'This question is no longer waiting.'],
+    ['NOT_ASKED', 'Could not close this question. Check the latest request.'],
+  ]) {
+    const pending = press();
+    const { request, resolve } = requests.at(-1);
+    assert.notEqual(request.operation_id, requests.at(-2)?.request.operation_id);
+    resolve({ ...request, status: 'rejected', recorded: true, error: { code } });
+    await pending;
+    assert.equal(waitingAnswered(doc, row), false);
+    assert.equal(feedback().retry, undefined);
+    assert.equal(feedback().words, words);
+  }
+});

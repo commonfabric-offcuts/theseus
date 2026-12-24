@@ -66,7 +66,8 @@ def closed_fields(db, reader, ask, topic, waiting, *, only=None):
     if only is not None:
         members.intersection_update({only})
     if (not members or ask["go_ahead"] or reader != ask["author_id"] and reader not in members
-            or withheld(ask["id"]) or not ask_actions_available(db, reader, ask["topic_id"])):
+            or withheld(ask["id"]) or not ask_actions_available(db, reader, ask["topic_id"])
+            or record_ask(db, ask["id"], topic["workspace_id"], topic["id"])):
         return {}
     entries = []
     for row in db.execute(UNCHANGED + "ORDER BY m.seq DESC", (ask["id"], ask["topic_id"])):

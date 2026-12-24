@@ -357,6 +357,7 @@ export class AskChoices {
       expected: { message_revision: revision, authority: { authority_id, authority_epoch } } };
     const pinned = () => samePin(request.expected.authority, this.authority());
     if (request.kind !== 'message.no_response' || !pinned()) return;
+    previous?.dismiss?.();
 
     // Dispatch first. All surfaces share the exact operation and rollback by Ask revision.
     let sent, receipt;
@@ -378,10 +379,17 @@ export class AskChoices {
     } else {
       const refused = exact && receipt.status === 'rejected';
       if (!refused && record) record.retry = request;
-      finishAnswerFeedback(record, 'refused', null, refused
-        ? 'This request changed. Check the latest question.' : 'Could not confirm. Retry');
-      if (answered?.leave && this.current()) choiceFailure(doc, 'Could not close the request.',
-        refused ? null : () => this.closeNoResponse(doc, row), answered.reopen);
+      const notice = !refused ? 'Could not confirm the request was closed.'
+        : receipt.error?.code === 'QUESTION_NOT_WAITING' ? 'This question is no longer waiting.'
+        : receipt.error?.code === 'REVISION_CONFLICT' ? 'This question changed. Read it again before closing.'
+        : 'Could not close this question. Check the latest request.';
+      finishAnswerFeedback(record, 'refused', null, notice);
+      if (this.current() && record && answerFeedback(doc, id, actor, revision) === record) {
+        const retry = () => {
+          if (answerFeedback(doc, id, actor, revision) === record) return this.closeNoResponse(doc, row, answered);
+        };
+        record.dismiss = choiceFailure(doc, notice, refused ? null : retry, answered?.reopen);
+      }
     }
     if (this.current()) this.refresh(id);
   }

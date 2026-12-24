@@ -64,6 +64,10 @@ async function exercise(surface, width) {
       if (request.kind !== 'message.no_response') return route.continue();
       commands.push(request);
       if (commands.length === 1) {
+        return route.fulfill({ json: { instance_id: request.instance_id, operation_id: request.operation_id,
+          kind: request.kind, recorded: true, status: 'rejected', error: { code: 'REVISION_CONFLICT' } } });
+      }
+      if (commands.length === 2) {
         await hold;
         return route.fulfill({ json: { instance_id: request.instance_id, operation_id: request.operation_id,
           kind: request.kind, recorded: false, status: 'unknown' } });
@@ -75,7 +79,12 @@ async function exercise(surface, width) {
     await page.locator('body[data-ready=true]').waitFor();
     let host = card(page);
     if (surface === 'cover') host = page.locator('#messages .cover-reader-wait').filter({ hasText: question }).first();
-    if (surface === 'questions') host = page.locator('.wh-wait[data-ask="' + id + '"]').first();
+    const questions = surface === 'questions' || surface === 'rich';
+    if (surface === 'rich') {
+      await press(page.locator('.wh-depth[aria-expanded="false"]').first());
+      await page.locator('.wh-depth[aria-expanded="true"]').first().waitFor();
+    }
+    if (questions) host = page.locator('.wh-wait[data-ask="' + id + '"]').first();
     if (surface === 'person') {
       await press(page.locator('#person-waiting'));
       host = page.locator('.person-waiting [data-ask="' + id + '"]');
@@ -93,23 +102,37 @@ async function exercise(surface, width) {
     assert.ok(await chip.evaluate(el => el.previousElementSibling?.classList.contains('ask-snooze')));
     await chip.scrollIntoViewIfNeeded();
     await shot('waiting');
+    const notice = text => page.locator('.kept-dossier-toast:visible').filter({ hasText: text });
+    await press(chip);
+    await notice('This question changed. Read it again before closing.').waitFor();
+    await chip.waitFor();
+    assert.equal(await chip.textContent(), 'No reply needed');
+    await shot('refused');
+    const heading = page.locator('article.wheelhouse .wh-label').filter({ hasText: 'Waiting on you' });
+    const light = page.locator('article.wheelhouse .wh-status').first();
     const sent = page.waitForRequest(req => req.url().endsWith('/api/command') && req.postDataJSON().kind === 'message.no_response');
     await press(chip);
     await sent;
     await chip.waitFor({ state: 'hidden', timeout: 1000 });
     if (surface !== 'feed') await host.waitFor({ state: 'hidden', timeout: 1000 });
     assert.deepEqual((await source(actor)).waiting_on, [actor]);
+    if (surface === 'questions') assert.match(await light.textContent(), /All clear/);
+    if (surface === 'rich') await heading.waitFor({ state: 'hidden', timeout: 1000 });
     await shot('pending');
     release();
     await host.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+    await notice('Could not confirm the request was closed.').waitFor();
+    if (surface === 'questions') assert.match(await light.textContent(), /1 question for you/);
+    if (surface === 'rich') assert.match(await heading.textContent(), /Waiting on you · 1/);
     await shot('retry');
     const closed = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON().kind === 'message.no_response');
     await press(chip);
     const saved = await (await closed).json();
     assert.equal(saved.status, 'committed', JSON.stringify(saved));
-    assert.equal(commands.length, 2);
-    assert.deepEqual(commands[0], commands[1]);
+    assert.equal(commands.length, 3);
+    assert.notEqual(commands[0].operation_id, commands[1].operation_id);
+    assert.deepEqual(commands[1], commands[2]);
     assert.equal((await source(sender)).no_response.reply_id, saved.result.reply_id);
     // Keep Waiting and For you mounted. A retraction in another tab must reach the original list.
     const onList = surface === 'person' || surface === 'for-you';
@@ -148,7 +171,7 @@ async function exercise(surface, width) {
     assert.deepEqual((await source(actor)).waiting_on, [actor]);
     await shot('reopened');
     assert.deepEqual(faults, []);
-    results.push({ name, close: saved.result.reply_id, reopen: reopen === reader ? 'closer' : 'asker', retry: commands[0].operation_id });
+    results.push({ name, close: saved.result.reply_id, reopen: reopen === reader ? 'closer' : 'asker', retry: commands[1].operation_id });
     console.log(name, 'passed');
   } catch (error) {
     await shot('error').catch(() => {});
@@ -163,7 +186,7 @@ async function exercise(surface, width) {
 }
 
 try {
-  for (const width of [1280, 390]) for (const surface of ['questions', 'feed', 'cover', 'person', 'for-you'])
+  for (const width of [1280, 390]) for (const surface of ['questions', 'rich', 'feed', 'cover', 'person', 'for-you'])
     await exercise(surface, width);
 } finally {
   await writeFile(join(out, engine + '.json'), JSON.stringify({ engine, version: browser.version(), results }, null, 2));
