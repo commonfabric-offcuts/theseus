@@ -72,7 +72,7 @@ class Intake(unittest.TestCase):
               date_retracted INTEGER DEFAULT 0, cache_has_attachments INTEGER DEFAULT 0,
               item_type INTEGER DEFAULT 0, is_system_message INTEGER DEFAULT 0,
               text TEXT, attributedBody BLOB, is_audio_message INTEGER DEFAULT 0,
-              associated_message_guid TEXT, balloon_bundle_id TEXT);
+              associated_message_guid TEXT, balloon_bundle_id TEXT, payload_data BLOB, message_summary_info BLOB);
             CREATE TABLE handle (id TEXT, service TEXT);
             CREATE TABLE chat (guid TEXT, chat_identifier TEXT, service_name TEXT, style INTEGER);
             CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
@@ -210,6 +210,81 @@ class Intake(unittest.TestCase):
         self.tick("ready")
         self.assertEqual(len(self.records()), 5)
 
+    def test_punctuation_is_not_a_filename(self):
+        self.activate()
+        texts = ["Remind me at 3.30", "Paid $12.50", "See example.com", "Update to v2.1",
+                 "Yes.Tomorrow", "example.com", "3.30", "v2.1"]
+        keys = {self.append(text): text for text in texts}
+        for filename in ["report.pdf", "IMG 0001.JPG", "meeting notes.docx", "private.heic"]:
+            self.append(filename)
+        self.tick("ready")
+        self.assertEqual({key: event["text"] for key, event in self.records().items()}, keys)
+
+    def test_summary_and_attributed_reply(self):
+        self.activate()
+        one = self.append("Plain reply", message_summary_info=b"opaque")
+        two = self.append(None, attributedBody=STREAMS[4], message_summary_info=b"inline")
+        three = self.append(None, attributedBody=STREAMS[5])
+        self.append(None, attributedBody=STREAMS[6])
+        self.append("unflagged transfer", attributedBody=STREAMS[6])
+        self.append(None, attributedBody=STREAMS[5].replace(b"NSString", b"BadClass"))
+        self.append(None, attributedBody=STREAMS[4][:-1])
+        for fields in [dict(date_edited=1), dict(date_retracted=1), dict(associated_message_type=1),
+                       dict(payload_data=b"payload"), dict(cache_has_attachments=1), dict(attachment=True)]:
+            self.append(message_summary_info=b"opaque", **fields)
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()},
+                         {one: "Plain reply", two: "Read the link", three: "Read the link"})
+
+    def test_small_clock_skew_defers_the_row(self):
+        self.activate()
+        key = self.append(date=apple(self.now + 101))
+        later = self.append()
+        self.tick("early", metadata=True)
+        self.assertFalse(self.records())
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key, later})
+
+    def test_transient_busy_keeps_original_expiry(self):
+        self.activate()
+        key = self.append()
+        lease = (self.queue / "status.json").read_bytes()
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy")
+        finally:
+            self.db.rollback()
+        self.assertEqual((self.queue / "status.json").read_bytes(), lease)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+
+    def test_read_only_source_modes(self):
+        self.source.chmod(0o644)
+        self.activate()
+        self.source.chmod(0o664)
+        self.tick("unsafePath", disabled=True)
+
+    def test_source_acl_is_deny_only(self):
+        # Add no new rights. The test owner already has read access.
+        try:
+            subprocess.run(["/bin/chmod", "+a", "everyone deny delete", self.source], check=True)
+            self.activate()
+            subprocess.run(["/bin/chmod", "+a", "user:" + self.source.owner() + " allow read",
+                            self.source], check=True)
+            self.tick("unsafePath", disabled=True)
+        finally:
+            subprocess.run(["/bin/chmod", "-N", self.source], check=True)
+
+    def test_busy_never_extends_a_stale_lease(self):
+        self.activate()
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy")
+            self.tick("staleConsent", delta=90_000, disabled=True)
+        finally:
+            self.db.rollback()
+        self.tick("staleConsent", disabled=True)
+
     def test_malformed_text_and_archive(self):
         self.activate()
         stream = STREAMS[0]
@@ -310,6 +385,8 @@ class Intake(unittest.TestCase):
         ids = [self.append() for _ in range(129)]
         self.tick("ready")
         self.tick("ready")
+        for _ in range(3):
+            write(self.queue / (".writing-" + guid()), b"partial", 0o600)
         self.tick("full")
         self.assertEqual(set(self.records()), set(ids[:-1]))
         write(self.acks / ids[0], ids[0].encode())

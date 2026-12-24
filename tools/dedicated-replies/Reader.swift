@@ -44,6 +44,8 @@ final class Reader {
         var shared: Directory?
         var generation: Int64 = 0
         let now = clock()
+        var deadline = now + leaseMS
+        var retryPolicy: Data?
         do {
             let dir = try Directory(paths.privatePath, owner: geteuid(), mode: 0o700)
             guard flock(dir.fd, LOCK_EX | LOCK_NB) == 0 else { return .busy }
@@ -81,7 +83,7 @@ final class Reader {
                 return .paused
             }
 
-            var deadline = now + leaseMS
+            retryPolicy = raw
             func verify(_ messages: Messages) throws {
                 try dir.recheck()
                 try spool.replies.recheck()
@@ -94,7 +96,9 @@ final class Reader {
 
             try require(policy.generation == generation, .staleConsent)
             if generation > max(previous?.generation ?? 0, prior?.generation ?? 0) {
-                try lease(spool.replies, false, generation, now)
+                // Revoke the old grant before cleanup. Consume the new generation
+                // only once a read-only snapshot can establish its boundary.
+                if let prior { try lease(spool.replies, false, prior.generation, now) }
                 try spool.sweep(now: now, discard: true)
                 let messages = try Messages(paths)
                 try verify(messages)
@@ -119,13 +123,22 @@ final class Reader {
             try require(state.policy == fingerprint, .changedIdentity)
             deadline = prior.expires_ms
             let messages = try Messages(paths)
+            let snapshotTime = clock()
             try require(messages.identity == state.store, .replacedStore)
             try require(messages.high >= state.high && state.high >= state.cursor &&
                         state.cursor >= state.boundary, .cursorRegression)
-            try spool.sweep(now: now)
+            try spool.sweep(now: snapshotTime)
+            var deferred = false
             for id in try messages.batch(after: state.cursor) {
-                if let event = try messages.event(row: id, state: state, policy: policy, now: now,
-                                                  beforeRead: { try verify(messages) }) {
+                let candidate: Event?
+                do {
+                    candidate = try messages.event(row: id, state: state, policy: policy, now: snapshotTime,
+                                                   beforeRead: { try verify(messages) })
+                } catch Fault.early {
+                    deferred = true
+                    break
+                }
+                if let event = candidate {
                     try verify(messages)
                     if try !spool.publish(event) { break }
                 }
@@ -135,12 +148,19 @@ final class Reader {
             state.high = messages.high
             state.checked = now
             try store.save(state)
-            try health(dir, spool.report, now)
+            let result = deferred ? Fault.early : spool.report
+            try health(dir, result, now)
             try lease(spool.replies, true, generation, now)
             watching = true
-            return spool.report
+            return result
         } catch {
             let failure = error as? Fault ?? .database
+            if failure == .busy, let dir = locked, let retryPolicy, clock() < deadline,
+               (try? Policy.load(dir, paths.host).1) == retryPolicy {
+                // Do not extend the public lease or move the cursor on contention.
+                try? health(dir, .busy, now)
+                return .busy
+            }
             blockedGeneration = max(blockedGeneration, generation)
             if var state = try? ledger?.load() {
                 state.active = false

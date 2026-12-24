@@ -12,5 +12,14 @@ int main(void) {
                 puts([data base64EncodedStringWithOptions:0].UTF8String);
             }
         }
+        for (NSDictionary *attrs in @[
+            @{@"__kIMMessagePartAttributeName": @0},
+            @{@"__kIMMessagePartAttributeName": @0, @"NSLink": [NSURL URLWithString:@"https://example.invalid"]},
+            @{@"__kIMFileTransferGUIDAttributeName": @"file-id"}
+        ]) {
+            id string = [[NSAttributedString alloc] initWithString:@"Read the link" attributes:attrs];
+            NSData *data = [NSArchiver archivedDataWithRootObject:string];
+            puts([data base64EncodedStringWithOptions:0].UTF8String);
+        }
     }
 }

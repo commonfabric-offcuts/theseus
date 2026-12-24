@@ -46,8 +46,13 @@ private final class Service {
         source.resume()
     }
 
-    func refresh() {
-        reader.tick()
+    func refresh(retry: Bool = true) {
+        let result = reader.tick()
+        if retry && (result == .busy || result == .early) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) {
+                self.refresh(retry: false)
+            }
+        }
         for source in watches { source.cancel() }
         watches.removeAll()
         watch(reader.paths.privatePath + "/policy.json")

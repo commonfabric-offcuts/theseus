@@ -21,7 +21,7 @@ final class Spool {
 
     func sweep(now: Int64, discard: Bool = false, receive: Bool = true) throws {
         var files = Set<String>()
-        for name in try replies.names(limit: capacity + 2) where name != "status.json" {
+        for name in try replies.names(limit: capacity + 16) where name != "status.json" {
             if try replies.cleanTemporary(name) { continue }
             let id = String(name.dropLast(5))
             try require(name.hasSuffix(".json") && validGUID(id))

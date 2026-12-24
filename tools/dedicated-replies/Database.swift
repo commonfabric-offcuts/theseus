@@ -4,6 +4,7 @@ import SQLite3
 /// All statements are fixed by the reader. Keep filenames and SQLite errors out of diagnostics.
 final class Database {
     private let handle: OpaquePointer
+    private let contention: Fault
 
     init(_ path: String, readOnly: Bool) throws {
         let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW
@@ -14,6 +15,7 @@ final class Database {
             throw Fault.access
         }
         handle = db
+        contention = readOnly ? .busy : .database
         sqlite3_busy_timeout(db, 250)
         sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 256 * 1024)
         try execute("PRAGMA trusted_schema=OFF")
@@ -35,7 +37,9 @@ final class Database {
     func rows(_ sql: String, _ values: [String] = [], skipOversize: Bool = false,
               _ visit: (OpaquePointer) throws -> Void) throws {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        let result = sqlite3_prepare_v2(handle, sql, -1, &stmt, nil)
+        if result == SQLITE_BUSY || result == SQLITE_LOCKED { throw contention }
+        guard result == SQLITE_OK, let stmt else {
             throw Fault.database
         }
         defer { sqlite3_finalize(stmt) }
@@ -49,7 +53,7 @@ final class Database {
             case SQLITE_ROW: try visit(stmt)
             case SQLITE_DONE: return
             case SQLITE_TOOBIG where skipOversize: return
-            case SQLITE_BUSY, SQLITE_LOCKED: throw Fault.busy
+            case SQLITE_BUSY, SQLITE_LOCKED: throw contention
             default: throw Fault.database
             }
         }

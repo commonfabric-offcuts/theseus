@@ -5,7 +5,7 @@ import CryptoKit
 enum Fault: String, Error {
     case unsafePath, access, invalidPolicy, staleConsent, changedIdentity, database, replacedStore
     case cursorRegression, unsupportedSchema, invalidRecord, invalidReceipt, full, conflict, expired
-    case paused, activated, ready, busy
+    case paused, activated, ready, busy, early
 }
 
 func require(_ ok: Bool, _ failure: Fault = .unsafePath) throws {
@@ -24,16 +24,29 @@ func fileIdentity(_ info: stat) -> String {
     "\(info.st_dev):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
 }
 
-func checkFD(_ fd: Int32, owner: uid_t, group: gid_t?, mode: mode_t, directory: Bool = false) throws -> stat {
+func checkFD(_ fd: Int32, owner: uid_t, group: gid_t?, mode: mode_t,
+             directory: Bool = false, messages: Bool = false) throws -> stat {
     var s = stat()
     try require(fd >= 0 && fstat(fd, &s) == 0 && s.st_uid == owner &&
-                (group == nil || s.st_gid == group) && s.st_mode & 0o7777 == mode &&
+                (group == nil || s.st_gid == group) &&
                 s.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) && (directory || s.st_nlink == 1))
+    if messages && !directory {
+        // Apple may set read bits on files inside its owner-only directory.
+        try require(s.st_mode & 0o400 != 0 && s.st_mode & 0o022 == 0 && s.st_mode & 0o7111 == 0)
+    } else {
+        try require(s.st_mode & 0o7777 == mode)
+    }
     // POSIX bits alone cannot exclude an extended ACL grant.
     if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
-        try require(acl_get_entry(acl, Int32(ACL_FIRST_ENTRY.rawValue), &entry) != 0)
+        var index = ACL_FIRST_ENTRY
+        while acl_get_entry(acl, Int32(index.rawValue), &entry) == 0 {
+            guard messages, let current = entry else { throw Fault.unsafePath }
+            var tag = ACL_UNDEFINED_TAG
+            try require(acl_get_tag_type(current, &tag) == 0 && tag == ACL_EXTENDED_DENY)
+            index = ACL_NEXT_ENTRY
+        }
     } else {
         try require(errno == ENOENT)
     }
@@ -47,18 +60,21 @@ final class Directory {
     let owner: uid_t
     let group: gid_t?
     let mode: mode_t
+    let messages: Bool
     let fd: Int32
     let identity: String
     var fileMode: mode_t { group == nil ? 0o600 : 0o640 }
 
-    init(_ path: String, owner: uid_t, group: gid_t? = nil, mode: mode_t) throws {
+    init(_ path: String, owner: uid_t, group: gid_t? = nil, mode: mode_t, messages: Bool = false) throws {
         self.path = path
         self.owner = owner
         self.group = group
         self.mode = mode
+        self.messages = messages
         fd = open(path, readFlags | O_DIRECTORY)
         do {
-            identity = try fileIdentity(checkFD(fd, owner: owner, group: group, mode: mode, directory: true))
+            identity = try fileIdentity(checkFD(fd, owner: owner, group: group, mode: mode,
+                                                directory: true, messages: messages))
         } catch {
             if fd >= 0 { close(fd) }
             throw error
@@ -68,16 +84,16 @@ final class Directory {
     deinit { close(fd) }
 
     func recheck() throws {
-        let current = try Directory(path, owner: owner, group: group, mode: mode)
+        let current = try Directory(path, owner: owner, group: group, mode: mode, messages: messages)
         try require(current.identity == identity)
     }
 
     func openFile(_ name: String, create: Bool = false) throws -> Int32? {
-        try require(!name.contains("/") && name != "." && name != "..")
+        try require(!name.contains("/") && name != "." && name != ".." && !(messages && create))
         let file = openat(fd, name, readFlags | (create ? O_CREAT : 0), fileMode)
         if file < 0 && errno == ENOENT && !create { return nil }
         do {
-            _ = try checkFD(file, owner: owner, group: group, mode: fileMode)
+            _ = try checkFD(file, owner: owner, group: group, mode: fileMode, messages: messages)
             return file
         } catch {
             if file >= 0 { close(file) }

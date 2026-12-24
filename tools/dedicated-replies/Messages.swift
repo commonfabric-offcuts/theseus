@@ -19,7 +19,7 @@ private final class StoreFile {
     init(_ fd: Int32) throws {
         self.fd = fd
         do {
-            identity = try fileIdentity(checkFD(fd, owner: geteuid(), group: nil, mode: 0o600))
+            identity = try fileIdentity(checkFD(fd, owner: geteuid(), group: nil, mode: 0o600, messages: true))
         } catch {
             close(fd)
             throw error
@@ -38,7 +38,7 @@ final class Messages {
     let high: Int64
 
     init(_ paths: Locations) throws {
-        dir = try Directory(paths.home + "/Library/Messages", owner: geteuid(), mode: 0o700)
+        dir = try Directory(paths.home + "/Library/Messages", owner: geteuid(), mode: 0o700, messages: true)
         var files = [String: StoreFile]()
         for name in ["chat.db", "chat.db-wal", "chat.db-shm", "chat.db-journal"] {
             if let fd = try dir.openFile(name) { files[name] = try StoreFile(fd) }
@@ -64,7 +64,7 @@ final class Messages {
     func recheck() throws {
         try dir.recheck()
         for (name, pin) in pins {
-            _ = try checkFD(pin.fd, owner: geteuid(), group: nil, mode: 0o600)
+            _ = try checkFD(pin.fd, owner: geteuid(), group: nil, mode: 0o600, messages: true)
             var info = stat()
             try require(fstatat(dir.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
                         fileIdentity(info) == pin.identity, .replacedStore)
@@ -102,7 +102,7 @@ final class Messages {
             if table == "message" {
                 for flag in ["is_deleted", "is_audio_message", "is_spam", "is_service_message", "is_corrupt"]
                     where columns.contains(flag) { extra += " AND m.\(flag)=0" }
-                for field in ["balloon_bundle_id", "associated_message_guid", "payload_data", "message_summary_info"]
+                for field in ["balloon_bundle_id", "associated_message_guid", "payload_data"]
                     where columns.contains(field) { extra += " AND m.\(field) IS NULL" }
             }
         }
@@ -143,9 +143,13 @@ final class Messages {
             """, [String(id), policy.account, policy.chat, policy.handle, policy.handle]) { row in
                 let ns = sqlite3_column_int64(row, 1)
                 let sent = ns / 1_000_000 + epochMS
-                guard ns > 0, sent > state.activation, sent <= now, sent > now - retentionMS,
+                guard ns > 0, sent > state.activation, sent > now - retentionMS,
                       let raw = bytes(row, 0, limit: 36), let guid = String(data: raw, encoding: .utf8),
                       validGUID(guid) else { return }
+                if sent > now {
+                    if sent <= now + 5000 { throw Fault.early }
+                    return
+                }
                 eligible = (guid, sent)
             }
         guard let (guid, sent) = eligible else { return nil }
@@ -154,6 +158,9 @@ final class Messages {
         var body: String?
         try db.rows("""
             SELECT CASE WHEN typeof(text)='text' AND length(CAST(text AS BLOB))<=\(recordLimit)
+                        AND (attributedBody IS NULL OR (typeof(attributedBody)='blob'
+                            AND length(attributedBody)<=\(recordLimit)
+                            AND instr(attributedBody,CAST('__kIMFileTransferGUIDAttributeName' AS BLOB))=0))
                         THEN CAST(text AS BLOB) END,
                    CASE WHEN text IS NULL AND typeof(attributedBody)='blob' AND length(attributedBody)<=\(recordLimit)
                         THEN attributedBody END

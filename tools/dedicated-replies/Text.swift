@@ -2,8 +2,8 @@ import Foundation
 
 let recordLimit = 16_384
 
-// Match only Foundation's single, empty-attributes run. Never look up
-// archive classes, invoke an unarchiver, or search for a string mid-stream.
+// Read only the leading NSString from a bounded Foundation typed stream.
+// Never look up classes, unarchive objects or search for a string mid-stream.
 enum PlainRun {
     private static func prefix(mutable: Bool) -> [UInt8] {
         var bytes: [UInt8] = [4, 11] + "streamtyped".utf8
@@ -21,9 +21,12 @@ enum PlainRun {
         return bytes
     }
 
-    private static func length(_ size: Int) -> [UInt8] {
-        if size <= 127 { return [UInt8(size)] }
-        return [0x81, UInt8(size & 255), UInt8(size >> 8)]
+    private static func readSize(_ bytes: inout ArraySlice<UInt8>) -> Int? {
+        guard let tag = bytes.popFirst() else { return nil }
+        if tag <= 127 { return Int(tag) }
+        guard tag == 0x81, let low = bytes.popFirst(), let high = bytes.popFirst() else { return nil }
+        let n = Int(low) + 256 * Int(high)
+        return (128...recordLimit).contains(n) ? n : nil
     }
 
     static func decode(_ archive: Data) -> String? {
@@ -33,16 +36,27 @@ enum PlainRun {
             let header = prefix(mutable: mutable)
             guard bytes.starts(with: header) else { continue }
             var rest = bytes.dropFirst(header.count)
-            guard let tag = rest.first, rest.count >= 3 else { return nil }
-            let size = tag == 0x81 ? Int(rest[rest.startIndex + 1]) + 256 * Int(rest[rest.startIndex + 2]) : Int(tag)
-            let encoded = length(size)
-            guard size <= recordLimit, rest.starts(with: encoded) else { return nil }
-            rest = rest.dropFirst(encoded.count)
-            guard rest.count >= size, let value = String(bytes: rest.prefix(size), encoding: .utf8) else { return nil }
-            var trailer: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49, 1] + length(value.utf16.count)
-            trailer += [0x92, 0x84, 0x84, 0x84, 12] + "NSDictionary".utf8
-            trailer += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69, 0, 0x86, 0x86]
-            return rest.dropFirst(size).elementsEqual(trailer) ? value : nil
+            guard let size = readSize(&rest), rest.count >= size,
+                  let value = String(bytes: rest.prefix(size), encoding: .utf8) else { return nil }
+            // Verify run framing, treating links and detector metadata as
+            // opaque bytes. Nothing from the attribute dictionary is emitted.
+            let attributes = rest.dropFirst(size)
+            let run: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49, 1]
+            guard attributes.starts(with: run),
+                  Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return nil }
+            var tail = attributes.dropFirst(run.count)
+            guard let units = readSize(&tail), units > 0, units <= value.utf16.count else { return nil }
+            var dict: [UInt8] = [0x92, 0x84, 0x84, 0x84, 12] + "NSDictionary".utf8
+            dict += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69]
+            guard tail.starts(with: dict), let count = tail.dropFirst(dict.count).first, count <= 127 else { return nil }
+            let payload = tail.dropFirst(dict.count + 1)
+            if count == 0 && units == value.utf16.count {
+                return payload.elementsEqual([0x86, 0x86]) ? value : nil
+            }
+            guard payload.count >= Int(count) * 6, payload.suffix(2).elementsEqual([0x86, 0x86]),
+                  count == 0 || payload.starts(with: [0x92, 0x84]),
+                  units < value.utf16.count || payload.suffix(3).elementsEqual([0x86, 0x86, 0x86]) else { return nil }
+            return value
         }
         return nil
     }
@@ -50,11 +64,13 @@ enum PlainRun {
 
 func allowedText(_ value: String) -> Bool {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !value.utf8.contains(0), !value.contains("\u{fffc}"),
+    guard !trimmed.isEmpty, !value.utf8.contains(0), !value.unicodeScalars.contains("\u{fffc}"),
           !value.localizedCaseInsensitiveContains("file://") else { return false }
-    // Also suppress filename-only messages from senders with missing attachment metadata.
-    return !trimmed.hasPrefix("/") && !trimmed.hasPrefix("~/") &&
-        trimmed.range(of: #"\.[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) == nil
+    guard !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~/") else { return false }
+    // Missing attachment metadata can leave only the filename. A final
+    // decimal, version, domain or period in prose is not a file extension.
+    let files = #"(?i)\A[^/\r\n]{1,255}\.(?:heic|heif|jpg|jpeg|png|gif|webp|tiff?|bmp|svg|dng|avif|mov|mp4|m4v|avi|mp3|wav|m4a|caf|amr|aiff|pdf|docx?|xlsx?|pptx?|rtf|txt|pages|numbers|key|csv|vcf|ics|zip|gz|dmg|pkg)\z"#
+    return trimmed.range(of: files, options: .regularExpression) == nil
 }
 
 struct Event: Codable {
