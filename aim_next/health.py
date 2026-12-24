@@ -96,6 +96,29 @@ def _review_role_warnings(db, workspace_id, auditors):
     return warnings
 
 
+def _release_observation(value):
+    """Allow only the public release notice fields understood by Web (1135)."""
+    def positive(n):
+        return type(n) is int and 0 < n <= 2**53 - 1
+
+    if (not isinstance(value, dict) or value.get("phase") not in ("starting", "failed", "live")
+            or not positive(value.get("number")) or not positive(value.get("started_ms"))
+            or not isinstance(value.get("commit"), str) or not re.fullmatch("[0-9a-f]{40}", value["commit"])):
+        return None
+    result = {key: value[key] for key in ("phase", "number", "commit", "started_ms")}
+    if value["phase"] != "starting":
+        end = value["phase"] + "_ms"
+        if not positive(value.get(end)) or value[end] < value["started_ms"]:
+            return None
+        result[end] = value[end]
+    for key, pattern in (("dossier", "m-[0-9a-f]{32}"), ("build", "[0-9a-f]{20}")):
+        if value.get(key) is not None:
+            if not isinstance(value[key], str) or not re.fullmatch(pattern, value[key]):
+                return None
+            result[key] = value[key]
+    return result
+
+
 def committed_health_light(text, seq):
     """Validate the kept light and optional browser content stamp for this commit."""
     try:
@@ -106,7 +129,10 @@ def committed_health_light(text, seq):
             or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
         return None, None
     content = value.get("browser_content")
-    return {"red": value["red"], "seq": seq}, content if type(content) is int and 0 <= content <= seq else None
+    light = {"red": value["red"], "seq": seq}
+    if "release" in value:
+        light["release"] = _release_observation(value["release"])
+    return light, content if type(content) is int and 0 <= content <= seq else None
 
 
 # How long a runner may be absent with no recorded fault before the team is
@@ -834,8 +860,13 @@ class Health:
             if acknowledged:
                 db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            ("browser_read_seq:" + actor, str(seq)))
+        # A release notifier may set or clear the optional public observation
+        # in the kept light. Ordinary writers retain it across coalesced commits.
+        light = {"red": red, "seq": seq, "browser_content": content}
+        if previous.get("seq") == seq - 1 and "release" in previous:
+            light["release"] = _release_observation(previous["release"])
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq, "browser_content": content}, separators=(",", ":"))))
+                   (LIGHT_KEY, json.dumps(light, separators=(",", ":"))))
         if due is None:
             db.execute("DELETE FROM metadata WHERE key=?", (DUE_KEY,))
         else:
@@ -1067,7 +1098,13 @@ class Health:
     def _view_health_light(self, db, actor, args):
         """What is red, by key, for the link that heads every page: one read of the rule the page uses."""
         from .delivery import _now_ms
-        return {"instance_id": self.instance_id, "red": sorted(self._health_reds(db, _now_ms())), "commit_seq": self._commit_seq(db)}
+        seq = self._commit_seq(db)
+        answer = {"instance_id": self.instance_id, "red": sorted(self._health_reds(db, _now_ms())), "commit_seq": seq}
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (LIGHT_KEY,)).fetchone()
+        light, _ = committed_health_light(row[0] if row else None, seq)
+        if light and light.get("release"):
+            answer["release"] = light["release"]
+        return answer
 
     @staticmethod
     def _commit_seq(db):

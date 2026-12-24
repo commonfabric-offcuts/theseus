@@ -11711,10 +11711,7 @@ async function initialize() {
         close: closeSettingsPeople,
       },
     });
-    live?.listen(event => {
-      if (refreshesContent(event)) attention.refresh('commit');
-      else if (refreshesReading(event)) attention.refresh('reading');
-    });
+    live?.listen(event => attention.heard(event));
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh('visibility'); });
     if (!(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
@@ -11725,7 +11722,7 @@ async function initialize() {
     // without it, the page opening and the page coming back into view read
     // it, and it says it could not check while the feed is down
     // (health-light.mjs).
-    healthLight = new HealthLight({ link: $('health-link'), settings: $('settings-open'),
+    healthLight = new HealthLight({ instanceId: bootstrap.instance_id, link: $('health-link'), settings: $('settings-open'),
       feed: () => live?.state === 'down' && !releaseToasts.gap ? null : live?.state ?? null,
       held: () => Boolean(releaseToasts.gap),
       observe: answer => { if (!retired) releaseToasts.observe(answer); },

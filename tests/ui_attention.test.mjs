@@ -470,3 +470,45 @@ test('a whole message read where it is listed is read again once it is edited, a
   assert.match(closed().text, /at six, after the review/);
   assert.doesNotMatch(closed().text, /at five/);
 });
+
+test('1744 unchanged commits stay quiet, same-count replacements refresh, and reconnect does not re-notify', async () => {
+  const f = fixture({ after: 21 });
+  const event = (seq, after, marker = 'a') => ({ kind: 'commit', seq,
+    attention: { unread: 1, addressed: 1, waiting_on_me: 1, waiting_outcomes: 1, after, waiting_marker: marker } });
+  const replacement = f.answer(1, [f.item('d22', 'Replaced')]);
+  f.answers.push(f.answer(1, [f.item('d21', 'Old')]), replacement, replacement, replacement);
+  await f.attention.refresh();
+  await f.attention.heard({ ...event(10, 21), initial: true, contentChanged: false });
+  await f.attention.heard(event(11, 21));
+  await f.attention.heard({ ...event(12, 21), readingChanged: true, contentChanged: false });
+  assert.equal(f.reads(), 1);
+  await f.attention.heard(event(13, 22));
+  await f.attention.heard(event(14, 22));
+  assert.equal(f.reads(), 2);
+  assert.equal(f.shown.length, 1);
+  await f.attention.heard(event(15, 22, 'b'));
+  assert.equal(f.reads(), 3);
+  await f.attention.heard({ ...event(16, 22, 'b'), kind: 'state', state: 'live' });
+  await f.attention.heard(event(16, 22, 'b'));
+  assert.equal(f.reads(), 4);
+  assert.equal(f.shown.length, 1);
+  assert.equal(f.shown[0].options.tag, 'd22');
+});
+
+test('1744 missing or malformed attention data cannot suppress a legacy refresh', async () => {
+  const f = fixture();
+  f.answers.push(f.answer(1, []), f.answer(0, []));
+  await f.attention.heard({ kind: 'commit', seq: 10 });
+  await f.attention.heard({ kind: 'commit', seq: 11, attention: { unread: 0 }, contentChanged: false, readingChanged: true });
+  assert.equal(f.reads(), 2);
+  assert.equal(f.doc.title, 'Theseus');
+});
+
+test('1744 a failed attention read leaves the pending delivery eligible to retry', async () => {
+  const f = fixture({ after: 21 });
+  f.answers.push(new Error('busy'), f.answer(1, [f.item('d22', 'Retry')]));
+  const attention = { unread: 1, addressed: 1, waiting_on_me: 0, waiting_outcomes: 0, after: 22, waiting_marker: 'a' };
+  for (const seq of [14, 15, 16]) await f.attention.heard({ kind: 'commit', seq, attention });
+  assert.equal(f.reads(), 2);
+  assert.deepEqual(f.shown.map(n => n.options.tag), ['d22']);
+});

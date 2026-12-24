@@ -26,6 +26,7 @@ from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusal
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed, person_snapshot
+from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
 from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
@@ -1196,6 +1197,7 @@ class Handler(BaseHTTPRequestHandler):
         if stream is None:
             raise RequestError(503, "SERVER_BUSY", "Every live stream slot is taken.")
         person_store = None
+        reader = LiveAttention(self.person_request.person_id) if self.person_request is not None else None
         try:
             self.close_connection = True
             self.binary_headers_started = True
@@ -1206,7 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
             sent, pending, ping, received = None, b"", None, b""
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
-                seq, light, outcomes, browser_versions, ended = feed.commit_snapshot()
+                seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
                 wait = None
                 retrying = False
                 if self.person_request is not None:
@@ -1217,7 +1219,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, browser_versions, expires = person_snapshot(person_store, self.person_request)
+                        seq, light, outcomes, browser_versions, attention, expires = person_snapshot(
+                            person_store, self.person_request, reader)
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1233,8 +1236,12 @@ class Handler(BaseHTTPRequestHandler):
                         pending, ping = _ws_frame(ping, 10), None
                     elif not pending and seq != sent:
                         message = {"seq": seq, "outcomes": outcomes}
+                        if attention is not None:
+                            message['attention'] = attention
                         if light is not None:
-                            message['health'] = light
+                            # Explicit null distinguishes a complete observation
+                            # with no notice from an older feed missing the field.
+                            message['health'] = {"release": None, **light}
                         if browser_versions is not None:
                             message['browser_versions'] = browser_versions
                         pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq

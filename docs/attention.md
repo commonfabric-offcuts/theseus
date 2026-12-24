@@ -361,7 +361,7 @@ is theirs alone, durable, and counted as one unread message; it changes no
 delivery, schedule or wake, so it never sends a notification or wakes anyone.
 
 Core keeps one row per person and message in `message_marks`: the message's
-topic and sequence, copied from the message (which never changes), and a
+topic and sequence, which follow the message when its dossier moves, and a
 `revision`. The revision is the whole state: an odd revision means marked, an
 even one means not marked, and no row means revision 0. Every change adds to
 it and rows are never deleted, so a revision is never reused. Schema version
@@ -688,12 +688,21 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` at start, after each announced commit, when the
-stream comes back and when it becomes visible again. It reads in the foreground
-lane, which queues: the background lane sheds reads that keep a retry timer of
-their own, and this one keeps none. Every open page asks after the same commit,
-and the server lets identical waiting reads share one, so many pages cost one
-waiting place. The tab title carries the unread total, and each topic and
+The page reads `attention` on opening, reconnect and return to visibility.
+Each live commit carries the reader's unread, addressed, waiting topic and
+waiting outcome counts, their newest pending direct delivery number (`after`)
+and a marker for visible waiting cards. A change to any of these asks for a
+fresh view, even if one delivery or card replaced another at the same count.
+An older feed without these hints keeps the content and reading refresh path.
+Only the view can raise a notification. The feed neither advances the page's
+delivery number nor marks messages read.
+
+In an open topic, private mark changes identify their topic while the reader
+can open it. A move of a marked dossier invalidates both lists for the owner
+of the mark. Unrelated message actions and delivery changes leave marks alone.
+Full reads still recover missing baselines and interrupted change windows.
+
+The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open
 topic's row carries the count its list read for it. A visible page reloads its
 outcome and topic lists after each commit, on topic pages as on outcome pages

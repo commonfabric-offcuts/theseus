@@ -89,14 +89,24 @@ class PeopleLiveCase(unittest.TestCase):
     def test_read_through_changes_only_that_readers_stamp(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
         topic, _ = open_passkey_topic(self.store, self.pin)
+        posted = self.command('message.post', {'body': 'Only Alice', 'addressees': ['alice'], 'intent': 'tell'},
+                              {'topic_id': topic})
+        self.assertEqual(posted['status'], 'committed', posted)
         first, second = self.open(alice)[1], self.open(bob)[1]
         opening = self.line(first)
-        self.assertEqual(opening['browser_versions'], self.line(second)['browser_versions'])
+        second_opening = self.line(second)
+        self.assertEqual(opening['browser_versions'], second_opening['browser_versions'])
+        self.assertEqual(opening['attention']['addressed'], 1)
+        self.assertGreater(opening['attention']['after'], 0)
+        self.assertEqual(second_opening['attention']['after'], 0)
+        self.assertEqual(second_opening['attention']['unread'], 0)
         receipt = self.command('topic.read_through', {'seq': 99}, {'topic_id': topic}, actor='alice')
         self.assertEqual(receipt['status'], 'committed')
         self.assertGreater(receipt['result']['acknowledged'], 0)
         read, other = self.line(first), self.line(second)
         self.assertEqual(read['seq'], other['seq'])
+        self.assertEqual(read['attention']['unread'], 0)
+        self.assertEqual(other['attention'], second_opening['attention'])
         content = opening['browser_versions']['content']
         self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq']})
         self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0})

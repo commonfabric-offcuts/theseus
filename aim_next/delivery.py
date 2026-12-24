@@ -718,17 +718,9 @@ class Delivery:
             answer["agent_attention"] = self._topic_agent_attention(db, actor, topic_id)
         return answer
 
-    def _view_attention(self, db, actor, args):
-        """What waits for this actor: unread and addressed totals, the newest addressed
-        deliveries, and the topics that say they wait on this actor, archived topics left out.
-
-        Each delivery says whether its topic can be opened: a person sent a
-        message by name keeps reading it after they lose the topic, archived or
-        not, and then acknowledges it directly rather than by reading through the topic.
-        """
-        here_id = args.get("workspace_id")
-        if here_id is not None:
-            _identifier(here_id, "workspace_id")
+    def _attention_counts(self, db, actor, here_id=None, *, waiting_keys=None):
+        """One definition of the counts for the page and the live reader.
+        No delivery bodies, permissions for opening cards, or blocking detail."""
         from .dossier_feed import VisibleWaitDossiers
         from .unfollow import Routes
 
@@ -746,7 +738,25 @@ class Delivery:
                         uncovered.setdefault(ask["topic_id"], ask)
         counts = self._unread(db, actor, quiet=routes.quiet, exceptions=exceptions, timers=timers)
         waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(
-            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered, snoozed=snoozed)
+            db, actor, here_id, quiet=routes.quiet, uncovered=uncovered, snoozed=snoozed,
+            waiting_keys=waiting_keys)
+        totals = {"unread": sum(entry[0] for entry in counts.values()),
+                  "addressed": sum(entry[1] for entry in counts.values()),
+                  "waiting_on_me": waiting, "waiting_outcomes": waiting_outcomes}
+        return totals, waiting_topics, routes, exceptions, snoozed
+
+    def _view_attention(self, db, actor, args):
+        """What waits for this actor: unread and addressed totals, the newest addressed
+        deliveries, and the topics that say they wait on this actor, archived topics left out.
+
+        Each delivery says whether its topic can be opened: a person sent a
+        message by name keeps reading it after they lose the topic, archived or
+        not, and then acknowledges it directly rather than by reading through the topic.
+        """
+        here_id = args.get("workspace_id")
+        if here_id is not None:
+            _identifier(here_id, "workspace_id")
+        totals, waiting_topics, routes, exceptions, snoozed = self._attention_counts(db, actor, here_id)
         group = self._addressed_group(db, actor)
         # Newest first in index order, passing over messages in archived topics the
         # outcome's list holds for the reader, as the totals do.
@@ -773,13 +783,10 @@ class Delivery:
             items.append(item)
         return {"instance_id": self.instance_id,
                 "commit_seq": int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]),
-                "unread": sum(entry[0] for entry in counts.values()),
-                "addressed": sum(entry[1] for entry in counts.values()),
-                "latest_addressed": items,
-                "waiting_on_me": waiting, "latest_waiting": waiting_topics,
+                **totals, "latest_addressed": items, "latest_waiting": waiting_topics,
                 # The asks that hold a piece or a release, listed first (item 259, blocking.py).
                 "blocking": self._blocking_on(db, actor)[:5],
-                "waiting_outcomes": waiting_outcomes}
+                }
 
     def _addressed_group(self, db, actor):
         return db.execute("SELECT g.id FROM delivery_groups g WHERE " + ADDRESSED, (actor,)).fetchone()

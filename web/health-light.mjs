@@ -47,8 +47,8 @@ export function standing({ best, known, floor, failed, feed }) {
 
 export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
-  constructor({ link, settings, read, feed = () => null, observe = null, held = null }) {
-    Object.assign(this, { link, settings, read, feed, observe, held });
+  constructor({ link, settings, instanceId, read, feed = () => null, observe = null, held = null }) {
+    Object.assign(this, { link, settings, instanceId, read, feed, observe, held });
     this.favicon = boardFavicon(link.ownerDocument);
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
@@ -79,9 +79,15 @@ export class HealthLight {
     // Behind the latest commit with nothing from the feed to say it: read it,
     // unless the read running began at that commit already.
     const behind = !this.best || this.best.seq < this.known;
-    //1135 shares this read on commits/reconnects, even when the feed already
-    // supplies the red keys. No second poller or parallel health read.
-    const shared = this.observe && event && refreshesContent(event);
+    // An explicit null means there is no public notice. Older feeds omit
+    // this field and still need the shared Health read for release notices.
+    const complete = answer && Object.hasOwn(event.health, 'release');
+    if (complete && this.observe && this.feed() === 'live' && answer.seq >= Math.max(this.known, this.floor)
+        && this.observed !== answer.seq) {
+      this.observed = answer.seq;
+      this.observe({ instance_id: this.instanceId, commit_seq: answer.seq, red: answer.red, release: event.health.release });
+    }
+    const shared = !complete && this.observe && event && refreshesContent(event);
     if (this.feed() === 'live' && (behind || shared) && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }

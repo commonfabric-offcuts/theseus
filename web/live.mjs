@@ -84,6 +84,7 @@ export class Live {
         // first number keeps counting, so a broken feed is not asked in a loop.
         if (++attempt.lines === 2) { this.failures = 0; this.downAt = null; }
         const said = message.health === undefined ? { seq: message.seq } : { seq: message.seq, health: message.health };
+        if (message.attention !== undefined) said.attention = message.attention;
         if (typeof message.outcomes === 'string' && message.outcomes.length <= 64) {
           this.outcomes = message.outcomes; said.outcomes = message.outcomes;
         }

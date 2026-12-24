@@ -108,14 +108,15 @@ test('1246 reaction-only does not reread marks but recorded mark/delivery conseq
   f.set([key('actor', 'mark', 2, 'm')], 2); await f.reload();
   assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
   f.loads.length = 0; f.state.serverCount = 0; f.set([key('actor', 'delivery', 3)], 3); f.emit(); await f.flush();
-  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
+  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'tagRows', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
 });
 
 test('1246 topic access and unknown changes retain full/required owners, while memory read selects page state', async () => {
   const f = fixture(); await ready(f);
   f.set([key('actor', 'memory_read', 1, 'n')], 1); await f.reload(); assert.deepEqual(f.loads, ['read', 'shown']);
-  f.loads.length = 0; f.set([key('actor', 'participation', 2)], 2); await f.reload(); assert.deepEqual(sorted(f.loads), all);
-  f.loads.length = 0; f.set([key('workspace', 'unknown-future-resource', 3)], 3); await f.reload(); assert.deepEqual(sorted(f.loads), all);
+  const sections = all.filter(name => name !== 'marks');
+  f.loads.length = 0; f.set([key('actor', 'participation', 2)], 2); await f.reload(); assert.deepEqual(sorted(f.loads), sections);
+  f.loads.length = 0; f.set([key('workspace', 'unknown-future-resource', 3)], 3); await f.reload(); assert.deepEqual(sorted(f.loads), sections);
 });
 
 test('1246 a shown Notebook outside the captured scopes keeps its current-revision read', async () => {
@@ -238,4 +239,25 @@ test('1246 a failed captured continuation retries the same complete window befor
   assert.ok(changes.cursors.every(cursor => cursor.after_seq === 0)); broken = false;
   const batch = await changes.next(); assert.deepEqual(sorted(batch.dirty), ['read', 'shown']); batch.accept();
   assert.ok(changes.cursors.every(cursor => cursor.after_seq === 2));
+});
+
+test('1744 only a private mark in this open topic calls the marks reader', async () => {
+  const f = fixture(); await ready(f);
+  const mark = (seq, topic_id) => ({ ...key('actor', 'mark', seq, 'older-message'), topic_id });
+  f.set([key('actor', 'acts', 1), key('actor', 'delivery', 2), key('actor', 'waiting', 3),
+    mark(4, 'elsewhere'), mark(5, null), key('actor', 'removal', 6)], 6);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'));
+  assert.ok(f.loads.includes('unread'));
+  f.loads.length = 0;
+  f.set([key('actor', 'acts', 7), mark(8, 't'), mark(9, 't')], 9);
+  f.emit(); await f.flush();
+  assert.equal(f.loads.filter(n => n === 'marks').length, 1);
+  f.loads.length = 0;
+  f.set([key('actor', 'dossier_move', 10, 't'), key('actor', 'moved_marks', 11, 'elsewhere')], 11);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'));
+  f.set([key('actor', 'moved_marks', 12, 't')], 12);
+  f.emit(); await f.flush();
+  assert.equal(f.loads.filter(n => n === 'marks').length, 1);
 });

@@ -6,22 +6,30 @@ export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation'
 
 export function recordedInvalidation(windows) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
+  // Only the reader's mark keys can change this projection. Older servers
+  // omit topic_id, so keep their conservative handling of an actual mark.
+  const topic = windows.find(({ scope }) => scope.kind === 'topic')?.scope.id;
+  const marked = windows.some(({ scope, items }) => scope.kind === 'actor' && items.some(item =>
+    item.resource_kind === 'mark' && (item.topic_id === undefined || item.topic_id === topic) ||
+    item.resource_kind === 'moved_marks' && item.resource_id === topic));
+  if (marked) add('marks');
   const all = () => {
     const names = recordedReads();
+    if (!marked) names.delete('marks');
     if (windows.some(({ items }) => items.some(item => item.resource_kind === 'hosted_seat'))) names.add('seatPeople');
     return names;
   };
   for (const { scope, items } of windows) for (const { resource_kind: kind } of items) {
     if (scope.kind === 'actor') {
       if (['workspace', 'participation'].includes(kind)) return all();
-      if (['actors', 'draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
+      if (['moved_marks', 'actors', 'draft', 'submission', 'note', 'edit_session', 'yours', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'reaction', 'edit', 'message_design'].includes(kind)) continue;
       if (kind === 'memory_read') add('read', 'shown');
       else if (['image_star', 'memory_star', 'outcome_order', 'outcome_color', 'unfollowed_outcomes'].includes(kind)) continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');
-      else if (kind === 'mark') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation');
-      else if (kind === 'delivery') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');
-      else if (['waiting', 'whisper'].includes(kind)) add('marks', 'unread', 'read', 'topics', 'conversation', 'wakes');
-      else if (['acts', 'dossier_move', 'source_cover', 'source_cover_read', 'question', 'withdrawal', 'removal'].includes(kind)) add('topics', 'conversation', 'unread', 'read', 'marks');
+      else if (kind === 'mark') add('unread', 'tagRows', 'read', 'topics', 'conversation');
+      else if (kind === 'delivery') add('unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');
+      else if (['waiting', 'whisper'].includes(kind)) add('unread', 'read', 'topics', 'conversation', 'wakes');
+      else if (['acts', 'dossier_move', 'source_cover', 'source_cover_read', 'question', 'withdrawal', 'removal'].includes(kind)) add('topics', 'conversation', 'unread', 'read');
       else if (kind === 'hosted_seat') add('wakes', 'participants', 'seatPeople');
       else if (kind === 'agent_execution') add('wakes', 'participants');
       else return all();

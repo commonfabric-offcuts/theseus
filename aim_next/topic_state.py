@@ -553,7 +553,8 @@ class TopicState:
                 ask["checking"] = True
         return waits
 
-    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None, snoozed=None):
+    def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5, *, quiet=(), uncovered=None,
+                           snoozed=None, waiting_keys=None):
         """Count the reader's visible waiting topics and show the newest few."""
         from .dossier_feed import VisibleWaitDossiers
 
@@ -582,7 +583,11 @@ class TopicState:
             if ask_id is not None or row["said"]:
                 visible_topics.append((-(state_ms if state_ms is not None else -1), row["id"], ask_id, row))
                 outcomes.add(row["workspace_id"])
-        for _, topic_id, ask_id, row in sorted(visible_topics)[:limit]:
+        visible_topics.sort()
+        if waiting_keys is not None:
+            waiting_keys.extend((when, topic, ask, row["said"], row["workspace_id"])
+                                for when, topic, ask, row in visible_topics)
+        for _, topic_id, ask_id, row in visible_topics[:limit]:
             detail = db.execute(
                 "SELECT substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.state_note,t.state_by,t.state_ms,"
                 "m.author_id AS asked_by,m.sent_ms AS asked_ms,"
