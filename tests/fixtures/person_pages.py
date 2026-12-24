@@ -171,6 +171,15 @@ def main():
                     key = owner_signal.NOTICE + request["method"] + ":" + request["message"] + ":other-reader"
                     result = case.sql("SELECT value FROM metadata WHERE key=?", (key,))
                     answer = json.loads(result[0][0]) if result else None
+                elif request["method"] == "reply_state":
+                    source = case.source({"kind": "message", "id": request["message"]})
+                    ask = source["reply_to"]
+                    original = case.source({"kind": "message", "id": ask})
+                    waiting = case.view("owner", "person", person_id="other-reader", part="waiting_on_me")
+                    feed = case.view("owner", "for_you", window=True)
+                    answer = dict(ask=ask, intent=source["intent"], waiting=original["question"]["waiting_on"],
+                                  person=any(item["message_id"] == ask for item in waiting["items"]),
+                                  feed=any(item["wait"].get("ask_id") == ask for item in feed["items"]))
                 elif request["method"] == "people":
                     answer = case.people()
                 else:
