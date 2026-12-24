@@ -232,7 +232,7 @@ class HostedRecovery:
         # This is entered by the actual selected CLI/transport, not a command
         # string event. It has no runner privilege and never acknowledges work.
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=write)
+            db, _ = _connect(self.path, write=write, fence=fence)
             try:
                 db.execute('BEGIN')
                 fence.verify()

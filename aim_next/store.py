@@ -172,12 +172,17 @@ def _write_wait(db):
         raise StoreError("The selected write lock wait is not active")
 
 
-def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, migrating=False):
+def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, migrating=False, fence=None):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
         busy_ms = WRITE_BUSY_MS
     uri = Path(path).absolute().as_uri() + "?mode=rw"
+    # A WAL writer cannot rely on rollback mode's moved-file refusal.
+    # Check the fenced inode around open, before SQLite accesses sidecars.
+    # The caller still verifies the whole binding in the transaction.
+    if fence is not None:
+        fence.verify_database(path)
     trace = request_trace.configuration.get()
     if trace is None:
         db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0)
@@ -188,6 +193,8 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, mig
                              factory=request_trace.Connection)
         db.start_trace(destination, operation, opened)
     try:
+        if fence is not None:
+            fence.verify_database(path)
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
@@ -448,7 +455,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         if self._person_access is not None and not allow_person_session:
             raise Refusal("FORBIDDEN", "This action requires the local operator")
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=True)
+            db, _ = _connect(self.path, write=True, fence=fence)
             try:
                 db.execute("BEGIN IMMEDIATE")
                 fence.verify()
@@ -621,7 +628,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             fence = self._authority.shared()
             fence.__enter__()
             operation = 'command/' + kind if kind in COMMANDS else 'command/unknown'
-            db, _ = request_trace.connect(_connect, operation, self.path, write=True)
+            db, _ = request_trace.connect(_connect, operation, self.path, write=True, fence=fence)
             # All command checks, including the deduplication lookup, share the
             # write transaction. Python's implicit DML BEGIN is insufficient.
             if preflight is None:

@@ -412,7 +412,7 @@ def migrate(db_path, instance_id, binding, target=None, *, journal_mode=None):
         raise MigrationError("RUNNER_GUARD_HELD", "A runner holds this authority; stop it before upgrading") from error
     db, committing = None, False
     try:
-        db, runtime = _connect(authority.db_path, migrating=True)
+        db, runtime = _connect(authority.db_path, migrating=True, fence=guard)
         db.execute("BEGIN IMMEDIATE")
         # A step may rebuild a table that others reference (message_acts, under refresh_requests): references are
         # checked once, when the whole move commits, not while a table is between its two layouts. SQLite turns

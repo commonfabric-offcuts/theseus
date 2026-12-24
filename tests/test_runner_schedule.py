@@ -196,35 +196,33 @@ class ScheduleCase(runner_tests.RunnerCase):
 
     def test_reserved_writer_allows_committed_read_and_exclusive_is_retryable(self):
         expected = self.expected_schedule()
-        writer = sqlite3.connect(str(self.path), isolation_level=None)
-        try:
-            for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+        for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+            writer = sqlite3.connect(str(self.path), isolation_level=None)
+            try:
                 if busy:
                     writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
-                try:
-                    with observed_connections() as observed:
-                        started = time.monotonic()
-                        if busy:
-                            with self.assertRaises(RunnerError) as caught:
-                                self.schedule()
-                            self.assertEqual(caught.exception.code, "DATABASE_BUSY")
-                            self.assertIs(caught.exception.retryable, True)
-                        else:
-                            try:
-                                result = self.schedule()
-                            except RunnerError as error:
-                                self.fail("a reserved writer must not block a scheduling read: " + error.code)
-                            self.assertEqual(result, expected)
-                        self.closed(observed)
-                        print(json.dumps({"phase": "schedule_contention", "begin": begin,
-                                          "seconds": time.monotonic() - started}))
-                    self.fence_released()
-                finally:
-                    writer.rollback()
-                self.assertEqual(self.unchanged_schedule(), expected)
-        finally:
-            writer.close()
+                with observed_connections() as observed:
+                    started = time.monotonic()
+                    if busy:
+                        with self.assertRaises(RunnerError) as caught:
+                            self.schedule()
+                        self.assertEqual(caught.exception.code, "DATABASE_BUSY")
+                        self.assertIs(caught.exception.retryable, True)
+                    else:
+                        try:
+                            result = self.schedule()
+                        except RunnerError as error:
+                            self.fail("a reserved writer must not block a scheduling read: " + error.code)
+                        self.assertEqual(result, expected)
+                    self.closed(observed)
+                    print(json.dumps({"phase": "schedule_contention", "begin": begin,
+                                      "seconds": time.monotonic() - started}))
+                self.fence_released()
+            finally:
+                # Exclusive WAL locking lasts until the handle closes.
+                writer.close()
+            self.assertEqual(self.unchanged_schedule(), expected)
 
     def test_setup_and_read_errors_close_and_remain_unconfirmed(self):
         for target in ("PRAGMA synchronous=EXTRA", "SELECT * FROM runner_state WHERE id=1"):

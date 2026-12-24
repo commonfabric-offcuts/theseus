@@ -197,11 +197,17 @@ class Authority:
                 or record.get("instance_id") != self.instance_id or record.get("state") != "active"
                 or record.get("db_path") != str(self.db_path)):
             raise _changed()
-        info = os.stat(str(self.db_path), follow_symlinks=False)
+        self._verify_database(record)
+        return record
+
+    def _verify_database(self, record):
+        try:
+            info = os.stat(str(self.db_path), follow_symlinks=False)
+        except OSError as error:
+            raise _changed() from error
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
                 or (info.st_dev, info.st_ino) != (record.get("db_device"), record.get("db_inode"))):
             raise _changed()
-        return record
 
 
 class AuthorityFence:
@@ -236,6 +242,11 @@ class AuthorityFence:
             fd, self._fd = self._fd, None
             # Never LOCK_UN: a child may hold this same open-file description.
             os.close(fd)
+
+    def verify_database(self, path):
+        if self._fd is None or path != self.authority.db_path:
+            raise _changed()
+        self.authority._verify_database(self.record)
 
     def verify(self):
         if self._fd is None:

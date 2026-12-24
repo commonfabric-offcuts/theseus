@@ -690,10 +690,15 @@ class LiveStreamTests(unittest.TestCase):
         holder.execute("CREATE TABLE spill(v TEXT)")
         holder.executemany("INSERT INTO spill VALUES (?)", [("x" * 200,)] * 5000)
         holder.execute("COMMIT")
+        holder.close()
         self.commit()
         self.assertEqual(self.line(client), self.message())
         settled()
         opens, opened = self.count_opens()
+        # WAL ordinarily permits readers during a spill. Take the exclusive
+        # lock before this fresh connection opens any shared memory.
+        holder = sqlite3.connect(str(self.db), isolation_level=None)
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
         holder.execute("PRAGMA cache_size=2")
         holder.execute("PRAGMA cache_spill=1")
         holder.execute("BEGIN IMMEDIATE")

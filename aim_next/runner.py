@@ -189,7 +189,7 @@ class Runner:
             prepared = prepare() if prepare is not None else None
             try:
                 operation = 'runner/' + action.__qualname__.partition('.<locals>.')[0]
-                db, _ = request_trace.connect(_connect, operation, self.path, write=True)
+                db, _ = request_trace.connect(_connect, operation, self.path, write=True, fence=guard)
             except (OSError, KeyboardInterrupt) as error:
                 # _connect explicitly chains a failed setup close. It still
                 # owns that unreturned handle; an ordinary interruption keeps
@@ -900,7 +900,7 @@ class Runner:
         from .store import _connect
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True, fence=fence)
                 try:
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
@@ -951,7 +951,7 @@ class Runner:
         hold = WriteHold()
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True, fence=fence)
                 try:
                     now = delivery._now_ms()
                     notice = self._read_owner_wait_notices(db, fence, now) if wiki_offer is None and due_ms <= now else None
@@ -1179,7 +1179,7 @@ class Runner:
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
-            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True)
+            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True, fence=authority)
             try:
                 # Reserve the writer slot through the filesystem fence. No
                 # revoke, edit or answer can commit between the check and start.

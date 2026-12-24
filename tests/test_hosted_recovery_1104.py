@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 import uuid
 
@@ -143,7 +144,7 @@ class RecoveryCase(unittest.TestCase):
         before = self.store.cli_activity('agent-a')['seq']
         subprocess.run(['/bin/echo', str(cli)], check=True, capture_output=True)
         self.assertEqual(self.store.cli_activity('agent-a')['seq'], before)
-        p = subprocess.run(['/usr/bin/python3', '-I', '-X', 'pycache_prefix=' + str(self.path.parent / 'direct-cli-pycache'), str(cli), '--profile', str(profile), 'binding'], capture_output=True)
+        p = subprocess.run([sys.executable, '-I', '-X', 'pycache_prefix=' + str(self.path.parent / 'direct-cli-pycache'), str(cli), '--profile', str(profile), 'binding'], capture_output=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertGreater(self.store.cli_activity('agent-a')['seq'], before)
 
@@ -167,7 +168,7 @@ class RecoveryCase(unittest.TestCase):
         if not profile.exists():
             write_profile(profile, self.path, 'test-instance', 'agent-a', binding=self.binding)
         cli = Path(__file__).resolve().parents[1] / 'bin' / 'aim-next'
-        return subprocess.run(['/usr/bin/python3', '-I', '-X',
+        return subprocess.run([sys.executable, '-I', '-X',
                                'pycache_prefix=' + str(self.path.parent / 'direct-cli-pycache'),
                                str(cli), '--profile', str(profile), '--json', *arguments],
                               capture_output=True, text=True, timeout=6)

@@ -81,6 +81,31 @@ class AuthorityReviewCase(fixture.AuthorityCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(replacement.read_bytes(), before)
 
+    def test_writer_rechecks_database_at_sqlite_open_before_touching_a_journal(self):
+        self.create()
+        connect = sqlite3.connect
+        handles, statements = [], []
+
+        def change_during_open(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            handles.append(db)
+            db.set_trace_callback(statements.append)
+            self.path.chmod(0o644)
+            return db
+
+        try:
+            with mock.patch.object(store_module.sqlite3, "connect", change_during_open):
+                result = self.another_workspace("changed-at-open")
+        finally:
+            self.path.chmod(0o600)
+        self.assertEqual(len(handles), 1)
+        self.assertEqual(statements, [])
+        self.assertEqual(result["error"]["code"], "AUTHORITY_CHANGED")
+        self.assertFalse(result["recorded"])
+        with self.assertRaises(sqlite3.ProgrammingError):
+            handles[0].execute("SELECT 1")
+        self.assertEqual(self.sql("SELECT id FROM operations"), [("once",)])
+
     def test_runner_inode_is_checked_on_enter_verify_and_pass_fds(self):
         runner_lock = Path(str(self.anchor) + ".runner.lock")
         with self.store.runner_guard("first") as guard:

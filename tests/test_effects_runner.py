@@ -10,6 +10,7 @@ import signal
 import select
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -951,7 +952,7 @@ print('held',flush=True)
 sys.stdin.readline()
 db.rollback();db.close()
 '''
-        child=subprocess.Popen(['/usr/bin/python3','-I','-B','-c',code,str(self.path),mode],
+        child=subprocess.Popen([sys.executable,'-I','-B','-c',code,str(self.path),mode],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         def release():
             if child.returncode is None:
@@ -1155,7 +1156,7 @@ except sqlite3.OperationalError:
 finally:db.close()
 '''
         def contender():
-            result=subprocess.run(['/usr/bin/python3','-I','-B','-c',code,str(self.path)],
+            result=subprocess.run([sys.executable,'-I','-B','-c',code,str(self.path)],
                 capture_output=True,text=True,timeout=3)
             self.assertEqual(result.returncode,0,result.stderr)
             return result.stdout.strip()
@@ -1859,7 +1860,7 @@ with mock.patch.object(Store,'view',side_effect=OSError('fixture storage-stage f
 sys.exit(result)
 """
         expected=dict(broker_routes.profile_binding(self.profile),actor_id='agent-a')
-        completed=subprocess.run(['/usr/bin/python3','-I','-X','pycache_prefix='+sys.pycache_prefix+'/broker-child',
+        completed=subprocess.run([sys.executable,'-I','-X','pycache_prefix='+sys.pycache_prefix+'/broker-child',
             '-c',source,root,str(self.root/'agent-a.config'),str(report),str(rpc),json.dumps(expected)],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5)
         self.assertEqual(completed.returncode,1,completed.stderr.decode())

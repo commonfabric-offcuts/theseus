@@ -1539,7 +1539,7 @@ recovery.activate(request)
                   'try:\n r=activate(json.loads(sys.argv[1]));r={"status":r["status"]}\n'
                   'except RecoveryError as e:\n r={"code":e.code}\n'
                   'r["cache"]=sys.pycache_prefix;print(json.dumps(r))\n')
-        result = subprocess.run(['/usr/bin/python3','-I','-X','pycache_prefix='+str(cache),'-c',script,
+        result = subprocess.run([sys.executable,'-I','-X','pycache_prefix='+str(cache),'-c',script,
                                  json.dumps(request),str(Path(__file__).resolve().parents[1])],
                                 capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)
