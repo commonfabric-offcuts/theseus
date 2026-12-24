@@ -309,6 +309,11 @@ class RunnerGuard(AuthorityFence):
         self.verify()
         return self._generation
 
+    def verify_database(self, path):
+        if self._runner_fd is None:
+            raise AuthorityError("INVALID_BINDING", "The runner guard is not held")
+        super().verify_database(path)
+
     def verify(self):
         if self._fd is None or self._runner_fd is None:
             raise AuthorityError("INVALID_BINDING", "The runner guard is not held")

@@ -178,9 +178,10 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, mig
     if write:
         busy_ms = WRITE_BUSY_MS
     uri = Path(path).absolute().as_uri() + "?mode=rw"
-    # A WAL writer cannot rely on rollback mode's moved-file refusal.
-    # Check the fenced inode around open, before SQLite accesses sidecars.
-    # The caller still verifies the whole binding in the transaction.
+    # A view can upgrade to a writer. Check the bound pathname around open
+    # and setup, including the PRAGMAs that can create WAL sidecars. These
+    # are pathname checks, not an fstat of SQLite's private handle. The
+    # caller still verifies the full binding inside the transaction.
     if fence is not None:
         fence.verify_database(path)
     trace = request_trace.configuration.get()
@@ -191,8 +192,9 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, mig
         opened = time_ns()
         db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0,
                              factory=request_trace.Connection)
-        db.start_trace(destination, operation, opened)
     try:
+        if trace is not None:
+            db.start_trace(destination, operation, opened)
         if fence is not None:
             fence.verify_database(path)
         db.row_factory = sqlite3.Row
@@ -219,6 +221,8 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, mig
         if actual != {"journal_mode": mode, "synchronous": 3, "fullfsync": 1,
                       "foreign_keys": 1, "busy_timeout": busy_ms}:
             raise StoreError("The selected durability settings are not active")
+        if fence is not None:
+            fence.verify_database(path)
         return db, actual
     except BaseException as error:
         # The caller never received this handle. Close it even on interruption;
@@ -321,7 +325,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         try:
             with self._authority.shared() as fence:
                 try:
-                    db, _ = _connect(self.path)
+                    db, _ = _connect(self.path, fence=fence)
                     try:
                         db.execute("BEGIN")
                         fence.verify()
@@ -477,7 +481,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db, _ = _connect(self.path, fence=fence)
             try:
                 db.execute("BEGIN")
                 fence.verify()
@@ -772,7 +776,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             args = _view_arguments(view_name, args)
             fence = self._authority.shared()
             fence.__enter__()
-            db, runtime = request_trace.connect(_connect, 'view/' + view_name, self.path)
+            db, runtime = request_trace.connect(_connect, 'view/' + view_name, self.path, fence=fence)
             db.execute("BEGIN")
             fence.verify()
             self._check_instance(db)

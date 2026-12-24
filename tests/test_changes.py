@@ -182,8 +182,8 @@ class ChangesCase(ReaderCase):
                     statements.append((sql, values))
                     return Cursor(cursor)
                 return cursor
-        def connect(path):
-            db, facts = original(path)
+        def connect(path, **kwargs):
+            db, facts = original(path, **kwargs)
             def tick(): count[0] += 1; return 0
             db.set_progress_handler(tick, 1)
             return Connection(db), facts

@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from aim_next import journal
+from aim_next import journal, request_trace
 from aim_next import Store, initialize
 
 
@@ -45,6 +45,21 @@ class RequestTraceTests(unittest.TestCase):
 
     def records(self):
         return {row['operation']: row for row in map(json.loads, self.trace.read_text().splitlines())}
+
+    def test_interruption_starting_trace_closes_the_unreturned_handle(self):
+        opened = []
+
+        def interrupt(connection, *args):
+            opened.append(connection)
+            raise KeyboardInterrupt()
+
+        with patch.dict(os.environ, {SETTING: self.setting}), patch.object(request_trace.Connection, 'start_trace', interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.view()
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            opened[0].execute("SELECT 1")
+        self.assertFalse(self.trace.exists())
 
     def test_normal_store_entry_names_and_phases_without_sql_or_payload(self):
         with patch.dict(os.environ, {SETTING: self.setting}):

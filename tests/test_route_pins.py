@@ -491,9 +491,9 @@ class RoutePinCase(effects.EffectCleanupCase):
         baseline = self.snapshot()
         connect, originals = store_module._connect, []
 
-        def capture(path):
+        def capture(path, **kwargs):
             try:
-                return connect(path)
+                return connect(path, **kwargs)
             except StoreError as error:
                 originals.append(error)
                 raise

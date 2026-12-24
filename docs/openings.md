@@ -279,6 +279,13 @@ binding as the server and is never exposed over HTTP.
   rolling the executable back. These journal-only operations require the
   current schema and exclusive authority. They leave the schema, commit
   sequence and binding unchanged. Repeating the same selection confirms it.
+  A fenced open checks the bound file identity and permissions just before
+  and after SQLite opens it, again after setup, and checks the full binding
+  inside the transaction. This includes views that record exposure to a
+  message. These pathname checks cannot detect a file swapped out and
+  restored entirely within SQLite's open call. Python does not expose that
+  file descriptor. Keep the directory private and use the authority locks
+  for every move, replacement, or activation.
   Never copy a running database by filename. Use the online backup API.
   A completed bundle contains a self-contained SQLite snapshot and media.
   A WAL header alone is valid. Reject unexpected SQLite sidecars.

@@ -173,7 +173,7 @@ class RoutePins:
         try:
             with self._authority.shared() as fence:
                 try:
-                    db, _ = _connect(self.path)
+                    db, _ = _connect(self.path, fence=fence)
                 except StoreError as error:
                     raise RoutePinError("ROUTE_PIN_STORAGE_ERROR", "Route pin setup could not be confirmed") from error
                 except KeyboardInterrupt as error:

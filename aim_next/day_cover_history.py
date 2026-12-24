@@ -126,7 +126,7 @@ def _read_plan(store, guard, runner_token):
         return timed_out
 
     try:
-        db, _ = request_trace.connect(_connect, 'runner/day_cover_plan', store.path, busy_ms=int(PLAN_SECONDS * 1000))
+        db, _ = request_trace.connect(_connect, 'runner/day_cover_plan', store.path, busy_ms=int(PLAN_SECONDS * 1000), fence=guard)
         db.set_progress_handler(stop_at_deadline, 1000)
         db.execute("BEGIN")
         guard.verify()

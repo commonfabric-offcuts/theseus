@@ -1071,7 +1071,7 @@ class Runner:
         routed = _routed(recipients)
         try:
             with self._authority.shared() as fence:
-                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path)
+                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path, fence=fence)
                 try:
                     db.execute("BEGIN")
                     fence.verify()
@@ -1213,7 +1213,7 @@ class Runner:
     def runner_status(self):
         from .store import _connect
         with self._authority.shared() as fence:
-            db, _ = request_trace.connect(_connect, 'runner/status', self.path)
+            db, _ = request_trace.connect(_connect, 'runner/status', self.path, fence=fence)
             try:
                 db.execute("BEGIN")
                 fence.verify()
