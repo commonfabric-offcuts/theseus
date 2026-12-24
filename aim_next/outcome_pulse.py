@@ -153,7 +153,7 @@ class OutcomePulse:
         dossiers = self._waiting_dossiers(db, actor, workspace_id=workspace_id, asks_only=True)
         asks = []
         for dossier, (source, wait, _), confirmation in self._for_you_sources(
-                db, actor, Routes(db, actor), dossiers, workspace_id):
+                db, actor, Routes(db, actor), dossiers):
             message_id = wait["ask_id"]
             preview = db.execute("SELECT CASE WHEN m.private_to IS NULL THEN " + words("m", chars=1024, plain=True)
                                  + " ELSE '' END AS body," + revision("m") + " AS revision FROM messages m WHERE m.id=?",

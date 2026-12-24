@@ -181,7 +181,7 @@ def settle_due(store, db, now):
     return bool(rows)
 
 
-def section(store, db, reader, active, workspace, excluded_workspace, routes):
+def section(store, db, reader, active, workspaces_json, excluded_workspace, routes):
     from .blocking import ASK_COLUMNS, first_line
     from .dossier_feed import VisibleWaitDossiers
     from .message_edit import withheld, words
@@ -197,9 +197,10 @@ def section(store, db, reader, active, workspace, excluded_workspace, routes):
             + words("m", chars=512, plain=True) + " AS line FROM json_each(:active) s "
             "CROSS JOIN messages m ON m.id=s.key CROSS JOIN topics t ON t.id=m.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id WHERE t.archived=0 AND t.replaced_by IS NULL "
-            "AND (:workspace IS NULL OR t.workspace_id=:workspace) AND t.workspace_id IS NOT :excluded AND "
+            "AND (:workspaces IS NULL OR t.workspace_id IN (SELECT value FROM json_each(:workspaces))) "
+            "AND t.workspace_id IS NOT :excluded AND "
             + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " ORDER BY s.value,m.seq",
-            {"active": _json(active), "actor": reader, "workspace": workspace, "excluded": excluded_workspace})
+            {"active": _json(active), "actor": reader, "workspaces": workspaces_json, "excluded": excluded_workspace})
         for row in rows:
             ask, topic, outcome = row["id"], row["topic_id"], row["workspace_id"]
             payload = payloads.get(ask)

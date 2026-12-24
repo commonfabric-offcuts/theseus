@@ -5752,7 +5752,9 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
         page.items.some(item => item.stack_position?.root_id !== id))) throw Error('This dossier could not be confirmed.');
     windowTargets.add(id);
     try {
-      const groups = new Set(dossier && page.next_cursor === null
+      // The addressed page supersedes a provisional feed layout even
+      // when it includes a cursor. Its summaries cover the full exchanges.
+      const groups = new Set(dossier
         ? page.items.filter(item => item.dossier_exchange?.labelled).map(item => item.dossier_exchange.id) : []);
       const grouped = groups.size > 1;
       const earlier = views.directMessages && !dossier && page.items[0]?.seq < Math.min(...[...views.messages.values()].map(item => item.seq));
@@ -9497,7 +9499,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!section || !current()) return false;
   const top = offset ?? (feedViewportTop() + 16);
   const list = $('messages');
-  if (wanted && !views.dossierPaging?.replies.get(root) &&
+  if (wanted && (!views.dossierPaging?.replies.get(root) || stackState(list).exchangeViews.get(root)) &&
       views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
     if (entry) opened(reveal(entry, { full: true, open: true, landing: true }));

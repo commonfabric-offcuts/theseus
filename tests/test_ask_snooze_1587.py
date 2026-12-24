@@ -333,6 +333,13 @@ class SnoozeCase(ReaderCase):
         self.assertIn("answers", page)
         self.assertNotIn("items", page)
 
+        self.ask()
+        for options in ({}, args):
+            both = self.for_you(**options, workspace_ids=["w2", "w1"])
+            self.assertEqual(both["snoozed"], page["snoozed"])
+            self.assertEqual(both["counts"], {"w1": 1, "w2": 0})
+            self.assertEqual(self.for_you(**options, workspace_ids=["w2"])["snoozed"]["count"], 0)
+
     def test_snoozed_previews_fit_the_remaining_summary_bytes_and_keep_the_total(self):
         with closing(storage._connect(self.path)[0]) as db, db:
             db.execute("UPDATE topics SET title=? WHERE id='t1'", ("\\" * 1024,))

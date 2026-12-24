@@ -151,7 +151,7 @@ try {
       const controls = dossier.locator('.stack-exchange-toggle');
       await controls.first().waitFor();
       await dossier.locator('.stack-exchanges-heading').scrollIntoViewIfNeeded();
-      assert.deepEqual(await controls.locator('.stack-exchange-label').allTextContents(), ['Supplies', 'Signs', 'North door']);
+      assert.deepEqual(await controls.locator('.stack-exchange-label').allTextContents(), ['Signs', 'Supplies', 'North door']);
       assert.deepEqual(await controls.evaluateAll(rows => rows.map(row => row.getAttribute('aria-expanded'))), ['false', 'false', 'true']);
       const start = reads.length;
       const card = id => dossier.locator(`.message-card[data-id="${id}"]`);
@@ -162,7 +162,8 @@ try {
       assert.equal(await controls.first().locator('.stack-exchange-time').isVisible(), width !== 390);
       assert.equal((await controls.first().boundingBox()).height, 44);
       await page.screenshot({ path: join(output, name + '-default.png') });
-      await controls.first().press('Enter');
+      const suppliesToggle = controls.filter({ hasText: 'Supplies' });
+      await suppliesToggle.press('Enter');
       assert.equal(await card(supplies).count(), 1);
       assert.equal(await card(signs).count(), 0);
       await page.screenshot({ path: join(output, name + '-one-open.png') });
@@ -216,7 +217,7 @@ try {
         await reply.waitFor();
         assert.equal(await reply.inputValue(), draft);
         assert.equal(await reply.evaluate(field => document.activeElement === field), false);
-        assert.equal(await controls.first().getAttribute('aria-expanded'), 'true');
+        assert.equal(await suppliesToggle.getAttribute('aria-expanded'), 'true');
       }
       assert.deepEqual(pageErrors, []);
       report.push({ name, reads: reads.slice(0, start), disclosureReads: reads.slice(start).filter(read => read.args.dossier_id === root) });

@@ -109,7 +109,11 @@ export function forgetStackMessages(list, retained) {
     const groups = new Set(view.members.values());
     for (const id of view.open) if (!groups.has(id)) view.open.delete(id);
     for (const id of view.summaries.keys()) if (!groups.has(id)) view.summaries.delete(id);
-    view.order = view.order.filter(id => retained.has(id) || groups.has(id));
+    view.order = view.order.filter(id => {
+      if (retained.has(id) || groups.has(id)) return true;
+      view.slots.delete(id);
+      return false;
+    });
   }
   for (const node of state.scrolled.keys()) if (!node.isConnected) state.scrolled.delete(node);
   state.stacks = state.stacks.filter(stack => retained.has(stack.head.id)).map(stack => ({ ...stack,
@@ -2413,7 +2417,9 @@ function paintStack(section, stack, byId, context) {
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
   const exchangeView = state.exchangeViews.get(stack.id);
   const historyReplies = arrival ? stack.replies.filter(item => arrival.ids.has(item.id)) : stack.replies;
-  const grouped = groupExchanges && (arrival || exchangeView !== null && !earlierReplies)
+  // A cursor can coexist with full exchange summaries. Keep the layout
+  // chosen on entry while Show earlier replies fills the gaps.
+  const grouped = groupExchanges && (arrival || exchangeView !== null)
     ? dossierExchangeRows(historyReplies, exchangeView) : null;
   if (groupExchanges) state.exchangeViews.set(stack.id, grouped?.view ?? (arrival ? undefined : null));
   else if (!arrival) state.exchangeViews.delete(stack.id);

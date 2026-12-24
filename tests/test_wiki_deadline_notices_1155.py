@@ -69,6 +69,11 @@ class WikiDeadlineNotices(ReaderCase):
         self.assertEqual(first, {"id": first["id"], "page_id": self.page, "wiki_id": self.wiki,
                                  "date_ms": date, "fact_id": fact,
                                  "words": "Send comments to the fictional harbor office."})
+        included = self.for_you(workspace_ids=["w2", "w1"])
+        self.assertEqual((included["wiki_deadline_count"], included["counts"]), (1, {"w1": 0, "w2": 0}))
+        outside = self.for_you(workspace_ids=["w2"])
+        self.assertEqual((outside["items"], outside["wiki_deadline_count"], outside["elsewhere_deadlines"]),
+                         ([], 0, 1))
         self.assertEqual(self.notices("other-reader"), [first])
         self.assertEqual(self.notices("agent-a"), [])
         self.assertEqual(self.notices(release_only=True, wiki_deadlines=False), [])
