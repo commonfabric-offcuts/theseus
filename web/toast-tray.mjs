@@ -10,6 +10,7 @@ function positionTray(tray, doc, host) {
   const phone = win.matchMedia('(max-width:760px)');
   const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
   const sheet = doc.getElementById('new-message-sheet');
+  const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
   let panel, frame, reservation;
@@ -22,7 +23,7 @@ function positionTray(tray, doc, host) {
   children.observe(tray, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
-  if (sheet && !local) sizes.observe(sheet);
+  if (writing && writing !== host) sizes.observe(writing);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
   win.visualViewport?.addEventListener('resize', schedule);
@@ -66,7 +67,7 @@ function positionTray(tray, doc, host) {
     // A page notice can outlive the action. Keep the whole composer clear,
     // including its first row above Send, as the feed moves underneath.
     const pageNotice = tray.querySelector('.page-toast');
-    const composer = pageNotice && (!local || host === sheet) && sheet?.getBoundingClientRect();
+    const composer = pageNotice && writing?.getBoundingClientRect();
     const button = sendButton?.getBoundingClientRect();
     const send = composer?.width && composer.height &&
       Math.max(composer.top, win.innerHeight - composer.bottom) >= (button?.height || 0) + gap + inset

@@ -87,8 +87,10 @@ try {
       if (base) return;
       const boxes = await page.evaluate(() => {
         const box = el => el?.getBoundingClientRect().toJSON();
-        return { tray: box(document.querySelector('.page-toast')?.parentElement), send: box(document.querySelector('#inline-send')),
-          sheet: box(document.querySelector('#new-message-sheet')) };
+        const reader = document.querySelector('#reader[open]');
+        return { tray: box(document.querySelector('.page-toast')?.parentElement),
+          send: box(document.querySelector(reader ? '#send-reply' : '#inline-send')),
+          sheet: box(document.querySelector(reader ? '#reader-composer' : '#new-message-sheet')) };
       });
       (report.geometry ??= {})[key + '-' + name] = boxes;
       const { tray, send, sheet } = boxes;
@@ -185,7 +187,7 @@ try {
         if (await reader.evaluate(node => node.matches(':modal')))
           assert.equal(await reader.locator('.page-toast').count(), 1);
       }
-      await frame(key + '-reader');
+      await snap('reader');
     }
     await context.close();
   }
