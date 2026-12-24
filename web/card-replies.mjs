@@ -109,7 +109,7 @@ export class CardReplies {
     }
   }
   async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
-    destination = null, recipientScope = null, keepOpen = false } = {}) {
+    destination = null, recipientScope = null, keepOpen = false, canOpen = () => true } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     const origin = opener === replyPill(card) && opener && !this.shown(id) ? replyMorphStart(opener) : null;
     let row = this.rows.get(id);
@@ -117,7 +117,7 @@ export class CardReplies {
       let load = this.loads.get(id);
       if (!load) {
         load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
+          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen()) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
@@ -191,7 +191,7 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     // A shared load can finish after this particular caller's host left.
-    if (!row || !card.isConnected || this.disposed || this.registry.disposed) return null;
+    if (!row || !card.isConnected || this.disposed || this.registry.disposed || !canOpen()) return null;
     if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
     if (row.keepOpen && !keepOpen) {
       if (focus && row.ui.field.getClientRects().length && !this.registry.current) {
@@ -228,6 +228,7 @@ export class CardReplies {
     // Expose that editor even when its host mounts without taking focus.
     if (focus || keepOpen) row.coverOnly = false;
     else if (coverOnly && row.p.hidden) row.coverOnly = true;
+    if (!canOpen()) return null;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
     if (recipientScope) {

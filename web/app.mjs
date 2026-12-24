@@ -1875,7 +1875,7 @@ function currentReplyTarget(presentation, ref, destination) {
 function paintComposerTarget(host, editor, presentation) {
   const topicId = editor?.context.topicId;
   const destination = topic?.id === topicId ? topic : presentation?.replyDestination ??
-    (personPage && presentation?.topic?.id === topicId ? presentation.topic
+    ((personPage || presentation?.surface === 'card') && presentation?.topic?.id === topicId ? presentation.topic
       : { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) });
   const target = currentReplyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
   paintReplyTarget(host, target, target?.dossier);
@@ -10712,8 +10712,10 @@ function paintUpdateNotice() {
   showLineVisibility(notice, local);
 }
 function updateStatus(state) {
+  // A stopped reader cannot service a sheet. Uncover the page's recovery action.
+  if (state.kind === 'authority' || (freshness?.stopped && forYouWindow?.sheet?.open)) fenceForYou();
   if (state.kind === 'authority') {
-    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
+    imageWindows?.clear(); notebookWindows?.clear();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
@@ -11350,6 +11352,7 @@ let resumedToken;
 async function resumeSession(result) {
   reached();
   if (shell.reloadHiddenBuild()) return;
+  if (forYouWindow?.fenced) forYouWindow.refresh();
   if (result === 'renewed' && resumedToken !== api.token) {
     resumedToken = api.token;
     live?.reopen(); attention?.refresh();
@@ -11498,7 +11501,11 @@ async function initialize() {
     } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
-    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
+    identity = guardPeopleIdentity(document, { api, renewal,
+      pause: () => {
+        shell.pausePeopleMoves();
+        if (forYouWindow?.sheet?.open) fenceForYou();
+      },
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
@@ -16194,7 +16201,7 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
 }
 
-async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
+async function openScopedCardReply(id, topicId, workspaceId, host, opener, current, canOpen = () => true) {
   const owns = () => current() && host.isConnected;
   const read = async (name, args, { readClass = 'foreground' } = {}) => checkedView(await api.view(name, args, {
     readClass, whileBusy: owns,
@@ -16202,12 +16209,12 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   const elsewhere = topicId !== topic?.id;
   const opened = elsewhere ? await read('topic', { topic_id: topicId }) : null;
   const destination = elsewhere ? opened.topic : topic;
-  if (!owns()) return;
+  if (!owns() || !canOpen()) return false;
   if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
   const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read, owns) : null;
-  if (!owns()) return;
-  await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
+  if (!owns() || !canOpen()) return false;
+  return Boolean(await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener, canOpen }));
 }
 
 function imageWindowsCurrent() {
@@ -16276,9 +16283,16 @@ function paintPhoneForYou() {
 }
 
 async function openRailForYou(opener) {
-  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.isOpen();
+  const opening = shell.drawer?.opening;
+  if (!opening) return;
+  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.opening === opening;
   if (!current()) return;
+  if (freshness?.stopped) return shell.drawer.close();
   const panel = await openForYouWindow({ rail: true });
+  // Retry updates can finish just before the window's recovery read runs.
+  // Join that read instead of dropping the first tap back in the drawer.
+  if (current() && panel?.phone.matches && panel.fenced) await panel.refreshNow({ openingRail: current });
+  if (current() && freshness?.stopped) return shell.drawer.close();
   if (!current() || !panel?.phone.matches || panel.fenced) return;
   const top = $('rail').scrollTop;
   const resume = () => {
@@ -16315,8 +16329,8 @@ function syncForYouDossier(root = openDossiers?.current ?? null) {
 async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   const pageCurrent = () => imageWindowsCurrent() && !freshness?.stopped && shell.page === thisRun;
   // A kept outcome has no local window, but the drawer still leads to waits elsewhere.
-  const current = ({ leavingRail = false } = {}) => pageCurrent() &&
-    (!outcomeReached || leavingRail || Boolean(forYouWindow?.resumeRail));
+  const current = ({ railAction = false } = {}) => pageCurrent() &&
+    (!outcomeReached || railAction || Boolean(forYouWindow?.resumeRail));
   const canStart = () => pageCurrent() && (rail || !outcomeReached);
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
   if (bootstrap.actor_kind !== 'human' || !(team || rail || forYouViewport()?.matches) || !canStart()) return;
@@ -16401,8 +16415,8 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
     dismissalChanged: item => {
       if (current() && item.topic_id === topic?.id) paintHeader(topic);
     },
-    read: (args, signal, foreground, owns) => displayRead(api, 'for_you', args,
-      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns }),
+    read: (args, signal, foreground, owns, onRetry) => displayRead(api, 'for_you', args,
+      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns, onRetry }),
     readSource: (id, signal, owns, foreground = false) =>
       read('source', { source_ref: { kind: 'message', id } }, signal, foreground, owns),
     watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
@@ -16436,7 +16450,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
     checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
     uncheckAsk: (askId, questionId, operation) =>
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
-    reply: async (item, host, opener) => {
+    reply: async (item, host, opener, canOpen) => {
       if (!topic) return openWait(item, opener);
       const id = sourceOf(item);
       if (item.topic_id === topic.id && singleDossier?.enabled && singleDossier.root === id) {
@@ -16448,8 +16462,9 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
         if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
         if (inline?.chooseKind('dossier-reply') === false) return;
         host = $('inline-center-dossier-reply');
+        canOpen = undefined; // The center took over after closing the sheet.
       }
-      await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);
+      return openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current, canOpen);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {

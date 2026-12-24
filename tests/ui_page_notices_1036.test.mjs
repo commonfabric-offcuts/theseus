@@ -101,7 +101,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const releaseToasts = { gap: null, updates(text) { this.text = text; } };
- const scope={$:get,showLineVisibility,updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
+ const scope={$:get,showLineVisibility,freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
@@ -128,6 +128,12 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  assert.equal(get('updates-retry').hidden,true);
  scope.updatesLagging=false;update({kind:'current'});
  assert.equal(notice.hidden,true);
+ scope.forYouWindow.sheet={open:true};
+ update({kind:'retry'});
+ assert.equal(fencedForYou,1,'a recoverable delay leaves the open sheet usable');
+ scope.freshness.stopped=true;
+ update({kind:'diagnostic',message:'Updates stopped.'});
+ assert.equal(fencedForYou,2,'a stopped reader releases the modal sheet');
 });
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{

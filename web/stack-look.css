@@ -2718,6 +2718,8 @@ dialog.for-you-sheet[data-empty-outcome][open] {
 }
 .for-you-sheet-footer > span:not([hidden]) { display: block; padding-block-start: .35rem; }
 .for-you-sheet-footer button { min-block-size: 44px; }
+.for-you-sheet-feedback:not([hidden]) { display: flex; align-items: center; gap: .5rem; padding-block-start: .35rem; color: var(--ink); }
+.for-you-sheet-feedback button { margin-inline-start: auto; }
 .for-you-sheet-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 .for-you-sheet-body :is(button, .for-you-dossier) { min-block-size: 44px; min-inline-size: 44px; }
 .for-you-sheet-body .for-you-dossier { align-items: center; }
