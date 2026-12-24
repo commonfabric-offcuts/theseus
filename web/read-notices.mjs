@@ -21,6 +21,24 @@ export class ReadNotices {
     this.indicator = indicator;
     for (const row of this.rows.values()) if (row.line || row.immediate) this.show(row);
   }
+  // The existing foreground deadline owns cancellation. A slow read only
+  // changes the indicator, and starting or ending one never makes a request.
+  watchForeground() {
+    const indicator = this.indicator;
+    if (!indicator || !this.current()) return;
+    const began = Date.now();
+    let shown = false;
+    const timer = setTimeout(() => {
+      if (this.indicator !== indicator || !this.current()) return;
+      shown = true;
+      this.slow = (this.slow ?? 0) + 1;
+      if (this.slow === 1) indicator.transport(this, 'Waiting for Theseus.', undefined, 'slow', began);
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+      if (shown && --this.slow === 0) indicator.warning(this, null);
+    };
+  }
   show(row) {
     if (!row.line) {
       const doc = this.host.ownerDocument;
@@ -83,7 +101,9 @@ export class ReadNotices {
     if (focused) doc.getElementById(this.host.id === 'reader-updates' ? 'source-body' : 'main')?.focus({ preventScroll: true });
   }
   dispose() {
+    if (this.slow) this.indicator?.warning(this, null);
     for (const [key, row] of this.rows) { this.clear(key); row.cancel(); }
+    this.indicator = null;
   }
   offer(key, name, retry, cancel, { message = readMessage(name), label = 'Try again', immediate = false, quiet = false } = {}) {
     const row = { name, message, label, cancel, immediate, quiet, failures: 1 }, began = Date.now();
