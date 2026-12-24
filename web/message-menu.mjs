@@ -276,6 +276,8 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
+      // Bubble buttons already own their action, including the excerpt link.
+      if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
@@ -914,6 +916,7 @@ export class MessageMenu {
     button.removeAttribute('title');
   }
   cardToolState(card, item) {
+    if (card.classList.contains('dm-bubble')) return { full:false, pop:false };
     const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
     const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };

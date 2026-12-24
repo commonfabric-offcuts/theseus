@@ -24,8 +24,9 @@ async function check(width, look) {
   const phone = width === 390;
   const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : []]);
   const fixture = fixtureControl(child);
-  const page = await browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
+  const visit = () => browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
     isMobile:phone, colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
+  const page = await visit();
   const report = {label, before, browser:browser.version(), errors:[], mentions:[], reads:[]};
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => report.errors.push(error.stack || error.message));
@@ -62,11 +63,25 @@ async function check(width, look) {
   };
   try {
     const data = await fixture.control({method:'ready'});
-    if (history) {
-      await page.goto(data.origin + '/?topic=' + data.dm + '&at=unread');
-      await page.locator('body[data-ready=true][data-person-tab=messages] .dm-bubble:focus').filter({hasText:'bulb planting'}).waitFor();
-      report.firstUnread = await page.locator('.dm-bubble:focus').getAttribute('data-id');
-    }
+    // Isolate visits so navigation cannot cancel the prior tab's live reads.
+    const openUnread = async expected => {
+      const tab = await visit();
+      try {
+        tab.on('pageerror', error => report.errors.push(error.stack || error.message));
+        await tab.goto(data.origin + '/?topic=' + data.dm + '&at=unread');
+        await tab.locator('body[data-ready=true][data-person-tab=messages] .dm-bubble').first().waitFor({timeout:6000});
+        if (expected) {
+          const focus = tab.locator('.dm-bubble:focus').filter({hasText:expected});
+          await focus.waitFor({timeout:6000});
+          report.firstUnread = await focus.getAttribute('data-id');
+        } else {
+          await tab.waitForFunction(() => document.activeElement.matches('.dm-bubble') ||
+            Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4, null, {timeout:6000});
+          report.unread = await tab.evaluate(() => document.activeElement.matches('.dm-bubble') ? document.activeElement.dataset.id : 'latest');
+        }
+      } finally { await tab.close(); }
+    };
+    if (history) await openUnread('bulb planting');
     await page.goto(data.origin + '/?topic=' + data.dm);
     await page.locator('body[data-ready=true] .person-message:enabled').waitFor();
     report.assets = await verifyPencilBuild(page,build);
@@ -147,14 +162,14 @@ async function check(width, look) {
         assert.ok(report.reads.some(([direction]) => direction === 'after'));
         assert.equal(await find('receipts tonight').count(),1);
         assert.ok(await page.locator('.dm-gap').count() > 0);
-        await press(find('Start of excerpt').locator('button.message-preview-cue'));
+        const excerpt = find('Start of excerpt').locator('button.message-preview-cue');
+        await excerpt.evaluate(button => button.scrollIntoView({block:'center',behavior:'instant'}));
+        await page.waitForFunction(() => !document.querySelector('.dm-gap[aria-busy=true]'));
+        await page.waitForTimeout(350);
+        await press(excerpt);
         await page.locator('#reader[open]').getByText('End of complete message', {exact:false}).first().waitFor();
         await press(page.locator('#reader-close'));
-        await page.goto(data.origin + '/?topic=' + data.dm + '&at=unread');
-        await page.locator('body[data-ready=true][data-person-tab=messages]').waitFor();
-        await page.waitForFunction(() => document.activeElement.matches('.dm-bubble') ||
-          Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
-        report.unread = await page.evaluate(() => document.activeElement.matches('.dm-bubble') ? document.activeElement.dataset.id : 'latest');
+        await openUnread();
         assert.deepEqual(report.errors,[]);
         report.passed = true;
         console.log(label,'history PASS', report.resident, report.unread);
