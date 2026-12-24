@@ -1938,6 +1938,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-options{margin-block:.35rem}
 .cover-schedule-check{display:flex;align-items:center;gap:.45rem;min-height:1.85rem;cursor:pointer}
 .cover-schedule-check input{flex:none}
+.cover-schedule-note{color:var(--muted);font-size:.8rem;padding-inline-start:1.7rem}
 .cover-schedule-error{color:var(--alert);margin-bottom:.5rem}
 .cover-schedule-error:empty{display:none}
 .cover-schedule-buttons,.cover-schedule-manage{display:flex;gap:.45rem;flex-wrap:wrap}

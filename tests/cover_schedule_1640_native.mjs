@@ -35,12 +35,15 @@ async function setup(topic, actor, agent, command) {
   const view = async () => (await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } }));
   await act('stack.birth', { nature: 'Tracking', reply_id: answer, stands: 'Fog until 10, then clear.',
     done_when: 'The crew gets a forecast each morning.' });
-  await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: [
+  const definitions = [
     { id: 'forecast', owner: agent, text: 'Update the forecast' },
     { id: 'tide', owner: agent, text: 'Check the tide tables' },
     { id: 'winds', owner: agent, text: 'Compare wind forecasts' },
     { id: 'publish', owner: agent, text: 'Send the bulletin', risky: 'The bulletin goes to every crew.' },
-  ] });
+  ];
+  await act('stack.cover', { sections: { when: 'Before the crews leave port.' }, actions: definitions });
+  const changeWarning = () => act('stack.cover', { actions: definitions.map(action =>
+    action.id === 'publish' ? { ...action, risky: 'Also sends to visitors.' } : action) });
   for (let i = 0; i < 10; i++) {
     const failed = i === 8;
     const { run_message_id } = await act('action.run', { action_id: 'forecast' }, actor);
@@ -60,10 +63,10 @@ async function setup(topic, actor, agent, command) {
   assert.equal(latest.cover.actions[0].runs.length, 10);
   const setWinds = schedule => command('action.schedule', { message_id: root },
     { action_id: 'winds', schedule }, { cover_revision });
-  return { root, view, cover_revision, setWinds };
+  return { root, view, cover_revision, setWinds, changeWarning };
 }
 
-async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, setWinds }) {
+async function exercise(context, key, topic, phone, origin, { root, view, cover_revision, setWinds, changeWarning }) {
   const page = await context.newPage(), commands = [];
   const record = { key, shots: [] };
   results.push(record);
@@ -244,9 +247,26 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     await apply('Remove schedule', 'winds', null);
     await actions.locator('[data-schedule-action="winds"]:not(.has-schedule)').waitFor();
     await edit('publish');
-    assert.ok(await tell.isChecked() && await ask.isChecked() && await ask.isDisabled());
-    await apply('Schedule', 'publish', { confirm_first: true, tell_when_done: true });
+    const note = dialog.locator('.cover-schedule-note');
+    const warning = 'Runs without asking · The bulletin goes to every crew.';
+    assert.ok(await tell.isChecked() && await ask.isChecked() && await ask.isEnabled());
+    assert.equal(await note.textContent(), '');
+    await shot('warning-default', dialog);
+    const count = commands.length;
+    await press(ask);
+    assert.equal(await ask.isChecked(), false);
+    assert.equal(await note.textContent(), warning);
+    assert.equal(commands.length, count);
+    await shot('warning-off', dialog);
+    await apply('Schedule', 'publish', { confirm_first: false, tell_when_done: true });
     await actions.locator('[data-schedule-action="publish"].has-schedule').waitFor();
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await edit('publish');
+    assert.equal(await ask.isChecked(), false);
+    assert.equal(await note.textContent(), warning);
+    await press(tell);
+    await apply('Save', 'publish', { confirm_first: false, tell_when_done: false });
     // Core accepts one-time instants between picker steps. A checkbox edit
     // must neither block on the native input nor drop seconds or milliseconds.
     const once_at = new Date(Date.now() + 2 * 86400000).setUTCHours(9, 5, 42, 123);
@@ -279,6 +299,16 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     const added = await apply('Save', 'winds', weekly);
     assert.deepEqual(added.days, [1, 2, 3]);
     await chip('winds').getByText(/Mon, Tue, Wed ready by 7:15 AM/).waitFor();
+    await changeWarning();
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await edit('publish');
+    assert.ok(await ask.isChecked() && await ask.isEnabled());
+    assert.equal(await note.textContent(), 'Asking again: the action changed');
+    await shot('warning-reset', dialog);
+    await press(ask);
+    assert.equal(await note.textContent(), 'Runs without asking · Also sends to visitors.');
+    await press(button('Cancel'));
     assert.equal(commands.length, new Set(commands.map(req => req.operation_id)).size);
     record.schedules = commands.length;
     console.log(key, 'passed', record.schedules);

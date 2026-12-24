@@ -66,7 +66,7 @@ def _actions(db, actor, now, end, page, active):
                 continue
             due = now
         elif (not due or row["due_key"] != action_schedules._queue_key(due, root, key)
-              or plan["kind"] == "after_activity" or (action.get("risky") and not plan["confirm_first"])
+              or plan["kind"] == "after_activity"
               or plan.get("skip_next_ms") in (due, plan["slot_ms"])):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],

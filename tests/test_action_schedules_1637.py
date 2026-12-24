@@ -8,7 +8,7 @@ import json
 import sqlite3
 from unittest.mock import patch
 
-from aim_next import action_schedules as schedules
+from aim_next import action_schedules as schedules, delegation
 from aim_next.contract import Refusal
 from aim_next.cadence_plan import HOUR_MS as HOUR, MINUTE_MS as MINUTE
 from test_cover_actions_1449 import CHECK, SEND
@@ -136,12 +136,12 @@ class ActionSchedules(ScheduleCase):
         args = {"action_id": "check", "schedule": DAILY}
         self.rejected(self.command("action.schedule", args, self.target), "INVALID_ARGUMENT")
         self.rejected(self.config(DAILY, action="gone"), "INVALID_ARGUMENT")
-        self.rejected(self.config(DAILY, action="send"), "SCHEDULE_REFUSED_RISKY")
+        self.assertTrue(self.committed(self.config(DAILY, action="send"))["schedule"]["confirm_first"])
         value = dict(DAILY, confirm_first=True, tell_when_done=False)
         first = self.config(value, "send", op="set-once")
         self.committed(first)
         self.assertEqual(first, self.config(value, "send", op="set-once"))
-        self.rejected(self.config({"confirm_first": False}, "send"), "SCHEDULE_REFUSED_RISKY")
+        self.rejected(self.config({"confirm_first": False}, "send", actor="agent-a"), "FORBIDDEN")
         self.rejected(self.config(None, "send", actor="agent-b"), "FORBIDDEN")
         self.assertEqual(self.rows(), before)
         self.tick(NOW + HOUR)
@@ -149,13 +149,109 @@ class ActionSchedules(ScheduleCase):
         self.assertEqual(self.action(index=1)["waiting_on"], "owner")
         self.assertFalse(self.action(index=1)["schedule"]["tell_when_done"])
 
+    def test_direct_uncheck_survives_reload_partial_changes_and_runs_without_an_ask(self):
+        self.committed(self.config(DAILY, "send"))
+        saved = self.committed(self.config({"confirm_first": False}, "send"))["schedule"]
+        self.assertFalse(saved["confirm_first"])
+        self.assertEqual(self.action(index=1)["schedule"], saved)
+        self.assertNotIn("auto_run_fingerprint", saved)
+        for edit in ({"paused": True}, {"paused": False}, HOURLY):
+            self.assertFalse(self.committed(self.config(edit, "send"))["schedule"]["confirm_first"])
+        self.committed(self.cover(self.root, {"actions": [SEND, CHECK], "stands": "No action edits"}, 1))
+        self.renew(NOW + HOUR)
+        self.renew(NOW + HOUR)
+        self.assertEqual([n[2] for n in self.notices()], ["Scheduled: Send the draft"])
+        self.assertEqual(self.action()["open"]["credit"], "scheduled")
+        self.assertNotIn("ask_id", self.action())
+
+    def test_delegated_and_agent_writes_cannot_create_or_uncheck_a_warned_schedule(self):
+        with patch.object(delegation, "ENABLED", True):
+            self.committed(self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                                        {"workspace_id": "w1"}))
+            for value in (dict(DAILY, confirm_first=False), {"confirm_first": False}):
+                before = self.state("send")
+                self.rejected(self.config(value, "send", actor="agent-a"), "FORBIDDEN")
+                request = dict(v=1, instance_id="test-instance", operation_id="not-authorized", kind="action.schedule",
+                               target=self.target, expected=dict(authority=self.pin, cover_revision=1),
+                               args=dict(action_id="send", schedule=value))
+                code, _, err = self.run_cli("--for", "owner", "command", "-",
+                                            stdin=json.dumps(self.request("command", request)).encode())
+                self.assertEqual(code, 2)
+                self.assertIn("DELEGATION_SCOPE", err)
+                token = delegation.current_act.set(delegation.Act("agent-a", "owner", "w1", 1))
+                try:
+                    self.rejected(self.config(value, "send"), "FORBIDDEN")
+                finally:
+                    delegation.current_act.reset(token)
+                self.assertEqual(self.state("send"), before)
+                self.committed(self.config(DAILY, "send"))
+
+    def test_definition_edit_requires_fresh_consent_even_if_undone_or_reintroduced(self):
+        revised = [dict(SEND, text="Send the report"), dict(SEND, owner="agent-a"),
+                   dict(SEND, risky="Publishes immediately"), {k: v for k, v in SEND.items() if k != "risky"}, None]
+        revision = 1
+        for changed in revised:
+            with self.subTest(changed=changed):
+                self.committed(self.config(dict(DAILY, confirm_first=False), "send", revision=revision))
+                self.committed(self.cover(self.root, {"actions": [CHECK, changed] if changed else [CHECK]}, revision))
+                self.assertTrue(self.state("send")["confirm_first"])
+                self.committed(self.cover(self.root, {"actions": [CHECK, SEND]}, revision + 1))
+                revision += 2
+                self.rejected(self.config({"confirm_first": False}, "send", revision=revision - 2), "REVISION_CONFLICT")
+                schedule = self.action(index=1)["schedule"]
+                self.assertTrue(schedule["confirm_first"])
+                self.assertTrue(schedule["confirmation_reset"])
+        self.tick(NOW + HOUR)
+        self.assertFalse(self.notices())
+        self.assertEqual(self.action(index=1)["waiting_on"], "owner")
+        saved = self.committed(self.config({"confirm_first": False}, "send", revision=revision + 1,
+                                           now=NOW + HOUR))["schedule"]
+        self.assertFalse(saved["confirm_first"])
+        self.assertNotIn("confirmation_reset", saved)
+        self.assertNotIn("ask_id", self.action(index=1))
+
+    def test_fingerprint_detects_edits_even_if_the_edit_hook_did_not_run(self):
+        self.committed(self.config(dict(HOURLY, confirm_first=False), "send"))
+        original = self.state("send")
+        with patch("aim_next.action_confirmations.definitions_changed"):
+            for revision, edit in enumerate([dict(SEND, text="Send an update"), dict(SEND, owner="agent-a"),
+                                             dict(SEND, risky="Sends to all readers")], 1):
+                self.committed(self.cover(self.root, {"actions": [CHECK, edit]}, revision))
+                self.assertEqual(self.state("send"), original)
+                self.assertTrue(self.action(index=1)["schedule"]["confirmation_reset"])
+        self.tick(NOW + HOUR)
+        self.assertFalse(self.notices())
+        self.assertEqual(self.action(index=1)["waiting_on"], "owner")
+
+    def test_stale_or_missing_definition_is_checked_on_read_partial_save_and_fire(self):
+        self.committed(self.config(dict(HOURLY, confirm_first=False), "send"))
+        original = self.state("send")
+        self.assertIn("auto_run_fingerprint", original)
+        for key in (None, "outdated"):
+            stale = dict(original)
+            if key is None:
+                del stale["auto_run_fingerprint"]
+            else:
+                stale["auto_run_fingerprint"] = key
+            self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(stale), schedules.STATE + self.root + ":send"))
+            self.assertTrue(self.action(index=1)["schedule"]["confirm_first"])
+            saved = self.committed(self.config({"tell_when_done": False}, "send"))["schedule"]
+            self.assertTrue(saved["confirmation_reset"])
+            self.assertTrue(saved["confirm_first"])
+        self.sql("UPDATE metadata SET value=? WHERE key=?", (json.dumps(stale), schedules.STATE + self.root + ":send"))
+        self.tick(NOW + HOUR)
+        self.assertFalse(self.notices())
+        self.assertEqual(self.action(index=1)["waiting_on"], "owner")
+        self.assertTrue(self.state("send")["confirm_first"])
+
     def test_invalid_fields_do_not_overwrite_plan(self):
         self.committed(self.config(DAILY))
         before = self.state()
         for value in [[], {}, {"kind": "daily"}, {"time": "08:01"}, {"time": "24:00"}, {"tz": "Not/Here"},
                       {"kind": "weekly", "days": [True], "tz": "UTC", "time": "07:00"}, {"aim": "ready-ish"},
                       {"paused": 1}, {"confirm_first": 1}, {"tell_when_done": "no"}, {"set_by": "agent-a"},
-                      {"history": []}, {"next_due_ms": 0}, {"skip_next_ms": NOW}, dict(HOURLY, every_hours=True),
+                      {"history": []}, {"auto_run_fingerprint": "fake"}, {"confirmation_reset": False},
+                      {"next_due_ms": 0}, {"skip_next_ms": NOW}, dict(HOURLY, every_hours=True),
                       dict(HOURLY, every_hours=25), dict(HOURLY, kind="after_activity", min_gap_hours=0),
                       dict(kind="once", once_at=NOW, tz="UTC")]:
             with self.subTest(value=value):
@@ -315,11 +411,13 @@ class ActionSchedules(ScheduleCase):
         self.committed(self.config(DAILY))
         state = self.state()
         self.committed(self.cover(self.root, {"actions": [SEND, dict(CHECK, risky="New warning")]}, 1))
-        self.assertEqual(state, self.state())
+        self.assertEqual(state["next_due_ms"], self.state()["next_due_ms"])
+        self.assertTrue(self.action(index=1)["schedule"]["confirmation_reset"])
         self.assertEqual(self.action(index=1)["schedule"]["next_ms"], NOW + HOUR)
         self.tick(NOW + HOUR)
         self.assertFalse(self.notices())
-        self.committed(self.cover(self.root, {"actions": [SEND]}, 2))
+        self.assertEqual(self.action(index=1)["waiting_on"], "owner")
+        self.committed(self.cover(self.root, {"actions": [SEND]}, 3))
         self.tick(NOW + 25 * HOUR)
         self.assertFalse(self.state())
         self.assertFalse(self.notices())
