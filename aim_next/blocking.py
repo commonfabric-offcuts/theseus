@@ -17,8 +17,8 @@ the ask, and never disagree with each other or with the topic's own wait.
 import json
 
 from .contract import Refusal, _identifier, _prefix
-from .outcome_asks import held_ask, record_ask
-from .reactions import answered_since, answered_yes, reaction_row
+from .outcome_asks import held_ask, held_ask_ids, record_ask, record_ask_ids
+from .reactions import answered_since, answered_timer_ids, answered_yes, reaction_row
 from .standing_conversation import is_conversation
 from .stale_asks import closure_key
 from .message_edit import current_words, withheld
@@ -123,6 +123,37 @@ class AskWaits:
 
 
 ask_waits = AskWaits().ask_waits
+
+
+def waiting_timer_asks(db, reader, shown):
+    """Batch ask_waits for a human reader's visible, active, non-withdrawn timer sources.
+
+    A deliverable can outlive its question. A topic wait proves only that
+    *some* question remains, even when the timer no longer has a payload.
+    """
+    keys = {mid: closure_key(mid, reader) for mid, row in shown.items()
+            if row["intent"] == "ask" and reader != row["author_id"] and reader in json.loads(row["addressees"])}
+    if not keys:
+        return set()
+    conversation, regular = set(), {}
+    for mid, kind in db.execute(
+            "SELECT m.id,t.kind FROM json_each(:keys) s CROSS JOIN messages m ON m.id=s.key "
+            "CROSS JOIN topics t ON t.id=m.topic_id "
+            "JOIN topic_waiting ON topic_waiting.topic_id=t.id AND topic_waiting.actor_id=:reader "
+            "WHERE " + WAITS_FROM_AN_ASK + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=s.value) "
+            "AND NOT EXISTS (SELECT 1 FROM ask_cover_links WHERE ask_id=m.id AND actor_id=:reader AND active=0) "
+            "AND (t.kind<>'conversation' OR EXISTS "
+            "(SELECT 1 FROM conversation_waits WHERE ask_id=m.id AND actor_id=:reader))",
+            dict(keys=json.dumps(keys), reader=reader)):
+        if kind == "conversation":
+            conversation.add(mid)
+        else:
+            regular[mid] = shown[mid]["workspace_id"]
+    records = record_ask_ids(db, regular)
+    held = held_ask_ids(db, {shown[mid]["topic_id"] for mid in records}, reader)
+    ordinary = regular.keys() - records
+    return conversation | (records & held) | (ordinary - answered_timer_ids(db, reader, ordinary))
 
 
 class Blocking:

@@ -459,6 +459,45 @@ The cover read includes the action's schedule with `set_by`, `next_ms`,
 `next_label`, and, where applicable, `slot_ms` and `ready_by_ms`. A paused
 or activity-triggered schedule has no definite displayed next time.
 
+### Coming up
+
+The `coming_up` view accepts `scope` (default `reader`, or a topic or
+outcome ID) and `limit` (default 50). To select an exact scope, use
+`{"kind":"topic","id":"…"}` or `{"kind":"workspace","id":"…"}`.
+The short string `reader` selects all readable work. Other strings try a
+readable topic first and then a readable outcome. Explicit scopes never
+fall back to the other kind, even when IDs coincide.
+
+It returns `items` in time order and
+`total` before the limit. Only the reader's own snoozed Asks and deliverables
+appear alongside readable scheduled actions, Wikis and Research Wikis.
+Paused plans, skipped slots, activity polls and risky actions without
+confirmation have no upcoming run. A pending confirmation appears once,
+due now for its recipient, with `waiting: true` and `ask_id`. Snoozing that
+Ask shows its wake time instead. Archived, trashed, edited or displaced
+confirmation Asks never offer Run or Skip. The reader-wide view follows
+For you when filtering snoozes in unfollowed outcomes. Explicit topic,
+outcome and rail reads retain local timers. Displaying an Ask snippet
+records exposure only for the words that reach the reader.
+Direct message titles name the other person for this reader. Snoozes
+respect the reader's archive and trash placements. A dossier with a
+wake time keeps its clock. A preview belongs only
+to the current outcome owner and leaves the list when settled. If the
+same message is also an Ask, only that Ask's own open wait can cross
+Unfollow or remain on the clock after the deliverable changes hands.
+Inaccessible and unknown scopes return
+the same refusal. Delegation grants no Skip or Pause schedule controls.
+
+Each row gives `kind` (`action`, `wiki`, `research` or `snooze`), `next_ms`,
+`what`, `waiting`, the topic and workspace IDs and titles, and permission
+flags `can_run`, `can_skip` and `can_pause`. The `target` gives the action's
+`root_id`, `action_id` and `cover_revision`, the Wiki's `wiki_id`, or the
+snooze's `message_id`, `snooze_kind` and `until_ms` for a guarded wake.
+
+Each `workspace_topics` row includes a `coming_up` list with the first three
+entries from now until just before 24 hours from now. These entries carry
+only `what`, `next_ms`, `waiting` and the waiting Ask's ID when present.
+
 ### Running a cover action
 
 `action.run` targets the dossier root (`message_id`), takes `action_id`

@@ -31,16 +31,36 @@ def held_ask(db, topic_id, writer):
     return selected.held[key]
 
 
+# Dossiers and their records stay in the same outcome when moved.
+_HELD_ASKS = (
+    "SELECT r.ask_message_id,0 AS priority FROM topics t "
+    "CROSS JOIN outcome_target_revisions r ON r.workspace_id=t.workspace_id "
+    "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE {topics} AND m.topic_id=t.id AND r.outcome IS NULL "
+    "UNION ALL SELECT e.ask_message_id,1 AS priority FROM topics t "
+    "CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.workspace_id=t.workspace_id "
+    "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE {topics} AND m.topic_id=t.id AND e.left_ms IS NULL "
+    "ORDER BY priority,ask_message_id"
+)
+
+
+def held_ask_ids(db, topics, writer):
+    """Select the same first eligible record per topic as held_ask, including untimed competitors."""
+    if not topics:
+        return set()
+    query = _HELD_ASKS.format(topics="t.id IN (SELECT value FROM json_each(:topics))")
+    held = {}
+    for topic, mid, addressees in db.execute(
+            "SELECT m.topic_id,m.id,m.addressees FROM (" + query + ") q CROSS JOIN messages m ON m.id=q.ask_message_id "
+            "WHERE NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
+            "ORDER BY q.priority,m.id", {"topics": json.dumps(sorted(topics))}):
+        if writer in json.loads(addressees):
+            held.setdefault(topic, mid)
+    return set(held.values())
+
+
 def _held_ask(db, topic_id, writer):
-    # Dossiers and their records stay in the same outcome when moved.
-    rows = db.execute(
-        "SELECT r.ask_message_id,0 AS priority FROM topics t "
-        "CROSS JOIN outcome_target_revisions r ON r.workspace_id=t.workspace_id "
-        "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE t.id=:topic AND m.topic_id=t.id AND r.outcome IS NULL "
-        "UNION ALL SELECT e.ask_message_id,1 AS priority FROM topics t "
-        "CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.workspace_id=t.workspace_id "
-        "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE t.id=:topic AND m.topic_id=t.id AND e.left_ms IS NULL "
-        "ORDER BY priority,ask_message_id", {"topic": topic_id}).fetchall()
+    rows = db.execute(_HELD_ASKS.format(topics="t.id=:topic"), {"topic": topic_id}).fetchall()
     for message_id, _ in rows:
         addressees = db.execute("SELECT addressees FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         if writer in json.loads(addressees) and db.execute(
@@ -91,6 +111,22 @@ def record_asks_read(db):
         _record_asks_read.reset(token)
 
 
+_RECORD_ASK = (
+    "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
+    "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1"
+)
+
+
+def record_ask_ids(db, workspaces):
+    """The record_ask test for a batch of {ask ID: outcome ID}."""
+    if not workspaces:
+        return set()
+    receipt = _RECORD_ASK.replace(":workspace", "candidate.value").replace(":ask", "candidate.key")
+    return {mid for (mid,) in db.execute(
+        "SELECT candidate.key FROM json_each(?) candidate WHERE EXISTS (" + receipt + ")",
+        (json.dumps(workspaces),))}
+
+
 def record_ask(db, message_id, workspace_id, topic_id):
     """Whether a record names message_id as its ask, open or settled: a target wording's (D8) or an
     owner-gated stage entry's (D24). Its record answers it, so a thumbs-up never does (item 239).
@@ -102,11 +138,7 @@ def record_ask(db, message_id, workspace_id, topic_id):
         receipts = selected.receipts(workspace_id)
         if receipts is not None:
             return message_id in receipts
-    return db.execute(
-        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
-        "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1",
-        {"workspace": workspace_id, "ask": message_id},
-    ).fetchone() is not None
+    return db.execute(_RECORD_ASK, {"workspace": workspace_id, "ask": message_id}).fetchone() is not None
 
 
 def release_held(store, db, message_id):

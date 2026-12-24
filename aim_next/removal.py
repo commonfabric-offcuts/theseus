@@ -119,9 +119,12 @@ def refuse_unsent_projection(db, ids):
 def first_exposures(db, actor, ids):
     if not ids:
         return []
+    # Drive this check from the bounded list of returned IDs. An author-first
+    # join can visit every message by each human before filtering to the page.
     return [row[0] for row in db.execute(
-        "SELECT m.id FROM messages m JOIN actors author ON author.id=m.author_id WHERE author.kind='human' "
-        "AND m.id IN (SELECT value FROM json_each(?)) AND m.author_id<>? "
+        "SELECT m.id FROM (SELECT DISTINCT value FROM json_each(?)) page "
+        "CROSS JOIN messages m ON m.id=page.value CROSS JOIN actors author ON author.id=m.author_id "
+        "WHERE author.kind='human' AND m.author_id<>? "
         "AND m.seq>max((SELECT seq FROM message_removal_horizon),(SELECT seq FROM message_edit_horizon)) AND " + VISIBLE +
         " AND NOT EXISTS (SELECT 1 FROM message_first_exposures e WHERE e.message_id=m.id)", (json.dumps(ids), actor))]
 

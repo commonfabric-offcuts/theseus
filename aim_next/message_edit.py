@@ -211,12 +211,15 @@ def withheld(message_id):
     return current is not None and current.agent and message_id in current.held
 
 
-def mark(message_id, revision, text):
-    """text, marked as the words of message_id at revision when an agent view hands it out; unchanged otherwise."""
+def mark(message_id, revision, text, *, for_all_readers=False):
+    """Mark agent words, or a snippet whose human exposure has no structural ID.
+
+    The boundary only records markers in the final page, after clipping.
+    """
     current = reading.get()
     if current is not None and PLAIN_PROBE and isinstance(text, str):
         text = text.replace(PROBE, "")
-    if current is None or not current.agent or not current.marking or not text:
+    if current is None or not current.marking or not text or not (current.agent or for_all_readers):
         return text
     number = len(current.marks)
     current.marks[number] = (message_id, revision)
