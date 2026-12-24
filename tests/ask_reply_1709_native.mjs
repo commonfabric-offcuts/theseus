@@ -11,7 +11,7 @@ const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['whisper-choice.mjs']);
+const build = pencilBuild(['whisper-choice.mjs', 'aim.css', 'reader-dense.css']);
 await mkdir(out, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
@@ -60,7 +60,22 @@ async function check(place, body, expected, explicit = false) {
     const ask = audience.locator('button[data-intent="ask"]');
     if (explicit) await ask.click();
     report.preview = await audience.locator('[data-intent][aria-pressed="true"]').getAttribute('data-intent');
+    report.chips = await audience.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll('button[data-intent]')].map(chip => {
+        const rect = chip.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return { intent: chip.dataset.intent, width: rect.width, panel: bounds.width,
+          fits: rect.left >= bounds.left && rect.right <= bounds.right &&
+            chip.scrollHeight <= chip.clientHeight + 1 && chip.scrollWidth <= chip.clientWidth + 1,
+          reachable: chip.contains(hit) };
+      });
+    });
     await shot('preview');
+    if (!before) {
+      assert.equal(report.chips.length, 3);
+      assert.ok(report.chips.every(chip => chip.fits && chip.reachable), JSON.stringify(report.chips));
+    }
     await audience.getByRole('button', { name: 'Close', exact: true }).click();
     const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
     await editor.locator('.compose-send:enabled').click();
