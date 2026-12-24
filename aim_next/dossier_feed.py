@@ -214,6 +214,35 @@ class VisibleWaitDossiers:
                 "WHERE owner=? AND kind IN ('aside','trash') LIMIT 1", (self.actor,)).fetchone() is not None
         return self.placements
 
+    def prefetch(self, messages):
+        """Preload clock placements. A timed aside still belongs in Coming up."""
+        if not self._has_placements():
+            return
+        messages = list(messages)
+        self.roots.prefetch(messages, minimum=1)
+        roots = {self.roots.root(mid) for mid in messages} - self.visible.keys()
+        rows = self.db.execute(
+            "SELECT s.value,(SELECT CASE WHEN json_extract(value,'$.until_ms') IS NULL "
+            "THEN json_extract(value,'$.through') END FROM message_acts "
+            "WHERE message_id=s.value AND kind='aside' AND owner=:reader ORDER BY revision DESC LIMIT 1),"
+            "(SELECT json_extract(value,'$.trashed') FROM message_acts "
+            "WHERE message_id=s.value AND kind='trash' AND owner=:reader ORDER BY revision DESC LIMIT 1) "
+            "FROM json_each(:roots) s", {"roots": json.dumps(sorted(roots)), "reader": self.actor})
+        archived = {}
+        for root, through, trashed in rows:
+            self.visible[root] = through is None and not trashed
+            if through is not None and not trashed:
+                archived[root] = through
+        if archived:
+            # The same exact return test as _dossier_totals, carrying each
+            # root's own boundary through the shared member walk.
+            members = dossier_members("SELECT key,key,value FROM json_each(:archived)", carried=("root", "boundary"))
+            returns = (ARCHIVE_RETURN if human_reader(self.db, self.actor, {}) else "m.seq>:through AND m.author_id<>:actor")
+            for (root,) in self.db.execute(
+                    members + " SELECT DISTINCT d.root FROM members d CROSS JOIN messages m ON m.id=d.id WHERE "
+                    + returns.replace(":through", "d.boundary"), {"actor": self.actor, "archived": json.dumps(archived)}):
+                self.visible[root] = True
+
     def includes(self, topic_id, message_id):
         return not self._has_placements() or self.includes_root(topic_id, self.roots.root(message_id))
 

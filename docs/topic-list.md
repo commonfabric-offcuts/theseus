@@ -4,6 +4,10 @@ Every topic row includes the reader’s current `reader_manages` boolean,
 including folder pages, Build rows and incremental updates. It has the same
 meaning as on the [open topic](topic-settings.md#rename-at-the-title-item-656).
 
+On both `workspace_topics` pages and projected `changes` rows,
+[`coming_up`](dossier-covers.md#coming-up) lists up to three entries
+in the next 24 hours. The list is empty when nothing is due.
+
 Open topics keep their creation positions, newest first. A new message or
 a state change within that list updates the row in place (item 641).
 Done lists the most recently completed topics first. Archived is a separate
@@ -471,6 +475,7 @@ keeps identity/time with `removed: true` and no opening; an unsend falls back
 to the surviving public message. An agent's held preview has no words and
 `withheld: true`. Reading actual words uses the existing first-exposure and
 revision-exposure boundary, including the two-phase recheck before recording.
+The exposure check looks up the returned message IDs directly.
 The extra query batches only the returned topics' summary IDs and streams
 their current bodies, never topic history or one query per card. This changes
 no grouping, position, paging, unread or topic state.
