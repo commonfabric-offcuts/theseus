@@ -7,6 +7,56 @@ import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
+// Use the served card with a controlled schedule delay. Real browsers
+// reset focus to the body on detach, unlike the small DOM in unit tests.
+async function refreshFocus(schedule) {
+  const runtime = document.querySelector('script[type="module"][src$="/app.mjs"]').src;
+  const { TopicWheelhouse } = await import(new URL('wheelhouse.mjs', runtime));
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+  const host = document.createElement('div'), outside = document.createElement('button');
+  document.body.append(host, outside);
+  const checks = [];
+  try {
+    for (const workspace of [false, true]) {
+      const first = schedule.items[0];
+      let finish;
+      const view = new TopicWheelhouse({
+        ...(workspace ? { workspaceId: first.workspace_id } : { topicId: first.topic_id }),
+        bootstrap: { instance_id: 'refresh-check', actor: 'reader', authority: { authority_epoch: 1 } },
+        authority: () => ({ authority_id: 'a', authority_epoch: 1 }), current: () => true,
+        hold: paint => paint(), feedRows: async () => ({ items: [], total: 0 }),
+        context: () => ({ readOnly: true, participants: [] }), openComingUp() {},
+        read: async (name, args) => name === 'coming_up' ? new Promise(done => { finish = done; }) :
+          { ...args, pulse: null, asks: [], heartbeat: { writer_id: null } },
+      });
+      view.showFeed(host);
+      finish(schedule);
+      await turn();
+      for (const selector of ['.wh-upcoming-row', '.wh-upcoming-more']) {
+        for (const move of ['stay', 'leave', 'blur']) {
+          const old = host.querySelector(selector);
+          old.focus({ preventScroll: true });
+          if (document.activeElement !== old) throw Error('Could not focus ' + selector);
+          view.refresh();
+          await turn();
+          if (old.isConnected || host.querySelector(selector)) throw Error('Expected the summary before the schedule');
+          if (move !== 'stay') outside.focus({ preventScroll: true });
+          if (move === 'blur') outside.blur();
+          const displaced = document.activeElement;
+          finish(schedule);
+          await turn();
+          const next = host.querySelector(selector);
+          if (!next || document.activeElement !== (move === 'stay' ? next : displaced))
+            throw Error('Focus after refresh: ' + [workspace, selector, move]);
+          checks.push({ workspace, selector, move });
+        }
+      }
+      view.clear();
+    }
+    return checks;
+  } finally { host.remove(); outside.remove(); }
+}
+
 const [out, engine = 'chromium'] = process.argv.slice(2);
 // On the combined For you build, delay its independent reader page until after the initial paint.
 const combined = process.argv.includes('--with-for-you');
@@ -307,6 +357,10 @@ try {
           await shot(full ? 'outcome-preview' : 'topic-preview');
           result.jumps.push('preview');
         }
+      }
+      if (!phone) {
+        result.refreshFocus = await page.evaluate(refreshFocus, core);
+        assert.equal(result.refreshFocus.length, 12);
       }
       assert.ok(result.reads.every(args => args.limit === 3 &&
         (args.scope.kind === 'workspace' ? args.scope.id === workspace :

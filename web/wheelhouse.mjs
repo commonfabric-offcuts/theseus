@@ -531,6 +531,26 @@ function cardFor(doc, data, context) {
   return { card, updateMap };
 }
 
+function focusByKey(root, key) {
+  const match = [...root.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
+  const overflow = key.startsWith('moving:') ? root.querySelector('.wh-show-all') : null;
+  (match ?? overflow)?.focus({ preventScroll: true });
+}
+
+// Replacing the card can leave focus on the document until the schedule
+// arrives. A new focus or pointer choice, even followed by blur, wins.
+function waitForComingFocus(doc, key) {
+  const displaced = doc.activeElement;
+  const controller = new AbortController();
+  for (const type of ['focusin', 'pointerdown']) doc.addEventListener?.(type, () => controller.abort(),
+    { capture: true, signal: controller.signal });
+  return () => {
+    const unchanged = !controller.signal.aborted && doc.activeElement === displaced;
+    controller.abort();
+    return unchanged ? key : null;
+  };
+}
+
 // Keep the last look for this viewer and topic, constant through refreshes
 // of one visit. A background read on a hidden tab is not a look.
 export class TopicWheelhouse {
@@ -547,6 +567,7 @@ export class TopicWheelhouse {
 
   clear() {
     clearTimeout(this.visit?.rowTimer);
+    this.visit?.takeComingFocus?.();
     this.menu?.close();
     this.menu = null;
     this.visit = null;
@@ -816,6 +837,9 @@ export class TopicWheelhouse {
             if (!current() || visit.schedule !== schedule || card !== this.card || !section.isConnected) return;
             if (feed) this.options.hold(draw);
             else draw();
+            const restore = visit.takeComingFocus?.();
+            visit.takeComingFocus = null;
+            if (restore && upcoming) focusByKey(section, restore);
           };
         }),
         mapOpener: this.card?.querySelector('button.wh-more:not(.wh-upcoming-more)'),
@@ -826,7 +850,10 @@ export class TopicWheelhouse {
       const active = doc.activeElement;
       const switching = visit.switching;
       const keepDepth = switching && (active === switching || !active || active === doc.body);
-      const key = keepDepth ? 'depth' : active?.dataset.whFocus;
+      // A second refresh can supersede a still-loading schedule.
+      const deferred = visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
+      const key = keepDepth ? 'depth' : deferred ?? (this.card?.contains(active) ? active.dataset.whFocus : null);
       // A detached More panel can abandon an in-flight explanation read.
       // Reopening after a depth change must start with a usable disclosure.
       if (switching) visit.disclosures.clear();
@@ -866,9 +893,10 @@ export class TopicWheelhouse {
       // An expanded panel moves intact. Restore its actual link or thumbnail.
       if (active && card.contains(active)) active.focus({ preventScroll: true });
       else if (key) {
-        const match = [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
-        const overflow = key.startsWith('moving:') ? card.querySelector('.wh-show-all') : null;
-        (match ?? overflow)?.focus({ preventScroll: true });
+        if (mounted && (deferred || active?.closest?.('.wh-upcoming')) &&
+            (doc.activeElement === active || doc.activeElement === doc.body || !doc.activeElement)) {
+          visit.takeComingFocus = waitForComingFocus(doc, key);
+        } else focusByKey(card, key);
       }
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -897,6 +925,8 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       const doc = host.ownerDocument;
+      visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
       if (visit.switching) {
         // Keep the confirmed card, including its current answers and schedule.
         // Its button still requests the opposite of the displayed depth.

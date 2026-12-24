@@ -107,7 +107,7 @@ test('1642 wrong-scope responses never populate the Wheelhouse', async () => {
 });
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
-for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : 'topic') + ' before first summary, with an independent late read', async () => {
+function wheelhouseFixture(workspace) {
   const doc = miniDocument(), host = doc.byId('host'), opened = [], calls = [];
   const make = doc.createElement;
   doc.createElement = tag => Object.assign(make(tag), { ownerDocument: doc });
@@ -125,11 +125,17 @@ for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : '
       return { ...args, pulse: null, asks: [], heartbeat: { writer_id: null } };
     },
   });
+  return { card, doc, host, opened, calls, get finish() { return resolve; } };
+}
+
+for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : 'topic') + ' before first summary, with an independent late read', async () => {
+  const fixture = wheelhouseFixture(workspace);
+  const { card, host, opened, calls } = fixture;
   card.showFeed(host);
   await turn();
   assert.ok(host.querySelector('.wheelhouse'), 'summary should paint before the schedule arrives');
   assert.deepEqual(calls, [{ scope: workspace ? { kind: 'workspace', id: 'w' } : { kind: 'topic', id: 't' }, limit: 3 }]);
-  resolve({ items: [ask, action, wiki], total: 5 });
+  fixture.finish({ items: [ask, action, wiki], total: 5 });
   await turn();
   const section = host.querySelector('.wh-upcoming');
   assert.equal(section.querySelector('.wh-label').text, workspace ? 'Coming up · 5' : 'Coming up');
@@ -149,10 +155,10 @@ for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : '
   assert.deepEqual(opened, [more, ...[ask, action, wiki].map(comingDestination)]);
   card.refresh();
   await turn();
-  const stale = resolve;
+  const stale = fixture.finish;
   card.refresh();
   await turn();
-  resolve({ items: [], total: 0 });
+  fixture.finish({ items: [], total: 0 });
   await turn();
   stale({ items: [action], total: 1 });
   await turn();
@@ -161,6 +167,60 @@ for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : '
   assert.equal(opened.length, 4);
   card.clear();
 });
+
+for (const workspace of [false, true]) for (const more of [false, true])
+  test('1642 ' + (workspace ? 'outcome' : 'topic') + ' retains ' + (more ? 'More' : 'reminder') + ' focus after a late refresh', async t => {
+    const fixture = wheelhouseFixture(workspace);
+    const { card, doc, host } = fixture;
+    t.after(() => card.clear());
+    const page = { items: [ask, action, wiki], total: 5 };
+    const target = () => more ? host.querySelector('.wh-upcoming-more') : host.querySelectorAll('.wh-upcoming-row')[1];
+    card.showFeed(host);
+    fixture.finish(page);
+    await turn();
+    for (const late of [true, false]) {
+      const old = target();
+      old.focus();
+      card.refresh();
+      if (late) await turn();
+      fixture.finish(page);
+      await turn();
+      assert.notEqual(old, target());
+      assert.ok(doc.activeElement === target(), 'focus follows the same key on the new card');
+    }
+    card.refresh();
+    await turn();
+    const outside = doc.byId('elsewhere');
+    outside.focus();
+    fixture.finish(page);
+    await turn();
+    assert.ok(doc.activeElement === outside, 'the reader moved on while the schedule was loading');
+
+    target().focus();
+    card.refresh();
+    await turn();
+    const stale = fixture.finish;
+    card.refresh();
+    await turn();
+    stale(page);
+    await turn();
+    assert.equal(host.querySelector('.wh-upcoming-row'), null);
+    fixture.finish({ items: [wiki, ask, action], total: 4 });
+    await turn();
+    const match = more ? target() : host.querySelectorAll('.wh-upcoming-row')[2];
+    assert.ok(doc.activeElement === match, 'an overlapping refresh preserves the destination even after reordering');
+
+    card.refresh();
+    await turn();
+    fixture.finish({ items: [wiki], total: 1 });
+    await turn();
+    assert.ok(!host.contains(doc.activeElement), 'never substitute a different reminder');
+    card.refresh();
+    await turn();
+    fixture.finish(page);
+    await turn();
+    assert.ok(!host.contains(doc.activeElement), 'a removed target cannot recapture focus later');
+  });
 
 test('1642 the exact live chip wins, with the matching row as fallback and no clicks', () => {
   const doc = miniDocument(), sheet = doc.byId('cover'), host = doc.createElement('div');
