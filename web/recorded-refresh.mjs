@@ -4,13 +4,14 @@ import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memorySta
 
 export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
 
-export function recordedInvalidation(windows) {
+export function recordedInvalidation(windows, markedHere) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
-  // Only the reader's mark keys can change this projection. Older servers
-  // omit topic_id, so keep their conservative handling of an actual mark.
+  // A clear followed by a move can name the destination (or hide it)
+  // by the time this page reads changes. The source still needs to drop
+  // that particular mark. Older servers omit topic_id on every mark.
   const topic = windows.find(({ scope }) => scope.kind === 'topic')?.scope.id;
   const marked = windows.some(({ scope, items }) => scope.kind === 'actor' && items.some(item =>
-    item.resource_kind === 'mark' && (item.topic_id === undefined || item.topic_id === topic) ||
+    item.resource_kind === 'mark' && (item.topic_id === undefined || item.topic_id === topic || markedHere?.(item.resource_id)) ||
     item.resource_kind === 'moved_marks' && item.resource_id === topic));
   if (marked) add('marks');
   const all = () => {
@@ -48,8 +49,8 @@ export function recordedInvalidation(windows) {
 }
 
 export class RecordedActionChanges {
-  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap, onMemoryStars = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding, onMemoryStars });
+  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap, onMemoryStars = null, markedHere }) {
+    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding, onMemoryStars, markedHere });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'topic', id: topicId }, { kind: 'actor', id: bootstrap.actor }];
     this.enabled = supportsAdmission(bootstrap); this.cursors = null; this.bindingKey = null;
     this.opening = true; this.openingChanged = false; this.initialized = false;
@@ -115,7 +116,7 @@ export class RecordedActionChanges {
     const workspaceItems = (windows.find(({ scope }) => scope.kind === 'workspace')?.items ?? []).filter(i => i?.resource_kind === 'workspace');
     const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
     if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
-    const dirty = recordedInvalidation(windows);
+    const dirty = recordedInvalidation(windows, this.markedHere);
     // A Reader source can live outside the open topic/outcome. Keep its
     // current-revision check rather than infer absence from these scopes.
     if (this.shown()) dirty.add('shown');
@@ -124,7 +125,7 @@ export class RecordedActionChanges {
 }
 
 export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints, onMemoryStars = null }) {
-  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars });
+  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars, markedHere: owners.markedHere });
   const before = changes.baseline(checkpoints).catch(() => false);
   const reload = follow(async (dirty, _outlineReturn, openingTrigger, windows) => {
     if (!current()) return false;

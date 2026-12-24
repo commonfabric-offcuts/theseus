@@ -701,7 +701,10 @@ delivery number nor marks messages read.
 
 In an open topic, private mark changes identify their topic while the reader
 can open it. A move of a marked dossier invalidates both lists for the owner
-of the mark. Unrelated message actions and delivery changes leave marks alone.
+of the mark. If a clear and move arrive together, the original topic also
+checks the changed message against its local marks. That lets it drop the
+mark even if the change now names a different topic or hides the destination.
+Unrelated message actions and delivery changes leave marks alone.
 Full reads still recover missing baselines and interrupted change windows.
 
 The tab title carries the unread total, and each topic and
