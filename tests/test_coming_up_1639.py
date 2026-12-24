@@ -140,6 +140,34 @@ class ComingUpCase(ScheduleCase):
             self.committed(self.command("message.choose", {"ordinal": 1}, {"message_id": ask}, {"message_revision": 1}))
         self.assertEqual(self.upcoming(now=now)["total"], 0)
 
+    def test_unavailable_confirmation_does_not_offer_choices(self):
+        due = NOW + HOUR
+        self.committed(self.config(dict(kind="once", once_at=due, tz="UTC", confirm_first=True)))
+        self.tick(due)
+        ask = self.action(due)["ask_id"]
+        self.assertEqual(self.upcoming(now=due)["items"][0]["ask_id"], ask)
+        with self.subTest(reason="withheld"), patch("aim_next.message_edit.withheld", side_effect=lambda mid: mid == ask):
+            self.assertEqual(self.upcoming(now=due)["total"], 0)
+            self.assertEqual(self.rail(now=due), [])
+        # Even if the link still looks active, the withdrawn Ask is unavailable.
+        with closing(storage._connect(self.path)[0]) as db, db:
+            db.execute("INSERT INTO message_withdrawals VALUES (?,?,?)", (ask, "agent-a", due))
+        with self.subTest(reason="withdrawn"):
+            self.assertEqual(self.upcoming(now=due)["total"], 0)
+            self.assertEqual(self.rail(now=due), [])
+
+    def test_direct_message_timer_has_the_readers_title(self):
+        self.participation("other-reader", True)
+        topic = self.committed(self.command("dm.open", {"person_id": "other-reader"}))["topic_id"]
+        ask = self.committed(self.command("message.post", dict(
+            body="Is it ready?", addressees=["owner"], intent="ask"), {"topic_id": topic},
+            actor="other-reader"))["message_id"]
+        self.snooze(ask, NOW + HOUR)
+        item, = self.upcoming()["items"]
+        self.assertEqual(item["topic_title"], self.store.view("owner", "topic", {"topic_id": topic})["topic"]["title"])
+        self.assertEqual(self.upcoming("other-reader")["total"], 0)
+        self.assertEqual(self.upcoming("agent-a")["total"], 0)
+
     def test_recurring_confirmation_replaces_successor_until_expiry_and_respects_snooze(self):
         self.committed(self.config(dict(HOURLY, confirm_first=True)))
         due = NOW + HOUR

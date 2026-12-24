@@ -6,13 +6,14 @@ from collections import defaultdict
 import json
 
 from . import action_schedules, delegation, delivery, message_edit, snoozes, wiki_cadence
-from .action_confirmations import CONFIRM
+from .action_confirmations import CONFIRM, expired
 from .blocking import first_line
 from .contract import READABLE, Refusal, _identifier, _json, _page_size, manages_topic
 from .cover_values import action_definition
 from .covers import _CURRENT_COVER_ACT
 from .dossier_feed import VisibleWaitDossiers
 from .outcome_end import ENDED
+from .people import PEOPLE_WORKSPACE
 from .removal import ACTIVE
 from .stacks import VISIBLE_STACK_PARENT
 from .topic_state import TOPIC_WRITER
@@ -26,18 +27,20 @@ def _actions(db, actor, now, end, page, active):
     # and prefer the current Ask to the successor for its recipient.
     queue = action_schedules.QUEUE
     rows = db.execute(
-        "WITH candidates(root,action,due_key,ask) AS ("
-        "SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),key,NULL FROM metadata "
+        "WITH candidates(root,action,due_key,ask,ask_topic) AS ("
+        "SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),key,NULL,NULL FROM metadata "
         "WHERE key>=:start AND key<:end UNION ALL "
-        "SELECT json_extract(q.value,'$.root'),json_extract(q.value,'$.action'),NULL,l.ask_id "
+        "SELECT json_extract(q.value,'$.root'),json_extract(q.value,'$.action'),NULL,l.ask_id,m.topic_id "
         "FROM metadata q CROSS JOIN ask_cover_links l ON l.ask_id=substr(q.key,:offset) "
-        "AND l.actor_id=:actor AND l.active=1 WHERE q.key>=:confirm AND q.key<:stop) "
+        "AND l.actor_id=:actor AND l.active=1 CROSS JOIN messages m ON m.id=l.ask_id "
+        "WHERE q.key>=:confirm AND q.key<:stop AND m.intent='ask' AND m.private_to IS NULL AND " + ACTIVE +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id)) "
         "SELECT c.*,m.topic_id,s.value AS plan,a.revision,d.value AS definition "
         "FROM candidates c CROSS JOIN messages m ON m.id=c.root "
         "CROSS JOIN metadata s ON s.key=:state||c.root||':'||c.action "
         "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT +
         " CROSS JOIN json_each(a.value,'$.actions') d ON json_extract(d.value,'$.id')=c.action "
-        "WHERE m.private_to IS NULL AND " + ACTIVE +
+        "WHERE (c.ask IS NULL OR c.ask_topic=m.topic_id) AND m.private_to IS NULL AND " + ACTIVE +
         " AND (:page IS NULL OR m.topic_id IN (SELECT value FROM json_each(:page))) "
         "AND NOT EXISTS (SELECT 1 FROM messages p WHERE " + VISIBLE_STACK_PARENT + ")",
         dict(actor=actor, page=page, state=action_schedules.STATE, start=f"{queue}{now:019d}:",
@@ -53,10 +56,10 @@ def _actions(db, actor, now, end, page, active):
         target = dict(root_id=root, action_id=key, cover_revision=row["revision"])
         if ask:
             pending = plan.get("confirmation", {})
-            if (pending.get("ask_id") != ask or pending["set_by"] != actor
+            if (pending.get("ask_id") != ask or pending["set_by"] != actor or message_edit.withheld(ask)
                     or pending["definition"] != action_definition(action)
-                    or (plan.get("kind") not in (None, "after_activity")
-                        and (due is None or now >= due or plan.get("last_target_ms") != pending["slot_ms"]))):
+                    or (plan.get("kind") not in (None, "after_activity") and due is None)
+                    or expired(plan, pending, now)):
                 continue
             due = now
         elif (not due or row["due_key"] != action_schedules._queue_key(due, root, key)
@@ -135,14 +138,16 @@ def _items(store, db, actor, timers, now, *, topics=None, workspace=None, end=No
     # READABLE and _may_say apply to the whole batch, before the count or
     # the per-topic limit. Wiki reads additionally require outcome access.
     rows = db.execute(
-        "SELECT t.id,substr(CASE WHEN t.kind='conversation' THEN w.title ELSE t.title END,1,256) AS title,"
+        "SELECT t.id,substr(CASE WHEN t.kind='conversation' THEN w.title WHEN w.id=:people THEN coalesce(("
+        "SELECT a.name FROM dm_pairs p JOIN actors a ON a.id=CASE WHEN p.actor_a=:actor THEN p.actor_b "
+        "WHEN p.actor_b=:actor THEN p.actor_a END WHERE p.topic_id=t.id),t.title) ELSE t.title END,1,256) AS title,"
         "t.creator_id,t.workspace_id,substr(w.title,1,256) AS workspace_title,w.owner_id,w.coordinator_id,"
         "EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor) AS member,"
         "EXISTS (" + TOPIC_WRITER.format(topic="t.id", actor=":actor") + ") AS writer "
         "FROM json_each(:ids) ids CROSS JOIN topics t ON t.id=ids.value CROSS JOIN workspaces w ON w.id=t.workspace_id "
         "WHERE (:workspace IS NULL OR w.id=:workspace) AND t.archived=0 AND t.replaced_by IS NULL AND " + READABLE +
         " AND NOT (" + ENDED + ") AND NOT EXISTS (SELECT 1 FROM outcome_reached r WHERE r.workspace_id=w.id)",
-        dict(actor=actor, ids=_json(ids), workspace=workspace))
+        dict(actor=actor, ids=_json(ids), workspace=workspace, people=PEOPLE_WORKSPACE))
     readable = {row["id"]: row for row in rows}
     roles = {row["workspace_id"]: dict(row, human_member=timers.human and row["member"])
              for row in readable.values()}
