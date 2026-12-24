@@ -49,7 +49,8 @@ const readerCode = section('function dossierDestinations(', 'function openTopicD
 const sharedCode = section('function sharedMessageMenuItems(', '// A feed action that needs the full source');
 const freshnessCode = section('function enableFreshness(', '// What could not be done for want of Theseus');
 const availabilityCode = section('async function checkAvailability(', 'async function checkInlineAvailability(');
-const removalConstruction = section('  const withdrawalPage = shell.page;', "  mountFeedFences($('messages'));");
+const removalConstruction = section('function removalNotice(', 'const failed =')
+  + section('  const withdrawalPage = shell.page;', "  mountFeedFences($('messages'));");
 const documentCleanupCode = section('function dropCardDocuments(', 'function paintCardDocuments(');
 function evaluate(env, code, returned) {
   // Execute the real cleanup dependency used by the extracted removal/head
