@@ -1,4 +1,4 @@
-import { isPictureAttachment } from './api.mjs';
+import { isPictureAttachment, readMessage } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
@@ -627,8 +627,10 @@ export class ForYouWindow {
     const same = () => serial === this.serial && this.available() &&
       workspace === this.readWorkspace() && answerTopic === this.answerTopic() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
-    const failed = retry => {
-      if (!same() || !refreshing || (retry && !this.sheet?.open)) return;
+    const listFailure = (error, retry) => {
+      if (!same()) return;
+      if (error && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) return this.fence();
+      if (!refreshing || (retry && !this.sheet?.open)) return;
       this.retryRead = retry;
       this.readFailed = true;
       if (this.phone.matches) this.phoneAvailabilityChanged?.();
@@ -636,18 +638,18 @@ export class ForYouWindow {
     };
     do {
       if (!same()) return;
-      try { answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same, failed); }
-      catch (error) {
-        if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
-        else failed();
-        return;
+      try {
+        answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same,
+          retry => listFailure(null, retry));
+      } catch (error) {
+        return listFailure(error);
       }
       if (!same()) return;
       this.retryRead = null;
-      if (!Number.isSafeInteger(answer?.count) || answer.count < 0 || !Array.isArray(answer.items)) return failed();
+      if (!Number.isSafeInteger(answer?.count) || answer.count < 0 || !Array.isArray(answer.items)) return listFailure();
       if (!pages && refreshing) checking = answer;
       items.push(...answer.items);
-      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return failed();
+      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return listFailure();
       after = answer.next_cursor;
       pages++;
       // A new row at the top can displace an opened row to the next page.
@@ -1514,7 +1516,7 @@ export class ForYouWindow {
     if (!footer && this.doc.activeElement === this.sheetScopeButton) this.sheetTitle.focus({ preventScroll: true });
     this.sheetScopeButton.hidden = !footer;
     this.paintChecking(this.sheetFooter, this.sheetTitle);
-    const problem = this.readFailed ? 'Couldn’t refresh For you.' : this.sheetSession.replyError;
+    const problem = this.readFailed ? readMessage('for_you') : this.sheetSession.replyError;
     if (!this.readFailed && this.doc.activeElement === this.sheetRetry) this.sheetTitle.focus({ preventScroll: true });
     this.sheetFeedback.hidden = !problem;
     if (this.sheetError.textContent !== (problem || '')) this.sheetError.textContent = problem || '';
@@ -2153,7 +2155,7 @@ export class ForYouWindow {
     const openReply = async opener => {
       if (!context.current()) {
         if (this.sheet?.open && !this.current()) this.fence();
-        else status.textContent = 'Couldn’t open the reply. Refresh For you and try again.';
+        else status.textContent = 'Couldn’t open the reply. Reopen For you and try again.';
         return;
       }
       const session = this.sheetSession;
