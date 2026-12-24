@@ -582,7 +582,7 @@ export class Shell {
     // Between runs the retained rails still belong to the previous writer.
     // Keep them covered through the account change, then reopen from the server.
     this.peopleReloading = true;
-    this.topicCreationPaint?.skipTransition();
+    this.cancelTopicCreationPaint();
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
     this.win.clearTimeout(this.peopleReloadTimer);
@@ -593,7 +593,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
-    this.topicCreationPaint?.skipTransition();
+    this.cancelTopicCreationPaint();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
     this.confirming?.abort();
@@ -839,6 +839,7 @@ export class Shell {
   // The previous module or its bootstrap could not finish. Confirm contact
   // again before handing this address to the browser.
   async recoverLoad() {
+    this.cancelTopicCreationPaint();
     if (this.build) {
       this.reconnecting(true);
       await this.waitForBuild();
@@ -874,6 +875,7 @@ export class Shell {
   }
   // The move in place, on this document's own build.
   proceed(way, cached) {
+    this.cancelTopicCreationPaint();
     const { target, popped, landing, writing, timing } = way;
     const newTopic = wayIsTopicCreation(popped, target);
     const enter = () => {
@@ -883,12 +885,16 @@ export class Shell {
       this.writing = writing;
       return this.move(cached);
     };
-    if (!newTopic || !cached || !this.doc.startViewTransition) { enter(); return; }
-    // Let the browser hold the rendered old page while the new run replaces
-    // its parts. No duplicate live DOM, and no fade between the two pages.
-    const root = this.doc.documentElement;
-    root.setAttribute('data-topic-creation-paint', '');
-    const transition = this.doc.startViewTransition(async () => {
+    if (!newTopic || !cached || !this.doc?.startViewTransition) { enter(); return; }
+    // Keep the old paint until startup resolves, or until the reader
+    // leaves this arrival. The browser owns the snapshot, never a DOM copy.
+    const source = this.page;
+    const paint = { interrupted: null, transition: null };
+    paint.interrupted = new Promise(resolve => { paint.interrupt = resolve; });
+    this.topicCreationPaint = paint;
+    this.doc.documentElement.setAttribute('data-topic-creation-paint', '');
+    const update = async () => {
+      if (this.page !== source || this.leaving) return;
       try {
         if (this.peopleFenced || this.owed || !this.mayLeave(way)) { this.stay(way); return; }
       } catch (error) {
@@ -896,17 +902,32 @@ export class Shell {
         this.page?.refused?.(error);
         return;
       }
-      const run = await enter();
-      await run?.started;
-    });
-    this.topicCreationPaint = transition;
-    const release = () => {
-      if (this.topicCreationPaint !== transition) return;
-      this.topicCreationPaint = null;
-      root.removeAttribute('data-topic-creation-paint');
+      const run = this.runs + 1;
+      await enter();
+      if (this.runs === run && this.topicCreationPaint === paint) await this.page?.started;
     };
-    void transition.ready.catch(() => {});
-    void transition.finished.then(release, release);
+    try {
+      paint.transition = this.doc.startViewTransition(update);
+    } catch {
+      this.cancelTopicCreationPaint();
+      void update();
+      return;
+    }
+    const release = () => { if (this.topicCreationPaint === paint) this.cancelTopicCreationPaint(); };
+    void paint.transition.ready.catch(() => {});
+    void paint.transition.finished.then(release, release);
+  }
+  cancelTopicCreationPaint() {
+    const paint = this.topicCreationPaint;
+    if (!paint) return;
+    this.topicCreationPaint = null;
+    this.doc.documentElement.removeAttribute('data-topic-creation-paint');
+    paint.interrupt();
+    paint.transition?.skipTransition();
+  }
+  waitForTopicCreationView(view) {
+    const paint = this.topicCreationPaint;
+    if (paint) return Promise.race([view, paint.interrupted]);
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
@@ -938,6 +959,7 @@ export class Shell {
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
   stay({ popped, ready, noteOpening, target }) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
     if (!this.owed) this.outline?.finishTopicArrival?.();
     if (wayIsTopicCreation(popped, target)) this.outline?.finishTopicVisit?.(target.id);
@@ -994,6 +1016,7 @@ export class Shell {
       return;
     }
     this.railNameDeparture = null;
+    this.cancelTopicCreationPaint();
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
@@ -1015,6 +1038,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
     this.confirming?.abort();
     this.owed?.resolve?.(false);
@@ -1120,7 +1144,7 @@ export class Shell {
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
     this.inPlaceRun = true;
-    return this.load(++this.runs, cached).then(run => { this.moving = false; return run; }, () => this.recoverLoad());
+    return this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }
 

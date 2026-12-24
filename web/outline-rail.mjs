@@ -2202,6 +2202,7 @@ export class OutlineRail {
     fold.invalidate?.();
   }
   startTopicVisit(outcome, id) {
+    if (!outcome.fold.host || this.phone) return;
     this.finishTopicVisit();
     const previous = this.handles?.currentTopic?.() ?? this.handles?.topic;
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
@@ -2291,7 +2292,7 @@ export class OutlineRail {
         starter = null;
         const open = !inBackground && !keepOpen && current();
         const stay = line.staying && current();
-        if (open && !this.phone) this.startTopicVisit(outcome, id);
+        if (open) this.startTopicVisit(outcome, id);
         if (sameLine()) {
           if (!folder && !stay) outcome.fold.editing = null;
           line.input.value = '';

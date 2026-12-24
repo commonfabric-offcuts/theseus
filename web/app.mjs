@@ -13393,14 +13393,17 @@ async function initialize() {
   };
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
-  shell.finishReady?.(thisRun);
+  if (!newTopicArrival) shell.finishReady?.(thisRun);
   if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
   const pickTopicAgents = !partner && !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
-  const initialAgents = !partner && restoreTopicAgents(
+  const initialAgents = !partner && (!newTopicArrival || !shell.owed) && restoreTopicAgents(
     teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
-  if (newTopicArrival) await initialAgents;
-  if (retired) return;
+  if (newTopicArrival) {
+    await shell.waitForTopicCreationView?.(initialAgents);
+    if (retired) return;
+    shell.finishReady?.(thisRun);
+  }
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -17555,11 +17558,11 @@ window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); s
 document.addEventListener('keydown', event => { if (asksForGuide(event)) { event.preventDefault(); guide.open(); } });
 function begin(starting = start) {
   guide.offer($('instance-label'));
-  return Promise.resolve().then(starting).then(() => true, error => {
+  return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
     const again = node('button', 'Reload this page'); again.type = 'button'; again.id = 'start-reload'; again.onclick = () => shell.leave();
     blockingStatus([error, again]);
     shell.failed(thisRun);
     return false;
   });
 }
-export const started = begin();
+begin();
