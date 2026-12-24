@@ -181,3 +181,96 @@ test('Sizing restored windows batches scroll-line reads after placement', () => 
     'read shown windows',
   ]);
 });
+
+// Exercise real opening, clamping and placing with observable panel reads and writes.
+function placementSurface(overrides = {}) {
+  const events = [];
+  const { view, admit } = surface({
+    open: MessageWindows.prototype.open,
+    doc: { createElement: () => ({}) },
+    win: { innerWidth: 1000, innerHeight: 600 },
+    layer: { hasAttribute: () => false },
+    materialize: () => ({ isConnected: true }),
+    moreButton() {}, replyActions: () => ({}),
+    panel(id, dossier, saved) {
+      return {
+        id, key: id, folded: saved?.folded, expandedHeight: saved?.expandedHeight,
+        actions: { prepend() {} }, footer: { append() {} },
+        panel: {
+          getBoundingClientRect() { events.push('box ' + id); return { width: 300, height: 200 }; },
+          contains: () => false, style: { setProperty(name, top) { events.push('place ' + id + ' ' + top); } },
+        },
+        header: { getBoundingClientRect() { events.push('bar ' + id); return { height: 32 }; } },
+        title: { focus() { events.push('focus ' + id); } },
+      };
+    },
+    add(index) { this.windows.set(index.id, index); },
+    move() {}, paint() {}, sync() {}, save() {}, windowsChanged() {}, load() {},
+    front(index) { events.push('front ' + index.id); },
+    layout() { events.push('layout'); },
+    ...overrides,
+  });
+  return { view, admit, events };
+}
+
+test('Ready saved panels measure together, clamp folded and open positions and arrange the feed once', async () => {
+  const { view, admit, events } = placementSurface();
+  for (const id of ['a', 'b', 'c']) admit(id);
+  await view.restoreSaved([record('a', 'a', { x: -100, y: 700 }),
+    record('b', 'b', { folded: true, expandedHeight: 220, x: 1200 }), record('c')]);
+  assert.deepEqual(events.filter(e => e.startsWith('front')), ['front a', 'front b', 'front c']);
+  assert.deepEqual(events.filter(e => !e.startsWith('front')), [
+    'box a', 'box b', 'bar b', 'box c', 'place a 392px', 'place b 268px', 'place c 80px', 'layout',
+  ]);
+  assert.deepEqual([...view.windows.values()].map(w => [w.x, w.y]), [[8, 392], [692, 80], [30, 80]]);
+});
+
+test('A pending read cannot hold ready panels or absorb an interactive open', async () => {
+  const waiting = Promise.withResolvers(), visible = Promise.withResolvers();
+  const { view, admit, events } = placementSurface({
+    load({ id }) { if (id === 'late') return waiting.promise; },
+    layout() { events.push('layout'); visible.resolve(); },
+    beside: () => ({ x: 10, y: 20 }),
+  });
+  for (const id of ['a', 'b', 'late', 'user']) admit(id);
+  const restore = view.restoreSaved([record('a'), record('b'), record('late')]);
+  await visible.promise;
+  assert.equal(events.at(-1), 'layout');
+  assert.deepEqual([...view.windows.keys()], ['a', 'b']);
+  const user = view.open('user', { rect: {}, load: false });
+  assert.equal(user.x, 10);
+  assert.deepEqual(events.slice(-3), ['layout', 'front user', 'focus user']);
+  waiting.resolve();
+  await restore;
+  assert.deepEqual([...view.windows.keys()], ['a', 'b', 'user', 'late']);
+  assert.equal(events.filter(e => e === 'layout').length, 3);
+  assert.equal(events.filter(e => e.startsWith('focus')).length, 1);
+});
+
+test('A cover and a whole dossier each separate saved message placement groups', async () => {
+  const { view, admit, events } = placementSurface({
+    findCover: id => id === 'cover' ? {} : null,
+    openCover() { events.push('cover'); return {}; },
+    openLoadedDossier() { events.push('dossier'); return {}; },
+  });
+  for (const id of ['a', 'b', 'c', 'root']) admit(id);
+  await view.restoreSaved([record('a'), record('cover', 'cover', { cover: true }),
+    record('b'), record('root', true), record('c')]);
+  assert.deepEqual(events.filter(e => ['cover', 'dossier', 'layout'].includes(e)),
+    ['layout', 'cover', 'layout', 'dossier', 'layout']);
+});
+
+test('Missing saved siblings do not lose their position or interrupt placement of available cards', async () => {
+  const { view, admit, events } = placementSurface({
+    async load({ id, namedIds }) {
+      if (namedIds || id === 'missing') throw Object.assign(Error('Missing message'), { code: 'NOT_FOUND' });
+      admit(id, 'root');
+    },
+  });
+  const missing = record('missing', 'root', { folded: true, x: 430 });
+  await view.restoreSaved([record('a', 'root'), missing, record('b', 'root')]);
+  assert.deepEqual([...view.unrestored.values()], [missing]);
+  assert.deepEqual([...view.windows.keys()], ['a', 'b']);
+  assert.equal(events.filter(e => e === 'layout').length, 1);
+  assert.equal(view.restorePins, null);
+});
