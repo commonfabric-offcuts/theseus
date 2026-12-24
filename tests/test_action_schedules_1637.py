@@ -159,7 +159,7 @@ class ActionSchedules(ScheduleCase):
             self.assertFalse(self.committed(self.config(edit, "send"))["schedule"]["confirm_first"])
         self.committed(self.cover(self.root, {"actions": [SEND, CHECK], "stands": "No action edits"}, 1))
         self.renew(NOW + HOUR)
-        self.renew(NOW + HOUR)
+        self.tick(NOW + HOUR)
         self.assertEqual([n[2] for n in self.notices()], ["Scheduled: Send the draft"])
         self.assertEqual(self.action()["open"]["credit"], "scheduled")
         self.assertNotIn("ask_id", self.action())
@@ -168,16 +168,18 @@ class ActionSchedules(ScheduleCase):
         with patch.object(delegation, "ENABLED", True):
             self.committed(self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
                                         {"workspace_id": "w1"}))
-            for value in (dict(DAILY, confirm_first=False), {"confirm_first": False}):
+            for n, value in enumerate((dict(DAILY, confirm_first=False), {"confirm_first": False})):
                 before = self.state("send")
                 self.rejected(self.config(value, "send", actor="agent-a"), "FORBIDDEN")
-                request = dict(v=1, instance_id="test-instance", operation_id="not-authorized", kind="action.schedule",
+                request = dict(v=1, instance_id="test-instance", operation_id=f"delegated-{n}", kind="action.schedule",
                                target=self.target, expected=dict(authority=self.pin, cover_revision=1),
                                args=dict(action_id="send", schedule=value))
                 code, _, err = self.run_cli("--for", "owner", "command", "-",
                                             stdin=json.dumps(self.request("command", request)).encode())
                 self.assertEqual(code, 2)
-                self.assertIn("DELEGATION_SCOPE", err)
+                self.assertIn("usage:", err)
+                delegated = dict(request, for_actor="owner", for_workspace="w1")
+                self.rejected(self.store.command("agent-a", delegated), "DELEGATION_SCOPE")
                 token = delegation.current_act.set(delegation.Act("agent-a", "owner", "w1", 1))
                 try:
                     self.rejected(self.config(value, "send"), "FORBIDDEN")
