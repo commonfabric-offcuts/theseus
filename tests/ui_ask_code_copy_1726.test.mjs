@@ -96,7 +96,11 @@ test('1726 person Waiting preserves the original excerpt and uses the full sourc
   section.root = true;
   controls(section.querySelector('.wh-question'), ['trail? west'], 0);
   await section.querySelector('.wh-disclosure').onclick();
-  controls(section.querySelector('.wh-explanation'), ['trail? west', 'east'], 1);
+  const detail = section.querySelector('.wh-explanation');
+  controls(detail, ['trail? west', 'east'], 1);
+  assert.equal(detail.querySelector('.md-pre').text, 'printf "trail"');
+  assert.equal(sourcePosition(detail.querySelector('.md-pre').firstChild, 2), text.indexOf('printf') + 2);
+  assert.equal(drawnText(detail), text);
   assert.equal(row.excerpt, title);
   const plain = { ...row, excerpt: 'Check trail? west first?' };
   const closed = page.waiting('waiting_on_me', { total: 1, items: [plain] });

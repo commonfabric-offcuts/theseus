@@ -625,7 +625,7 @@ export class PersonPage {
           literalWords(prompt, line, row.revision, { doc, copyCode: true });
           if (prompt.textContent === row.excerpt) return;
         }
-        literalWords(prompt, row.excerpt, row.revision, { doc, copyCode: true, partial: true });
+        literalWords(prompt, row.excerpt, row.revision, { doc, copyCode: true, partial: true, showFenceMarkers: false });
       };
       showPrompt(choice?.text);
       if (incoming) {
@@ -681,7 +681,7 @@ export class PersonPage {
             if (drawnText(extra.querySelector('.wh-explanation')) !== source.body) {
               showPrompt(source.body);
               const explanation = node(doc,'div','wh-explanation');
-              literalWords(explanation, source.body, source.revision, { doc, copyCode: true });
+              literalWords(explanation, source.body, source.revision, { doc, copyCode: true, showFenceMarkers: false });
               extra.replaceChildren(explanation,button(doc,'person-link',link,'Open question ›'));
             }
             show(true);

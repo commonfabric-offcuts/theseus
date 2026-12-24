@@ -92,6 +92,7 @@ async function run(origin, { root, id }, person, width, look) {
     await shot(surface);
     if (before === 'before') return;
     assert.equal(count, 1, JSON.stringify(details));
+    if (block) assert.equal(await host.locator('.md-fence > .md-pre').first().textContent(), block, surface);
     if (!phone) assert.equal(await chip.evaluate(el => getComputedStyle(el).cursor), 'pointer');
     const writes = () => page.evaluate(() => window.writes);
     const expected = await writes();

@@ -815,6 +815,14 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// Parse normalized lines, then map both the container and the displayed
+// payload back to the original source. Literal titles keep the marks.
+function askFence(doc, words, block, showMarkers = false) {
+  const shown = showMarkers ? words.slice(block.start, block.end) : words.slice(block.words.left, block.words.end());
+  return blockNode({ ...block, start: words.at(block.start), end: words.at(block.end), words: shown },
+    doc, false, undefined, () => block);
+}
+
 // Compact questions keep their inline presentation (including For you link
 // pills). Only fences use the block renderer. Parse normalized offsets so
 // the surrounding prose can be sliced without losing the original CRLF map.
@@ -830,8 +838,7 @@ export function askNodes(text, options) {
     // sentence splitting, without doubling the vertical space in previews.
     while (end > at + 1 && words.text.slice(end - 2, end) === '\n\n') end--;
     if (at < end) nodes.push(...inlineNodes(words.slice(at, end), { ...options, partial: false }));
-    nodes.push(blockNode({ ...block, start: words.at(block.start), end: words.at(block.end),
-      words: words.slice(block.words.left, block.words.end()) }, options.doc, false, undefined, true));
+    nodes.push(askFence(options.doc, words, block));
     at = block.end;
     while (words.text[at] === '\n') at++;
   }
@@ -1566,6 +1573,7 @@ export function literalTextAt(doc, text, offset) {
 // inline code. Notebook display titles can also show a complete fence.
 export function literalWords(host, text, revision, {
   doc = host.ownerDocument ?? globalThis.document, fences = false, copyCode = false, inlineCode = copyCode, partial = false,
+  showFenceMarkers = true,
 } = {}) {
   const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
@@ -1592,10 +1600,7 @@ export function literalWords(host, text, revision, {
         drawCode(from, block.start);
         if (copyCode && block.words.text) {
           if (at < block.start) nodes.push(literal(at, block.start));
-          // Titles show the original delimiters, but copy only the payload.
-          const shown = words.slice(block.start, block.end);
-          nodes.push(blockNode({ ...block, words: shown, start: shown.left, end: shown.end() },
-            doc, false, undefined, () => block));
+          nodes.push(askFence(doc, words, block, showFenceMarkers));
           at = block.end;
         }
         from = block.end;
