@@ -92,7 +92,7 @@ export class FolderMoves {
     const destination = outcome.folders.rows.get(plan.parent)?.folder.name ?? 'top level';
     const words = folder.parent_id === plan.parent ? `Reordered folder “${folder.name}”`
       : `Moved folder “${folder.name}” into “${destination}”`;
-    void selection.submit({ outcome, envelope, mode: 'move-folder', words, row, placement });
+    void selection.submit({ outcome, envelope, mode: 'move-folder', name: destination, words, row, placement });
   }
 
   undo(outcome, row, operationId) {
@@ -103,14 +103,14 @@ export class FolderMoves {
     void selection.submit({ outcome, envelope, mode: 'undo-folder-move', row });
   }
 
-  async finish({ outcome, mode, words, row, placement }, result, sameRun) {
+  async finish({ outcome, mode, words, row, placement, recovered }, result, sameRun) {
     const { doc, handles, folderSelection: selection } = this.outline;
     const focused = doc.activeElement === row.button;
     const written = result.folder;
     this.refreshing.set(outcome, written);
     if (mode === 'move-folder') {
       const operationId = result.undo?.operation_id;
-      if (operationId) selection.offerUndo(words, () => this.undo(outcome, row, operationId), { preserveFocus: true });
+      if (operationId && !recovered) selection.offerUndo(words, () => this.undo(outcome, row, operationId), { preserveFocus: true });
     } else this.outline.tree.say('Restored the folder’s placement.');
     await outcome.rail?.load(false, true);
     this.waitingForProjection(outcome);

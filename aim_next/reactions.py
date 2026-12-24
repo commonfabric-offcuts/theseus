@@ -90,6 +90,44 @@ def reaction_row(db, actor, message_id, kind):
     return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
                       (actor, message_id, kind)).fetchone()
 
+
+# Both a single wait and a page of timed questions use this evidence. Keep
+# the legacy writing rule separate because linked Asks require exact replies.
+_DIRECT_ANSWER = (
+    "SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to={ask} AND author_id=:actor "
+    "AND seq<{end} AND (private_to IS NULL OR private_to={author}) "
+    "{excluded}AND " + NOT_RUN_NOTICE.format(m="m") + " "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+    "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=:back||m.id)) "
+    "AND (m.seq<:start OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
+    "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
+    "UNION ALL SELECT 1 FROM metadata WHERE key={receipt} LIMIT 1"
+)
+_LEGACY_ANSWER = (
+    "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id={topic} AND seq>{seq} AND seq<:start "
+    "AND author_id=:actor AND private_to IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1"
+)
+
+
+def answered_timer_ids(db, actor, asks):
+    """Replies, receipts, decisions and thumbs for a batch of a person's non-Conversation Asks."""
+    from .questions import QUESTION_BACK, exact_reply_start
+    if not asks:
+        return set()
+    direct = _DIRECT_ANSWER.format(ask="a.id", author="a.author_id", excluded="", receipt="s.value",
+                                   end="CASE WHEN a.go_ahead THEN :start ELSE 9223372036854775807 END")
+    legacy = _LEGACY_ANSWER.format(topic="a.topic_id", seq="a.seq")
+    receipts = {mid: receipt_key(mid, actor) for mid in asks}
+    return {mid for mid, in db.execute(
+        "SELECT a.id FROM json_each(:receipts) s CROSS JOIN messages a ON a.id=s.key "
+        "WHERE EXISTS (SELECT 1 FROM message_reactions r WHERE r.actor_id=:actor AND r.message_id=a.id "
+        "AND ((r.kind='thumb' AND r.value='yes') OR (a.go_ahead AND r.kind='answer' AND r.value IS NOT NULL))) "
+        "OR EXISTS (" + direct + ") OR (a.seq<:start AND NOT EXISTS "
+        "(SELECT 1 FROM ask_cover_links l WHERE l.ask_id=a.id AND l.actor_id=:actor) AND EXISTS (" + legacy + "))",
+        dict(receipts=_json(receipts), actor=actor, start=exact_reply_start(db), back=QUESTION_BACK))}
+
+
 def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
     from .outside_agents import cannot_settle_decision
@@ -107,26 +145,19 @@ def answered_since(db, topic, actor, message, *, excluding=None):
         answer = reaction_row(db, actor, message["id"], "answer")
         if answer is not None and answer["value"] is not None:
             return True
-    excluded = "AND m.id<>? " if excluding is not None else ""
-    excluded_arg = (excluding,) if excluding is not None else ()
-    if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
-                  "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                  + excluded + "AND " + NOT_RUN_NOTICE.format(m="m") + " " +
-                  "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-                  "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||m.id)) "
-                  "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
-                  "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
-                  "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
-                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"]) +
-                  excluded_arg + (QUESTION_BACK, start, receipt_key(message["id"], actor))).fetchone():
+    excluded = "AND m.id<>:excluded " if excluding is not None else ""
+    direct = _DIRECT_ANSWER.format(ask=":ask", end=":end", author=":author", excluded=excluded, receipt=":receipt")
+    if db.execute(direct, dict(ask=message["id"], actor=actor, end=start if decision else 9223372036854775807,
+                               author=message["author_id"], excluded=excluding, back=QUESTION_BACK, start=start,
+                               receipt=receipt_key(message["id"], actor))).fetchone():
         return True
     if is_conversation(topic) or message["seq"] >= start:
         return False
     linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
     return not linked and db.execute(
-        "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
-        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
-        (topic["id"], message["seq"], start, actor)).fetchone() is not None
+        _LEGACY_ANSWER.format(topic=":topic", seq=":seq"),
+        dict(topic=topic["id"], seq=message["seq"], start=start, actor=actor)).fetchone() is not None
+
 
 class Reactions:
     _reaction_row = staticmethod(reaction_row)

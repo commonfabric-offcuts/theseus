@@ -31,6 +31,10 @@ STATES = ("active", "waiting", "review", "done")
 NOTE_UTF8_BYTES = 1024
 OPEN_ASK_REPLY_LIMIT = 10
 
+# Also used as a correlated EXISTS for batch permission checks.
+TOPIC_WRITER = ("SELECT 1 FROM topic_participants WHERE topic_id={topic} AND actor_id={actor} AND active=1 "
+                "UNION ALL SELECT 1 FROM reply_horizons WHERE topic_id={topic} AND actor_id={actor}")
+
 TOPIC_STATE_SCHEMA = [
     "ALTER TABLE topics ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','waiting','review','done'))",
     "ALTER TABLE topics ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))",
@@ -346,8 +350,7 @@ class TopicState:
         # writes one, version 16 made one for every earlier author, version 18
         # keeps them, and nothing else writes them.
         return manager or bool(db.execute(
-            "SELECT 1 FROM topic_participants WHERE topic_id=?1 AND actor_id=?2 AND active=1 "
-            "UNION ALL SELECT 1 FROM reply_horizons WHERE topic_id=?1 AND actor_id=?2", (topic["id"], actor)).fetchone())
+            TOPIC_WRITER.format(topic="?1", actor="?2"), (topic["id"], actor)).fetchone())
 
     def _message_activity(self, db, topic, author, message_id, sent_ms):
         """A message advances activity and reopens a manual Done, naming its author and source.

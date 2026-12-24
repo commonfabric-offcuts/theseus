@@ -415,6 +415,8 @@ For an existing queue, **preserve the private ID ledger and receipts**.
 Check the account permissions below, then follow the
 [installation and consent steps](#install-and-authorize-the-sender).
 
+The [disabled Replies reader](../tools/dedicated-replies/README.md) has separate consent, signing and queues. The sender cannot enroll anyone for inbound reading.
+
 #### Prepare the two accounts
 
 1. In System Settings → Users & Groups, create a Standard user, here called

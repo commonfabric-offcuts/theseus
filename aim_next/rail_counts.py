@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Reader counts shared by topic rows, folder and Build sums, and outcome refreshes."""
 
-from . import snoozes
+from . import message_edit, snoozes
 from .unfollow import Routes
 
 
@@ -13,7 +13,9 @@ class RailCounts:
         assert (topics is None) != (workspaces is None)
         self.by_workspace = {}
         self.uncovered = {}
-        self.timers = snoozes.read(db, actor)
+        # Waking a timer and showing it in a clock use the same instant.
+        current = message_edit.reading.get()
+        self.timers = snoozes.read(db, actor, now=current.now if current else None)
         asks = set()
         if topics is not None:
             self.waits = store._reader_wait_counts(db, actor, topics=topics, counted_asks=asks, snoozed=self.timers.active)
