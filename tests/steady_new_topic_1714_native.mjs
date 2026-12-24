@@ -41,6 +41,7 @@ try {
     args: { name: 'Open test folder' }, target: { workspace_id: 'w1' }, operation_id: '1714-folder' }));
   const page = await (browser = await playwright[engine].launch(engine === 'chromium'
     ? { executablePath: process.env.AIM_CHROME } : {})).newPage({ viewport: { width: 1280, height: 680 } });
+  page.setDefaultTimeout(10000);
   page.on('pageerror', error => report.pageErrors.push(error.message));
   await page.addInitScript(() => {
     const request = window.fetch;
@@ -174,7 +175,7 @@ try {
   if (mode !== '--control') {
     const previous = report.cases.at(-1).previous;
     const selector = `a[data-topic-id="${previous}"]`;
-    const rootRow = outcome.locator(`.ol-topic-list:not(.ol-folder-list) > ${selector}`);
+    const rootRow = outcome.locator(`.ol-own > .ol-topic-list > ${selector}`);
     const folderTopic = outcome.locator(`.ol-folder[data-folder-id="${folder.id}"] ${selector}`);
     const center = async target => {
       const { x, y, width, height } = await target.boundingBox();
