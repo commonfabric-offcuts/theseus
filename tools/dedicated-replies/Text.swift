@@ -132,6 +132,7 @@ enum PlainRun {
             case 0x82: size = 4
             case 0x83 where type == "d": size = 8
             case 0x83 where type == "f": size = 4
+            case 0x87 where type == "q": size = 8 // Foundation's wide signed integer
             case 0...127, 0x92...0xff: size = 0
             default: throw Fault.invalidRecord
             }

@@ -561,6 +561,33 @@ class Intake(unittest.TestCase):
         self.assertEqual({k: v["text"] for k, v in self.records().items()},
                          {k: "Meet tomorrow" for k in keys})
 
+    def test_wide_integer_attributes(self):
+        self.activate()
+        # Both signs, mutable and immutable, covering the entire text or only the second run.
+        keys = {self.append(None, attributedBody=s) for s in STREAMS[17:25]}
+        self.assertEqual(len(keys), 8)
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()},
+                         {k: "Meet tomorrow" for k in keys})
+
+    def test_invalid_wide_integer_framing(self):
+        self.activate()
+        original = STREAMS[17]
+        payload = (5_000_000_000).to_bytes(8, "little")
+        suffix = b"\x87" + payload + b"\x86\x86\x86"
+        self.assertTrue(original.endswith(suffix))
+        prefix = original[:-len(suffix)]
+        # The same outer markers cannot complete a partial scalar, a longer
+        # scalar, or an eight-byte integer tagged as a different type.
+        for width in range(8):
+            self.append(None, attributedBody=prefix + b"\x87" + payload[:width] + b"\x86\x86\x86")
+        self.append(None, attributedBody=prefix + b"\x87\x00" + suffix[1:])
+        wrong = prefix.replace(b"\x84\x01q", b"\x84\x01d")
+        self.assertNotEqual(wrong, prefix)
+        self.append(None, attributedBody=wrong + suffix)
+        self.tick("ready")
+        self.assertFalse(self.records())
+
     def test_relative_paths_and_audio_filenames(self):
         self.activate()
         for name in ["Photos/IMG_001.JPG", "../private/voice.m4a", "recording.aac",

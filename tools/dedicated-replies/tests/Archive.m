@@ -45,5 +45,17 @@ int main(void) {
             NSData *data = [NSArchiver archivedDataWithRootObject:string];
             puts([data base64EncodedStringWithOptions:0].UTF8String);
         }
+        for (NSNumber *number in @[@5000000000LL, @(-5000000000LL)]) {
+            NSString *text = @"Meet tomorrow";
+            for (NSValue *span in @[[NSValue valueWithRange:NSMakeRange(0, text.length)],
+                                    [NSValue valueWithRange:[text rangeOfString:@"tomorrow"]]]) {
+                NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text];
+                [s addAttribute:@"Big" value:number range:span.rangeValue];
+                for (id string in @[[s copy], s]) {
+                    NSData *data = [NSArchiver archivedDataWithRootObject:string];
+                    puts([data base64EncodedStringWithOptions:0].UTF8String);
+                }
+            }
+        }
     }
 }
