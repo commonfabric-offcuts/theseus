@@ -786,3 +786,22 @@ class ComingUpCase(ScheduleCase):
             self.assertFalse(item["can_run"] or item["can_pause"] or item["can_ask_again"])
         finally:
             delegation.current_act.reset(token)
+
+    def test_run_now_looks_up_only_managed_wikis_on_the_returned_page(self):
+        first = self.wiki(at="07:00")
+        later = self.wiki(name="Later", at="08:00")
+
+        def batches(read):
+            _, statements = self.traced_read(read)
+            return [q for q in statements if "wiki-keeper-tell:" in q and "message_exposures" in q]
+
+        queries = batches(lambda: self.upcoming(limit=1))
+        self.assertEqual(len(queries), 1)
+        self.assertIn(first, queries[0])
+        self.assertNotIn(later, queries[0])
+        self.assertEqual(batches(lambda: self.upcoming("agent-b")), [])
+        self.assertEqual(batches(self.rail), [])
+        with closing(storage._connect(self.path)[0]) as db:
+            db.execute("ANALYZE")
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + queries[0])]
+        self.assertTrue(any("SEARCH w " in step and "(id=?" in step for step in plan), plan)

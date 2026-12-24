@@ -417,7 +417,8 @@ class WikiRecords:
             return set()
         rows = db.execute(
             "SELECT k.id FROM json_each(:ids) page CROSS JOIN knowledge_wikis k ON k.id=page.value "
-            "CROSS JOIN workspaces w ON w.id=k.workspace_id CROSS JOIN actors a ON a.id=k.keeper_id "
+            "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=k.workspace_id "
+            "CROSS JOIN actors a ON a.id=k.keeper_id "
             "LEFT JOIN hosted_seats s ON s.agent_id=a.id "
             "LEFT JOIN metadata t ON t.key=:tell||k.id "
             "WHERE a.id<>:actor AND " + READY_AGENT +
