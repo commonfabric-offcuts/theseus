@@ -1240,3 +1240,9 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   #outline .rail-need,.ol-tile>span[data-needs]::after{forced-color-adjust:none;background:Highlight;color:HighlightText}
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
+
+/* New topic keeps the source paint until the destination has its first view. */
+html[data-topic-creation-paint]::view-transition-group(root),
+html[data-topic-creation-paint]::view-transition-old(root),
+html[data-topic-creation-paint]::view-transition-new(root){animation:none}
+html[data-topic-creation-paint]::view-transition-old(root){opacity:0}
