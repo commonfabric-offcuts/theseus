@@ -218,12 +218,12 @@ try {
   };
   const surfaces = [
     ['feed', '/?topic=build-topic', '#messages .message-card'],
-    ['Today', today, '#messages .message-card', async page => {
+    // The reader's open Ask can fold the first message under this cover.
+    ['Today', today, `#messages [data-stack="${root}"] .dossier-cover`, async page => {
       await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
       await page.locator('#things-open').waitFor();
       await page.locator('#rail-open').waitFor();
       await page.locator('#page-notices .notice:not([hidden])').first().waitFor();
-      await page.locator(`#messages [data-stack="${root}"] .dossier-cover`).first().waitFor();
       await page.evaluate(() => window.scrollTo(0, 0));
     }],
     ['dossier cover', today + '&message=' + root + '&land=dossier', '#messages .dossier-cover'],

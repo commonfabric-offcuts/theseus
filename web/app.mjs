@@ -216,7 +216,7 @@ import { endPeopleSession } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
-import { connectionRow, showLine, showLineVisibility, lineText } from './lines.mjs';
+import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
@@ -5846,12 +5846,13 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     }
     if (!mine()) return false;
   }
-  if (question) {
-    // The cover can already show the question. Opening its thread first
-    // would change the Record fold and scroll past the answer controls.
+  // A dossier address can name the very Ask that its cover already
+  // shows. Preserve a direct message or Starred jump to the original card.
+  const covered = dossier && !starRoot && !cardOnly && coveredLanding(messageEntries.get(id));
+  if (question || covered) {
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    let target = dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let target = covered || dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
@@ -9361,6 +9362,11 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
 }
+function coveredLanding(entry) {
+  if (!entry?.hidden) return null;
+  const target = entry.closest('.reply-stack')?.querySelector(`.dossier-cover [data-question-source="${CSS.escape(entry.dataset.id)}"]`);
+  return target?.getClientRects().length ? target : null;
+}
 function dossierSection(root) {
   const state = stackState($('messages'));
   const section = state.sections.get(root) ?? state.sections.get(state.stacks.find(stack => stack.dossier === root)?.id);
@@ -9604,7 +9610,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
   let oldEntry = place?.id && messageEntries.get(place.id);
-  if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length)
+  if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length && !coveredLanding(oldEntry))
     oldEntry = reveal(oldEntry, { full: true, open: true, landing: true });
   const atCard = Boolean(oldEntry && section.contains(oldEntry) && oldEntry.getClientRects().length && Number.isFinite(place.cardTop));
   if (roomy) { roomy(); roomy = null; }
@@ -10960,7 +10966,8 @@ async function retrySource() {
     if (current()) {
       const failure = readFailure(error);
       if (failure.kind === 'authority') { await registry.parkAuthority(bindingOf(bootstrap), failure.code); updateStatus(failure); }
-      registry.current.accessMessage = 'Could not confirm source access. Your private writing is kept. ' + failure.message;
+      if (failedRefresh(error) || failure.unreached) reader.notice(error);
+      else registry.current.accessMessage = 'Could not confirm source access. Your private writing is kept. ' + failure.message;
     }
   } finally {
     if (current()) {
@@ -11732,6 +11739,7 @@ async function initialize() {
     if (list === 'addressable-names') refreshMembers();
   });
   let route = asked;
+  const newTopicArrival = shell.inPlaceRun && asked.kind === 'topic' && asked.act === 'topic-write';
   if (route.kind === 'health' || route.kind === 'people') {
     // Legacy links open over Outcomes. Keep the deep link through reload,
     // and replace this same history entry on a section change or dismissal.
@@ -11950,7 +11958,7 @@ async function initialize() {
   }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
-    title: partner ? 'People' : topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+    title: partner ? 'People' : topic.outcome_title ?? (newTopicArrival ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -12097,6 +12105,10 @@ async function initialize() {
       messageAnswer = partner ? checkedView(await displayView(api, 'topic_messages',
         { topic_id:topicId, audience:'all', direction:'before', limit:30 }), bootstrap.instance_id) : opening.feed;
       openTiming?.burstAnswered();
+      if (newTopicArrival && !partner) {
+        workspace = await displayView(api, 'workspace', { workspace_id: topic.workspace_id })
+          .then(answer => validate(answer).workspace).catch(() => null);
+      }
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? displayView(api, 'topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
         displayView(api, 'topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
@@ -13200,10 +13212,12 @@ async function initialize() {
         if (!views.memoryTail) keepListAnchor(() => views.memoryPage(memory, { initial: true }));
         inline.paintStatus();
       }
-      const workspace = partner ? null : await optional.view('workspace', { workspace_id: topic.workspace_id })
-        .then(answer => validate(answer).workspace).catch(() => null);
-      if (!current()) return;
-      keepListAnchor(() => paintWorkspace(workspace));
+      if (!newTopicArrival || !workspace) {
+        const latestWorkspace = partner ? null : await optional.view('workspace', { workspace_id: topic.workspace_id })
+          .then(answer => validate(answer).workspace).catch(() => null);
+        if (!current()) return;
+        keepListAnchor(() => paintWorkspace(latestWorkspace));
+      }
       await openingMembers;
       if (!current()) return;
       await (colorsRead ?? colors.load().catch(() => {}));
@@ -13386,11 +13400,17 @@ async function initialize() {
   };
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
-  shell.finishReady?.(thisRun);
+  if (!newTopicArrival) shell.finishReady?.(thisRun);
   if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
   const pickTopicAgents = !partner && !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
-  if (!partner) restoreTopicAgents(teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+  const initialAgents = !partner && (!newTopicArrival || !shell.owed) && restoreTopicAgents(
+    teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+  if (newTopicArrival) {
+    await shell.waitForTopicCreationView?.(initialAgents);
+    if (retired) return;
+    shell.finishReady?.(thisRun);
+  }
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -15718,7 +15738,8 @@ function takeAgentsReload(place) {
 
 function restoreTopicAgents(arrival, stillArriving) {
   const options = takeAgentsReload(topic.id) ?? arrival;
-  if (options && stillArriving() && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
+  if (options && stillArriving() && !shell.queuedBeforeReady)
+    return run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
 function emptyTopicForFirstMessage() {
@@ -17544,7 +17565,7 @@ window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); s
 document.addEventListener('keydown', event => { if (asksForGuide(event)) { event.preventDefault(); guide.open(); } });
 function begin(starting = start) {
   guide.offer($('instance-label'));
-  return Promise.resolve().then(starting).then(() => true, error => {
+  return thisRun.started = Promise.resolve().then(starting).then(() => true, error => {
     const again = node('button', 'Reload this page'); again.type = 'button'; again.id = 'start-reload'; again.onclick = () => shell.leave();
     blockingStatus([error, again]);
     shell.failed(thisRun);

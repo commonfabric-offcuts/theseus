@@ -13,10 +13,10 @@ export const needsReader = row =>
   row.hasAttribute('data-cover-waiting') ||
   Boolean(row.querySelector?.('.rail-pip, .topic-state.mine, .unread-count'));
 
-export function chooseVisibleTopics(rows, limit = TOPICS_AT_REST) {
-  const needed = rows.filter(needsReader);
-  const quietSlots = Math.max(0, limit - needed.length);
-  const quiet = rows.filter(row => !needsReader(row)).slice(0, quietSlots);
+export function chooseVisibleTopics(rows, limit = TOPICS_AT_REST, kept = null) {
+  const needed = new Set(rows.filter(row => needsReader(row) || kept?.has(row.dataset.topicId)));
+  const quietSlots = Math.max(0, limit - needed.size);
+  const quiet = rows.filter(row => !needed.has(row)).slice(0, quietSlots);
   const chosen = new Set([...needed, ...quiet]);
   return rows.filter(row => chosen.has(row));
 }
@@ -250,7 +250,7 @@ export class RailTopicFold {
       this.afterMeasure?.();
       return;
     }
-    const ideal = chooseVisibleTopics(all, limit);
+    const ideal = chooseVisibleTopics(all, limit, this.visitRows);
     const wantedIds = new Set(ideal.map(row => row.dataset.topicId));
     const presentIds = new Set(all.map(row => row.dataset.topicId));
     // Between publish and admission the new link replaces the title

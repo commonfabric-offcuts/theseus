@@ -121,9 +121,16 @@ keeps its own start time and retry action. A delayed background check appears
 here after 20 seconds. Save, access and unconfirmed send notices stay by the
 action. The initial page keeps its opening notice until the rail is ready.
 
-A failed rail refresh also turns the dot amber. The panel names what
-couldn’t refresh, even if the feed is still live. The next successful read
-or reconnection clears that warning. A pending read keeps the current colour.
+A failed rail, Reader or composer refresh turns the dot amber. The panel
+names what couldn’t refresh, even if the feed is still live. The next
+successful read or reconnection clears that warning. A foreground Reader
+request that takes more than three seconds also shows amber until it settles.
+On phones, a long draft status gets its own line below the Reader controls.
+
+**Last problem** shows the time and a short reason for the latest connection
+problem, even after recovery. It clears on page load. Cancelling a read to
+open another page leaves this line alone. The line never changes the dot
+colour or interrupts writing.
 
 Green means all good. After three quiet seconds a feed gap highlights the
 dot. It says **Theseus is updating** only with both a stop signal and a

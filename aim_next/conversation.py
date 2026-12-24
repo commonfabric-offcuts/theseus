@@ -990,7 +990,10 @@ class Conversation:
         if reserved_root:
             published_root(db, readers, topic_id, message_id, sequence)
         else:
-            published(db, readers, positioned)
+            # Reuse the reader's canonical archive decision before queueing any delivery.
+            quiet = published(db, readers, positioned, audience)
+            if quiet:
+                settled_for = quiet.union(settled_for)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
         record_wait_start(db, sequence)

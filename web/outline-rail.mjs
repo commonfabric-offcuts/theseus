@@ -355,7 +355,8 @@ export class OutlineRail {
   // A run of the page starts (in-place-navigation.mjs): the outline shows on
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
-  begin(feed) {
+  begin(feed, route) {
+    if (this.topicVisit?.id !== route?.id || route?.kind !== 'topic') this.finishTopicVisit();
     this.forYou?.dispose();
     this.forYou = null;
     this.topicRename?.begin(feed);
@@ -1908,7 +1909,7 @@ export class OutlineRail {
         if (marker?.retry && level.rail?.pages.readAt !== marker.readAt) this.refreshCreatedLists();
         if (!folderId) {
           this.paintConversation(outcome);
-          if (outcome.pendingTopic) outcome.fold.measure();
+          if (outcome.pendingTopic || this.topicVisit?.fold === outcome.fold) outcome.fold.measure();
           else outcome.fold.soon();
           if (outcome.rail?.denied) {
             outcome.folders.dispose();
@@ -2200,6 +2201,30 @@ export class OutlineRail {
     fold.arriving = null;
     fold.invalidate?.();
   }
+  startTopicVisit(outcome, id) {
+    if (!outcome.fold.host || this.phone) return;
+    this.finishTopicVisit();
+    const previous = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    const oldOutcome = this.outcomes.get(previous?.workspace_id);
+    const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
+      .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
+    if (oldRail) oldRail.visitPrevious = oldRail.rowItems.get(oldRail.links.get(previous.id));
+    const fold = outcome.fold;
+    fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
+    if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
+    this.topicVisit = { id, fold, oldRail };
+  }
+  finishTopicVisit(id = this.topicVisit?.id) {
+    const visit = this.topicVisit;
+    if (!visit || visit.id !== id) return;
+    this.topicVisit = null;
+    visit.fold.visitRows = null;
+    visit.fold.invalidate();
+    if (visit.oldRail) {
+      visit.oldRail.visitPrevious = null;
+      visit.oldRail.paint();
+    }
+  }
   // The rename field overlays its row. A creation field sits between
   // rows. Follow the tree's visible order, skipping side buttons in both.
   leaveTopicName(anchor, up) {
@@ -2267,6 +2292,7 @@ export class OutlineRail {
         starter = null;
         const open = !inBackground && !keepOpen && current();
         const stay = line.staying && current();
+        if (open) this.startTopicVisit(outcome, id);
         if (sameLine()) {
           if (!folder && !stay) outcome.fold.editing = null;
           line.input.value = '';
@@ -2296,7 +2322,10 @@ export class OutlineRail {
           this.refreshAfterCreation(outcome.id, id, folder);
           accepted = await opening;
         } finally {
-          if (!accepted && open && !folder) this.finishTopicArrival(id);
+          if (!accepted && open) {
+            this.finishTopicArrival(id);
+            this.finishTopicVisit(id);
+          }
         }
         return false;
       } });
