@@ -14,26 +14,34 @@ try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   await control({ method: 'actor_name', actor_id: agent, name: 'Builder' });
   const send = (operation_id, intent, body, extra) => control({
-    method: 'agent_message', whole_topic: true, refusable: true, operation_id, body,
+    method: 'agent_message', whole_topic: true, operation_id, body,
     post_args: { intent, addressees: [actor], divergence_reason: 'Separate test subject.', ...extra },
   });
   const tell = () => send('ask-policy-tell', 'tell', 'Can you send the receipt?');
-  const ask = await send('ask-policy-ask', 'ask', 'When is the inspection?', {
+  const ask = () => send('ask-policy-ask', 'ask', 'When is the inspection?', {
     go_ahead: false,
     ask_wait: { root_id: null, cover_revision: 0, questions: [
       { actor_id: actor, text: 'When is the inspection?', options: [], default: null, reason: 'Only you know the timing.' },
     ] },
   });
-  const first = await tell();
-  assert.deepEqual(await tell(), first);
   if (baseline) {
-    assert.equal(first.status, 'committed', JSON.stringify(first));
-    assert.equal(ask.status, 'committed', JSON.stringify(ask));
+    const first = await tell();
+    assert.equal(first.status, 'committed');
+    assert.deepEqual(await tell(), first);
+    assert.equal((await ask()).status, 'committed');
   } else {
-    for (const [receipt, code] of [[first, 'QUESTION_IN_TELL'], [ask, 'CHOICES_NEEDED']]) {
-      assert.equal(receipt.error?.code, code, JSON.stringify(receipt));
-      assert.equal(receipt.recorded, true);
-    }
+    // The shared fixture reports a rejected command as an assertion containing
+    // the real receipt. The Health view reads the counters from that same Store.
+    const refusal = async (send, code) => {
+      const message = await send().then(value => assert.fail(JSON.stringify(value)), error => error.message);
+      assert.match(message, /'status': 'rejected'/);
+      assert.match(message, /'recorded': True/);
+      assert.ok(message.includes(`'code': '${code}'`), message);
+      return message;
+    };
+    const first = await refusal(tell, 'QUESTION_IN_TELL');
+    assert.equal(await refusal(tell, 'QUESTION_IN_TELL'), first);
+    await refusal(ask, 'CHOICES_NEEDED');
   }
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width, height: 840 }, hasTouch: width < 500 });

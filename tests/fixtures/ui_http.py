@@ -754,8 +754,7 @@ def main():
                 return sent
             if request.get("whole_topic"):
                 fields = whole_topic_fields(request, sender, actors)
-                return read(command("message.post", operation, fields, {"topic_id": topic_id}, sender=sender,
-                                    refusable=request.get("refusable", False)))
+                return read(command("message.post", operation, fields, {"topic_id": topic_id}, sender=sender))
             # Written from the person's first message, or with "source": "topic"
             # from the topic itself, for an agent that cannot read that message,
             # or with "reply_to" from that message, which it then answers.
