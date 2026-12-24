@@ -375,6 +375,22 @@ class ComingUpCase(ScheduleCase):
         for args in (dict(actor="other-reader"), dict(scope=[]), dict(scope=""), dict(limit=True), dict(limit=0)):
             self.rejected(self.store.view("owner", "coming_up", args), "INVALID_ARGUMENT")
 
+    def test_rail_exposure_looks_up_the_page_instead_of_author_history(self):
+        self.committed(self.config(HOURLY))
+        self.member("other-reader", True)
+        message = self.post("Read me once")
+        first, statements = self.traced_read(lambda: self.rail("other-reader"))
+        self.assertEqual(first, self.rail("other-reader"))
+        self.assertEqual(self.sql("SELECT by FROM message_first_exposures WHERE message_id=?", (message,)),
+                         [("other-reader",)])
+        query = next(q for q in statements if "FROM message_first_exposures e" in q and message in q)
+        with closing(storage._connect(self.path)[0]) as db:
+            # The optimizer can choose author_messages after it learns how
+            # few authors there are compared with the message history.
+            db.execute("ANALYZE")
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query)]
+        self.assertTrue(any("SEARCH m " in step and "(id=?" in step for step in plan), plan)
+
     def test_fixed_query_count_for_many_scheduled_rows(self):
         def measured(read):
             _, statements = self.traced_read(read)

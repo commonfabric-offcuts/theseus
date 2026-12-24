@@ -475,6 +475,7 @@ keeps identity/time with `removed: true` and no opening; an unsend falls back
 to the surviving public message. An agent's held preview has no words and
 `withheld: true`. Reading actual words uses the existing first-exposure and
 revision-exposure boundary, including the two-phase recheck before recording.
+The exposure check looks up the returned message IDs directly.
 The extra query batches only the returned topics' summary IDs and streams
 their current bodies, never topic history or one query per card. This changes
 no grouping, position, paging, unread or topic state.
