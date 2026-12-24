@@ -146,7 +146,7 @@ export class MessageWindows {
     }, options);
     this.desktop.addEventListener('change', () => {
       if (!this.desktop.matches) this.suspend();
-      else void this.restore();
+      else void this.restore({ resizing: true });
     }, options);
   }
 
@@ -206,13 +206,13 @@ export class MessageWindows {
     if (this.canLand(id)) return this.restore();
   }
 
-  restore() {
+  restore(options) {
     if (this.restoreFlight) return this.restoreFlight;
     if (this.disposed || !this.current() || !this.desktop.matches || this.windows.size) return;
     const saved = this.savedWindows();
     if (!saved.length) return;
     this.restoring = true;
-    this.restoreFlight = this.restoreSaved(saved).finally(() => {
+    this.restoreFlight = this.restoreSaved(saved, options).finally(() => {
       this.restoreFlight = null;
       this.restoring = false;
       if (!this.current() || !this.desktop.matches) return;
@@ -222,7 +222,7 @@ export class MessageWindows {
     return this.restoreFlight;
   }
 
-  async restoreSaved(records) {
+  async restoreSaved(records, { resizing = false } = {}) {
     let active = true;
     const current = () => active && !this.disposed && this.current() && this.desktop.matches;
     const groups = new Map(), byRecord = new Map();
@@ -251,6 +251,24 @@ export class MessageWindows {
       }
     }
 
+    // Place adjacent ready cards in saved order, then arrange the feed once.
+    // Never hold a layout across a pending read or a cover or dossier open.
+    // Crossing the desktop breakpoint reflows an existing feed. Keep its
+    // anchor through each replacement, just as for an interactive open.
+    const placements = resizing ? null : [];
+    const flush = () => {
+      if (!placements?.length || !current()) return;
+      const measured = placements.splice(0).map(({ index, saved }) => ({
+        index, saved, box: index.panel.getBoundingClientRect(),
+        barHeight: index.folded ? index.header.getBoundingClientRect().height : null,
+      }));
+      for (const { index, saved, box, barHeight } of measured)
+        this.position(index, saved.x, saved.y, true, box, barHeight);
+      // As in place(), clamp the root before sync attaches replies and grows the panel.
+      this.sync();
+      this.layout();
+      this.windowsChanged();
+    };
     try {
       // Reads are independent across dossiers. Opening in saved order still
       // determines the stacking order and which window owns each card.
@@ -262,31 +280,42 @@ export class MessageWindows {
           firstRead = false;
           return read;
         };
-        group.flight = this.readRestoreGroup(group, current, load);
+        group.flight = this.readRestoreGroup(group, current, load).then(() => { group.ready = true; });
       }
       for (const saved of records) {
         if (!current()) return;
         if (saved.cover === true) {
+          flush();
           const sheet = this.findCover(saved.id);
           if (!sheet || !this.openCover(sheet, { saved, focus: false })) this.unrestored.set(coverKey(saved.id), saved);
           continue;
         }
         const group = byRecord.get(saved);
         if (!group) continue;
-        await group.flight;
-        if (!current()) return;
+        if (!group.ready) {
+          flush();
+          await group.flight;
+          if (!current()) return;
+        }
         if (saved.dossier === true) {
+          flush();
           if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
         } else {
           const item = this.messages().get(saved.id);
           if (item && !this.eligible(item)) continue;
-          if (!item || !this.open(saved.id, { saved, focus: false, load: false }))
+          // A previous panel can claim a reply. Resolve its owner before open
+          // decides whether to raise that panel or create a new one.
+          if (item?.reply_to || this.moved.has(saved.id)) flush();
+          if (!item || !this.open(saved.id, { saved, focus: false, load: false, placements }))
             this.unrestored.set(saved.id, saved);
         }
       }
     } finally {
-      active = false;
-      this.restorePins = null;
+      try { flush(); }
+      finally {
+        active = false;
+        this.restorePins = null;
+      }
     }
   }
 
@@ -425,7 +454,7 @@ export class MessageWindows {
   placeholder(id) { return this.moved.get(id)?.line; }
   replyHost(id) { return this.moved.get(id)?.footer ?? this.windows.get(id)?.footer; }
 
-  open(id, { rect, fromPanel = null, avoidComposer = null, point, saved, focus = true, load = true, save = false } = {}) {
+  open(id, { rect, fromPanel = null, avoidComposer = null, point, saved, focus = true, load = true, save = false, placements } = {}) {
     const item = this.messages().get(id);
     if (!this.desktop.matches || !this.eligible(item)) return null;
     const existing = this.moved.get(id);
@@ -452,6 +481,11 @@ export class MessageWindows {
     this.add(index);
     this.move(index, item, entry, true, existing);
     this.paint(index);
+    if (placements) {
+      placements.push({ index, saved });
+      this.front(index);
+      return index;
+    }
     this.place(index, { rect, fromPanel, avoidComposer, point, saved, focus, save });
     this.windowsChanged();
     if (load) void this.loadHistory(index);
@@ -1611,7 +1645,7 @@ export class MessageWindows {
     if (this.windows.size) this.scheduleReading();
   }
 
-  position(index, x, y, fully = false, box = null) {
+  position(index, x, y, fully = false, box = null, barHeight = null) {
     if (this.layer.hasAttribute('data-feed-hidden')) {
       index.x = x;
       index.y = y;
@@ -1623,7 +1657,7 @@ export class MessageWindows {
     index.x = fully ? clamp(x, 8, this.win.innerWidth - box.width - 8) : clamp(x, 72 - box.width, this.win.innerWidth - 72);
     let top;
     if (index.folded) {
-      const barHeight = index.header.getBoundingClientRect().height;
+      barHeight ??= index.header.getBoundingClientRect().height;
       const foldOffset = Math.max(0, (index.expandedHeight ?? barHeight) - barHeight);
       top = clamp(y + foldOffset, 8, this.win.innerHeight - barHeight - 8);
       // Drag and storage use the full-size top even when only the bar is visible.
