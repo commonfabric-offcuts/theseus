@@ -387,6 +387,8 @@ class People:
                     own_timers = [timer for timer in question.pop("snoozed") if timer["actor_id"] == actor]
                     if own_timers:
                         question["snoozed"] = own_timers
+                if question and question.get("can_close_no_response"):
+                    result["revision"] = source["revision"]
                 result["question"] = question
             return result
 

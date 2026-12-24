@@ -10,6 +10,18 @@ const exact = new Intl.DateTimeFormat(undefined, {dateStyle:'full', timeStyle:'l
 
 const unavailable = item => Boolean(item?.removal || item?.withheld || item?.withdrawal);
 const showsParent = item => item.reply_to && !unavailable(item);
+const graphemes = new Intl.Segmenter(undefined, { granularity:'grapheme' });
+
+// Inspect the source, not the rendered text of a link, code span or emphasis.
+export function bigEmoji(item) {
+  if (!item.body || item.preview || item.attachments?.length || unavailable(item)) return false;
+  let count = 0;
+  for (const {segment} of graphemes.segment(item.body.trim())) {
+    if (segment === ' ') continue;
+    if (++count > 3 || !/[\p{Emoji_Presentation}\uFE0F]|^[0-9#*]\u20E3$/u.test(segment)) return false;
+  }
+  return count > 0;
+}
 
 export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new Map()) {
   const yesterday = new Date(today);
@@ -273,6 +285,7 @@ export class DirectMessages {
       }
       if (card.dataset.group !== group) card.dataset.group = group;
       card.toggleAttribute('data-dm-unavailable', unavailable(item));
+      card.toggleAttribute('data-dm-emoji', bigEmoji(item));
       const cue = item.preview && card.querySelector(':scope > span.message-preview-cue');
       if (cue) {
         const open = element(doc, 'button', cue.className, cue.textContent);

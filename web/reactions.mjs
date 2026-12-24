@@ -56,11 +56,19 @@ export const answerOf = (item, viewer) => reactionsOf(item).answers.find(answer 
 const reactionName = (reaction, nameOf) => reaction.actor_name ? actorName({ id: reaction.actor_id, name: reaction.actor_name }) : nameOf(reaction.actor_id);
 const thumbNames = (thumbs, viewer, nameOf) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : reactionName(thumb, nameOf));
 
-function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId } = {}) {
+export const dmReactionNumber = (doc, count) => node(doc, 'span', ' ' + count, 'dm-reaction-number');
+
+function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId, direct = false } = {}) {
   const mine = mayThumb(item, viewer) && thumbs.some(thumb => thumb.actor_id === viewer);
   const chip = node(doc, mine && repeat ? 'button' : 'span', undefined, 'reaction-count reaction-stale');
-  chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'), doc.createTextNode(' ' + thumbs.length));
+  chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'));
+  if (!direct) chip.append(doc.createTextNode(' ' + thumbs.length));
+  else if (thumbs.length > 1) chip.append(dmReactionNumber(doc, thumbs.length));
   chip.setAttribute('aria-label', 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer, nameOf).join(', '));
+  if (direct) {
+    chip.title = chip.getAttribute('aria-label');
+    chip.classList.toggle('mine', mine);
+  }
   if (mine) {
     chip.setAttribute('aria-pressed', 'false');
     if (repeat) {
@@ -86,7 +94,8 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, currentOnly = false, nameOf = nameForId } = {}) {
   const value = reactionsOf(item), goAhead = !thumbsOnly && !currentOnly && item.go_ahead === true;
   const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
+  const direct = card.classList.contains('dm-bubble');
+  const key = JSON.stringify([value.version, item.edited_ms, direct, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const strip = line?.querySelector(':scope > .message-emoji') ?? null;
@@ -111,9 +120,15 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     count = node(doc, allowed ? 'button' : 'span', current.length ? '👍 ' : undefined, current.length ? 'reaction-count' : 'reaction-first');
     count.dataset.thumbChip = '';
     if (current.length) {
-      count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
       count.dataset.thumbNames = names;
-      if (current.length < 3) {
+      if (direct) {
+        count.textContent = '👍';
+        if (current.length > 1) count.append(dmReactionNumber(doc, current.length));
+        count.title = '👍 ' + names;
+      } else {
+        count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
+      }
+      if (!direct && current.length < 3) {
         count.dataset.thumbFew = '';
         count.querySelector('.reaction-who').textContent = current.map(t => t.actor_id === viewer ? 'You' : reactionName(t, nameOf)).join(', ');
       }
@@ -134,7 +149,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     count.classList.toggle('mine', mine);
     append(count);
   }
-  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf }) : null;
+  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf, direct }) : null;
   if (earlierChip) append(earlierChip);
   if (goAhead) append(...answerParts(doc, item, viewer, kind, { nameOf }));
   if (pending !== null) {

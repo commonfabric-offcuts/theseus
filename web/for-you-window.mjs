@@ -1,9 +1,9 @@
 import { isPictureAttachment, readMessage } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
-import { answerFeedback, isOption, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, instantAnswer, learnReopenedWait, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
-import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { holdPressedWake, paintSnoozed } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
@@ -417,7 +417,7 @@ export class ForYouWindow {
     const id = waitSource(item);
     const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
     if (this.showingAnswer(item, feedback)) return false;
-    if (feedback?.phase === 'saved' || isOption(feedback) && feedback.phase === 'sending') return true;
+    if (feedback?.phase === 'saved' || instantAnswer(feedback) && feedback.phase === 'sending') return true;
     const thumb = this.thumbState(item);
     if (thumb?.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
     // Undo invalidates the cached thumb, while a separate answer still stands.
@@ -429,7 +429,7 @@ export class ForYouWindow {
   showingAnswer(item, feedback) {
     if (isNotice(item) || !item.wait) return false;
     feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
-    if (isOption(feedback)) return false;
+    if (instantAnswer(feedback)) return false;
     const origin = feedback?.origin?.deref();
     return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
       this.rows.get(rowId(item))?.element.contains(origin));
@@ -654,6 +654,7 @@ export class ForYouWindow {
       if (!same()) return;
       this.retryRead = null;
       if (!Number.isSafeInteger(answer?.count) || answer.count < 0 || !Array.isArray(answer.items)) return listFailure();
+      for (const item of answer.items) learnReopenedWait(this.doc, item.wait);
       if (!pages && refreshing) checking = answer;
       items.push(...answer.items);
       if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return listFailure();
@@ -2312,6 +2313,9 @@ export class ForYouWindow {
       snooze = snoozeChip(doc, timerId, owner, context.current, item.root_id);
       reply.after(snooze);
     }
+    if (snooze && wait.can_close_no_response) {
+      snooze.after(noResponseChip(doc, wait, owner, context.current));
+    }
     if (reply && wait.ask_id && this.thumbAsk) {
       entry.updateDone = source => {
         if (!canFinishAsk(item, source, reader)) {
@@ -2357,7 +2361,7 @@ export class ForYouWindow {
         const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);
         // Keep the row available for rollback. A stale list read may
         // replace the node, but cannot reintroduce a sending choice.
-        const clearing = isOption(fb) && (fb.phase === 'sending' || fb.phase === 'saved');
+        const clearing = instantAnswer(fb) && (fb.phase === 'sending' || fb.phase === 'saved');
         if (entry.clearing !== clearing && !entry.result) {
           const initial = entry.clearing === undefined;
           entry.clearing = clearing;

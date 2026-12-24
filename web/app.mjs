@@ -6438,7 +6438,7 @@ function paintCardChoiceRows(card, item) {
   const question = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item) : null;
   const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
   let host = card.querySelector(':scope > .message-ask-choices');
-  if (!rows.length && !checks.length && !question?.snoozed?.length && !canSnooze(question, bootstrap.actor)) { host?.remove(); return; }
+  if (!rows.length && !checks.length && !question?.no_response && !question?.snoozed?.length && !canSnooze(question, bootstrap.actor)) { host?.remove(); return; }
   if (!host) {
     host = node('div', undefined, 'message-ask-choices');
     host.onclick = event => event.stopPropagation();
@@ -7040,7 +7040,7 @@ function readerAnswerCompletion(presentation) {
   let closing;
   const complete = async (receipt, { followUp = false } = {}) => {
     if (receipt?.status !== 'committed' || gesture !== readingGesture || !active()) return;
-    const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
+    const messageId = ['message.choose', 'message.answer', 'message.no_response'].includes(receipt.kind) ? receipt.result?.message_id : null;
     const answer = { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
       current: () => gesture === readingGesture && active() };
     if (!closing) return closeReaderAfterAction(presentation, answer);
@@ -7703,8 +7703,10 @@ function openMessageMore(item, more, anchor = more, at = null) {
     return stackFeed.markDone(current.stack, { focusId: item.id });
   }));
   if (copy) choices.push(copy);
+  const reactions = bubble && [...bubble.querySelectorAll(':scope > .message-reactions .reaction-count[title]')]
+    .map(chip => chip.title).join(' · ');
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message',
-    heading: bubble?.title, sheet: true, fit: true });
+    heading: bubble?.title, status: reactions || null, wrapStatus: true, sheet: true, fit: true });
 }
 function openWindowMenu(item, anchor, at = null) {
   const root = stackFeed?.stackFor(item.id)?.dossier ?? item.stack_position?.root_id ?? item.id;

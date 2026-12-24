@@ -10,7 +10,8 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
-const preview = process.argv.includes('--preview');
+const emoji = process.argv.includes('--emoji');
+const preview = emoji || process.argv.includes('--preview');
 const history = process.argv.includes('--history');
 const status = process.argv.includes('--status');
 const landing = process.argv.includes('--landing');
@@ -24,7 +25,7 @@ async function check(width, look, attempt) {
   const label = engine + '-' + width + '-' + look + (landing ? '-' + attempt : '');
   if (!new RegExp(filter).test(label)) return;
   const phone = width === 390;
-  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : [], ...status ? ['--status'] : []]);
+  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : [], ...status ? ['--status'] : [], ...emoji ? ['--emoji'] : []]);
   const fixture = fixtureControl(child);
   const visit = () => browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
     isMobile:phone, colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
@@ -57,11 +58,68 @@ async function check(width, look, attempt) {
     const receipt = await (await committed).json();
     assert.equal(receipt.status,'committed',JSON.stringify(receipt.error));
     const id = receipt.result.message_id;
-    const notice = await fixture.control({method:'mention',message:id});
-    assert.equal(notice?.recipient,'other-reader');
+    // Replying to the peer's Tell opens an Ask. A self-reply sends a Tell.
+    const notice = await fixture.control({method:emoji && click === 'reply' ? 'ask' : 'mention',message:id});
+    assert.equal(notice?.recipient,'other-reader',JSON.stringify(notice));
     assert.equal(notice.message_id,id);
     report.mentions.push(id);
     await page.locator('.dm-bubble[data-id="' + id + '"]').waitFor();
+    return id;
+  };
+  const hold = async incoming => {
+    await incoming.scrollIntoViewIfNeeded();
+    // The edit shrinks the page. A scroll during a hold must cancel it.
+    await page.evaluate(() => new Promise(resolve => {
+      let settled;
+      const reset = () => {
+        clearTimeout(settled);
+        settled = setTimeout(() => {
+          document.removeEventListener('scroll',reset,true);
+          resolve();
+        },200);
+      };
+      document.addEventListener('scroll',reset,true);
+      reset();
+    }));
+    const box = await incoming.boundingBox();
+    const x = box.x+20, y = box.y+12;
+    if (engine === 'chromium') {
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      await page.waitForTimeout(610);
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await touch.detach();
+    } else {
+      // Playwright WebKit has tap but no held touch API.
+      await incoming.evaluate(async (bubble, {x,y}) => {
+        const pointer = kind => bubble.dispatchEvent(new PointerEvent(kind, {
+          bubbles:true, cancelable:true, pointerId:3, pointerType:'touch', isPrimary:true, clientX:x, clientY:y,
+        }));
+        pointer('pointerdown');
+        await new Promise(resolve => setTimeout(resolve,610));
+        pointer('pointerup');
+        bubble.dispatchEvent(new Event('touchend',{bubbles:true,cancelable:true}));
+      }, {x,y});
+      report.simulatedHold = true;
+    }
+    await page.locator('.message-menu-list .menu-heading').waitFor();
+  };
+  const pasteImage = async () => {
+    await field.evaluate(field => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 360;
+      canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#62aebe';
+      ctx.fillRect(0,0,360,180);
+      const png = canvas.toDataURL().split(',')[1];
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(png),c => c.charCodeAt(0))],'pasted.png',{type:'image/png'}));
+      const paste = new Event('paste',{bubbles:true,cancelable:true});
+      Object.defineProperty(paste,'clipboardData',{value:data});
+      field.dispatchEvent(paste);
+    });
+    await page.locator('#inline-attachments img').first().waitFor();
   };
   try {
     const data = await fixture.control({method:'ready'});
@@ -95,9 +153,17 @@ async function check(width, look, attempt) {
     } else {
       await field.waitFor();
       await find('receipts tonight').waitFor();
-      await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, preview ? 10 : 30);
+      await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, emoji ? 29 : preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
       if (!status) await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (emoji) {
+        const { checkDirectEmoji } = await import('./direct_emoji_1704.mjs');
+        await checkDirectEmoji({page, field, bubbles, fixture, report, phone, look, shot, press, hold, send, pasteImage});
+        assert.deepEqual(report.errors,[]);
+        report.passed = true;
+        console.log(label,'emoji PASS',report.errors);
+        return;
+      }
       if (status) {
         const mine = find('unlock the front door');
         await mine.and(page.locator(':focus')).waitFor();
@@ -114,11 +180,8 @@ async function check(width, look, attempt) {
         const start = report.reads.length;
         for (const phase of ['live','reopen']) {
           if (phase === 'reopen') await page.goto(address + '&at=latest');
-          await page.waitForFunction(() => {
-            const own = [...document.querySelectorAll('.dm-bubble')].find(el => el.textContent.includes('unlock the front door'));
-            return document.querySelectorAll('.dm-bubble[data-dm-unavailable]').length >= 3 &&
-              (!own || own.hasAttribute('data-dm-unavailable'));
-          }, null, {timeout:12000});
+          await page.locator('.dm-bubble[data-dm-unavailable]').nth(2).waitFor({state:'attached',timeout:12000});
+          await mine.and(page.locator(':not([data-dm-unavailable])')).waitFor({state:'detached',timeout:12000});
           assert.equal(await page.locator('.dm-bubble[data-dm-unavailable] .dm-actions:visible').count(),0);
           await shot(phase);
           report[phase] = { hidden:await mine.count() === 0, divider:await divider.count(), rows:[] };
@@ -361,42 +424,7 @@ async function check(width, look, attempt) {
       await own.locator('.message-preview').filter({hasText:'picture tomorrow'}).waitFor();
       const incoming = find('receipts tonight');
       if (phone) {
-        await incoming.scrollIntoViewIfNeeded();
-        // The edit shrinks the page. A scroll during a hold must cancel it.
-        await page.evaluate(() => new Promise(resolve => {
-          let settled;
-          const reset = () => {
-            clearTimeout(settled);
-            settled = setTimeout(() => {
-              document.removeEventListener('scroll',reset,true);
-              resolve();
-            },200);
-          };
-          document.addEventListener('scroll',reset,true);
-          reset();
-        }));
-        const box = await incoming.boundingBox();
-        const x = box.x+20, y = box.y+12;
-        if (engine === 'chromium') {
-          const touch = await page.context().newCDPSession(page);
-          await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
-          await page.waitForTimeout(610);
-          await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-          await touch.detach();
-        } else {
-          // Playwright WebKit has tap but no held touch API.
-          await incoming.evaluate(async (bubble, {x,y}) => {
-            const pointer = kind => bubble.dispatchEvent(new PointerEvent(kind, {
-              bubbles:true, cancelable:true, pointerId:3, pointerType:'touch', isPrimary:true, clientX:x, clientY:y,
-            }));
-            pointer('pointerdown');
-            await new Promise(resolve => setTimeout(resolve,610));
-            pointer('pointerup');
-            bubble.dispatchEvent(new Event('touchend',{bubbles:true,cancelable:true}));
-          }, {x,y});
-          report.simulatedHold = true;
-        }
-        await page.locator('.message-menu-list .menu-heading').waitFor();
+        await hold(incoming);
         await shot('hold');
         assert.doesNotMatch(await page.locator('.message-menu-list:visible').first().innerText(), /new dossier|file to wiki/i);
         await press(page.locator('.message-menu-list').getByText('React',{exact:true}));
@@ -411,10 +439,10 @@ async function check(width, look, attempt) {
       report.reaction = await incoming.evaluate(card => {
         const rect = card.getBoundingClientRect();
         const chip = card.querySelector('.emoji-chip, [data-thumb-chip].mine').getBoundingClientRect();
-        return {offset:chip.top + chip.height/2 - rect.bottom, left:chip.left - rect.left,
+        return {offset:chip.top - rect.top, inset:rect.right - chip.right,
           space:document.querySelector('#inline-composer').getBoundingClientRect().top - chip.bottom};
       });
-      assert.ok(Math.abs(report.reaction.offset) < 1 && report.reaction.left <= 12 && report.reaction.space >= 0,
+      assert.ok(Math.abs(report.reaction.offset + 16.8) < 1 && Math.abs(report.reaction.inset + 9.6) < 1 && report.reaction.space >= 0,
         JSON.stringify(report.reaction));
       await shot('react');
       if (!phone) {
@@ -446,21 +474,7 @@ async function check(width, look, attempt) {
       await field.fill('');
       await send(field,'One private message');
       await send(field,'And another message',true);
-      await field.evaluate(field => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 360;
-        canvas.height = 180;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#62aebe';
-        ctx.fillRect(0,0,360,180);
-        const png = canvas.toDataURL().split(',')[1];
-        const data = new DataTransfer();
-        data.items.add(new File([Uint8Array.from(atob(png),c => c.charCodeAt(0))],'pasted.png',{type:'image/png'}));
-        const paste = new Event('paste',{bubbles:true,cancelable:true});
-        Object.defineProperty(paste,'clipboardData',{value:data});
-        field.dispatchEvent(paste);
-      });
-      await page.locator('#inline-attachments img').first().waitFor();
+      await pasteImage();
       await press(page.locator('#inline-plus-button'));
       const pick = page.waitForEvent('filechooser');
       await press(page.locator('#inline-choose-image'));

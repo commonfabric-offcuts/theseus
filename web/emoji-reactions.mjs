@@ -1,6 +1,6 @@
 import { menuDoor } from './menu-door.mjs';
 import { noteAt } from './press-note.mjs';
-import { thumbed } from './reactions.mjs';
+import { dmReactionNumber, thumbed } from './reactions.mjs';
 import { openEmojiPicker, refreshEmojiPicker } from './emoji-picker.mjs';
 
 const initialized = new WeakSet();
@@ -44,7 +44,7 @@ function installHolds(doc) {
   doc.defaultView.addEventListener('pagehide', stop, { once: true });
 }
 
-export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback, thumbPending }) {
+export function paintEmojiChips(line, item, viewer, { current, nameOf, react, suggest, notice, feedback, thumbPending }, direct = false) {
   const doc = line.ownerDocument;
   const pending = item && feedback ? feedback(item) : [];
   const pendingByEmoji = new Map(pending.map(change => [emojiKey(change.emoji), change]));
@@ -84,10 +84,18 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     if (chip?.tagName !== tag) chip = allowed ? button(doc, '', 'reaction-count emoji-chip') : doc.createElement('span');
     chip.className = 'reaction-count emoji-chip' + (mine ? ' mine' : '');
     chip.dataset.emoji = emoji;
-    const words = `${emoji} ${names.length > 2 ? names.length : names.join(', ')}`;
-    if (chip.textContent !== words) chip.textContent = words;
+    if (direct && names.length > 1) {
+      if (chip.textContent !== emoji + ' ' + names.length) {
+        chip.textContent = emoji;
+        chip.append(dmReactionNumber(doc, names.length));
+      }
+    } else {
+      const words = direct ? emoji : `${emoji} ${names.length > 2 ? names.length : names.join(', ')}`;
+      if (chip.textContent !== words) chip.textContent = words;
+    }
     const description = `${emoji} ${names.join(', ')}`;
     chip.dataset.emojiNames = description;
+    if (direct) chip.title = description;
     chip.setAttribute('aria-label', description);
     const changing = pendingByEmoji.get(emojiKey(emoji));
     chip.toggleAttribute('data-emoji-pending', changing?.slow === true);
@@ -142,5 +150,5 @@ export function paintMessageEmoji(card, item, viewer, controls) {
     line.className = 'message-emoji';
     foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply, .message-reply-slot)'));
   }
-  paintEmojiChips(line, item, viewer, controls);
+  paintEmojiChips(line, item, viewer, controls, card.classList.contains('dm-bubble'));
 }
