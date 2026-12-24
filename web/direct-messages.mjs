@@ -66,11 +66,14 @@ export class DirectMessages {
     // WebKit can deliver an old scroll offset after the person header grows.
     // During opening, only a reader gesture or a targeted jump releases the end.
     const release = () => {
-      if (this.opening && this.visible()) this.opening = this.pinned = false;
+      if (this.visible()) this.opening = this.pinned = false;
     };
     on('wheel', event => { if (event.deltaY && !event.ctrlKey) release(); });
     on('touchmove', release);
-    on('pointerdown', event => { if (event.target === doc.documentElement) release(); });
+    on('pointerdown', event => {
+      if (event.target === doc.documentElement || event.target.closest?.('.dm-bubble,.dm-before,.dm-parent')) release();
+    });
+    on('focusin', event => { if (event.target.closest?.('.dm-bubble')) release(); });
     on('keydown', event => {
       if (event.key === 'Tab' || (!event.defaultPrevented &&
           !event.target.closest?.('input,textarea,select,[contenteditable]') &&
@@ -78,12 +81,11 @@ export class DirectMessages {
     });
     on('scroll', () => {
       if (!this.visible()) return;
-      const distance = doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight;
-      if (this.opening) {
-        if (distance > 1) this.latest();
-        return;
-      }
-      if (win.scrollY !== this.lastY) this.pinned = distance < 32;
+      // Follow growth in ResizeObserver, never counteract scrollIntoView
+      // for controls such as the Shared tab or a focused message editor.
+      if (this.opening) return;
+      if (win.scrollY !== this.lastY)
+        this.pinned = doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32;
       const near = this.before.getBoundingClientRect().bottom;
       if (near > 0 && win.scrollY < this.lastY) this.load();
       else if (win.scrollY !== this.lastY && !this.fetching) {
@@ -138,6 +140,7 @@ export class DirectMessages {
   }
   async jump(id, current = () => true) {
     const navigation = ++this.navigation;
+    this.opening = this.pinned = false;
     const active = () => navigation === this.navigation && current() && this.visible();
     // Resolve even an evicted parent by identity, without walking the history.
     if (!this.entries.has(id) && active()) {
@@ -147,7 +150,6 @@ export class DirectMessages {
     if (!active()) return false;
     const card = this.entries.get(id);
     if (!card) { this.failed(Error('The earlier message is unavailable.')); return false; }
-    this.opening = this.pinned = false;
     card.scrollIntoView({block:'center',behavior:'instant'});
     card.focus({preventScroll:true});
     card.animate([{outline:'3px solid var(--ink)'},{outline:'3px solid transparent'}], {duration:1200});
@@ -202,8 +204,7 @@ export class DirectMessages {
   paint(messages, unread, hasEarlier, intervals = []) {
     const { list, doc, entries, win } = this;
     const visible = this.visible();
-    const follow = visible && this.first && (this.opening || (this.pinned && win.scrollY === this.lastY) ||
-      doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32);
+    const follow = visible && this.first && this.pinned && (this.opening || win.scrollY === this.lastY);
     const anchor = visible && !follow && [...list.querySelectorAll('.dm-bubble')].find(card => card.getBoundingClientRect().bottom > 0);
     const top = anchor && anchor.getBoundingClientRect().top;
     this.before.hidden = !hasEarlier;

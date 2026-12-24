@@ -109,12 +109,33 @@ async function check(width, look, attempt) {
         report.open = await measure();
         await shot('open');
         assert.ok(Math.abs(report.open.distance) < 4 && report.open.clearance >= 0, JSON.stringify(report.open));
-        // Recreate the 119px stale offset after landing, without reader input.
-        await page.evaluate(() => scrollBy({top:-119,behavior:'instant'}));
+        // Deliver a stale scroll as the header grows, before the resize callback.
+        // A different scrollY used to unpin the view, leaving it 119px short.
+        await page.evaluate(() => {
+          const list = document.querySelector('#messages');
+          list.style.paddingTop = (parseFloat(getComputedStyle(list).paddingTop) + 118) + 'px';
+          scrollTo({top:document.scrollingElement.scrollHeight - innerHeight - 119,behavior:'instant'});
+          dispatchEvent(new Event('scroll'));
+        });
         report.restored = await measure();
         assert.ok(Math.abs(report.restored.distance) < 4 && report.restored.clearance >= 0, JSON.stringify(report.restored));
-        report.gesture = ['touchmove','wheel','keydown'][(attempt-1)%3];
-        await page.evaluate(kind => {
+        if (attempt === 5) {
+          // Edit before scrolling. The new field owns the reading position.
+          const own = find('Are we still on');
+          await own.tap();
+          await own.tap();
+          const editor = own.locator('.message-edit-in-card .message-edit-field');
+          await editor.waitFor();
+          await editor.evaluate(field => field.scrollIntoView({block:'center',behavior:'instant'}));
+          report.editDistance = (await measure()).distance;
+          assert.ok(report.editDistance > 32, 'Edit stays in view away from the bottom');
+        }
+        report.gesture = attempt === 6 ? 'Home' : ['touchmove','wheel','keydown'][(attempt-1)%3];
+        if (attempt === 6) {
+          await page.keyboard.press('Home');
+          // The first Home prepends the older page and preserves its anchor.
+          await find('An early message').waitFor();
+        } else await page.evaluate(kind => {
           const event = kind === 'wheel' ? new WheelEvent(kind,{deltaY:-240,bubbles:true})
             : kind === 'keydown' ? new KeyboardEvent(kind,{key:'PageUp',bubbles:true}) : new Event(kind,{bubbles:true});
           document.querySelector('.dm-bubble').dispatchEvent(event);
@@ -122,6 +143,13 @@ async function check(width, look, attempt) {
         }, report.gesture);
         report.reader = await measure();
         assert.ok(report.reader.distance >= 239, 'a reader can leave the bottom');
+        if (attempt === 6) {
+          await page.keyboard.press('Home');
+          await page.waitForFunction(() => document.querySelector('#person-shared').getBoundingClientRect().top >= 0);
+          await press(page.locator('#person-shared'));
+          await page.locator('.person-topics .person-shared-row').first().waitFor();
+          report.shared = true;
+        }
         assert.deepEqual(report.errors,[]);
         report.passed = true;
         console.log(label,'landing PASS',report.open.distance,report.restored.distance,report.reader.distance);
