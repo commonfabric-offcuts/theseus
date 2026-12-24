@@ -497,7 +497,7 @@ test('cancelling a deferred opening view rejects it before the hold releases', a
 
 test('1744 live preserves reader counters and Health observations across a same-sequence reconnect', () => {
   const { live, sockets, events } = fixture({ initialSeq: 21 });
-  const message = { seq: 21, attention: { unread: 1, addressed: 1, after: 21, waiting_on_me: 0, waiting_outcomes: 0, waiting_marker: 'a' },
+  const message = { seq: 21, attention: { unread: 1, addressed: 1, after: 21, waiting_on_me: 0, waiting_outcomes: 0, addressed_marker: 'sent', waiting_marker: 'a' },
     health: { seq: 21, red: [], release: null }, browser_versions: { content: 21, reading: 0 } };
   live.start(); sockets[0].send(message);
   assert.deepEqual(events.at(-1).attention, message.attention);

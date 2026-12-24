@@ -154,7 +154,8 @@ class LiveStreamTests(unittest.TestCase):
     @staticmethod
     def empty_attention():
         return {"unread": 0, "addressed": 0, "waiting_outcomes": 0, "waiting_on_me": 0,
-                "after": 0, "waiting_marker": hashlib.sha256(b"[[],[]]").hexdigest()}
+                "after": 0, "addressed_marker": hashlib.sha256(b"[]").hexdigest(),
+                "waiting_marker": hashlib.sha256(b"[[],[],[]]").hexdigest()}
 
     def message(self, seq=None):
         """The stream's message for the current commit: its number, and what Core kept as red with it."""

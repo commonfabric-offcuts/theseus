@@ -13,6 +13,7 @@ from aim_next.live_attention import LiveAttention
 from aim_next.server import create_server
 from aim_next.store import _connect
 import test_agent_cli
+import test_blocking_asks
 import test_http_live
 import test_message_removal_151
 
@@ -97,7 +98,7 @@ class CommitAttentionCase(test_agent_cli.AgentCLIBase):
         post("Second")
         after = self.snapshot(reader)
         self.assertEqual(before["addressed"], 1)
-        self.assertEqual(dict(before, after=after["after"]), after)
+        self.assertEqual(dict(before, after=after["after"], addressed_marker=after["addressed_marker"]), after)
         self.assertGreater(after["after"], before["after"])
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t2", "title": "Two",
                                     "participants": [], "body": "Another card", "attachments": []},
@@ -115,6 +116,36 @@ class CommitAttentionCase(test_agent_cli.AgentCLIBase):
         self.assertEqual(self.snapshot(reader)["waiting_on_me"], 0)
         update("t2", archived=False)
         self.assertEqual(self.snapshot(reader)["waiting_on_me"], 1)
+
+    def test_sent_rename_edit_and_access_change_without_new_delivery(self):
+        actor = "other-reader"
+        self.participation(actor, True)
+        message = self.committed(self.command("message.post", {"body": "Meet at 5", "addressees": [actor],
+                                                                "intent": "tell"}, {"topic_id": "t1"}))["message_id"]
+        reader = LiveAttention(actor)
+
+        def check(title, body, readable, previous=None):
+            hint = self.snapshot(reader)
+            [card] = self.store.view(actor, "attention", {})["latest_addressed"]
+            self.assertEqual((card["topic"]["title"], card["message"]["body"], card["topic_readable"]),
+                             (title, body, readable))
+            if previous:
+                self.assertNotEqual(hint["addressed_marker"], previous["addressed_marker"])
+                self.assertEqual(hint, dict(previous, addressed_marker=hint["addressed_marker"]))
+            return hint
+
+        first = check("Topic", "Meet at 5", True)
+        version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        self.committed(self.command("topic.update", {"title": "Renamed"}, {"topic_id": "t1"},
+                                    {"topic_revision": version}))
+        renamed = check("Renamed", "Meet at 5", True, first)
+        self.committed(self.command("message.edit", {"body": "Meet at 6"}, {"message_id": message},
+                                    {"message_revision": 1}))
+        edited = check("Renamed", "Meet at 6", True, renamed)
+        self.participation(actor, False)
+        lost = check("Renamed", "Meet at 6", False, edited)
+        self.participation(actor, True)
+        check("Renamed", "Meet at 6", True, lost)
 
     def test_only_the_mark_owner_sees_the_topic_key_including_an_automatic_clear(self):
         message = self.opening["id"]
@@ -154,3 +185,28 @@ class CommitAttentionCase(test_agent_cli.AgentCLIBase):
             self.committed(self.command("message.star", {"starred": True}, {"message_id": self.opening["id"]},
                                         {"star_revision": 0}, actor="agent-a"))
             self.assertEqual(self.snapshot(reader), original)
+
+
+class BlockingMarkerCase(test_blocking_asks.BlockingCase):
+    create_topic = test_blocking_asks.test_pipeline_stages.StagesCase.create_topic
+    snapshot = CommitAttentionCase.snapshot
+
+    def test_older_blocking_ask_changes_beneath_a_newer_open_wait(self):
+        piece = self.committed(self.start())["piece_id"]
+        self.one_second_apart()
+        def ask(body, **args):
+            return self.asked(body, ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                "actor_id": "owner", "text": body, "options": ["Proceed", "Hold"],
+                "default": "Hold", "reason": None}]}, **args)
+        held = ask("Can we ship?", blocks={"kind": "piece", "ref": piece})
+        ask("Can we use blue?")
+        self.committed(self.command("topic.read_through", {"seq": 999}, {"topic_id": "t1"}))
+        reader = LiveAttention("owner")
+        first = self.snapshot(reader)
+        self.assertEqual([item[0] for item in self.blocking()], [held])
+        self.thumb(held)
+        self.assertEqual(self.blocking(), [])
+        second = self.snapshot(reader)
+        self.assertEqual(second["waiting_on_me"], 1)
+        self.assertEqual(second, dict(first, waiting_marker=second["waiting_marker"]))
+        self.assertNotEqual(first["waiting_marker"], second["waiting_marker"])

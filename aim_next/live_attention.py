@@ -5,21 +5,20 @@ from __future__ import annotations
 from hashlib import sha256
 
 from . import delivery
-from .blocking import ask_waits
+from .blocking import Blocking
 from .contract import _json
 from .topic_reading import ADDRESSED, LISTENING
 from .topic_state import TopicState
 from .unfollow import Unfollow
 
 
-class LiveAttention(delivery.Delivery, TopicState, Unfollow):
+class LiveAttention(delivery.Delivery, TopicState, Unfollow, Blocking):
     """One reader and one connection owner. Never share this cache across sessions.
 
     Use the same visibility, subscription, quiet outcome and snooze rules as
     attention. Reuse the result over unrelated commits using the append-only
     changes log. A gap costs at most one fresh count, never a history walk.
     """
-    _ask_waits = staticmethod(ask_waits)
 
     def __init__(self, actor):
         self.actor = actor
@@ -30,12 +29,18 @@ class LiveAttention(delivery.Delivery, TopicState, Unfollow):
         if (self.value is None or self.expires is not None and self.expires <= delivery._now_ms()
                 or self._changed(db, through)):
             keys = []
-            totals, waiting, _, _, snoozed = self._attention_counts(db, self.actor, waiting_keys=keys)
+            totals, waiting, routes, exceptions, snoozed = self._attention_counts(db, self.actor, waiting_keys=keys)
+            addressed = [tuple(row) for row in self._latest_addressed(
+                db, self.actor, routes, exceptions, snoozed, marker=True)]
+            # An older blocking Ask may change without moving the topic's
+            # newest Ask. Include the five independent banner entries too.
+            blocking = self._blocking_on(db, self.actor, limit=5)
             # Hash only the visible cards, including replacements beyond the
             # first five. Never send the identities, words or other readers' keys.
             self.value = {**totals, "waiting_outcomes": totals["waiting_outcomes"]["count"],
                           "after": self._addressed_after(db, self.actor),
-                          "waiting_marker": sha256(_json([keys, waiting]).encode()).hexdigest()}
+                          "addressed_marker": sha256(_json(addressed).encode()).hexdigest(),
+                          "waiting_marker": sha256(_json([keys, waiting, blocking]).encode()).hexdigest()}
             self.expires = min(snoozed.values(), default=None)
         self.through = through
         return self.value

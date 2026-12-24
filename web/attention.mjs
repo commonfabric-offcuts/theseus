@@ -8,9 +8,10 @@ import { revisionOf } from './message-edit-writing.mjs';
 // Counters are invalidation hints only. Never notify or advance the
 // delivery high-water mark until the authorized attention view arrives.
 function attentionKey(value) {
-  if (!value || typeof value.waiting_marker !== 'string' || !value.waiting_marker || value.waiting_marker.length > 64) return null;
+  const markers = [value?.waiting_marker, value?.addressed_marker];
+  if (!markers.every(key => typeof key === 'string' && key.length > 0 && key.length <= 64)) return null;
   const counts = [value.unread, value.addressed, value.waiting_on_me, value.waiting_outcomes, value.after];
-  return counts.every(n => Number.isSafeInteger(n) && n >= 0) ? JSON.stringify([...counts, value.waiting_marker]) : null;
+  return counts.every(n => Number.isSafeInteger(n) && n >= 0) ? JSON.stringify([...counts, ...markers]) : null;
 }
 
 // What waits for the person. The tab title carries the unread count, and a
@@ -41,7 +42,9 @@ export class Attention {
     const previous = this.liveKey;
     this.liveKey = key;
     if (key !== null) {
-      if (previous === key || event.initial && !refreshesContent(event) && !refreshesReading(event)) return;
+      // A failed startup read may finish before the first frame. Remember
+      // its failure until a view succeeds, even if the initial hint matches.
+      if (!this.retryHint && (previous === key || event.initial && !refreshesContent(event) && !refreshesReading(event))) return;
       if (Number.isSafeInteger(this.last?.commit_seq) && this.last.commit_seq >= event.seq) return;
       return this.refresh(refreshesReading(event) && !refreshesContent(event) ? 'reading' : 'commit');
     }
@@ -69,9 +72,10 @@ export class Attention {
     catch { answer = null; }
     if (!this.current() || !Number.isSafeInteger(answer?.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) {
       // A failed read did not cover the hint. Allow the next event to retry.
-      this.liveKey = null;
+      this.retryHint = true;
       return;
     }
+    this.retryHint = false;
     this.unread = answer.unread; this.addressed = answer.addressed;
     this.doc.title = answer.unread > 0 ? `(${answer.unread}) ${this.baseTitle}` : this.baseTitle;
     // Delivery numbers only grow, so a message that was already waiting, even

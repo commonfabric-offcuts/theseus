@@ -474,7 +474,7 @@ test('a whole message read where it is listed is read again once it is edited, a
 test('1744 unchanged commits stay quiet, same-count replacements refresh, and reconnect does not re-notify', async () => {
   const f = fixture({ after: 21 });
   const event = (seq, after, marker = 'a') => ({ kind: 'commit', seq,
-    attention: { unread: 1, addressed: 1, waiting_on_me: 1, waiting_outcomes: 1, after, waiting_marker: marker } });
+    attention: { unread: 1, addressed: 1, waiting_on_me: 1, waiting_outcomes: 1, after, addressed_marker: 'sent', waiting_marker: marker } });
   const replacement = f.answer(1, [f.item('d22', 'Replaced')]);
   f.answers.push(f.answer(1, [f.item('d21', 'Old')]), replacement, replacement, replacement);
   await f.attention.refresh();
@@ -507,8 +507,25 @@ test('1744 missing or malformed attention data cannot suppress a legacy refresh'
 test('1744 a failed attention read leaves the pending delivery eligible to retry', async () => {
   const f = fixture({ after: 21 });
   f.answers.push(new Error('busy'), f.answer(1, [f.item('d22', 'Retry')]));
-  const attention = { unread: 1, addressed: 1, waiting_on_me: 0, waiting_outcomes: 0, after: 22, waiting_marker: 'a' };
+  const attention = { unread: 1, addressed: 1, waiting_on_me: 0, waiting_outcomes: 0, after: 22, addressed_marker: 'sent', waiting_marker: 'a' };
   for (const seq of [14, 15, 16]) await f.attention.heard({ kind: 'commit', seq, attention });
   assert.equal(f.reads(), 2);
+  assert.deepEqual(f.shown.map(n => n.options.tag), ['d22']);
+});
+
+test('1744 a failed opening read recovers on the first matching hint and Sent updates without a second alert', async () => {
+  const f = fixture({ after: 21 });
+  const sent = f.item('d22', 'Original');
+  const renamed = { ...sent, topic: { ...sent.topic, title: 'Renamed' } };
+  f.answers.push(new Error('busy'), f.answer(1, [sent]), f.answer(1, [renamed]));
+  await f.attention.refresh();
+  const event = (seq, marker) => ({ kind: 'commit', seq, attention: { unread: 1, addressed: 1, after: 22,
+    waiting_on_me: 0, waiting_outcomes: 0, waiting_marker: 'a', addressed_marker: marker } });
+  await f.attention.heard({ ...event(1, 'first'), initial: true, contentChanged: false });
+  assert.equal(f.attention.last.latest_addressed[0].topic.title, 'Plans');
+  await f.attention.heard(event(2, 'next'));
+  await f.attention.heard(event(3, 'next'));
+  assert.equal(f.attention.last.latest_addressed[0].topic.title, 'Renamed');
+  assert.equal(f.reads(), 3);
   assert.deepEqual(f.shown.map(n => n.options.tag), ['d22']);
 });

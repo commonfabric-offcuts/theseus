@@ -691,7 +691,9 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 The page reads `attention` on opening, reconnect and return to visibility.
 Each live commit carries the reader's unread, addressed, waiting topic and
 waiting outcome counts, their newest pending direct delivery number (`after`)
-and a marker for visible waiting cards. A change to any of these asks for a
+and two opaque markers. One covers visible waits and the first five blocking
+asks. The other covers the five visible Sent rows, including topic access,
+title and message revision. A change to any of these asks for a
 fresh view, even if one delivery or card replaced another at the same count.
 An older feed without these hints keeps the content and reading refresh path.
 Only the view can raise a notification. The feed neither advances the page's
