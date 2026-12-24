@@ -371,6 +371,18 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.rail(), [])
         self.assertEqual(self.upcoming("other-reader")["total"], 0)
 
+    def test_dossier_with_a_wake_time_keeps_its_snoozed_ask(self):
+        ask = questions.QuestionResolution932.ask(self)
+        self.snooze(ask, NOW + HOUR)
+        # The persisted timed-aside shape is independent of the command
+        # that sets the wake time. It must not act as a manual archive.
+        with closing(storage._connect(self.path)[0]) as db, db:
+            db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
+                       "SELECT 'aside',id,topic_id,seq,'owner','owner',json_object('through',seq,'until_ms',?),?,1 "
+                       "FROM messages WHERE id=?", (NOW + HOUR, NOW, ask))
+        self.assertEqual(self.upcoming()["items"][0]["target"]["message_id"], ask)
+        self.assertEqual(self.rail()[0]["next_ms"], NOW + HOUR)
+
     def test_hidden_wait_sources_do_not_leave_a_clock(self):
         ask = questions.QuestionResolution932.ask(self)
         self.snooze(ask, NOW + HOUR)

@@ -215,14 +215,15 @@ class VisibleWaitDossiers:
         return self.placements
 
     def prefetch(self, messages):
-        """Resolve reader placements for a whole page of wait sources."""
+        """Preload clock placements. A timed aside still belongs in Coming up."""
         if not self._has_placements():
             return
         messages = list(messages)
         self.roots.prefetch(messages, minimum=1)
         roots = {self.roots.root(mid) for mid in messages} - self.visible.keys()
         rows = self.db.execute(
-            "SELECT s.value,(SELECT json_extract(value,'$.through') FROM message_acts "
+            "SELECT s.value,(SELECT CASE WHEN json_extract(value,'$.until_ms') IS NULL "
+            "THEN json_extract(value,'$.through') END FROM message_acts "
             "WHERE message_id=s.value AND kind='aside' AND owner=:reader ORDER BY revision DESC LIMIT 1),"
             "(SELECT json_extract(value,'$.trashed') FROM message_acts "
             "WHERE message_id=s.value AND kind='trash' AND owner=:reader ORDER BY revision DESC LIMIT 1) "
