@@ -494,6 +494,13 @@ flags `can_run`, `can_skip` and `can_pause`. The `target` gives the action's
 `root_id`, `action_id` and `cover_revision`, the Wiki's `wiki_id`, or the
 snooze's `message_id`, `snooze_kind` and `until_ms` for a guarded wake.
 
+Action rows include a boolean `risky`, even while waiting. A risky manual
+run uses the cover's confirmation. For a Records Wiki, offer Run now only
+when both `can_run` and `can_ask_again` are true. The reader must manage
+the topic and have an available keeper other than themselves with no
+unread Tell for this Wiki. Send `wiki.tell_keeper` with the row's target
+and `ask_again: true`. Pause remains independent of keeper availability.
+
 Each `workspace_topics` row includes a `coming_up` list with the first three
 entries from now until just before 24 hours from now. These entries carry
 only `what`, `next_ms`, `waiting` and the waiting Ask's ID when present.

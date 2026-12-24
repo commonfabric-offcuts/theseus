@@ -159,10 +159,14 @@ def _reschedule(db, wiki_id, prior, state):
         _next_due(db)
 
 
-def anchor_weekly(db, wiki, told):
-    # Only legacy weekly schedules follow a manual Tell's weekday.
+def anchor_weekly(store, db, wiki, told, *, preserve):
     prior = read_state(db, wiki["id"])
-    if "schedule" not in prior:
+    if preserve:
+        # Run now leaves registered slots alone. Before first registration,
+        # capture the old Tell's weekday just as the runner would in _seed.
+        if not prior:
+            _reschedule(db, wiki["id"], prior, _preserved_weekly_slot(store, db, wiki["id"], told, prior))
+    elif "schedule" not in prior:
         _reschedule(db, wiki["id"], prior, dict(prior, **_slot(told, "weekly")))
 
 
