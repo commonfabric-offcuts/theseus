@@ -129,6 +129,28 @@ const stayed = async () => { while (away) await away.back; };
 const out = new WeakMap();
 const deadlineSignals = new WeakSet();
 
+// Diagnostic history belongs to this page load. It never changes contact,
+// retries a request, or stores server text, URLs or the person's writing.
+let lastProblem;
+const problemListeners = new Set();
+export function observeProblems(listener) {
+  problemListeners.add(listener);
+  if (lastProblem) listener(lastProblem);
+  return () => problemListeners.delete(listener);
+}
+function problem(reason) {
+  if (away) return;
+  lastProblem = { time: Date.now(), reason };
+  for (const listener of problemListeners) listener(lastProblem);
+}
+function reportAttempt(error) {
+  if (error.timedOut) return; // Deadline already reported it, including a nested background deadline.
+  if (error.details?.error?.code === 'REQUEST_UNCONFIRMED') problem('Not confirmed');
+  else if (error.status === 503 || isBusy(error)) problem('Theseus was busy');
+  else if (error.status === 0) problem('No answer from Theseus');
+  else if (error.details === null || error.status >= 500) problem('Unexpected reply');
+}
+
 // The server refused this page's session, as a restarted server does, before
 // Core read the request.
 export const sessionRefused = error => error instanceof AttemptError && error.status === 401 &&
@@ -267,8 +289,10 @@ export class Deadline {
   failure() {
     for (const attempt of out.get(this.signal) ?? []) this.began = Math.max(this.began ?? attempt.began, attempt.began);
     if (this.began !== undefined) unansweredAttempt(this.began);
+    // The resulting fetch abort must not replace this with "No answer".
+    if (!this.signal.aborted) problem('Took too long');
     this.controller.abort(new DOMException('The request deadline passed.', 'AbortError'));
-    return Object.assign(new AttemptError(this.words, 0, null), this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
+    return Object.assign(new AttemptError(this.words, 0, null), { timedOut: true }, this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
   }
   // What the wait settles with, or this deadline's failure once it passes.
   async bound(wait) {
@@ -299,11 +323,16 @@ async function attempted(api, attempt, signal, read = null) {
   try {
     const result = await attempt();
     if (result !== PEOPLE_CHECKING) {
+      if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
       doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
     return result;
   }
   catch (error) {
+    if (error instanceof AttemptError) {
+      if (away || signal?.aborted) error.cancelled = true;
+      else reportAttempt(error);
+    }
     if (away) { out.get(signal)?.delete(entry); await stayed(); if (error instanceof AttemptError) error.began = began; throw error; }
     if (read && sessionRefused(error) && api.canRetryPeopleRead(read)) throw error;
     if (error instanceof AttemptError) {
@@ -547,7 +576,7 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
+  async attempt(path, data, { signal, readClass, timing, passiveSession, reader } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
@@ -584,7 +613,9 @@ export class Api {
         ...(signal ? { signal } : {}),
       }));
     } catch (error) {
-      throw interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      const failure = interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      if (view) failure.view = view;
+      throw failure;
     }
     timingCall(timing, 'mark', 'response_headers', fields);
     try {
@@ -596,7 +627,9 @@ export class Api {
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await receive(() => response.json()); } catch (error) {
-      throw new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      const failure = new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      if (view) failure.view = view;
+      throw failure;
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
@@ -605,7 +638,10 @@ export class Api {
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
     body = publicAnswer(body, view);
-    if (!response.ok || (path === '/api/command' || view) && body?.error?.code === 'REQUEST_UNCONFIRMED') {
+    // A busy view can also be a JSON answer with HTTP 200. Reader page
+    // validation must not mistake it for a malformed page or a lost draft.
+    if (!response.ok || reader && view && busyCode(body?.error?.code) ||
+        (path === '/api/command' || view) && body?.error?.code === 'REQUEST_UNCONFIRMED') {
       const error = new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
       if (view) error.view = view;
       throw error;
