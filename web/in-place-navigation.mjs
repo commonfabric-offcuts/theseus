@@ -889,8 +889,7 @@ export class Shell {
     // Keep the old paint until startup resolves, or until the reader
     // leaves this arrival. The browser owns the snapshot, never a DOM copy.
     const source = this.page;
-    const paint = { interrupted: null, transition: null };
-    paint.interrupted = new Promise(resolve => { paint.interrupt = resolve; });
+    const paint = { interruption: new AbortController(), transition: null };
     this.topicCreationPaint = paint;
     this.doc.documentElement.setAttribute('data-topic-creation-paint', '');
     const update = async () => {
@@ -922,12 +921,14 @@ export class Shell {
     if (!paint) return;
     this.topicCreationPaint = null;
     this.doc.documentElement.removeAttribute('data-topic-creation-paint');
-    paint.interrupt();
+    paint.interruption.abort(new DOMException('The new topic paint was interrupted.', 'AbortError'));
     paint.transition?.skipTransition();
   }
   waitForTopicCreationView(view) {
-    const paint = this.topicCreationPaint;
-    if (paint) return Promise.race([view, paint.interrupted]);
+    const signal = this.topicCreationPaint?.interruption.signal;
+    if (signal) return waitForRead(Promise.resolve(view), signal).catch(error => {
+      if (error !== signal.reason) throw error;
+    });
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
