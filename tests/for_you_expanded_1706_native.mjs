@@ -86,14 +86,24 @@ try {
 
     // Open the zero-wait outcome, then change the set again before Core responds.
     // Keep the real response to exercise the stale-page guard.
-    let intercept;
+    let intercept, resolved;
     await page.route('**/api/view', async route => {
       const body = route.request().postDataJSON();
-      if (!intercept || body?.name !== 'for_you' || !body.args.window) return route.continue();
+      if ((!intercept && !resolved) || body?.name !== 'for_you' || !body.args.window) return route.continue();
       const receive = intercept;
       intercept = null;
       const response = await route.fetch();
-      receive(() => route.fulfill({ response }));
+      const reply = { response };
+      // Simulate a wait resolved by another reader without altering the fixture.
+      if (resolved && (body.args.workspace_ids?.includes('w1') || body.args.workspace_id === 'w1')) {
+        const data = await response.json();
+        data.items = data.items.filter(item => item.root_id !== resolved);
+        data.count--;
+        if (data.counts) data.counts.w1--;
+        reply.json = data;
+      }
+      if (receive) receive(() => route.fulfill(reply));
+      else await route.fulfill(reply);
     });
     const pauseNext = () => new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('Missing For you read')), 10000);
@@ -211,14 +221,30 @@ try {
     assert.ok(await original.evaluate(e => e.isConnected && document.activeElement === e));
     assert.deepEqual(await waitNames(), [...local, ...firstBuildPage]);
     await checkRetained('show-retained');
+    // A resolution shares the rail timer. Only the second wait survives.
+    resolved = await opened.evaluate(e => e.closest('.for-you-list-row').dataset.dossier);
+    assert.ok(resolved);
+    const survivor = await dossier('Wait 1').elementHandle();
+    const pending = pauseNext();
+    await toggle('for-you-empty');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const resume = await pending;
+    await survivor.focus();
+    await resume();
+    await count(81);
+    assert.deepEqual(await waitNames(), [...local.slice(1), ...firstBuildPage]);
+    assert.ok(await survivor.evaluate(e => e.isConnected && document.activeElement === e));
+    assert.equal((await headingTexts())[1], 'Release work · 3');
+    await capture('overlap');
+
     // A targeted read must not replace the combined cursor or duplicate
     // the same rows when an ordinary More page eventually catches up.
     while (await more.isVisible()) {
       await more.click();
       await page.waitForFunction(() => !document.querySelector('.for-you-list + .for-you-more')?.disabled);
     }
-    assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...buildRows(78)]);
-    console.log('Passed paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding, Everywhere, direct Show and retained waits after both rail and live refreshes');
+    assert.deepEqual(await waitNames(), [...local.slice(1), ...buildRows(78)]);
+    console.log('Passed concurrent resolution, paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding, Everywhere, direct Show and retained waits after both rail and live refreshes');
   } else {
     assert.equal(await rows.count(), 4);
     assert.equal(reads.length, start);

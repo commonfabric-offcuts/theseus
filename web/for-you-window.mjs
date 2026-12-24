@@ -89,6 +89,9 @@ function dossierTarget(item) {
   return { ...topicTarget(item.topic_id, ask ?? item.root_id), land: ask ? 'question' : 'dossier' };
 }
 
+// A confirmation or a snooze ending can move a wait ahead of its message.
+const waitArrival = wait => Math.max(wait.confirmed_ms ?? wait.sent_ms ?? 0, wait.snooze?.woke_ms ?? 0);
+
 // Core's release-aware cursor is [descending time, kind, descending sequence].
 function beforeCursor(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right)) return false;
@@ -204,6 +207,7 @@ export class ForYouWindow {
     this.sourceReads = new Map();
     this.thumbAnswers = new Map();
     this.actionEpoch = 0;
+    this.contentEpoch = 0;
     this.readEpoch = 0;
     this.readRows = new Map();
     this.count = 0;
@@ -312,7 +316,10 @@ export class ForYouWindow {
     return this.reload();
   }
 
-  refresh(delay = refreshDelay) {
+  refresh(delay = refreshDelay, { railOnly = false } = {}) {
+    // Live and rail changes share a timer. Replacing that timer must not
+    // erase a pending content update, even when the totals stay the same.
+    if (!railOnly) ++this.contentEpoch;
     if (!this.available()) return;
     this.cancelEmptyTimer();
     this.win.clearTimeout(this.refreshTimer);
@@ -417,7 +424,7 @@ export class ForYouWindow {
     this.loaded = false;
     this.refreshingRail = keepPosition;
     if (!keepPosition && this.list?.parentElement) this.list.parentElement.scrollTop = 0;
-    this.refresh(keepPosition ? refreshDelay : 0);
+    this.refresh(keepPosition ? refreshDelay : 0, { railOnly: keepPosition });
   }
 
   noteThumb(result, messageRevision = null) {
@@ -665,23 +672,28 @@ export class ForYouWindow {
   // A rail change resets the combined cursor, but waits the reader already
   // opened can still belong to the new selection, beyond its first page.
   openedWaits(items, workspace, answer) {
-    const remaining = new Map(Array.isArray(workspace)
-      ? workspace.map(id => [id, answer.counts?.[id] ?? 0]) : [[workspace, answer.count]]);
-    const seen = new Set();
+    const totals = Array.isArray(workspace) ? answer.counts : { [workspace]: answer.count };
+    const previous = Array.isArray(this.loadedWorkspace) ? this.outcomeCounts : { [this.loadedWorkspace]: this.count };
+    const seen = new Set(), loaded = new Map();
     for (const item of items) {
       if (isNotice(item)) continue;
       seen.add(rowId(item));
-      remaining.set(item.workspace_id, remaining.get(item.workspace_id) - 1);
+      loaded.set(item.workspace_id, (loaded.get(item.workspace_id) ?? 0) + 1);
     }
     const opened = new Map();
     for (const [key, row] of this.rows) {
       const id = row.listWorkspace;
       if (!this.refreshingRail && !this.groupCursors?.has(id)) continue;
-      if (!(remaining.get(id) > 0) || seen.has(key) || !this.readRows.has(key) ||
-          isNotice(row.item) || row.restoring || row.result || row.superseded || this.answeredRow(row.item)) continue;
-      if (!opened.has(id)) opened.set(id, []);
-      opened.get(id).push(row.item);
-      remaining.set(id, remaining.get(id) - 1);
+      if (seen.has(key) || !this.readRows.has(key) || isNotice(row.item) ||
+          row.restoring || row.result || row.superseded || this.answeredRow(row.item)) continue;
+      const remaining = (totals?.[id] ?? 0) - (loaded.get(id) ?? 0);
+      if (!(remaining > 0)) continue;
+      if (!opened.has(id)) opened.set(id, {
+        waits: new Map(), remaining, unchanged: totals[id] === previous?.[id], oldest: Infinity,
+      });
+      const group = opened.get(id);
+      group.waits.set(key, row.item);
+      group.oldest = Math.min(group.oldest, waitArrival(row.item.wait));
     }
     return opened;
   }
@@ -689,7 +701,7 @@ export class ForYouWindow {
   async load(cursor = null, foreground = false, openingRail = null) {
     const available = () => (!openingRail || openingRail()) && this.available({ railAction: Boolean(openingRail) });
     if (!available()) return;
-    const serial = ++this.serial, startedEpoch = this.actionEpoch;
+    const serial = ++this.serial, startedEpoch = this.actionEpoch, contentEpoch = this.contentEpoch;
     const workspace = this.readWorkspace(), answerTopic = this.answerTopic();
     const items = [], refreshing = cursor === null;
     let answer, checking, after = cursor, pages = 0;
@@ -734,14 +746,17 @@ export class ForYouWindow {
     if (refreshing && after != null && workspace && this.loadedWorkspace && !this.fenced &&
         (this.refreshingRail || this.groupCursors?.size)) {
       const opened = this.openedWaits(items, workspace, answer);
-      if (this.refreshingRail) {
-        // Exactly one read for a settled rail selection. Preserve its existing
-        // rows by ID, never a cursor belonging to the previous selection.
-        for (const [id, waits] of opened) {
-          items.push(...waits);
+      for (const [id, group] of opened) {
+        // A changed count can reach us before its live notification. Never
+        // guess which wait survived by taking a prefix of the old rows.
+        if (this.refreshingRail && this.loadedContentEpoch === this.contentEpoch &&
+            group.unchanged && group.waits.size <= group.remaining) {
+          items.push(...group.waits.values());
           groupCursors.set(id, null);
+          opened.delete(id);
         }
-      } else {
+      }
+      if (opened.size) {
         // Live updates must revalidate those rows, including direct Show
         // results. The arrival order is global. Resume at the fresh page
         // boundary for only the groups that still need rows, in one batch.
@@ -761,13 +776,20 @@ export class ForYouWindow {
           }
           for (const item of page.items) {
             const id = item.workspace_id;
-            if (isNotice(item) || !opened.has(id)) continue;
+            const group = opened.get(id);
+            if (isNotice(item) || !group) continue;
+            // New arrivals can displace the entire old page without a net
+            // change in count. Stop at the old extent, even if a wait closed.
+            if (waitArrival(item.wait) < group.oldest) {
+              opened.delete(id);
+              continue;
+            }
             learnReopenedWait(this.doc, item.wait);
             items.push(item);
             groupCursors.set(id, null);
-            const waits = opened.get(id);
-            waits.pop();
-            if (!waits.length) opened.delete(id);
+            group.waits.delete(rowId(item));
+            group.remaining--;
+            if (!group.waits.size || !group.remaining) opened.delete(id);
           }
           edge = page.next_cursor;
         }
@@ -913,6 +935,7 @@ export class ForYouWindow {
     }
     const hadSnoozed = this.hasSnoozed;
     if (refreshing) {
+      this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
       this.snoozed = checking?.snoozed;
       retireReplacedTimers(snoozeOwner(), this.snoozed?.items);

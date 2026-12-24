@@ -5,7 +5,7 @@ import { ForYouWindow } from '../web/for-you-window.mjs';
 import { MessageWindows } from '../web/message-windows.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 
-function makeEnv(items) {
+function makeEnv(items, live) {
   const doc = escapeDocument();
   doc.visibilityState = 'visible';
   let timerId = 1;
@@ -40,7 +40,7 @@ function makeEnv(items) {
   let readImpl = async () => answer;
   let answer = { count: items.length, next_cursor: null, items };
   const fy = new ForYouWindow({
-    layer,
+    layer, live,
     read: (...args) => readImpl(...args),
     reader: 'tony',
     nameOf: id => id,
@@ -1355,3 +1355,66 @@ test('one Show more advances past retained pages, and a late group refresh canno
     assert.equal(fy.cursor, null);
   } finally { fy.dispose(); }
 });
+
+for (const path of ['Show', 'Show more']) {
+  for (const change of ['resolution', 'replacement before opening', 'resolution before notification',
+    'newer arrival', 'replacement of an unseen wait']) {
+    test(path + ' keeps the right wait when a rail refresh overlaps a ' + change, async () => {
+      let notify;
+      const { fy, doc, timers, setRead } = makeEnv([], { listen(fn) { notify = fn; } });
+      const [a, b] = sampleItems();
+      const build = Array.from({ length: 6 }, (_, i) => ({ ...a, workspace_id: 'build', root_id: 'build' + i }));
+      const replacement = { ...a, root_id: 'new', title: 'New wait', wait: { ...a.wait, ask_id: 'added' } };
+      const open = [{ id: 'w1', title: 'First' }, { id: 'build', title: 'Build' }];
+      const reads = [];
+      const unseen = change === 'replacement of an unseen wait';
+      let current = [a, b], edge = [-500, 0, -5];
+      fy.workspace = 'w1';
+      fy.setOutcomes(open);
+      setRead(async args => {
+        reads.push(args);
+        const tail = unseen && current.length === 2 ? [-100, 0, -1] : null;
+        const total = current.length + Number(Boolean(tail));
+        if (args.workspace_id === 'w1') return { count: total, items: current, next_cursor: tail };
+        const counts = { w1: total, build: 6, empty: 0 };
+        return { count: 6 + total, counts, items: args.cursor ? current : build,
+          next_cursor: args.cursor ? tail : edge };
+      });
+      try {
+        await fy.refreshNow();
+        fy.frame.state.folded = false;
+        fy.paint();
+        if (path === 'Show') await fy.list.querySelector('.for-you-group-show').onclick();
+        else await fy.load(fy.cursor);
+        assert.equal(fy.rows.size, 8);
+        const row = fy.rows.get(b.root_id);
+        const link = row.element.querySelector('.for-you-dossier');
+        link.focus();
+        reads.length = 0;
+        edge = [-350, 0, -3];
+        const commit = () => notify({ kind: 'commit', contentChanged: true });
+        if (change === 'replacement before opening') commit();
+        fy.setOutcomes([...open, { id: 'empty', title: 'No waits' }]);
+        current = change === 'replacement before opening' ? [replacement, b]
+          : change === 'newer arrival' || unseen ? [replacement, a, b] : [b];
+        if (change === 'resolution' || change === 'newer arrival' || unseen) commit();
+        await timers.get(fy.refreshTimer).fn();
+        const check = () => {
+          assert.deepEqual([...fy.rows.keys()], [...build, ...current].map(item => item.root_id));
+          assert.equal(fy.count, fy.rows.size);
+          assert.equal(fy.rows.get(b.root_id)?.element === row.element, true);
+          assert.ok(link.isConnected && doc.activeElement === link);
+        };
+        check();
+        assert.equal(reads.length, 2);
+        assert.deepEqual(reads[0].workspace_ids, ['build', 'empty', 'w1']);
+        assert.ok(!reads[0].cursor);
+        assert.equal(reads[1].workspace_id, 'w1');
+        assert.deepEqual(reads[1].cursor, edge);
+        await fy.load(fy.cursor);
+        check();
+        assert.equal(fy.cursor, null);
+      } finally { fy.dispose(); }
+    });
+  }
+}
