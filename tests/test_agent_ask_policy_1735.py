@@ -34,13 +34,19 @@ class AgentAskPolicyCase(ReaderCase):
             "~~~text\nAny more questions?\n~~~\nThese are test inputs.",
             "See [the report](https://example.test/report?sort=name) and https://example.test/list?mode=all.",
             "The query string is ?topic=abc and the page uses /?view=queue.",
+            "See /?health.",
+            "See ?people and /?work-through.",
+            "See (/?health).",
             "The examples are <https://example.test/?> and <mailto:fixture@example.test?subject=receipt>.",
         ):
             with self.subTest(body=body):
                 self.committed(self.post(self.send_args(body)))
         self.rejected(self.post(self.send_args("**Could you open [the report](https://example.test/r?q=1)?**")), "QUESTION_IN_TELL")
         self.rejected(self.post(self.send_args("The choice is [**Which date?**](https://example.test/r?q=1).")), "QUESTION_IN_TELL")
-        self.rejected(self.post(self.send_args("Could you open /?view=queue?")), "QUESTION_IN_TELL")
+        for body in ("Could you open /?view=queue?", "(Could you open /?view=queue?)",
+                     "[Could you open this?](/?health)", "Ready?health is in the title."):
+            with self.subTest(body=body):
+                self.rejected(self.post(self.send_args(body)), "QUESTION_IN_TELL")
 
     def test_tell_ignores_the_passage_inserted_by_core(self):
         opening = self.committed(self.command("message.post", {"body": "Can you check this?"},

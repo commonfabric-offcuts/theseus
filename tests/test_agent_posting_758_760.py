@@ -565,8 +565,8 @@ class AgentPostingCarryCase(ReaderCase):
         code, _, stderr = self.run_cli("target", "w1", "Initial target.")
         self.assertEqual(code, 0, stderr)
         body = "Ship or wait?"
-        for name, as_json, choices in [("plain", False, []), ("structured", True, []),
-                                        ("explicit", False, ["Ship", "Wait"])]:
+        for as_json, choices in ((False, []), (True, []), (False, ["Ship", "Wait"]), (True, ["Ship", "Wait"])):
+            name = ("json" if as_json else "plain") + ("-choices" if choices else "-open")
             with self.subTest(name=name):
                 topic_id = "target-" + name
                 opening = {"opening_id": "opening-" + name}
@@ -582,15 +582,28 @@ class AgentPostingCarryCase(ReaderCase):
                 code, stdout, stderr = self.run_cli(
                     *(("--json",) if as_json else ()),
                     "target", "w1", "--ask-in", topic_id, "--ask-wait", json.dumps(wait), body)
+                self.assertNotIn("--ask-wait", stdout)
+                if as_json:
+                    receipt = next(row for row in map(json.loads, stdout.splitlines())
+                                   if row.get("kind") == "target.propose")
+                    self.assertEqual(stderr, "")
                 if not choices:
                     self.assertEqual(code, 2, stderr)
-                    self.assertIn("CHOICES_NEEDED", stdout if as_json else stderr)
+                    if as_json:
+                        self.rejected(receipt, "CHOICES_NEEDED")
+                    else:
+                        self.assertEqual(stdout, "")
+                        self.assertIn("CHOICES_NEEDED", stderr)
                     self.assertEqual(self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'",
                                               (topic_id,)), [])
                     continue
                 self.assertEqual(code, 0, stderr)
-                self.assertIn("waits on the owner", stdout)
-                ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
+                self.assertNotIn("--ask-wait with options and a default", stderr)
+                if as_json:
+                    ask = self.committed(receipt)["ask_message_id"]
+                else:
+                    self.assertIn("waits on the owner", stdout)
+                    ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
                 cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
                 stored = cover["waiting"][0]
                 self.assertEqual({key: stored[key] for key in wait["questions"][0]}, wait["questions"][0])
@@ -601,11 +614,14 @@ class AgentPostingCarryCase(ReaderCase):
                                      "/fixture/profile", "/fixture/record")
                        for harness in ("codex", "claude-code", "carbon")]
         hosted = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
+        self.assertIn("Decisions: ask with options and a default; FYIs are tells.", hosted)
         for instructions in [*invitations, hosted]:
             with self.subTest(instructions=instructions[:70]):
                 self.assertIn("A Tell to a person cannot ask a question.", instructions)
                 self.assertIn("A new Ask needs choices or Go ahead.", instructions)
-                self.assertIn("They can always press Other… and write their own.", instructions)
+                self.assertIn("When you need an answer from a person, ask one question and give two to four choices "
+                              "and a default. They can always press Other… and write their own.", instructions)
+                self.assertIn("Use --go-ahead to ask for permission.", instructions)
 
     def test_hosted_and_cli_bound_agents_are_told_to_describe_item_numbers(self):
         rule = ("When writing to a person, give every pipeline item number a short description. "

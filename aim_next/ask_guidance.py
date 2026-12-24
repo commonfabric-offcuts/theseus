@@ -5,21 +5,20 @@ from __future__ import annotations
 import re
 
 from .contract import Refusal
-from .query_links import _line_targets
+from .query_links import _line_targets, bare_query_spans
 from .reply_intent import _authored_parts, mask_code_spans
 
 QUESTION_IN_TELL = "QUESTION_IN_TELL"
 CHOICES_NEEDED = "CHOICES_NEEDED"
 REFUSAL_PREFIX = "agent_ask.refusal:"
 COUNTED_REFUSALS = frozenset((QUESTION_IN_TELL, CHOICES_NEEDED))
-_QUERY = re.compile(r"(?<![\w?])/?\?[A-Za-z][\w.-]*=[^\s<>\"'`]*")
 _ANGLED_URL = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]+>")
 
 
 ASK_A_PERSON = (
     "When you need an answer from a person, ask one question and give two to four choices "
-    "and a default, or use --go-ahead for permission. They can always press Other… and write their own. "
-    "A Tell to a person cannot ask a question. A new Ask needs choices or Go ahead."
+    "and a default. They can always press Other… and write their own. "
+    "Use --go-ahead to ask for permission. A Tell to a person cannot ask a question. A new Ask needs choices or Go ahead."
 )
 
 NO_CHOICES_OR_DEFAULT = "No choices or default were supplied; waiting for your response."
@@ -41,8 +40,7 @@ def question_in_prose(body):
         # Mask destinations, not their visible labels. Bare URL punctuation
         # outside the link span still belongs to the surrounding sentence.
         spans = [(start, end) for start, end, _ in _line_targets(paragraph)]
-        spans.extend((match.start(), match.start() + len(match[0].rstrip("?!")))
-                     for match in _QUERY.finditer(paragraph))
+        spans.extend(bare_query_spans(paragraph))
         spans.extend(match.span() for match in _ANGLED_URL.finditer(paragraph))
         scanned = 0
         for start, end in sorted(spans):
