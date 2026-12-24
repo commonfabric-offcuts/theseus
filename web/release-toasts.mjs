@@ -1,6 +1,7 @@
 // Use the existing live feed and health_light release observation. The
 // timer only changes the notice and never makes a request.
 import { contact } from './api.mjs';
+import { connectionRow } from './lines.mjs';
 import { ConnectionPanel } from './connection-panel.mjs';
 
 const phases = new Set(['starting', 'live', 'failed']);
@@ -25,6 +26,7 @@ export class ReleaseToasts {
     this.seq = -1;
     this.panel = new ConnectionPanel(doc, () => this.retry());
     this.warnings = new Map();
+    connectionRow(doc, (text, kind) => this.transport('composer', text, undefined, kind));
     this.paint();
   }
 
@@ -78,17 +80,17 @@ export class ReleaseToasts {
     this.warning('updates', text, this.updateAction);
   }
 
-  transport(key, text, retry = () => this.retry(), kind = 'transport') {
+  transport(key, text, retry = () => this.retry(), kind = 'transport', since) {
     const action = text && (this.warnings.get(key)?.action ?? this.panel.button('connection-action', 'Try now', retry));
-    this.warning(key, text, action, kind);
+    this.warning(key, text, action, kind, since);
   }
 
-  warning(key, text, action, kind = 'updates') {
+  warning(key, text, action, kind = 'updates', since) {
     if (this.disposed) return;
     const prior = this.warnings.get(key);
     if (text) {
       if (prior?.text === text && prior.action === action && prior.kind === kind) return;
-      const began = prior?.began ?? this.now();
+      const began = prior?.began ?? since ?? this.now();
       if (prior && prior.action === action) {
         prior.text = text; prior.kind = kind;
         prior.row.children[0].textContent = text;
@@ -121,15 +123,16 @@ export class ReleaseToasts {
       this.interrupted = undefined;
     }
     const tone = red ? 'red' : active ? 'warn' : 'good';
-    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === 'refresh');
+    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === 'refresh' || entry.kind === 'slow');
+    const slow = refreshOnly && warnings.every(entry => entry.kind === 'slow');
     const title = red ? 'Can’t reach Theseus' : !active ? 'All good'
-      : refreshOnly ? 'A refresh didn’t finish'
+      : slow ? 'A request is taking longer' : refreshOnly ? 'A refresh didn’t finish'
       : age >= 20000 ? gap.updating ? 'Still updating' : 'Still reconnecting'
       : visible && gap.updating ? 'Theseus is updating' : 'Reconnecting to Theseus';
     const rows = warnings.map(entry => entry.row);
     if (this.info) rows.push(this.info);
     this.panel.paint({ tone, title, began, now, held: gap?.proven, last: this.last, rows, reload: this.reload,
-      refreshOnly, live: refreshOnly && contact.live });
+      refreshOnly, slow, live: refreshOnly && contact.live });
     // Refresh the elapsed tooltip, without imposing a polling loop on the network.
     if (gap && !visible) due.push(gap.began + 3000);
     if (visible && age < 20000) due.push(gap.began + 20000);
@@ -165,6 +168,7 @@ export class ReleaseToasts {
   dispose() {
     this.disposed = true;
     this.finish(false);
+    connectionRow(this.doc, null);
     this.warnings.clear();
     this.info = null;
     this.panel.dispose();

@@ -123,6 +123,7 @@ const RAILS = '#rail, #things';
 const inRails = el => Boolean(el?.closest?.(RAILS));
 // The outline, where a press on a row keeps the keys on it (key-tree.mjs).
 const inOutline = el => Boolean(el?.closest?.('#outline'));
+const wayIsTopicCreation = (popped, target) => !popped && target?.kind === 'topic' && target.act === 'topic-write';
 // The keys that only change another key: pressed alone, they say nothing of how the person moves.
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn']);
 const selectorOf = node => node.nodeType === 1 ? [...HOLDERS, ...KEPT, ...AS_READ].find(selector => node.matches(selector)) ?? null : null;
@@ -581,6 +582,7 @@ export class Shell {
     // Between runs the retained rails still belong to the previous writer.
     // Keep them covered through the account change, then reopen from the server.
     this.peopleReloading = true;
+    this.cancelTopicCreationPaint();
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
     this.win.clearTimeout(this.peopleReloadTimer);
@@ -591,6 +593,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.cancelTopicCreationPaint();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
     this.confirming?.abort();
@@ -836,6 +839,7 @@ export class Shell {
   // The previous module or its bootstrap could not finish. Confirm contact
   // again before handing this address to the browser.
   async recoverLoad() {
+    this.cancelTopicCreationPaint();
     if (this.build) {
       this.reconnecting(true);
       await this.waitForBuild();
@@ -870,11 +874,61 @@ export class Shell {
     if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing, timing }, cached) {
-    this.enteringTiming = timing;
-    if (!popped) this.places.push(routeHref(target));
-    this.landing = landing; this.writing = writing;
-    this.move(cached);
+  proceed(way, cached) {
+    this.cancelTopicCreationPaint();
+    const { target, popped, landing, writing, timing } = way;
+    const newTopic = wayIsTopicCreation(popped, target);
+    const enter = () => {
+      this.enteringTiming = timing;
+      if (!popped) this.places.push(routeHref(target));
+      this.landing = newTopic ? null : landing;
+      this.writing = writing;
+      return this.move(cached);
+    };
+    if (!newTopic || !cached || !this.doc?.startViewTransition) { enter(); return; }
+    // Keep the old paint until startup resolves, or until the reader
+    // leaves this arrival. The browser owns the snapshot, never a DOM copy.
+    const source = this.page;
+    const paint = { interruption: new AbortController(), transition: null };
+    this.topicCreationPaint = paint;
+    this.doc.documentElement.setAttribute('data-topic-creation-paint', '');
+    const update = async () => {
+      if (this.page !== source || this.leaving) return;
+      try {
+        if (this.peopleFenced || this.owed || !this.mayLeave(way)) { this.stay(way); return; }
+      } catch (error) {
+        this.stay(way);
+        this.page?.refused?.(error);
+        return;
+      }
+      const run = this.runs + 1;
+      await enter();
+      if (this.runs === run && this.topicCreationPaint === paint) await this.page?.started;
+    };
+    try {
+      paint.transition = this.doc.startViewTransition(update);
+    } catch {
+      this.cancelTopicCreationPaint();
+      void update();
+      return;
+    }
+    const release = () => { if (this.topicCreationPaint === paint) this.cancelTopicCreationPaint(); };
+    void paint.transition.ready.catch(() => {});
+    void paint.transition.finished.then(release, release);
+  }
+  cancelTopicCreationPaint() {
+    const paint = this.topicCreationPaint;
+    if (!paint) return;
+    this.topicCreationPaint = null;
+    this.doc.documentElement.removeAttribute('data-topic-creation-paint');
+    paint.interruption.abort(new DOMException('The new topic paint was interrupted.', 'AbortError'));
+    paint.transition?.skipTransition();
+  }
+  waitForTopicCreationView(view) {
+    const signal = this.topicCreationPaint?.interruption.signal;
+    if (signal) return waitForRead(Promise.resolve(view), signal).catch(error => {
+      if (error !== signal.reason) throw error;
+    });
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
@@ -905,9 +959,11 @@ export class Shell {
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
-  stay({ popped, ready, noteOpening }) {
+  stay({ popped, ready, noteOpening, target }) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
     if (!this.owed) this.outline?.finishTopicArrival?.();
+    if (wayIsTopicCreation(popped, target)) this.outline?.finishTopicVisit?.(target.id);
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
@@ -961,6 +1017,7 @@ export class Shell {
       return;
     }
     this.railNameDeparture = null;
+    this.cancelTopicCreationPaint();
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
@@ -982,6 +1039,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
     this.confirming?.abort();
     this.owed?.resolve?.(false);
@@ -1087,7 +1145,7 @@ export class Shell {
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
     this.inPlaceRun = true;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
+    return this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }
 

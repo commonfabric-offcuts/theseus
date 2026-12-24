@@ -803,6 +803,34 @@ test('1336 one creation slot survives early and delayed lists, a rename, then a 
   assert.equal(rail.creating.size, 0);
 });
 
+for (const confirmed of [true, false]) {
+  test(`1714 a previous topic stays out of its old rail after ${confirmed ? 'a confirmed move' : 'an exhaustive refresh'}`, async t => {
+    const { rail, host, item, page, queue } = fixture(t);
+    rail.pages.accept(page(['a'], 'a'));
+    rail.updateCurrent(item('b'));
+    const previous = rail.links.get('b');
+    rail.visitPrevious = rail.rowItems.get(previous);
+    rail.updateCurrent(item('a'));
+
+    queue.push(page(['a'], 'a'));
+    await rail.load(false, true);
+    assert.deepEqual(shown(host), ['a', 'b'], 'a partial read cannot disprove membership');
+    assert.equal(rail.links.get('b'), previous);
+
+    if (confirmed) {
+      previous.focus();
+      rail.removePlacements(['b']);
+      assert.deepEqual(shown(host), ['a'], 'an acknowledged move releases even a focused retained row');
+      queue.push(page(['a'], 'a'));
+    } else {
+      queue.push(page(['a']));
+    }
+    await rail.load(false, true);
+    assert.deepEqual(shown(host), ['a']);
+    assert.equal(rail.visitPrevious, null);
+  });
+}
+
 test('1336 a local close retires a new link before an outstanding list refresh', t => {
   const { rail, host } = fixture(t);
   const owner = { instanceId: 'i1', actor: 'tony', authority: {} };
