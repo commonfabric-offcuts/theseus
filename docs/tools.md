@@ -1038,6 +1038,13 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 
 `python3 tools/deploy.py admit SHA --config CONFIG` checks admission before a hosted judged run. The landing launcher calls `tools.deploy.admit(config, SHA)` before merge or combine. Direct-summary deployment checks again before its reporting and stop steps.
 
+[Express delivery](pipeline.md#express-delivery) lets one approved source
+ship alone even when ordinary work waits. The installed guard verifies the
+single item, frozen source, approval time and candidate ancestry. It records
+the ordinary pieces deferred by Express in `deferred_by_express`. An
+unclassified waiter still needs classification. Source Audit, producer
+verification, guarded paths, schema rehearsal and deploy checks still apply.
+
 The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict when producer context is supplied for a multi-item judged bundle, an approved blocking waiter, or explicit Dev lookahead. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter or lookahead, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
 
 Dev lookahead adds `--lookahead-artifact FILE` alongside `--producer-run`,

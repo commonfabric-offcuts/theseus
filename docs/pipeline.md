@@ -800,6 +800,46 @@ when enough observations exist, and what still needs to be checked. A
 forecast of a group is descriptive until it has evidence for the combined
 candidate. Showing it does not hold the ready fix.
 
+### Express delivery
+
+Use `aim-next express-set OUTCOME ITEM --expected REV --reason TEXT
+[--authority MESSAGE]` or `aim-next express-clear OUTCOME --expected REV
+[--authority MESSAGE]`. Read REV from `facts.release_options.revision` on
+Now (zero before a plan). These run `pipeline.express_set` with `item`,
+`reason` (1–200 characters) and optional `authority_message_id`, or
+`pipeline.express_clear` with just the optional citation. Both target
+`workspace_id` and require `release_plan_revision`. The owner can act
+directly. A member acting on the owner's instructions must cite a readable
+owner message in this outcome whose current text names the item number.
+A withdrawn Ask cannot authorize setting or clearing a mark. Check that
+the owner actually authorized the action before citing it.
+Core records the cited revision and checks it again as the setter at
+admission. An edit, withdrawal, removal or loss of access makes the mark
+stale, even if the words still mention the item. A later change leaves
+an admitted decision intact.
+
+One frozen, approved single-item piece waiting to combine can be marked.
+The item history records who marked it, why, and the authority. A second
+mark requires clearing the first. A change to the approved source leaves
+the mark visibly stale and confers no priority. A current mark takes the
+next release alone, ahead of saved choices. An open release or admitted
+merge keeps its original sources and admission until it finishes.
+
+Before merging one piece, the landing worker calls
+`pipeline.release_landing_gate` with the workspace, expected plan revision
+and `action: admit`. It binds the PR, base, source, piece, version, items
+and expected Express operation (null for normal order). The owner or
+coordinator can reserve the slot. Retry the same landing against this
+snapshot. Only its worker can clear that admission by operation ID after
+checking that the PR did not merge and the remote still names the base.
+Group landings retain their existing group gate. Combine inherits a
+reservation's decision or, when it comes first, makes the decision itself.
+Shipment records it and clears the plan mark.
+Waiting items retain approval order and need current carries and checks
+against the new Live predecessor.
+
+### Ordinary release plans
+
 An ordinary release plan keeps one checked group and the most recent choice
 for the outcome. `pipeline.release_group_record` takes `{workspace_id}`,
 the two ordered `piece_ids` and exact `sources`, the full `base_commit` and `candidate_commit`,

@@ -56,6 +56,11 @@ def current_merge_gate(record, live_base):
     return gate if gate and gate["base"] == live_base else None
 
 
+def current_landing_gate(record, live_base):
+    gate = record.get("landing_gate")
+    return gate if gate and gate["base"] == live_base else None
+
+
 def group_status(group, sources, live_base, now_ms, *, merge_admitted=False):
     if not group:
         return None
@@ -104,7 +109,7 @@ def _batch_ready_piece(piece, group_sources):
 
 
 def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
-                    record=None, sources=None, group_sources=None, live_base=None, shipped=False):
+                    record=None, sources=None, group_sources=None, live_base=None, shipped=False, express_current=False):
     record = record or {"revision": 0, "group": None, "selected": None}
     sources = sources or {}
     active_group_sources = sources if group_sources is None else group_sources
@@ -130,13 +135,32 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
         selected = dict(selected, status=result)
     options = {"revision": record["revision"], "single": None, "group": None,
                "selected": selected, "group_status": status}
+    landing = current_landing_gate(record, live_base)
+    mark = record.get("express")
+    if mark:
+        target = next((p for p in work_pieces if express_current and p["id"] == mark["piece_id"]), None)
+        state = "current" if target else "stale"
+        if (release_piece or landing or {}).get("express") == mark:
+            state = "release_in_progress"
+        elif target and (release_piece or gate or landing):
+            state = "queued"
+        options["express"] = dict(mark, status=state)
+        if state == "current":
+            duration = release_duration(stage_rows)
+            options.update(selected=None, group_status=None, single={
+                "items": _items(target), "estimated_live_ms": now_ms + duration if duration is not None else None,
+                "deploys_saved": 0, "blocker": target["forecast"]["waiting_on"],
+                "sources": [sources[target["id"]]] if target["id"] in sources else []})
+            return options
     if release_piece:
         if not selected:
-            return None
+            return options if mark or record["revision"] else None
         if shipped:
             return dict(options, selected=dict(selected, status="shipped"))
         in_progress = (record.get("transfer") or {}).get("piece_id") == release_piece["id"]
         return dict(options, selected=dict(selected, status="release_in_progress" if in_progress else "landing_slot_taken"))
+    if landing:
+        return dict(options, landing_gate=landing, selected=None, group_status=None)
     if gate:
         return dict(options, merge_gate=gate)
 
@@ -184,5 +208,5 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
                             "blocker": "companion_approval" if pending_approvals else "combined_evidence",
                             "approval_pending_items": pending_approvals}
     if options["single"] is None and options["group"] is None:
-        return options if group or selected else None
+        return options if mark or group or selected or record["revision"] else None
     return options

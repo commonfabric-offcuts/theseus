@@ -126,6 +126,24 @@ def proof(spec, piece, carry_read=None):
         freeze.get('by') or 'fable', clock(freeze['at_ms']))
 
 
+def require_express_source(spec, current):
+    """Check the current item again immediately before each non-group merge."""
+    gate = current.get('landing_gate')
+    if gate and any(gate[k] != spec[v] for k, v in (
+            ('source', 'source'), ('piece_id', 'piece'), ('base', 'base'), ('items', 'items'), ('pr', 'pr'))):
+        raise RuntimeError('Another landing already owns the merge')
+    mark = gate.get('express') if gate else current.get('express_required')
+    if not mark:
+        return
+    piece = current.get('piece') or {}
+    if (spec['items'] != [mark['item']] or spec['piece'] != mark['piece_id']
+            or piece.get('id') != mark['piece_id'] or spec.get('source') != mark['head_commit']
+            or (spec.get('carry') or spec.get('approved_head')) != mark['head_commit']
+            or (piece.get('freeze') or {}).get('head_commit') != mark['head_commit']
+            or (piece.get('approval') or {}).get('at_ms') != mark['approved_at_ms']):
+        raise RuntimeError(f"Express item {mark['item']} must land alone at its approved head")
+
+
 def merge_authority(spec, current, reuse_combine, carry_read=None):
     """Validate the bound piece and return the candidate authorization to compare on retry."""
     piece = current.get('piece') or {}
