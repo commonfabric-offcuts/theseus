@@ -65,7 +65,8 @@ test('1642 refresh, removal and reappearance change only the clock on the same r
   assert.equal(link.children[1], first);
   assert.ok(link.querySelector('.rail-pip'));
   assert.ok(link.querySelector('.rail-need'));
-  assert.equal(first.children[0].getAttribute('width'), '12');
+  assert.equal(first.children[0].getAttribute('title'), '');
+  assert.equal(first.children[0].children[0].getAttribute('width'), '12');
   assert.equal(first.getAttribute('aria-label'), 'Coming up: ' + first.title.replace('\n', '; '));
   assert.equal(f.rail.row(row), link);
   assert.equal(mark(), first);
@@ -136,6 +137,7 @@ for (const workspace of [false, true]) test('1642 ' + (workspace ? 'outcome' : '
   const rows = section.querySelectorAll('.wh-upcoming-row');
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.map(row => row.querySelector('.wh-upcoming-where').text), ['snoozed ask', 'cover action', 'wiki run']);
+  assert.equal(rows[0].querySelector('.wh-upcoming-what').text, (workspace ? 'Harbor forecast · ' : '') + 'Check the tide?');
   assert.equal(rows[1].querySelector('.wh-upcoming-what').text, (workspace ? 'Harbor forecast · ' : '') + action.what);
   const more = section.querySelector('button.wh-upcoming-more');
   assert.equal(more.text, '2 more in For you ›');
@@ -255,4 +257,65 @@ test('1642 snoozed previews use the named cover even when the badge points elsew
     assert.deepEqual(visits.splice(0), [['m-root', 'm-file']]);
     assert.match(notices.shift(), /no longer available/);
   }
+});
+
+test('1642 a cold jump expires after an empty reader page or scope change', async () => {
+  const opener = {}, active = {}, doc = { activeElement: active };
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    doc, openOutcome: () => true, scope: { opener, everywhere: true }, refresh() {},
+    readWorkspace: () => 'w', loadedWorkspace: 'w', list: { parentElement: {} },
+    paint() {}, seekTopicPage() {}, resetEmpty() {},
+    snoozedSection: { querySelector: () => ({ focus: () => assert.fail('stale focus') }) },
+  });
+  panel.openComingUp(opener, true);
+  assert.ok(panel.comingFocus);
+  panel.snoozed = undefined;
+  await turn();
+  assert.equal(panel.comingFocus, null);
+  panel.openComingUp(opener, true);
+  panel.showScope(false);
+  panel.snoozed = { count: 1, total: 1 };
+  await turn();
+  assert.equal(panel.comingFocus, null);
+  assert.equal(doc.activeElement, active);
+});
+
+test('1642 a settled or replaced preview cannot leave the Wheelhouse for its former dossier', async () => {
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = app.slice(app.indexOf('async function landOnTopicWait('), app.indexOf('// The header New act'));
+  for (const payload of [{ message_id: 'm-file', done: true }, { message_id: 'm-other' }]) {
+    const notices = [];
+    const context = vm.createContext({
+      topic: { id: 't' }, landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false,
+      topicUnavailable: false, authorityReviewPending: () => false, shell: {}, registry: {}, $() {}, showLine() {},
+      views: { dossierPaging: {} }, dossierRootForMessage: () => 'm-root', messageWindows: null,
+      releaseTopArrivals() {}, singleDossier: { enabled: true }, prepareSingleDossier: () => true,
+      coverOf: () => ({ payload, owner: 'me' }), feedMessages: () => new Map(), bootstrap: { actor: 'me' },
+      pendingPayload: p => !p.done, openSingleDossier: () => assert.fail('opened stale preview'),
+      stayedWhy(error) { if (error.cause) throw error.cause; notices.push(error.message); },
+    });
+    vm.runInContext(handler, context);
+    assert.equal(await context.landOnTopicWait('m-file', undefined, { preview: true }), false);
+    assert.match(notices[0], /preview is no longer waiting/);
+  }
+});
+
+test('1642 a delayed reader page gets one focus after paint, never on a later refresh', async () => {
+  const opener = {}, doc = { activeElement: {} }, sequence = [];
+  const toggle = {
+    getAttribute: () => 'false', click() { sequence.push('expand'); },
+    focus() { sequence.push('focus'); }, scrollIntoView() { sequence.push('scroll'); },
+  };
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    doc, openOutcome: () => true, outcomeOpener: opener, refresh() {},
+    readWorkspace: () => 'w', loadedWorkspace: 'w',
+  });
+  panel.openComingUp(opener, true);
+  panel.snoozed = { count: 2, total: 2 };
+  panel.snoozedSection = { querySelector: () => toggle };
+  sequence.push('paint');
+  await turn();
+  panel.snoozed = { count: 3, total: 3 };
+  await turn();
+  assert.deepEqual(sequence, ['paint', 'expand', 'focus', 'scroll']);
 });

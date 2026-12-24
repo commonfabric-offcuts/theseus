@@ -1,4 +1,4 @@
-// Run from the candidate and its control checkout: node ../src/tests/coming_up_1642_native.mjs OUT chromium|webkit [--before] [--quick [--desktop]] [--require-kinds]
+// Run from the candidate and its control checkout: node ../src/tests/coming_up_1642_native.mjs OUT chromium|webkit [--before] [--quick [--desktop]] [--require-kinds] [--with-for-you]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -164,7 +164,14 @@ try {
         await outcome.locator('a.nav-item[data-topic-id="lights"]').focus();
         await page.keyboard.press('ArrowDown');
         await clock.locator('.topic-clock-tip').waitFor();
-      } else await clock.hover();
+      } else {
+        await clock.hover();
+        assert.equal(await clock.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            ?.closest('[title]')?.getAttribute('title');
+        }), '', 'the hover target must suppress the duplicate native tooltip');
+      }
       const details = await clock.evaluate(el => ({
         size: el.firstChild.getBoundingClientRect().width, title: el.title, label: el.getAttribute('aria-label'),
         color: getComputedStyle(el).color, ink: getComputedStyle(el.parentElement).color,
@@ -195,6 +202,7 @@ try {
         assert.equal(await section.locator('.wh-label').textContent(), outcome ? 'Coming up · 4' : 'Coming up');
         if (!outcome) assert.equal(await wh.locator('.wh-moving + .wh-upcoming').count(), 1);
         assert.deepEqual(await section.locator('.wh-upcoming-where').allTextContents(), ['snoozed ask', 'cover action', 'wiki run']);
+        assert.equal(await section.locator('.wh-upcoming-what').first().textContent(), (outcome ? title + ' · ' : '') + text);
         assert.equal(await section.locator('.wh-upcoming-more').textContent(), '1 more in For you ›');
         assert.deepEqual(await section.locator('strong').allTextContents(), outcome ? [title, title, title] : []);
         const sizes = await section.locator('.wh-upcoming-row').evaluateAll(rows => rows.map(row => {
@@ -248,6 +256,20 @@ try {
         assert.equal(await focused.getAttribute('data-phase'), 'ready');
         await shot(full ? 'outcome-action' : 'topic-action');
         result.jumps.push('action');
+        if (!phone && !full) {
+          const sheet = page.locator('#messages [data-cover-window-source="' + root + '"]');
+          await sheet.getByRole('button', { name: 'Pop out cover' }).press('Enter');
+          const floating = page.locator('.message-window[data-window-cover="' + root + '"]');
+          await floating.waitFor();
+          const away = page.locator('#messages [data-center-dossier]:visible button[data-center-put-away]');
+          await away.click();
+          await page.locator('#messages .wh-upcoming-row').nth(1).click();
+          await floating.locator('[data-schedule-action="tide"]:focus').waitFor();
+          await shot('floating');
+          result.jumps.push('floating');
+          await page.locator('[data-cover-window-reference="' + root + '"] .message-window-return').click();
+          await floating.waitFor({ state: 'detached' });
+        }
         await press((await open(full)).locator('.wh-upcoming-row').nth(2));
         await page.locator('.wiki-page-frame').first().waitFor();
         await page.waitForURL(url => url.searchParams.get('wiki') === wikiId);

@@ -43,7 +43,10 @@ export function paintComingUp(section, { rows, total }, node, { workspaceId, cur
     row.dataset.whFocus = 'coming:' + href;
     const words = node('span', 'wh-upcoming-what');
     if (workspaceId) words.append(node('strong', '', item.topic_title), ' · ');
-    words.append(item.what);
+    // Core prefixes a snooze with the author's ID. The question itself
+    // needs the limited space here, especially beside the phone chip.
+    const ask = item.kind === 'snooze' && item.target.snooze_kind === 'ask';
+    words.append(ask ? item.what.replace(/^[^:]+: /u, '') : item.what);
     words.title = words.textContent;
     row.append(glyph('clock', section.ownerDocument, 12), node('span', 'wh-upcoming-when', when),
       words, node('span', 'wh-upcoming-where', where(item)));

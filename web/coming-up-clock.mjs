@@ -48,6 +48,12 @@ export function appendRailClock(link, lines) {
     line.dataset.when = ' · ' + when;
     tip.append(line);
   }
-  mark.append(glyph('clock', doc, 12), tip);
+  // Keep the title on the labelled clock. The actual pointer target
+  // opts out of inheriting it so only the styled tooltip opens on hover.
+  const face = doc.createElement('span');
+  face.className = 'topic-clock-face';
+  face.setAttribute('title', '');
+  face.append(glyph('clock', doc, 12));
+  mark.append(face, tip);
   link.append(mark);
 }

@@ -5943,8 +5943,16 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
         await loadAnchoredMessagePage(root, { dossier: true, current, windowReadStart: views.windowKnowledge });
       }
       if (!current()) return false;
-      // An explicit preview may be outside the automatic queue. Open it
-      // without restoring a saved Record position or waking its timer.
+      // Check the actual preview before switching away from the Wheelhouse.
+      // The source message can outlive its acceptance or replacement.
+      if (preview && singleDossier?.enabled) {
+        if (!await prepareSingleDossier(root, current) || !current()) return false;
+        const cover = coverOf(feedMessages().get(root));
+        if (!pendingPayload(cover?.payload) || cover.payload.message_id !== source || cover.owner !== bootstrap.actor) {
+          stayedWhy(Error('This preview is no longer waiting for you.'));
+          return false;
+        }
+      }
       const landed = preview && singleDossier?.enabled
         ? await openSingleDossier(root, { serial, still: current, focus: false, restore: false, allowKept: true })
         : await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed: preview, landWindow });
@@ -8332,7 +8340,9 @@ function runDossierMenuChoice(id, key, label, anchor) {
 function openDossierMenuRoute(id, route) {
   if (route.act === 'schedule') {
     if (retired || topicUnavailable || route.id !== topic?.id) return;
-    if (!focusCoverAction(dossierSection(id), id, route)) status('That scheduled action is no longer available.');
+    // A popped-out cover owns the live sheet. Never create a new window.
+    const floating = messageWindows?.hasDossierWindow(id) && messageWindows.openDossierWindow(id)?.cover;
+    if (!focusCoverAction(floating?.sheet ?? dossierSection(id), id, route)) status('That scheduled action is no longer available.');
     return;
   }
   const item = views?.messages.get(id), entry = messageEntries.get(id), anchor = entry && cardIn(entry);

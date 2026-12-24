@@ -520,6 +520,7 @@ export class ForYouWindow {
   // starts with both widened, even on a page without a current topic.
   openRail(opener, resume) {
     if (!this.phone.matches || this.fenced || this.sheet?.open) return false;
+    this.comingFocus = null;
     this.resumeRail = resume;
     if (!this.available()) { this.resumeRail = null; return false; }
     this.finishScope();
@@ -643,6 +644,7 @@ export class ForYouWindow {
 
   showScope(everywhere) {
     if (!this.scope || this.scope.everywhere === everywhere) return;
+    this.comingFocus = null;
     this.scope.everywhere = everywhere;
     this.resetEmpty();
     this.paint();
@@ -652,6 +654,7 @@ export class ForYouWindow {
   }
 
   changeOutcomeScope() {
+    this.comingFocus = null;
     if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
     else this.everywhere = !this.everywhere;
     this.closed = null;
@@ -738,6 +741,7 @@ export class ForYouWindow {
       if (!same()) return;
       if (error && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) return this.fence();
       if (!refreshing || (retry && !this.sheet?.open)) return;
+      this.comingFocus = null;
       this.retryRead = retry;
       this.readFailed = true;
       if (this.phone.matches) this.phoneAvailabilityChanged?.();
@@ -1136,6 +1140,20 @@ export class ForYouWindow {
     this.answerSection.hidden = !rows.length;
     this.answerMore.hidden = this.answerCursor == null;
     return rows.length > 0;
+  }
+
+  // A reader page may arrive separately from the first For you paint.
+  // Consume a jump on the next page, including an empty result, and let
+  // that paint restore its reading position before moving focus.
+  get snoozed() { return this.snoozedPage; }
+  set snoozed(page) {
+    this.snoozedPage = page;
+    const request = this.comingFocus;
+    if (request) queueMicrotask(() => {
+      if (this.comingFocus !== request) return;
+      this.comingFocus = null;
+      this.focusComingUp(request);
+    });
   }
 
   get hasSnoozed() {
@@ -1649,6 +1667,7 @@ export class ForYouWindow {
 
   hideSheet() {
     if (!this.sheet?.open) return;
+    this.comingFocus = null;
     this.arrivals?.stop();
     this.resetEmpty();
     this.sheetResize?.reset();
@@ -2143,14 +2162,6 @@ export class ForYouWindow {
       next = element.nextElementSibling;
     }
     this.scheduleSourceReads();
-    // Coming up can arrive after the first For you paint. Finish the jump
-    // only once its group exists, after the panel restores its scroll.
-    const jump = this.comingFocus;
-    if (jump && this.hasSnoozed) queueMicrotask(() => {
-      if (this.comingFocus !== jump) return;
-      this.comingFocus = null;
-      this.focusComingUp(jump);
-    });
   }
 
   sourceReadBody() {
@@ -3004,6 +3015,7 @@ export class ForYouWindow {
   }
 
   hideWindow() {
+    this.comingFocus = null;
     this.resetEmpty();
     this.arrivals?.stop();
     this.cancelTear();
@@ -3037,6 +3049,7 @@ export class ForYouWindow {
   }
 
   dispose() {
+    this.comingFocus = null;
     this.arrivals?.dispose();
     this.cancelTear();
     this.listeners.abort();

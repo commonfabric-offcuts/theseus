@@ -342,7 +342,8 @@
   color: color-mix(in srgb, currentColor 62%, transparent);
 }
 .topic-rail-clock ~ .rail-need { margin-inline-start: auto; }
-.topic-rail-clock > .glyph { width: 12px; height: 12px; }
+.topic-clock-face { display: inline-flex; }
+.topic-clock-face > .glyph { width: 12px; height: 12px; pointer-events: none; }
 .topic-clock-tip { display: none; }
 .topic-rail-clock:hover > .topic-clock-tip, .nav-item:focus-visible > .topic-rail-clock > .topic-clock-tip {
   display: block;
