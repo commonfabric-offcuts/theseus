@@ -759,6 +759,7 @@ class LiveStreamTests(unittest.TestCase):
     def test_a_writer_that_holds_its_lock_at_start_delays_the_feed_on_one_connection(self):
         self.stop()
         holder = sqlite3.connect(str(self.db), isolation_level=None)
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
         holder.execute("BEGIN EXCLUSIVE")
         opens, opened = self.count_opens()
         try:

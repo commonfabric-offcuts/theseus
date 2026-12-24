@@ -13,6 +13,7 @@ from typing import Any
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, manages_topic, organises, topic_management_roles, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .data_subjects import register_answer_words
+from . import journal
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -171,7 +172,7 @@ def _write_wait(db):
         raise StoreError("The selected write lock wait is not active")
 
 
-def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
+def _connect(path, busy_ms=READ_BUSY_MS, *, write=False, initializing=False, migrating=False):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
@@ -199,9 +200,16 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=%d" % busy_ms)
+        mode = journal.preferred()
+        if initializing and mode == "wal":
+            journal.select(db, mode)
         actual = {key: db.execute("PRAGMA " + key).fetchone()[0] for key in (
             "journal_mode", "synchronous", "fullfsync", "foreign_keys", "busy_timeout")}
-        if actual != {"journal_mode": "delete", "synchronous": 3, "fullfsync": 1,
+        # Only the operator can inspect an older DELETE database on the
+        # way to WAL. Normal opens check the file without changing it.
+        if migrating and actual["journal_mode"] == "delete":
+            mode = "delete"
+        if actual != {"journal_mode": mode, "synchronous": 3, "fullfsync": 1,
                       "foreign_keys": 1, "busy_timeout": busy_ms}:
             raise StoreError("The selected durability settings are not active")
         return db, actual
@@ -230,7 +238,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         binding, anchor = prepare_authority(authority_path, path, instance_id)
-        db, _ = _connect(path, write=True)
+        db, _ = _connect(path, write=True, initializing=True)
         try:
             db.execute("BEGIN IMMEDIATE")
             for statement in SCHEMA + DRAFT_SCHEMA + DELIVERY_SCHEMA + CONVERSATION_SCHEMA + RUNNER_SCHEMA + MEMORY_SCHEMA + MEDIA_SCHEMA + OPENING_SCHEMA + HOSTED_SCHEMA + TOPIC_STATE_SCHEMA + MESSAGE_TIME_SCHEMA + WAITING_ORDER_SCHEMA + MARK_SCHEMA + MESSAGE_INTENT_SCHEMA + ASK_WAIT_SCHEMA + WORK_SCHEMA + WRITTEN_SCHEMA + COLOR_SCHEMA + DELIVERY_TOPIC_FRESH + ACTIVITY_SCHEMA + MEMORY_READ_SCHEMA + RESPONSIBILITY_SCHEMA + SOURCE_SCHEMA + WAKE_HEALTH_SCHEMA + RELEASE_SCHEMA + OTHERS_SCHEMA + TURN_ACTIVITY_BACKFILL + WHISPER_SCHEMA + STANDING_SCHEMA + PIPELINE_SCHEMA + CHECKS_SCHEMA + PROBLEMS_SCHEMA + KINDS_SCHEMA + list(PIPELINE_DECIDED_AGAIN_UP) + PIPELINE_FACTS_SCHEMA + HEALTH_SCHEMA + REACTION_SCHEMA + ORDER_SCHEMA + BLOCKS_SCHEMA + MEMORY_DRAFT_SCHEMA + MESSAGE_EDIT_UP + EDIT_SESSION_UP + JUDGMENT_SCHEMA + INVITATIONS_SCHEMA + TOOLS_SCHEMA + ENDS_SCHEMA + TOPIC_POSITION_SCHEMA + WRITER_SCHEMA + COVER_WAIT_SCHEMA + MEMORY_ACTION_SCHEMA + MOVE_SCHEMA + ASK_COVER_SCHEMA + DOSSIER_ORDER_SCHEMA + WITHDRAWAL_SCHEMA + REQUEST_UP + QUESTION_SCHEMA + ANSWER_UP + REMOVAL_UP + OUTCOME_COLOR_SCHEMA + FREEZE_SCHEMA + SOURCE_COVER_SCHEMA + DIM_SCHEMA + SEAT_SCHEMA + END_SCHEMA + LINK_SCHEMA + ACT_TRASH + EXCHANGE_UP + TEMPLATE_SCHEMA + MEMORY_TRANSFER_SCHEMA + SETTINGS_SCHEMA + EDIT_ECHO_UP + SCHEDULE_UP:

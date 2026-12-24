@@ -205,6 +205,7 @@ class PublicationCase(unittest.TestCase):
 
     def test_sqlite_busy_is_not_missing_or_a_completed_intent(self):
         with sqlite3.connect(str(self.db), isolation_level=None) as db:
+            db.execute('PRAGMA locking_mode=EXCLUSIVE')
             db.execute('BEGIN EXCLUSIVE')
             try:
                 error = self.refused(lambda: publication.prepare_publication_intent(self.request), 'DATABASE_BUSY')

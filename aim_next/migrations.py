@@ -19,7 +19,7 @@ from .answer_delivery import ANSWER_UP, ANSWER_DOWN, ANSWER_OCCUPIED
 from .questions import QUESTION_SCHEMA, QUESTION_DOWN, QUESTION_OCCUPIED
 from .refresh_delivery import REQUEST_UP, REQUEST_DOWN, REQUEST_OCCUPIED
 from .removal import REMOVAL_UP, REMOVAL_DOWN, REMOVAL_OCCUPIED
-from . import media_removal
+from . import journal, media_removal
 from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
@@ -386,23 +386,28 @@ def _plan(stored, target):
     return [(down, occupied) for _, _, _, down, occupied in reversed(STEPS[end:start])]
 
 
-def migrate(db_path, instance_id, binding, target=None):
+def migrate(db_path, instance_id, binding, target=None, *, journal_mode=None):
     """Move one bound instance to target (default SCHEMA_VERSION) in a single transaction.
 
     A step back runs only while the newer version holds no records the older
     one cannot keep; the commit sequence still advances, never rewinds."""
     from .store import SCHEMA_VERSION, Store, _connect, commit_identity_intact
     _identifier(instance_id, "instance_id")
+    if journal_mode is not None:
+        if target is not None or journal_mode not in ('wal', 'delete'):
+            raise MigrationError("INVALID_REQUEST", "Select a journal separately from a schema change")
+        if journal_mode == 'wal' and journal.preferred() != 'wal':
+            raise MigrationError("SQLITE_UNSUPPORTED", "Select a SQLite runtime with the WAL reset fix")
     target = SCHEMA_VERSION if target is None else target
     authority = Authority(Path(db_path).resolve(), instance_id, binding)
     try:
         # Holding the guard also keeps a runner from starting mid-upgrade.
-        guard = authority.runner_guard("schema-migration").__enter__()
+        guard = authority.runner_guard("schema-migration", exclusive=journal_mode is not None).__enter__()
     except GuardBusy as error:
         raise MigrationError("RUNNER_GUARD_HELD", "A runner holds this authority; stop it before upgrading") from error
     db, committing = None, False
     try:
-        db, _ = _connect(authority.db_path)
+        db, runtime = _connect(authority.db_path, migrating=True)
         db.execute("BEGIN IMMEDIATE")
         # A step may rebuild a table that others reference (message_acts, under refresh_requests): references are
         # checked once, when the whole move commits, not while a table is between its two layouts. SQLite turns
@@ -425,8 +430,21 @@ def migrate(db_path, instance_id, binding, target=None):
         if any(metadata.get(key) != value for key, value in authority.binding.items()):
             raise MigrationError("AUTHORITY_CHANGED", "Binding changed: activate a recovery copy at a new path")
         result = {"instance_id": instance_id, "from_version": stored, "schema_version": target}
-        broken_before = set(db.execute("PRAGMA foreign_key_check").fetchall())
         finish = unfinished(db, stored)
+        if journal_mode is not None:
+            if stored != target or finish:
+                raise MigrationError("SCHEMA_UNSUPPORTED", "Finish the schema upgrade before changing journal mode")
+            # SQLite cannot change the persistent journal in a transaction.
+            # The exclusive authority and runner locks span both operations.
+            db.rollback()
+            guard.verify()
+            if runtime["journal_mode"] != journal_mode:
+                try:
+                    journal.select(db, journal_mode)
+                except (sqlite3.Error, StoreError) as error:
+                    raise AuthorityError("JOURNAL_UNCONFIRMED", "Journal change unconfirmed. Keep services stopped and repeat the selection") from error
+            return dict(result, migrated=False, journal_mode=journal_mode)
+        broken_before = set(db.execute("PRAGMA foreign_key_check").fetchall())
         if stored == target and not finish:
             return dict(result, migrated=False)
         for statements, occupied in [(finish, None)] + (_plan(stored, target) if stored != target else []):

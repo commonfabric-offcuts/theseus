@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest import mock
 
+from aim_next import journal
 from aim_next import store as store_module
 from aim_next.authority import AuthorityError
 from aim_next.contract import Refusal, StoreError
@@ -119,7 +120,7 @@ class ScheduleCase(runner_tests.RunnerCase):
         return result
 
     def test_fixture_health(self):
-        self.assertEqual(self.sql("PRAGMA journal_mode"), [("delete",)])
+        self.assertEqual(self.sql("PRAGMA journal_mode"), [(journal.preferred(),)])
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE state='pending'"), [(1,)])
         self.assertEqual(self.sql("SELECT state,version FROM runner_state"), [("idle", 1)])
         self.assertEqual(self.pending()["items"][0]["recipient_id"], "agent-a")
@@ -127,7 +128,7 @@ class ScheduleCase(runner_tests.RunnerCase):
     def test_connect_success_leaves_handle_owned_by_caller(self):
         with observed_connections() as observed:
             db, runtime = store_module._connect(self.path)
-            self.assertEqual(runtime, dict(journal_mode="delete", synchronous=3, fullfsync=1,
+            self.assertEqual(runtime, dict(journal_mode=journal.preferred(), synchronous=3, fullfsync=1,
                                            foreign_keys=1, busy_timeout=250))
             self.assertEqual(db.close_calls, 0)
             self.assertEqual(tuple(db.execute("SELECT 1").fetchone()), (1,))
@@ -198,6 +199,8 @@ class ScheduleCase(runner_tests.RunnerCase):
         writer = sqlite3.connect(str(self.path), isolation_level=None)
         try:
             for begin, busy in (("BEGIN IMMEDIATE", False), ("BEGIN EXCLUSIVE", True)):
+                if busy:
+                    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
                 try:
                     with observed_connections() as observed:
@@ -307,7 +310,7 @@ class ScheduleCase(runner_tests.RunnerCase):
                 self.path.rename(replacement)
                 original.rename(self.path)
 
-    def test_single_snapshot_blocks_interleaved_commit_between_schedule_queries(self):
+    def test_single_snapshot_is_stable_across_interleaved_schedule_writes(self):
         expected = self.expected_schedule()
         writer = sqlite3.connect(str(self.path), isolation_level=None, timeout=0)
         attempted = []
@@ -317,9 +320,12 @@ class ScheduleCase(runner_tests.RunnerCase):
                 writer.execute("BEGIN IMMEDIATE")
                 writer.execute("UPDATE runner_state SET version=version+1")
                 writer.execute("UPDATE recipient_schedule SET next_due_ms=next_due_ms+100")
-                with self.assertRaises(sqlite3.OperationalError) as caught:
+                if journal.preferred() == "wal":
                     writer.commit()
-                self.assertIn("locked", str(caught.exception))
+                else:
+                    with self.assertRaises(sqlite3.OperationalError) as caught:
+                        writer.commit()
+                    self.assertIn("locked", str(caught.exception))
                 attempted.append(True)
         try:
             with observed_connections(after=interleave):

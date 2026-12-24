@@ -783,12 +783,14 @@ class WatchReadingCase(AgentVerbCase):
         original_wait = watch.wait
 
         def wait(timeout):
+            blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
             blocker.execute("BEGIN EXCLUSIVE")
             return original_wait(timeout)
         watch.wait = wait
         agent.watch_changes(watch)
         self.assertTrue(blocker.in_transaction, "the lock was never released")
         blocker.rollback()
+        blocker.close()
         # The baseline and the pending deliveries are read, then the locked read.
         self.assertEqual(reads, [None, None, "DATABASE_BUSY"])
         self.assertEqual(self.stdout.getvalue(), "watching agent-b from change %s\n" % self.store.view(
@@ -824,6 +826,7 @@ class WatchReadingCase(AgentVerbCase):
 
         def view(actor, name, args):
             if name == "deliveries" and not blocker.in_transaction:
+                blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
                 blocker.execute("BEGIN EXCLUSIVE")
                 watch.stopped = True  # SIGTERM arrives while the lock is held
             return original(actor, name, args)

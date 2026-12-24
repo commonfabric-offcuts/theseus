@@ -152,8 +152,8 @@ class Authority:
     def shared(self):
         return AuthorityFence(self)
 
-    def runner_guard(self, runner_id):
-        return RunnerGuard(self, runner_id)
+    def runner_guard(self, runner_id, *, exclusive=False):
+        return RunnerGuard(self, runner_id, exclusive=exclusive)
 
     def wait_for_runner_guard(self):
         """Wait for the runner guard without opening SQLite or holding the authority fence while waiting."""
@@ -205,8 +205,9 @@ class Authority:
 
 
 class AuthorityFence:
-    def __init__(self, authority):
+    def __init__(self, authority, *, exclusive=False):
         self.authority = authority
+        self._exclusive = exclusive
         self._fd = None
         self.record = None
 
@@ -216,7 +217,7 @@ class AuthorityFence:
         try:
             self._fd = _open_private(Path(str(self.authority.path) + ".lock"), os.O_RDWR)
             try:
-                fcntl.flock(self._fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(self._fd, (fcntl.LOCK_EX if self._exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise AuthorityError("AUTHORITY_BUSY", "Authority is being changed; reconcile this attempt later", retryable=True)
             self.record = self.authority._validate(self._fd)
@@ -250,8 +251,8 @@ class AuthorityFence:
 
 
 class RunnerGuard(AuthorityFence):
-    def __init__(self, authority, runner_id):
-        super().__init__(authority)
+    def __init__(self, authority, runner_id, *, exclusive=False):
+        super().__init__(authority, exclusive=exclusive)
         self.runner_id = _identifier(runner_id, "runner_id")
         self._runner_fd = None
         self._generation = None

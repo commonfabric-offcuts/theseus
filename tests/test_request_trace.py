@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from aim_next import journal
 from aim_next import Store, initialize
 
 
@@ -86,7 +87,7 @@ class RequestTraceTests(unittest.TestCase):
             self.assertNotIn('error', self.view())
         self.assertEqual(self.trace.stat().st_size, limit)
 
-    def test_busy_commit_and_its_overlapping_reader_keep_their_original_results(self):
+    def test_commit_and_its_overlapping_reader_keep_their_original_results(self):
         checkout = Path(__file__).resolve().parent.parent
         reader = r"""
 from pathlib import Path
@@ -110,19 +111,26 @@ finally:
                 try:
                     with patch('aim_next.store.WRITE_BUSY_MS', 30):
                         result = self.create()
-                    self.assertEqual(result['error']['code'], 'DATABASE_BUSY')
-                    self.assertFalse(result['recorded'])
+                    if journal.preferred() == 'wal':
+                        self.assertEqual(result['status'], 'committed')
+                    else:
+                        self.assertEqual(result['error']['code'], 'DATABASE_BUSY')
+                        self.assertFalse(result['recorded'])
                 finally:
                     child.stdin.write('release\n')
                     child.stdin.flush()
                     self.assertEqual(child.wait(timeout=5), 0)
             records = self.records()
-            self.assertEqual(self.create()['status'], 'committed', 'retry the same previously refused operation')
+            self.assertEqual(self.create()['status'], 'committed', 'retry the same operation')
         write, = records['command/workspace.create']['transactions']
         active, = records['view/test_read_hold']['transactions']
-        self.assertEqual(write['commit_result'], 'busy')
-        self.assertEqual(write['result'], 'rolled_back')
-        self.assertGreaterEqual(write['commit_duration_ns'], 20_000_000)
+        if journal.preferred() == 'wal':
+            self.assertEqual(write['commit_result'], 'ok')
+            self.assertEqual(write['result'], 'committed')
+        else:
+            self.assertEqual(write['commit_result'], 'busy')
+            self.assertEqual(write['result'], 'rolled_back')
+            self.assertGreaterEqual(write['commit_duration_ns'], 20_000_000)
         self.assertLess(active['first_statement']['at_ns'], write['commit_at_ns'])
         self.assertGreaterEqual(active['end_at_ns'], write['end_at_ns'])
         self.assertNotEqual(records['command/workspace.create']['pid'], records['view/test_read_hold']['pid'])
@@ -150,8 +158,11 @@ with sqlite3.connect(uri, uri=True, isolation_level=None) as db:
                     self.assertEqual(child.stdout.readline(), 'held\n')
                     try:
                         reader.execute('BEGIN')
-                        with self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
-                            reader.execute('SELECT count(*) FROM metadata').fetchone()
+                        if journal.preferred() == 'wal':
+                            self.assertGreater(reader.execute('SELECT count(*) FROM metadata').fetchone()[0], 0)
+                        else:
+                            with self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
+                                reader.execute('SELECT count(*) FROM metadata').fetchone()
                         reader.rollback()
                     finally:
                         child.stdin.write('release\n')
@@ -160,7 +171,7 @@ with sqlite3.connect(uri, uri=True, isolation_level=None) as db:
             finally:
                 reader.close()
         blocked, = self.records()['view/blocked_read_test']['transactions']
-        self.assertEqual(blocked['first_statement']['result'], 'busy')
+        self.assertEqual(blocked['first_statement']['result'], 'ok' if journal.preferred() == 'wal' else 'busy')
         self.assertEqual(blocked['result'], 'rolled_back')
 
     def test_trace_file_append_runs_after_read_and_write_locks_are_released(self):

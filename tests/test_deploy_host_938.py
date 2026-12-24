@@ -374,6 +374,7 @@ class DeployHost938Case(HostCase):
                 if server_exits == [None]:
                     writer = sqlite3.connect(str(self.db), isolation_level=None)
                     try:
+                        writer.execute('PRAGMA locking_mode=EXCLUSIVE')
                         writer.execute('BEGIN EXCLUSIVE')
                         return real(argv, **kwargs)
                     finally:

@@ -838,6 +838,8 @@ class AgentCLICorrectionCase(AgentCLIBase):
         try:
             self.assertEqual(self.invoke("binding")[0], 0)
             for begin in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+                if begin == "BEGIN EXCLUSIVE":
+                    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
                 with self.subTest(site="profile", begin=begin):
                     try:
@@ -847,13 +849,15 @@ class AgentCLICorrectionCase(AgentCLIBase):
                         else:
                             self.assertEqual(code, 0)
                     finally:
-                        writer.rollback()
+                        writer.close()
+                writer = sqlite3.connect(str(self.path), isolation_level=None)
                 self.assertEqual(self.invoke("binding")[0], 0)
             payload = json.dumps(self.request("command", self.memory_command())).encode()
             class LockOnInput(io.BytesIO):
                 locked = False
                 def read(source, count):
                     if not source.locked:
+                        writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                         writer.execute("BEGIN EXCLUSIVE")
                         source.locked = True
                     return super().read(count)
@@ -862,7 +866,7 @@ class AgentCLICorrectionCase(AgentCLIBase):
                     code, result, diagnostic = self.invoke("command", source=LockOnInput(payload))
                     self.assert_open_refusal(code, result, diagnostic, "DATABASE_BUSY", True)
                 finally:
-                    writer.rollback()
+                    writer.close()
             self.assertEqual(self.invoke("binding")[0], 0)
             self.assertEqual(self.records(), before)
             code, result, _ = self.invoke("command", self.memory_command())
