@@ -1239,3 +1239,119 @@ test('when the current topic accounts for its whole outcome, only the topic has 
     assert.equal(fy.outcomeScope([], 0).label, 'Show open outcomes ›');
   } finally { fy.dispose(); }
 });
+
+for (const path of ['Show', 'Show more', 'Show then live refresh']) {
+  test(path + ' keeps a focused wait beyond the first six through refresh and a rail change', async () => {
+    const { fy, setRead, doc } = makeEnv([]);
+    const [topic, other] = sampleItems();
+    const build = Array.from({ length: 6 }, (_, i) => ({ ...other, workspace_id: 'w2', root_id: 'build' + i }));
+    const open = [{ id: 'w1', title: 'First' }, { id: 'w2', title: 'Build' }];
+    const empty = { id: 'w3', title: 'No waits' };
+    fy.workspace = 'w1';
+    fy.setTopic('t1', 'Here', 1);
+    fy.setOutcomes(open);
+    const reads = [];
+    let current = topic, edge = [-500, 0, -5];
+    setRead(async args => {
+      reads.push(args);
+      const selected = args.workspace_ids ?? [args.workspace_id];
+      const counts = { w1: current ? 1 : 0, w2: 6, w3: 0 };
+      const count = selected.reduce((sum, id) => sum + counts[id], 0);
+      const first = selected.includes('w2') && !args.cursor;
+      return { counts, count, items: first ? build : current ? [current] : [],
+        next_cursor: first && count > 6 ? edge : null };
+    });
+    try {
+      await fy.load();
+      fy.frame.state.folded = false;
+      fy.paint();
+      assert.equal(fy.rows.size, 6);
+      if (path === 'Show more') await fy.load(fy.cursor);
+      else await fy.list.querySelector('.for-you-group-show').onclick();
+      assert.equal(fy.rows.size, 7);
+      const row = fy.rows.get('r1');
+      const link = row.element.querySelector('.for-you-dossier');
+      link.focus();
+      const retained = () => {
+        assert.equal(fy.rows.get('r1')?.element === row.element, true, 'replaced the opened topic row');
+        assert.equal(doc.activeElement === link && link.isConnected, true, 'lost row focus');
+        assert.equal(fy.readRows.get('r1'), 't1');
+        assert.equal(fy.rows.size, 7);
+        assert.equal(fy.count, 7);
+      };
+      if (path === 'Show then live refresh') {
+        await fy.load();
+        retained();
+      }
+      for (const selection of [[...open, empty], open]) {
+        edge = [-400, 0, -4];
+        reads.length = 0;
+        fy.setOutcomes(selection);
+        assert.equal(fy.cursor, null);
+        await fy.load();
+        assert.equal(reads.length, 1);
+        assert.ok(!reads[0].cursor);
+        assert.deepEqual(fy.cursor, edge);
+        retained();
+      }
+      current = { ...topic, title: 'Revised topic wait' };
+      await fy.load();
+      assert.equal(fy.rows.get('r1')?.item.title, current.title);
+      assert.equal(fy.rows.size, 7);
+      assert.deepEqual(fy.cursor, edge);
+      current = null;
+      await fy.load();
+      assert.equal(fy.rows.has('r1'), false);
+      assert.equal(fy.count, 6);
+    } finally { fy.dispose(); }
+  });
+}
+
+test('one Show more advances past retained pages, and a late group refresh cannot put back a folded outcome', async () => {
+  const { fy, setRead } = makeEnv([]);
+  const [one, two] = sampleItems();
+  const build = { ...two, root_id: 'build', workspace_id: 'w2' };
+  const last = { ...one, root_id: 'last' };
+  const open = [{ id: 'w1', title: 'First' }, { id: 'w2', title: 'Build' }];
+  const first = { count: 4, counts: { w1: 3, w2: 1 }, items: [one], next_cursor: [-300, 0, -3] };
+  const second = { ...first, items: [build, two], next_cursor: [-200, 0, -2] };
+  const third = { ...first, items: [last], next_cursor: null };
+  fy.workspace = 'w1';
+  fy.setOutcomes(open);
+  setRead(async args => {
+    return !args.cursor ? first : args.cursor[0] === -300 ? second : third;
+  });
+  try {
+    await fy.load();
+    await fy.load(fy.cursor);
+    fy.setOutcomes([...open, { id: 'w3', title: 'Empty' }]);
+    await fy.load();
+    assert.deepEqual([...fy.rows.keys()], ['r1', 'build', 'r2']);
+    await fy.load(fy.cursor);
+    assert.deepEqual([...fy.rows.keys()], ['r1', 'build', 'r2', 'last']);
+    assert.equal(fy.cursor, null);
+    assert.equal(fy.pages, 3);
+
+    fy.setOutcomes(open);
+    await fy.load();
+    const { promise: requested, resolve: started } = Promise.withResolvers();
+    const { promise: delayed, resolve: release } = Promise.withResolvers();
+    setRead(async args => {
+      if (!args.cursor) return first;
+      started(args);
+      return delayed;
+    });
+    const pending = fy.load();
+    const args = await requested;
+    assert.deepEqual(args.workspace_ids, ['w1', 'w2']);
+    assert.deepEqual(args.cursor, first.next_cursor);
+    fy.setOutcomes([open[0]]);
+    setRead(async () => ({ count: 3, items: [one, two, last], next_cursor: null }));
+    await fy.load();
+    release(second);
+    await pending;
+    assert.deepEqual([...fy.rows.keys()], ['r1', 'r2', 'last']);
+    assert.equal(fy.count, 3);
+    assert.equal(fy.cursor, null);
+  } finally { fy.dispose(); }
+});

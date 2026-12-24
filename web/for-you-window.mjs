@@ -406,6 +406,7 @@ export class ForYouWindow {
     this.readFailed = false;
     this.pages = 1;
     this.cursor = this.openedThrough = null;
+    this.groupCursors?.clear();
     this.answerCursor = this.checkingCursor = null;
     this.refreshPending = this.wantsCheckingMore = false;
     this.allPagesOpen = this.wantsMore = false;
@@ -661,6 +662,30 @@ export class ForYouWindow {
     this.updateEmptyTimer();
   }
 
+  // A rail change resets the combined cursor, but waits the reader already
+  // opened can still belong to the new selection, beyond its first page.
+  openedWaits(items, workspace, answer) {
+    const remaining = new Map(Array.isArray(workspace)
+      ? workspace.map(id => [id, answer.counts?.[id] ?? 0]) : [[workspace, answer.count]]);
+    const seen = new Set();
+    for (const item of items) {
+      if (isNotice(item)) continue;
+      seen.add(rowId(item));
+      remaining.set(item.workspace_id, remaining.get(item.workspace_id) - 1);
+    }
+    const opened = new Map();
+    for (const [key, row] of this.rows) {
+      const id = row.listWorkspace;
+      if (!this.refreshingRail && !this.groupCursors?.has(id)) continue;
+      if (!(remaining.get(id) > 0) || seen.has(key) || !this.readRows.has(key) ||
+          isNotice(row.item) || row.restoring || row.result || row.superseded || this.answeredRow(row.item)) continue;
+      if (!opened.has(id)) opened.set(id, []);
+      opened.get(id).push(row.item);
+      remaining.set(id, remaining.get(id) - 1);
+    }
+    return opened;
+  }
+
   async load(cursor = null, foreground = false, openingRail = null) {
     const available = () => (!openingRail || openingRail()) && this.available({ railAction: Boolean(openingRail) });
     if (!available()) return;
@@ -698,14 +723,60 @@ export class ForYouWindow {
       if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return listFailure();
       after = answer.next_cursor;
       pages++;
-      // A new row at the top can displace an opened row to the next page.
-      // Cover the extent already displayed, including an opened last page.
-    } while (refreshing && after != null &&
-      (this.allPagesOpen || pages < this.pages || beforeCursor(after, this.openedThrough)));
+      // A refresh covers the old extent, including a displaced last row.
+      // More can meet entire pages already visible after Show or a rail
+      // change. Advance past them within the same click.
+    } while (after != null && (refreshing
+      ? this.allPagesOpen || pages < this.pages || beforeCursor(after, this.openedThrough)
+      : this.groupCursors?.size && answer.items.every(item => this.rows.has(rowId(item)))));
+
+    const groupCursors = new Map();
+    if (refreshing && after != null && workspace && this.loadedWorkspace && !this.fenced &&
+        (this.refreshingRail || this.groupCursors?.size)) {
+      const opened = this.openedWaits(items, workspace, answer);
+      if (this.refreshingRail) {
+        // Exactly one read for a settled rail selection. Preserve its existing
+        // rows by ID, never a cursor belonging to the previous selection.
+        for (const [id, waits] of opened) {
+          items.push(...waits);
+          groupCursors.set(id, null);
+        }
+      } else {
+        // Live updates must revalidate those rows, including direct Show
+        // results. The arrival order is global. Resume at the fresh page
+        // boundary for only the groups that still need rows, in one batch.
+        let edge = after;
+        while (opened.size && edge != null) {
+          const ids = [...opened.keys()].sort();
+          const args = this.readArgs(edge, { workspace: ids.length === 1 ? ids[0] : ids });
+          let page;
+          try {
+            page = await this.read(args, this.listeners.signal, foreground, same);
+          } catch (error) {
+            return listFailure(error);
+          }
+          if (!same()) return;
+          if (!Array.isArray(page?.items) || (page.next_cursor != null && !beforeCursor(edge, page.next_cursor))) {
+            return listFailure();
+          }
+          for (const item of page.items) {
+            const id = item.workspace_id;
+            if (isNotice(item) || !opened.has(id)) continue;
+            learnReopenedWait(this.doc, item.wait);
+            items.push(item);
+            groupCursors.set(id, null);
+            const waits = opened.get(id);
+            waits.pop();
+            if (!waits.length) opened.delete(id);
+          }
+          edge = page.next_cursor;
+        }
+      }
+    }
 
     if (!refreshing) {
       // Topic scope can also discover pages the reader is now looking at.
-      this.pages++;
+      this.pages += pages;
     } else {
       this.pages = Math.max(this.pages, pages);
     }
@@ -842,7 +913,7 @@ export class ForYouWindow {
     }
     const hadSnoozed = this.hasSnoozed;
     if (refreshing) {
-      this.groupCursors?.clear();
+      this.groupCursors = groupCursors;
       this.snoozed = checking?.snoozed;
       retireReplacedTimers(snoozeOwner(), this.snoozed?.items);
     }
@@ -1838,7 +1909,7 @@ export class ForYouWindow {
       (row.result || row.collapsing || row.donePosition != null || keepsDraft || !this.answeredRow(row.item));
   }
 
-  // Only a reader's explicit Show action reads an individual outcome. Its
+  // Show reads an individual outcome on demand. Its
   // first waits are a prefix of that outcome in the combined stream. Keep
   // the combined cursor and counts intact; More reuses these rows by ID.
   async showGroup(id, heading, button) {

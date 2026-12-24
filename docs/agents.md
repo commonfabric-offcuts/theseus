@@ -1018,7 +1018,9 @@ topic, then by outcome in sidebar order with the current outcome first.
 Outcome headings show full totals even when more pages remain. Use Show
 under a heading to read that outcome’s next page of waits directly. Show
 more continues through the whole selection without repeating those rows.
-The byline counts waits outside the selection. If it exceeds 64 outcomes,
+Opening or folding another outcome keeps revealed waits in the outcomes
+that stay selected. Live updates recheck those waits even when they are
+beyond the first page. The byline counts waits outside the selection. If it exceeds 64 outcomes,
 the window shows the current outcome alone.
 
 The topic header still opens the topic's waits. The line below the list

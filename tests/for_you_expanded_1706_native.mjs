@@ -62,20 +62,22 @@ try {
     assert.deepEqual(reads.at(-1).workspace_ids, build);
     assert.deepEqual(await headingTexts(), pair);
     const show = panel.locator('.for-you-group-show');
-    assert.deepEqual(await show.allTextContents(), ['Show 2 ›', 'Show 2 ›']);
-    const n = await rows.count();
-    assert.ok(n > 0 && n < 78);
-    assert.deepEqual(await waitNames(), buildRows(n));
+    // The four waits already on screen remain above the first six Build
+    // rows. The combined stream will eventually reach those waits again.
+    const local = ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3'];
+    assert.equal(await show.count(), 0);
+    assert.deepEqual(await waitNames(), [...local, ...buildRows(6)]);
     await more.click();
-    await rows.nth(n).waitFor();
+    await rows.nth(10).waitFor();
     assert.deepEqual(await headingTexts(), pair);
-    assert.deepEqual(await waitNames(), buildRows(await rows.count()));
+    assert.deepEqual(await waitNames(), [...local, ...buildRows(await rows.count() - local.length)]);
     assert.deepEqual(reads.at(-1).workspace_ids, build);
     assert.ok(reads.at(-1).cursor);
     while (await more.isVisible()) {
       const length = await rows.count();
       await more.click();
-      await rows.nth(length).waitFor();
+      if (length === 82) await more.waitFor({ state: 'hidden' });
+      else await rows.nth(length).waitFor();
     }
     assert.deepEqual(await headingTexts(), pair);
     assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...buildRows(78)]);
@@ -97,6 +99,39 @@ try {
       const timer = setTimeout(() => reject(Error('Missing For you read')), 10000);
       intercept = resume => { clearTimeout(timer); resolve(resume); };
     });
+    // Move focus and the pointer back into the list while a refresh is in flight.
+    // The same dossier stays under them until the Build outcome is folded.
+    const dossier = name => panel.locator('.for-you-dossier').filter({ has: page.getByText(name, { exact: true }) });
+    const mark = dossier('Wait 80');
+    const hold = async (id, target = mark) => {
+      const pending = pauseNext();
+      await toggle(id);
+      const resume = await pending;
+      await target.focus();
+      await target.hover();
+      await page.waitForTimeout(550);
+      const top = (await target.boundingBox()).y;
+      await resume();
+      return top;
+    };
+    const checkRetained = async label => {
+      const target = dossier('Wait 2');
+      const original = await target.elementHandle();
+      const before = await waitNames();
+      for (const ids of [all, build]) {
+        const start = reads.length;
+        const top = await hold('for-you-empty', target);
+        await page.waitForTimeout(300);
+        assert.equal(reads.length, start + 1);
+        assert.deepEqual(reads.at(-1).workspace_ids, ids);
+        assert.ok(!reads.at(-1).cursor);
+        assert.deepEqual(await waitNames(), before);
+        assert.ok(await original.evaluate(e => e.isConnected && document.activeElement === e));
+        assert.ok(Math.abs((await target.boundingBox()).y - top) < 1);
+        if (ids === all) await capture(label);
+      }
+    };
+    await checkRetained('more-retained');
     const stale = pauseNext();
     await toggle('for-you-empty');
     const release = await stale;
@@ -121,20 +156,6 @@ try {
     assert.equal(reads.length, burst + 1);
     assert.deepEqual(reads.at(-1).workspace_ids, build);
 
-    // Move focus and the pointer back into the list while a refresh is in flight.
-    // The same dossier stays under them until the Build outcome is folded.
-    const mark = rows.nth(2).locator('.for-you-dossier');
-    const hold = async (id, target = mark) => {
-      const pending = pauseNext();
-      await toggle(id);
-      const resume = await pending;
-      await target.focus();
-      await target.hover();
-      await page.waitForTimeout(550);
-      const top = (await target.boundingBox()).y;
-      await resume();
-      return top;
-    };
     const top = await hold('for-you-empty');
     await page.waitForTimeout(300);
     assert.deepEqual(reads.at(-1).workspace_ids, all);
@@ -148,7 +169,7 @@ try {
     assert.ok(await title.evaluate(e => e === document.activeElement));
 
     // Removing the last extra outcome removes two headings above this row.
-    const retained = panel.locator('.for-you-dossier').filter({ has: page.getByText('Wait 4', { exact: true }) });
+    const retained = dossier('Wait 4');
     const priorTop = await hold('for-you-empty', retained);
     await headings.first().waitFor({ state: 'detached' });
     assert.equal(reads.at(-1).workspace_id, 'w1');
@@ -165,6 +186,8 @@ try {
     await capture('everywhere');
     await scopeLink.getByText('Show open outcomes ›').click();
     await show.nth(1).waitFor();
+    assert.deepEqual(await show.allTextContents(), ['Show 2 ›', 'Show 2 ›']);
+    await capture('cold');
     const beforeShow = reads.length;
     const firstBuildPage = await waitNames();
     await panel.getByRole('button', { name: 'Show 2 in Topic' }).click();
@@ -173,6 +196,21 @@ try {
     assert.equal(reads.at(-1).workspace_id, 'w1');
     assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...firstBuildPage]);
     await capture('show-topic');
+    const opened = dossier('Wait 2');
+    await opened.focus();
+    const original = await opened.elementHandle();
+    // The visibility handler uses the same refresh as unrelated live events.
+    const reread = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/view')) return false;
+      const body = response.request().postDataJSON();
+      return body?.name === 'for_you' && body.args.workspace_id === 'w1' && body.args.cursor;
+    });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await reread;
+    await page.waitForTimeout(300);
+    assert.ok(await original.evaluate(e => e.isConnected && document.activeElement === e));
+    assert.deepEqual(await waitNames(), [...local, ...firstBuildPage]);
+    await checkRetained('show-retained');
     // A targeted read must not replace the combined cursor or duplicate
     // the same rows when an ordinary More page eventually catches up.
     while (await more.isVisible()) {
@@ -180,7 +218,7 @@ try {
       await page.waitForFunction(() => !document.querySelector('.for-you-list + .for-you-more')?.disabled);
     }
     assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...buildRows(78)]);
-    console.log('Passed paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding, Everywhere and direct Show');
+    console.log('Passed paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding, Everywhere, direct Show and retained waits after both rail and live refreshes');
   } else {
     assert.equal(await rows.count(), 4);
     assert.equal(reads.length, start);
