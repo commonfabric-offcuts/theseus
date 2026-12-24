@@ -35,17 +35,10 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: AIM_CHROME_FOR_TESTING } : {});
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await context.addCookies([{ url: origin, name: '__Host-theseus-session', value, secure: true, httpOnly: true, sameSite: 'Lax' }]);
-  page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  context.setDefaultTimeout(10000);
   const report = { engine, version: browser.version(), before, results: [] };
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const sheet = page.locator('#for-you-sheet[open]');
-  const row = sheet.locator('.for-you-list-row').filter({ hasText: 'Could you check the pier map?' });
-  const reply = row.getByRole('button', { name: 'Reply…', exact: true });
-  const composer = row.locator('.card-reply-composer:not([hidden])');
-  const retry = sheet.getByRole('button', { name: 'Retry', exact: true });
-  const elsewhere = sheet.getByText('Elsewhere · 1', { exact: true });
+  let sheet, row, reply, composer, retry, elsewhere;
   const finished = async () => {
     await elsewhere.waitFor();
     await sheet.locator('.for-you-group').filter({ hasText: /^Fixture topic · 0$/ }).waitFor();
@@ -77,7 +70,7 @@ try {
     };
   }
   let listFailure;
-  await page.route('**/api/view', route => {
+  await context.route('**/api/view', route => {
     const data = view(route.request());
     const gate = gates.find(entry => entry.matches(data));
     if (gate) return gate.handle(route);
@@ -85,6 +78,17 @@ try {
     return route.continue();
   });
   const open = async () => {
+    // Reloading over outstanding reads makes WebKit report cancelled fetches as
+    // page errors. Use a fresh page in the same signed-in context for each case.
+    await page?.close();
+    page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    sheet = page.locator('#for-you-sheet[open]');
+    row = sheet.locator('.for-you-list-row').filter({ hasText: 'Could you check the pier map?' });
+    reply = row.getByRole('button', { name: 'Reply…', exact: true });
+    composer = row.locator('.card-reply-composer:not([hidden])');
+    retry = sheet.getByRole('button', { name: 'Retry', exact: true });
+    elsewhere = sheet.getByText('Elsewhere · 1', { exact: true });
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     if (!report.build) {
