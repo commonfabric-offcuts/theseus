@@ -252,6 +252,17 @@ async function checkDirectComposer() {
       await page.goto(origin + '/?topic=' + dm);
       const pill = page.locator('#messages[data-direct] #inline-composer');
       await pill.waitFor();
+      // Reuse a tray that was created before the page became a DM.
+      if (phone && look === 'black') await page.evaluate(async () => {
+        const app = document.querySelector('script[type=module][src$="/app.mjs"]');
+        const { mountToast } = await import(new URL('toast-tray.mjs', app.src));
+        const messages = document.getElementById('messages');
+        const earlier = document.createElement('div');
+        earlier.hidden = true;
+        messages.removeAttribute('data-direct');
+        try { mountToast(document, earlier); }
+        finally { messages.dataset.direct = ''; }
+      });
       const bubble = page.locator('#messages > .dm-bubble').filter({ hasText: 'receipts tonight' });
       const id = await bubble.getAttribute('data-id');
       // Wait for a stable bubble after the initial jump to the latest message.

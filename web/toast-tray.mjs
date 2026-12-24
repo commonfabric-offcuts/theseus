@@ -11,10 +11,9 @@ function positionTray(tray, doc, host) {
   const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
   const sheet = doc.getElementById('new-message-sheet');
   const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
-  const directComposer = !local && doc.querySelector('#messages[data-direct] #inline-composer');
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
-  let panel, frame, reservation;
+  let panel, frame, reservation, directComposer;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
   const moves = new win.MutationObserver(schedule);
@@ -24,7 +23,6 @@ function positionTray(tray, doc, host) {
   children.observe(tray, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
-  if (directComposer) sizes.observe(directComposer);
   if (writing && writing !== host) sizes.observe(writing);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
@@ -69,6 +67,14 @@ function positionTray(tray, doc, host) {
     // A page notice can outlive the action. Keep the whole composer clear,
     // including its first row above Send, as the feed moves underneath.
     const pageNotice = tray.querySelector('.page-toast');
+    // A body tray can predate the DM view or outlive its composer.
+    const pill = pageNotice && phone.matches && !local
+      ? doc.querySelector('#messages[data-direct] #inline-composer') : null;
+    if (pill !== directComposer) {
+      if (directComposer) sizes.unobserve(directComposer);
+      directComposer = pill;
+      if (directComposer) sizes.observe(directComposer);
+    }
     const composer = pageNotice && writing?.getBoundingClientRect();
     const button = sendButton?.getBoundingClientRect();
     const send = composer?.width && composer.height &&
@@ -147,11 +153,9 @@ function positionTray(tray, doc, host) {
       if (reload && placeAbove(sheet.getBoundingClientRect(), inset)) return;
       const base = parseFloat(win.getComputedStyle(tray).bottom);
       // In a direct message the Send circle sits inside the sticky writing pill.
-      if (pageNotice && phone.matches && directComposer) {
-        const pill = directComposer.getBoundingClientRect();
-        if (pill.height && pill.top > inset && pill.top < win.innerHeight)
-          return placeAt(inset, Math.max(base, win.innerHeight - pill.top + inset / 2));
-      }
+      const box = directComposer?.getBoundingClientRect();
+      if (box?.height && box.top > inset && box.top < win.innerHeight)
+        return placeAt(inset, Math.max(base, win.innerHeight - box.top + inset / 2));
       placeClearOfSend(inset, reload ? Math.max(base, win.innerHeight - visibleBottom + inset) : base);
       return;
     }
