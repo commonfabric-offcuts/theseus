@@ -6438,7 +6438,7 @@ function paintCardChoiceRows(card, item) {
   const question = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item) : null;
   const rows = question?.choice_rows ?? [], checks = question?.checks ?? [];
   let host = card.querySelector(':scope > .message-ask-choices');
-  if (!rows.length && !checks.length && !question?.snoozed?.length && !canSnooze(question, bootstrap.actor)) { host?.remove(); return; }
+  if (!rows.length && !checks.length && !question?.no_response && !question?.snoozed?.length && !canSnooze(question, bootstrap.actor)) { host?.remove(); return; }
   if (!host) {
     host = node('div', undefined, 'message-ask-choices');
     host.onclick = event => event.stopPropagation();
@@ -7040,7 +7040,7 @@ function readerAnswerCompletion(presentation) {
   let closing;
   const complete = async (receipt, { followUp = false } = {}) => {
     if (receipt?.status !== 'committed' || gesture !== readingGesture || !active()) return;
-    const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
+    const messageId = ['message.choose', 'message.answer', 'message.no_response'].includes(receipt.kind) ? receipt.result?.message_id : null;
     const answer = { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
       current: () => gesture === readingGesture && active() };
     if (!closing) return closeReaderAfterAction(presentation, answer);

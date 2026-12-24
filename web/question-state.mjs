@@ -28,13 +28,15 @@ export class QuestionStates {
     const unavailable = id => this.removed.has(id) || this.closed.get(id)?.state === 'withdrawn';
     const hideHero = cover?.hero && unavailable(cover.hero.message_id);
     const hidePayloadImage = cover?.payload?.image && unavailable(cover.payload.message_id);
-    if (!hideHero && !hidePayloadImage && !waits.some(hidden) && !answers.some(removed)) return cover;
+    const quiet = entry => this.removed.has(entry.reply_id) || hidden(entry);
+    if (!hideHero && !hidePayloadImage && !waits.some(hidden) && !answers.some(removed) && !cover?.no_responses?.some(quiet)) return cover;
     const kept = { ...cover, waiting: waits.filter(wait => !hidden(wait)) };
     if (hideHero) delete kept.hero;
     if (hidePayloadImage) {
       kept.payload = { ...cover.payload, has_other_attachments: false };
       delete kept.payload.image;
     }
+    if (cover.no_responses) kept.no_responses = cover.no_responses.filter(entry => !quiet(entry));
     if (answers.length) kept.answered_choices = answers.filter(row => !removed(row));
     if (cover.quote_wait_indices) kept.quote_wait_indices = cover.quote_wait_indices.filter((_, index) => !hidden(waits[index]));
     return kept;

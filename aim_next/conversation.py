@@ -706,7 +706,8 @@ class Conversation:
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False, private_agent_notice=False,
                  supersede_questions=True, own_words=None, deferred_superseded_blocks=None, deferred_reopened_topics=None,
                  message_id=None, addressed_only=False, label_key=None, cover_check=None, run_notice=False,
-                 wiki_receipt=None, own_attachments_only=False, check_exchange=False, action_confirmation=False):
+                 wiki_receipt=None, own_attachments_only=False, check_exchange=False, action_confirmation=False,
+                 no_response=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -791,7 +792,9 @@ class Conversation:
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED, recorded=False)
-        if intent is not None and not snapshot["addressees"]:
+        # The generated closure belongs in the stack, without an addressed Signal.
+        if (intent is not None and not snapshot["addressees"]
+                and not (no_response and decision_reply and parent is not None and intent == "tell")):
             raise Refusal("INVALID_ARGUMENT", "Only a message to someone asks or tells; name who it is to")
         if snapshot.get("go_ahead") and (intent != "ask" or private is not None):
             raise Refusal("INVALID_ARGUMENT", GO_AHEAD_NEEDS_ASK)

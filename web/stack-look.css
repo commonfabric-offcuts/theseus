@@ -3709,6 +3709,9 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .t
 }
 
 /* Snooze uses the same Ask actions, menu surface and For you typography. */
+[data-quiet-closing], .ask-no-response-line[hidden] { display:none !important; }
+.ask-no-response-line { flex-wrap:wrap; }
+.ask-choice-chip.ask-no-response { white-space:nowrap; }
 .ask-choice-chip.ask-snooze { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; }
 .ask-snooze-line, .wh-wake { color:var(--muted); font-size:.8rem; line-height:1.4; }
 .ask-snooze-line { display:flex; gap:.4rem; align-items:center; margin-block:.4rem; overflow-wrap:anywhere; }
