@@ -830,6 +830,13 @@ their acts.
   - Open (↓): the first message and the replies kept in view, with closed
     runs of read replies in between (Open dossier layout, below).
 
+  A dossier with an open Ask on its cover for this reader starts closed,
+  even when the Ask is its only message. The question and actions appear
+  once on the cover. Each later reply shows whole while new, then becomes
+  a one-line row when read. The chevron opens the dossier for the visit.
+  When the last such Ask settles, the ordinary default applies again.
+  An Ask without a matching cover wait keeps its card.
+
   Under a closed chevron, every new reply and every Ask still waiting on
   this reader shows whole, oldest first. A question already shown on the
   cover stays there, with no duplicate reply. This also applies under a cover,
@@ -838,8 +845,8 @@ their acts.
   A read Ask stops qualifying when this reader answers or the sender withdraws
   it, even if another reader still needs to answer.
 
-  Reading a new reply clears New and the header count. For a reply without a
-  pending Ask for this reader, the view holds its place for the visit. The
+  Reading a new reply clears New and the header count. Outside the covered
+  Ask case above, the view holds its place for the visit. The
   same holds for a star taken off here or on another device. The keys and
   the light stay on the reply. Changing the stack's state explicitly or
   returning to the page with the stack off screen releases those holds.

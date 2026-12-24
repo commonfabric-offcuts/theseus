@@ -178,10 +178,12 @@ export class RecoveryCleanup {
         if (!this.partitioned && this.activeRead) await deadline.bound(this.activeRead.catch(() => {}));
         if (deadline.passed) throw deadline.failure();
         ++inFlight;
-        const transport = Promise.resolve().then(() => operation({ signal: deadline.signal }));
+        const transport = Promise.resolve().then(() => operation({ signal: deadline.signal, reader: true }));
         const done = () => { --inFlight; releaseCount(); };
         transport.then(done, done);
-        return deadline.bound(transport);
+        const finished = this.api?.readNotices?.watchForeground?.();
+        try { return await deadline.bound(transport); }
+        finally { finished?.(); }
       },
       release: () => { released = true; releaseCount(); },
     };

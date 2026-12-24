@@ -2638,6 +2638,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .connection-state b { display:block; font-weight:650 }
 .connection-state small { display:block; color:var(--muted); font-size:.8125rem; margin-top:.1rem }
 .connection-state .connection-try { margin-left:auto; flex:none }
+.connection-problem:not([hidden]) { display:block; margin-top:.55rem; color:var(--muted); font-size:.8125rem; text-wrap:pretty }
 .connection-try { font-size:.8125rem; min-height:2rem; padding:.2rem .7rem; border-radius:1rem; border:1px solid var(--line); background:var(--paper); color:var(--ink); font-weight:600 }
 .connection-rows { list-style:none; margin:0; padding:.35rem 0 0 }
 .connection-rows li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.5rem; padding:.45rem 0; border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent) }
