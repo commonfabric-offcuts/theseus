@@ -1,4 +1,6 @@
 """Offline only. No Messages login, installed application or live paths."""
+from __future__ import annotations
+
 import base64
 import json
 import os
@@ -104,7 +106,7 @@ class Intake(unittest.TestCase):
         self.db.commit()
         return fields["guid"]
 
-    def tick(self, want, delta=100, metadata=False, disabled=False):
+    def tick(self, want, delta=100, metadata=False, disabled=False, expired=None):
         self.now += delta
         env = dict(os.environ)
         if metadata:
@@ -114,9 +116,14 @@ class Intake(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), want)
+        if expired:
+            self.assertFalse((self.queue / (expired + ".json")).exists(), "expired reply survived")
         private = self.private / "status.json"
         if private.exists() and stat.S_IMODE(self.private.stat().st_mode) == 0o700:
-            self.assertEqual(json.loads(private.read_bytes()), {"code": want, "at_ms": self.now})
+            expected = {"code": want, "at_ms": self.now}
+            if expired and want != "expired":
+                expected["expired_ms"] = self.now
+            self.assertEqual(json.loads(private.read_bytes()), expected)
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
         public = self.queue / "status.json"
         if not self.queue.is_symlink() and public.exists():
@@ -402,6 +409,65 @@ class Intake(unittest.TestCase):
         self.tick("expired", delta=1, disabled=True)
         self.assertFalse(self.records())
         self.assertEqual(self.ledger("SELECT pending FROM events"), [(0,)])
+
+    def test_expiry_without_policy_or_source(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        (self.private / "policy.json").unlink()
+        self.source.unlink()
+        self.tick("invalidPolicy", delta=DAY - 100, disabled=True)
+        self.assertIn(key, self.records())
+        self.tick("invalidPolicy", delta=1, disabled=True, expired=key)
+        self.assertFalse(self.records())
+        self.assertEqual(self.ledger("SELECT pending FROM events"), [(0,)])
+
+    def test_unsafe_expired_file_does_not_preserve_other_replies(self):
+        self.activate()
+        first, second = sorted([self.append(), self.append()])
+        self.tick("ready")
+        unsafe = self.queue / (first + ".json")
+        target = self.root / "untouched"
+        unsafe.rename(target)
+        unsafe.symlink_to(target)
+        self.tick("unsafePath", delta=DAY, disabled=True, expired=second)
+        self.assertTrue(unsafe.is_symlink() and target.is_file())
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(first,)])
+        unsafe.unlink()
+        target.rename(unsafe)
+        self.tick("expired", disabled=True)
+        self.assertFalse(self.records())
+
+    def test_expiry_with_unsafe_policy_and_receipts(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        (self.private / "policy.json").chmod(0o644)
+        self.acks.chmod(0o2770)
+        partial = self.queue / (".writing-" + guid())
+        write(partial, b"interrupted", 0o600)
+        self.tick("unsafePath", delta=DAY, disabled=True, expired=key)
+        self.assertFalse(partial.exists())
+        self.assertFalse(self.records())
+
+    def test_short_run_cannot_cover_whole_string(self):
+        self.activate()
+        original = STREAMS[0]
+        short = original.replace(b"\x86\x84\x02iI\x01\x0e", b"\x86\x84\x02iI\x01\x01")
+        self.assertNotEqual(short, original)
+        self.append(None, attributedBody=short)
+        ok = self.append(None, attributedBody=original)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {ok})
+
+    def test_relative_paths_and_audio_filenames(self):
+        self.activate()
+        for name in ["Photos/IMG_001.JPG", "../private/voice.m4a", "recording.aac",
+                     "Music/track.FLAC", "voice.opus", "Album/Photo 1.heic", r"Photos\IMG_002.jpg"]:
+            self.append(name)
+        key = self.append("See example.com")
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
 
     def test_crash_before_cursor_commit(self):
         self.activate()

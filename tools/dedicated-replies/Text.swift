@@ -45,17 +45,18 @@ enum PlainRun {
             guard attributes.starts(with: run),
                   Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return nil }
             var tail = attributes.dropFirst(run.count)
-            guard let units = readSize(&tail), units > 0, units <= value.utf16.count else { return nil }
+            // This decoder supports one complete run, never a truncated
+            // sequence of runs that covers only a prefix of the string.
+            guard let units = readSize(&tail), units > 0, units == value.utf16.count else { return nil }
             var dict: [UInt8] = [0x92, 0x84, 0x84, 0x84, 12] + "NSDictionary".utf8
             dict += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69]
             guard tail.starts(with: dict), let count = tail.dropFirst(dict.count).first, count <= 127 else { return nil }
             let payload = tail.dropFirst(dict.count + 1)
-            if count == 0 && units == value.utf16.count {
+            if count == 0 {
                 return payload.elementsEqual([0x86, 0x86]) ? value : nil
             }
-            guard payload.count >= Int(count) * 6, payload.suffix(2).elementsEqual([0x86, 0x86]),
-                  count == 0 || payload.starts(with: [0x92, 0x84]),
-                  units < value.utf16.count || payload.suffix(3).elementsEqual([0x86, 0x86, 0x86]) else { return nil }
+            guard payload.count >= Int(count) * 6, payload.starts(with: [0x92, 0x84]),
+                  payload.suffix(3).elementsEqual([0x86, 0x86, 0x86]) else { return nil }
             return value
         }
         return nil
@@ -69,7 +70,7 @@ func allowedText(_ value: String) -> Bool {
     guard !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~/") else { return false }
     // Missing attachment metadata can leave only the filename. A final
     // decimal, version, domain or period in prose is not a file extension.
-    let files = #"(?i)\A[^/\r\n]{1,255}\.(?:heic|heif|jpg|jpeg|png|gif|webp|tiff?|bmp|svg|dng|avif|mov|mp4|m4v|avi|mp3|wav|m4a|caf|amr|aiff|pdf|docx?|xlsx?|pptx?|rtf|txt|pages|numbers|key|csv|vcf|ics|zip|gz|dmg|pkg)\z"#
+    let files = #"(?i)(?:\A|[/\\])[^/\\\r\n]{1,255}\.(?:heic|heif|jpg|jpeg|png|gif|webp|tiff?|bmp|svg|dng|avif|mov|mp4|m4v|avi|mp3|wav|m4[abr]|caf|amr|aif[fc]?|aac|flac|alac|ogg|oga|opus|wma|ac3|pdf|docx?|xlsx?|pptx?|rtf|txt|pages|numbers|key|csv|vcf|ics|zip|gz|dmg|pkg)\z"#
     return trimmed.range(of: files, options: .regularExpression) == nil
 }
 

@@ -13,16 +13,45 @@ final class Spool {
     private var count = 0
     private(set) var report: Fault = .ready
 
-    init(_ paths: Locations, _ ledger: Ledger) throws {
-        replies = try paths.repliesDirectory()
+    init(_ paths: Locations, _ ledger: Ledger, replies: Directory, expired: Bool) throws {
+        self.replies = replies
         acks = try paths.receiptsDirectory()
         db = ledger.db
+        if expired { report = .expired }
     }
 
-    func sweep(now: Int64, discard: Bool = false, receive: Bool = true) throws {
+    // Retention is independent of consent, receipt access and the Messages
+    // store. Only remove an owned, pending file. Never open its body for expiry.
+    static func expire(_ ledger: Ledger, replies: Directory, now: Int64, expired: inout Bool) throws {
+        var ids: [String] = []
+        try ledger.db.rows("SELECT guid FROM events WHERE pending=1 AND sent<=CAST(? AS INTEGER) LIMIT \(capacity)",
+                           [String(now - retentionMS)]) { row in
+            let id = String(cString: sqlite3_column_text(row, 0))
+            try require(validGUID(id), .invalidRecord)
+            ids.append(id)
+        }
+        var failure: Error?
+        for id in ids {
+            do {
+                try replies.remove(id + ".json")
+            } catch {
+                // Leave unsafe files pending. They must not preserve other text.
+                failure = error
+                continue
+            }
+            expired = true
+            try ledger.db.execute("UPDATE events SET pending=0 WHERE guid=?", [id])
+        }
+        // A crash before rename can leave private text outside the GUID list.
+        for name in try replies.names(limit: capacity + 16) where name.hasPrefix(".writing-") {
+            _ = try replies.cleanTemporary(name)
+        }
+        if let failure { throw failure }
+    }
+
+    func sweep(discard: Bool = false) throws {
         var files = Set<String>()
         for name in try replies.names(limit: capacity + 16) where name != "status.json" {
-            if try replies.cleanTemporary(name) { continue }
             let id = String(name.dropLast(5))
             try require(name.hasSuffix(".json") && validGUID(id))
             files.insert(id)
@@ -36,19 +65,17 @@ final class Spool {
             try require(validGUID(id), .invalidRecord)
             let name = id + ".json"
             let exists = files.remove(id) != nil
-            let expired = sent <= now - retentionMS
-            if discard || expired {
+            if discard {
                 if exists { try replies.remove(name) }
-                if expired { report = .expired }
                 finished.append(id)
                 return
             }
-            if exists && receive {
+            if exists {
                 guard let data = try replies.read(name, limit: recordLimit) else { throw Fault.invalidRecord }
                 let event = try Event.verify(data, id: id)
                 try require(hash == digest(data) && event.sent_ms == sent, .conflict)
             }
-            if receive, let receipt = try acks.snapshot(id, limit: 36) {
+            if let receipt = try acks.snapshot(id, limit: 36) {
                 if receipt.identity != prior && receipt.data == Data(id.utf8) {
                     if exists { try replies.remove(name) }
                     finished.append(id)

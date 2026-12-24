@@ -13,8 +13,10 @@ private struct Lease: Codable {
     }
 }
 
-private func health(_ dir: Directory, _ code: Fault, _ now: Int64) throws {
-    _ = try dir.publish("status.json", canonical(["code": code.rawValue, "at_ms": now]), replaceStatus: true)
+private func health(_ dir: Directory, _ code: Fault, _ now: Int64, expired: Bool = false) throws {
+    var fields: [String: Any] = ["code": code.rawValue, "at_ms": now]
+    if expired && code != .expired { fields["expired_ms"] = now }
+    _ = try dir.publish("status.json", canonical(fields), replaceStatus: true)
 }
 
 private func lease(_ dir: Directory, _ enabled: Bool, _ generation: Int64, _ now: Int64) throws {
@@ -46,23 +48,26 @@ final class Reader {
         let now = clock()
         var deadline = now + leaseMS
         var retryPolicy: Data?
+        var expired = false
         do {
             let dir = try Directory(paths.privatePath, owner: geteuid(), mode: 0o700)
             guard flock(dir.fd, LOCK_EX | LOCK_NB) == 0 else { return .busy }
             locked = dir
+            let store = try Ledger(dir)
+            ledger = store
+            let replies = try paths.repliesDirectory()
+            shared = replies
+            try Spool.expire(store, replies: replies, now: now, expired: &expired)
+            let previous = try store.load()
+            generation = previous?.generation ?? 0
             for name in try dir.names(limit: 16) {
                 if try dir.cleanTemporary(name) { continue }
                 try require(["policy.json", "status.json", "state.sqlite3", "state.sqlite3-journal",
                              "state.sqlite3-shm", "state.sqlite3-wal"].contains(name))
-                if let file = try dir.openFile(name) { close(file) }
+                if name != "state.sqlite3", let file = try dir.openFile(name) { close(file) }
             }
-            let store = try Ledger(dir)
-            ledger = store
-            let previous = try store.load()
-            generation = previous?.generation ?? 0
             try validateGroup()
-            let spool = try Spool(paths, store)
-            shared = spool.replies
+            let spool = try Spool(paths, store, replies: replies, expired: expired)
             let (policy, raw) = try Policy.load(dir, paths.host)
             let fingerprint = digest(raw)
             generation = max(generation, policy.generation)
@@ -78,8 +83,8 @@ final class Reader {
                 try lease(spool.replies, false, generation, now)
                 try store.save(Checkpoint(generation: generation, policy: "", store: "", activation: 0,
                                           boundary: 0, checked: now, cursor: 0, high: 0, active: false))
-                try spool.sweep(now: now, discard: true)
-                try health(dir, .paused, now)
+                try spool.sweep(discard: true)
+                try health(dir, .paused, now, expired: expired)
                 return .paused
             }
 
@@ -99,7 +104,7 @@ final class Reader {
                 // Revoke the old grant before cleanup. Consume the new generation
                 // only once a read-only snapshot can establish its boundary.
                 if let prior { try lease(spool.replies, false, prior.generation, now) }
-                try spool.sweep(now: now, discard: true)
+                try spool.sweep(discard: true)
                 let messages = try Messages(paths)
                 try verify(messages)
                 let activation = clock()
@@ -107,7 +112,7 @@ final class Reader {
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true)
                 try store.save(state)
-                try health(dir, .activated, now)
+                try health(dir, .activated, now, expired: expired)
                 try lease(spool.replies, true, generation, now)
                 watching = true
                 return .activated
@@ -116,8 +121,7 @@ final class Reader {
             guard generation > blockedGeneration, var state = previous, state.active, state.generation == generation,
                   let prior, prior.enabled, prior.generation == generation, now >= state.checked,
                   prior.expires_ms == state.checked + leaseMS, now < prior.expires_ms else {
-                try spool.sweep(now: now, receive: false)
-                if spool.report == .expired { throw Fault.expired }
+                if expired { throw Fault.expired }
                 throw Fault.staleConsent
             }
             try require(state.policy == fingerprint, .changedIdentity)
@@ -127,7 +131,7 @@ final class Reader {
             try require(messages.identity == state.store, .replacedStore)
             try require(messages.high >= state.high && state.high >= state.cursor &&
                         state.cursor >= state.boundary, .cursorRegression)
-            try spool.sweep(now: snapshotTime)
+            try spool.sweep()
             var deferred = false
             for id in try messages.batch(after: state.cursor) {
                 let candidate: Event?
@@ -149,7 +153,7 @@ final class Reader {
             state.checked = now
             try store.save(state)
             let result = deferred ? Fault.early : spool.report
-            try health(dir, result, now)
+            try health(dir, result, now, expired: expired)
             try lease(spool.replies, true, generation, now)
             watching = true
             return result
@@ -158,7 +162,7 @@ final class Reader {
             if failure == .busy, let dir = locked, let retryPolicy, clock() < deadline,
                (try? Policy.load(dir, paths.host).1) == retryPolicy {
                 // Do not extend the public lease or move the cursor on contention.
-                try? health(dir, .busy, now)
+                try? health(dir, .busy, now, expired: expired)
                 return .busy
             }
             blockedGeneration = max(blockedGeneration, generation)
@@ -166,7 +170,7 @@ final class Reader {
                 state.active = false
                 try? ledger?.save(state)
             }
-            if let dir = locked { try? health(dir, failure, now) }
+            if let dir = locked { try? health(dir, failure, now, expired: expired) }
             if let replies = shared ?? (try? paths.repliesDirectory()) {
                 try? lease(replies, false, max(1, generation), now)
             }
