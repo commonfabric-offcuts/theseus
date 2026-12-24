@@ -12402,6 +12402,7 @@ async function initialize() {
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
     sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
+    directTopic: id => Boolean(personPage?.dm && personPage.dm === id),
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     cardCopySelection: card => {
       const entry = messageEntries.get(card.dataset.id);

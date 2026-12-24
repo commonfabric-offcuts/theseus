@@ -5,7 +5,7 @@ import test from 'node:test';
 import { undecidedWhisper704 } from './whisper_outline_native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { defaultChoice, choiceOf, chosen, naming, unnamed, sending, audienceWords, paintChoice, clearChoice, paintWhisperAuthor } from '../web/whisper-choice.mjs';
+import { replyChoiceContext, defaultChoice, choiceOf, chosen, naming, unnamed, sending, audienceWords, paintChoice, clearChoice, paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { cardClass } from '../web/author-colors.mjs';
 import { carriesNode } from '../web/marks.mjs';
 import { Freshness } from '../web/freshness.mjs';
@@ -46,7 +46,7 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   assert.equal(f.radios().tell.checked, true);
   const ask = f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask');
   assert.equal(ask.textContent, 'Ask fable back (keeps the question open)');
-  for (const text of ['Could you check the first route?', '**Could you** check the first route', 'A later time?']) {
+  for (const text of ['Could you check the first route?', 'A later time?']) {
     assert.equal(choiceOf({ body: text }, names, kindOf, reply).choice, 'ask');
   }
   const question = 'can you wait until Friday?';
@@ -60,6 +60,47 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   assert.equal(choiceOf({ body }, ['warp'], kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, names, kindOf, { replyDefault: true }).choice, 'ask');
   assert.deepEqual(sending({ body }, names, kindOf, reply), { whisper: false, intent: 'reply_default' });
+});
+
+test('default answers and questions preview the intent Core will record for a waiting asker', t => {
+  const f = painted(t);
+  for (const author of ['cynthia', 'fable']) {
+    const source = { source_ref: { kind: 'message' }, author, topic_id: 't1', question: { can_answer_by_reply: true } };
+    const reply = replyChoiceContext(source, 't1'), names = [author];
+    for (const body of ['Friday works', 'I want Friday', 'I need to check first', 'Please use the blue one',
+      '**Could you** check the first route', '> **Which day?**\n\n@cynthia, **I want Friday**', 'Can we do Saturday?']) {
+      f.paint({ body }, names, reply);
+      const expected = body === 'Can we do Saturday?' ? 'ask' : 'tell';
+      assert.equal(f.radios()[expected].checked, true, body);
+      assert.equal(sending({ body }, names, kindOf, reply).intent, 'reply_default');
+    }
+    // Confirm the inferred Ask, then remove the question mark.
+    f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask').onclick();
+    assert.equal(f.chosenBy.pop(), 'ask');
+    const explicit = { body: 'Friday works', ...chosen('ask') };
+    assert.equal(choiceOf(explicit, names, kindOf, reply).choice, 'ask');
+    assert.equal(sending(explicit, names, kindOf, reply).intent, 'ask');
+  }
+});
+
+test('a human recipient alone does not infer a default reply', () => {
+  const source = { source_ref: { kind: 'message' }, author: 'cynthia', topic_id: 't1' };
+  const ask = { ...source, question: { can_answer_by_reply: true } };
+  for (const options of [replyChoiceContext(source, 't1'), replyChoiceContext(ask, 't2'),
+    replyChoiceContext({ ...ask, removal: {} }, 't1'), { replyDefault: true, answeringAsk: 'fable' }]) {
+    assert.equal(sending({ body: 'Friday works' }, ['cynthia'], kindOf, options).intent, 'ask');
+  }
+});
+
+test('a direct reply defaults to Tell even for a question, with explicit Ask still available', t => {
+  const f = painted(t), names = ['cynthia'];
+  const source = { source_ref: { kind: 'message' }, author: 'cynthia', topic_id: 'dm', question: { can_answer_by_reply: true } };
+  const context = replyChoiceContext(source, 'dm', true);
+  const draft = { body: 'Can we do Saturday?' };
+  f.paint(draft, names, context);
+  assert.equal(f.radios().tell.checked, true);
+  assert.equal(sending(draft, names, kindOf, context).intent, 'tell');
+  assert.equal(sending({ ...draft, ...chosen('ask') }, names, kindOf, context).intent, 'ask');
 });
 
 function painted(t) {

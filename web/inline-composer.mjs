@@ -43,6 +43,11 @@ function draftNames(editor, firstOfferEditor) {
     ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
 }
 
+function replyContext({ cardReply, presentation }, editor) {
+  return replyChoiceContext(cardReply ? presentation?.source : null, editor.context.topicId,
+    presentation?.topic?.workspace_id === 'w-people');
+}
+
 function draftWithAddressing(editor, firstOfferEditor) {
   const intent = firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
   return intent ? { ...editor.draft, ...chosen(intent) } : editor.draft;
@@ -1674,7 +1679,7 @@ export class InlineComposer {
       place: selected ? 'the destination' : null,
       privateTo: this.presentation?.topic?.workspace_id === 'w-people' ? this.presentation.topic.title : null,
       send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
-      ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
+      ...replyContext(this, editor),
       to: day || this.cardReply && !wake && !this.root?.closest?.('#inline-center-dossier-reply') ? null : this.$('writing-to'),
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
@@ -2089,7 +2094,7 @@ export class InlineComposer {
       if (archive === null || !this.admits(p, editor) || pencilCurrent && !pencilCurrent()) return;
       const names = this.names(editor);
       const design = this.designPicker?.value(editor, this.designRecipients(names));
-      const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
+      const choice = sending(editor.draft, names, this.kindOf, replyContext(this, editor));
       if (choice.whisper && !canWhisper(names, this.kindOf)) return;
       const historyScope = this.historyField ? this.pencilHistoryScope(choice) : null;
       editor.edit(choice);

@@ -10,6 +10,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import imessage_spool as wire
 from imessage_spool import ID, RECEIPT_TIMEOUT, Refused, fields, pack, publish, receipt
 
 
@@ -35,17 +36,33 @@ TOOL = {
     },
     'annotations': {'readOnlyHint': False, 'destructiveHint': True, 'idempotentHint': True, 'openWorldHint': True},
 }
+GROUP = getattr(wire, 'GROUP', None)
+if GROUP is not None:
+    TOOL['description'] = (
+        'Send an explicitly requested iMessage. For a shared thread supply only group (approved alias). '
+        'For individual messages supply only recipients. Never substitute individual messages for a group. '
+        'Use a unique stable ID per send. Never retry an unconfirmed send under another ID.'
+    )
+    schema = TOOL['inputSchema']
+    schema['properties']['group'] = {
+        'type': 'string', 'pattern': '^' + GROUP.pattern + '$',
+        'description': 'Private alias of an approved three-person chat. Omit recipients.',
+    }
+    schema['required'] = ['id', 'text']
+    schema['oneOf'] = [{'required': ['recipients']}, {'required': ['group']}]
+
 OUTCOMES = {
     'sent': 'sent — Messages accepted the commands. Attachment transfer and device delivery are unverified. Do not resend.',
-    'refused': 'refused — Check the ID, recipients, text, private approval list and image files.',
+    'refused': 'refused — Check the ID, recipients or group, text, private approvals and image files.',
     'failed': 'failed — Delivery may be partial or unconfirmed. Check Messages before any further action.',
     'no receipt': 'no receipt — Delivery is unknown. Do not resend. Check the helper and Messages.',
 }
 
 
 def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
+    wire_options = {'allow_group': True} if GROUP is not None else {}
     try:
-        key = fields(arguments)
+        key = fields(arguments, **wire_options)
     except (Refused, ValueError):
         return 'refused'
     result_path = spool / 'receipts' / (key + '.json')
@@ -57,7 +74,7 @@ def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
         # An unreadable receipt cannot prove that no send took place.
         return 'no receipt'
     try:
-        _, request = pack(arguments)
+        _, request = pack(arguments, **wire_options)
     except (Refused, ValueError, OSError, RecursionError):
         return 'refused'
 

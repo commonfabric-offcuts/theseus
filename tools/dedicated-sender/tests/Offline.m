@@ -76,7 +76,12 @@ int main(int argc, const char *argv[]) {
                         assert([[echo descriptorAtIndex:i+1].stringValue isEqualToString:payload[i]]);
                     }
                     // Only fixture counts go to stderr, never message content.
-                    fputc('D', stderr); fflush(stderr);
+                    BOOL group = [payload[0] isEqualToString:@"#group-v1"];
+                    if (group) {
+                        assert([payload[1] isEqualToString:@"Person@example.test"]);
+                        assert([payload[2] isEqualToString:@"+15550100101"]);
+                    }
+                    fputc(group ? 'G' : 'D', stderr); fflush(stderr);
                     ++calls;
                     return calls != failAt;
                 });

@@ -499,8 +499,8 @@ main>#outcomes-home{margin-bottom:.4rem}
 .whisper-wait{font-weight:400}
 /* How a message is sent: one choice of three, then who will see it, in words. */
 .intent-row{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}.intent-row:empty{display:none}
-.intent-choice{display:inline-flex;gap:.3rem;flex-shrink:0}
-.intent-choice .choice-chip{min-height:2.25rem;padding:.2rem .75rem;font-size:.82rem}
+.intent-choice{display:inline-flex;flex-wrap:wrap;min-width:0;gap:.3rem}
+.intent-choice .choice-chip{max-width:100%;overflow-wrap:anywhere;min-height:2.25rem;padding:.2rem .75rem;font-size:.82rem}
 /* A choice that cannot be taken now stays readable: muted words and a dashed edge, not faded. */
 .intent-choice .choice-chip:disabled{opacity:1;color:var(--muted);border-style:dashed;cursor:default}
 .audience-line{font-size:.8rem;color:var(--muted);margin:0;overflow-wrap:anywhere}

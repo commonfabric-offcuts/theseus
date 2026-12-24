@@ -110,6 +110,7 @@ dialog#reader[open]:not([data-card-reply]){
     &>.who-panel .who-sentence .audience-line{max-width:none;font-size:.78rem;line-height:1.45;text-wrap:pretty}
     &>.who-panel .who-label{min-width:2.4rem;font-size:.72rem;color:var(--sheet-quiet)}
     &>.who-panel :is(.choice-chip,.named-chips button,.someone,.name-filter){min-height:0;height:var(--sheet-chip-h);padding:0 .6rem;border-radius:.45rem;font-size:.75rem}
+    &>.who-panel .intent-choice .choice-chip{min-height:var(--sheet-chip-h);height:auto}
     &>.who-panel .choice-chip[aria-pressed=true]{background:var(--soft);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 55%,var(--sheet-hair));font-weight:650;box-shadow:none;outline:0}
     &>.who-panel .field-label{margin:0;font-size:.72rem;color:var(--sheet-quiet)}
     &>.plus-panel{padding:.45rem .6rem .5rem;border:1px solid var(--sheet-hair);border-radius:.55rem;box-shadow:0 12px 30px -14px rgb(0 0 0/.4)}

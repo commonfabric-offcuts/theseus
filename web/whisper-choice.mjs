@@ -24,20 +24,20 @@ const node = (tag, text, className) => {
 
 export const DEFAULT_REPLY = 'reply_default';
 
-// Keep both patterns in step with aim_next/reply_intent.py.
+// Keep the acknowledgement pattern in step with aim_next/reply_intent.py.
 const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
-const asking = /\?|\bplease\b|\b(?:can|could|would|will|do|did|have|are) you\b|\bi (?:want|need|wonder)\b|(?:^|[.!]\s+)(?:what|why|how|which|where|when|who|is|are|do|did|add|build|change|check|choose|explain|find|fix|get|give|make|move|open|put|read|remove|run|send|show|take|tell|try|use|verify|write)\b/u;
 
-export function replyChoiceContext(source, topicId) {
+export function replyChoiceContext(source, topicId, direct = false) {
   const replyDefault = source?.source_ref?.kind === 'message' && topicId === source.topic_id;
   const answeringWhisper = Boolean(source?.whisper);
   const answeringAsk = replyDefault && !answeringWhisper && questionOf(source)?.can_answer_by_reply ? source.author : null;
-  return { replyDefault, answeringWhisper, answeringAsk };
+  return { replyDefault: replyDefault && !direct, answeringWhisper, answeringAsk, direct };
 }
 
 function infersReply(draft, names, kindOf, options) {
   const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
-  return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');
+  return options.replyDefault && untouched && names.length > 0 &&
+    (names.includes(options.answeringAsk) || names.every(name => kindOf(name) === 'agent'));
 }
 
 function replyWords(draft) {
@@ -67,14 +67,15 @@ export function list(names) {
 
 export const canWhisper = (names, kindOf) => names.length === 1 && ['human', 'agent'].includes(kindOf(names[0]));
 
-// What a message starts as when the person has not chosen: Ask when someone
-// is named, wherever it is written; nobody named stays Send. Nothing goes
+// Named writing normally starts as Ask. Direct messages start as Tell.
+// With nobody named, the button stays Send. Nothing goes
 // private unless the person presses Whisper. A
 // reply to a whisper (answeringWhisper), to the other person in it, continues the
 // private exchange as a whisper, since a Tell there would put the person's side
 // on the record unnoticed.
-export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) {
-  return answeringWhisper && canWhisper(names, kindOf) ? 'whisper' : names.length ? 'ask' : 'tell';
+export function defaultChoice(names, kindOf, { answeringWhisper = false, direct = false } = {}) {
+  if (answeringWhisper && canWhisper(names, kindOf)) return 'whisper';
+  return names.length && !direct ? 'ask' : 'tell';
 }
 
 export function whisperDraft(draft, answeringWhisper = false) {
@@ -90,8 +91,9 @@ export function choiceOf(draft, names, kindOf, options = {}) {
   if (!names.length) return { choice: 'tell', switched: false };
   if (!options.answeringWhisper && infersReply(draft, names, kindOf, options)) {
     const words = replyWords(draft);
-    const answers = names.includes(options.answeringAsk) && !asking.test(words);
-    return { choice: answers || !draft.attachments?.length && acknowledgement.test(words) ? 'tell' : 'ask', switched: false };
+    const tell = names.includes(options.answeringAsk) ? !words.includes('?')
+      : !draft.attachments?.length && acknowledgement.test(words);
+    return { choice: tell ? 'tell' : 'ask', switched: false };
   }
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
   if (draft.whisper === false || draft.intent === 'tell') return { choice: 'tell', switched: false };
@@ -224,7 +226,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  answeringAsk = null, place = null, privateTo = null, to = null, recipientPrompt = null, onChoose, nameOf = nameForId, wake = null }) {
+  answeringAsk = null, direct = false, place = null, privateTo = null, to = null, recipientPrompt = null, onChoose, nameOf = nameForId, wake = null }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -249,9 +251,9 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (lineHost) { row.replaceChildren(group); lineHost.replaceChildren(line); } else row.replaceChildren(group, line);
   }
   row.choose = onChoose;
-  const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault, answeringAsk });
+  const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault, answeringAsk, direct });
   // A press on the selected chip can confirm a choice the draft has not made.
-  row.provisionalChoice = state.switched || (!answeringWhisper && infersReply(draft, names, kindOf, { replyDefault }));
+  row.provisionalChoice = state.switched || (!answeringWhisper && infersReply(draft, names, kindOf, { replyDefault, answeringAsk }));
   const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
