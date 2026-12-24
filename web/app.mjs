@@ -7703,8 +7703,10 @@ function openMessageMore(item, more, anchor = more, at = null) {
     return stackFeed.markDone(current.stack, { focusId: item.id });
   }));
   if (copy) choices.push(copy);
+  const reactions = bubble && [...bubble.querySelectorAll(':scope > .message-reactions .reaction-count[title]')]
+    .map(chip => chip.title).join(' · ');
   return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message',
-    heading: bubble?.title, sheet: true, fit: true });
+    heading: bubble?.title, status: reactions || null, wrapStatus: true, sheet: true, fit: true });
 }
 function openWindowMenu(item, anchor, at = null) {
   const root = stackFeed?.stackFor(item.id)?.dossier ?? item.stack_position?.root_id ?? item.id;

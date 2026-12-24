@@ -164,7 +164,7 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
 #messages[data-direct] {
   --dm-own: #3d7a62;
   --dm-own-text: white;
-  --dm-chip-height: 1.875rem;
+  --dm-badge-gap: 3px;
   --dm-peer: #262628;
   --dm-text: var(--ink);
   --dm-width: 68%;
@@ -221,6 +221,9 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 }
 #messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
 #messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
+/* A short retraction still needs room for the status below it, which is
+   capped at the width of the bubble. */
+#messages[data-direct] > .dm-bubble:has(+ .dm-status) { min-width:min(8.5rem,var(--dm-width)) }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=first],[data-group=middle]) { border-bottom-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=last],[data-group=middle]) { border-top-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=first],[data-group=middle]) { border-bottom-left-radius:.35rem }
@@ -236,33 +239,65 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble.own-message .message-preview :is(code,.inline-code) {
   background:rgba(255,255,255,.18); color:var(--dm-own-text); border:0; padding:0 .14em; border-radius:.2rem;
 }
+/* Picture layout measures the available strip. Don't shrink a fit-content
+   bubble down to its own percentage-sized thumbnail on each measurement. */
+#messages[data-direct] > .dm-bubble:has(> .card-images > .card-image) {
+  min-width:min(14rem,var(--dm-width));
+}
 #messages[data-direct] .dm-bubble .card-image, #messages[data-direct] .dm-bubble .card-image img {
   width:100%; max-width:100%; border-radius:1.15rem; object-fit:contain;
 }
 #messages[data-direct] .dm-bubble .card-document { max-width:100%; overflow-wrap:anywhere }
-#messages[data-direct] .dm-bubble > .message-reactions {
-  position:static; display:flex; gap:3px; min-height:0; min-width:0; margin:0;
-  padding:0; justify-content:flex-start; color:var(--ink); flex-wrap:wrap;
+#messages[data-direct] > .dm-bubble[data-dm-emoji]:not([data-card-edit],[data-card-reply]) {
+  --pointer-lit-field:transparent; padding:0 .1rem; background:transparent;
 }
-#messages[data-direct] .dm-bubble.own-message > .message-reactions { justify-content:flex-end }
+#messages[data-direct] > .dm-bubble[data-dm-emoji]:not([data-card-edit]) > .message-preview {
+  font-size:2.6rem; line-height:1.12; white-space:nowrap;
+}
+#messages[data-direct] .dm-bubble > .message-reactions {
+  position:static; display:flex; gap:var(--dm-badge-gap); min-height:0; min-width:0; margin:0;
+  padding:0; color:var(--ink); flex-wrap:wrap;
+}
 #messages[data-direct] .dm-bubble .message-emoji { display:contents }
 #messages[data-direct] .dm-bubble .reaction-first { display:none }
-/* Let the chip straddle the lower edge. The bubble reserves the
-   protruding half so the next message and sticky composer stay clear. */
-#messages[data-direct] .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) {
-  margin-bottom:calc(var(--dm-chip-height) / 2 + .2rem);
+/* Keep the row in flow. The negative margins take back one badge height
+   plus the bubble padding, so extra rows make space instead of overlapping. */
+#messages[data-direct] > .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) {
+  margin-top:1.25rem;
 }
 #messages[data-direct] .dm-bubble > .message-reactions:has(.reaction-count:not(.emoji-add)) {
-  order:1; margin:.25rem -.4rem calc(-.5rem - var(--dm-chip-height) / 2);
+  order:-1; margin:-1.55rem -1.4rem -.35rem; justify-content:flex-end;
+}
+#messages[data-direct] .dm-bubble.own-message > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  justify-content:flex-start;
+}
+/* On a bare emoji, grow towards the middle of the transcript so even
+   a second reaction clears the glyph. Keep Add anchored to the card. */
+#messages[data-direct] .dm-bubble[data-dm-emoji]:not([data-card-edit],[data-card-reply]) > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  align-self:flex-start; width:max-content; max-width:min(20rem, 100vw - 100% - 4rem);
+  margin:-1.05rem -100vw -.85rem calc(100% - .1rem); justify-content:flex-start;
+}
+#messages[data-direct] .dm-bubble.own-message[data-dm-emoji]:not([data-card-edit],[data-card-reply]) > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  align-self:flex-end; margin-right:calc(100% - .1rem); margin-left:-100vw; justify-content:flex-end;
 }
 #messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add) {
-  box-sizing:border-box; height:var(--dm-chip-height); background:var(--paper); color:var(--ink);
-  min-width:0; max-width:100%; overflow:hidden;
+  display:inline-flex; position:relative; flex:none; box-sizing:border-box;
+  width:1.9rem; height:1.9rem; min-width:0; min-height:0; max-width:none;
+  border:2px solid var(--look-bench, var(--paper)); border-radius:1rem;
+  padding:0; gap:0; font-size:1rem; line-height:1; box-shadow:none;
+  background:var(--dm-peer); color:var(--dm-text); overflow:visible;
+}
+#messages[data-direct] .dm-bubble .reaction-count.mine:not(.emoji-add) {
+  background:var(--dm-own); color:var(--dm-own-text);
 }
 #messages[data-direct] .dm-bubble .dm-actions,
 #messages[data-direct] .dm-bubble .emoji-add {
   position:absolute; left:100%; top:50%; transform:translateY(-50%);
   opacity:0; pointer-events:none;
+}
+/* Leave every badge clickable while the pointer travels to Add or Reply. */
+#messages[data-direct] .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) :is(.dm-actions,.emoji-add) {
+  top:max(1.95rem, 50%);
 }
 #messages[data-direct] .dm-bubble[data-dm-unavailable] :is(.dm-actions,.emoji-add,.message-preview-cue),
 #messages[data-direct] > .pending-send .author-name { display:none }
@@ -277,6 +312,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   height:2rem; min-height:0; min-width:2rem; padding:0 .35rem; margin:0; cursor:pointer;
   font-size:.8rem; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:1rem;
 }
+:root[data-look=paper] #messages[data-direct] .dm-bubble.own-message .dm-actions button { color:var(--dm-text) }
 #messages[data-direct] .dm-bubble:focus-within:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
 @media(hover:hover) and (pointer:fine) {
   #messages[data-direct] .dm-bubble:hover:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
@@ -323,7 +359,10 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   #messages[data-direct] .dm-bubble:not(:focus-visible) :is(.dm-actions,.emoji-add) { visibility:hidden }
 }
 @media(pointer:coarse) {
-  #messages[data-direct] { --dm-chip-height:max(44px,1.875rem) }
+  #messages[data-direct] { --dm-badge-gap:max(3px, 44px - 1.9rem) }
+  #messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add)::before {
+    content:''; position:absolute; width:44px; height:44px; left:50%; top:-4px; transform:translateX(-50%);
+  }
   #messages[data-direct] #inline-send::after, #messages[data-direct] #inline-plus-button::after {
     content:''; position:absolute; width:44px; height:44px; left:50%; top:50%; transform:translate(-50%,-50%);
   }
