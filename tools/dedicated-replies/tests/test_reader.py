@@ -510,6 +510,57 @@ class Intake(unittest.TestCase):
         self.tick("ready")
         self.assertEqual(set(self.records()), {ok})
 
+    def test_missing_attribute_pair(self):
+        self.activate()
+        self.append(None, attributedBody=STREAMS[0][:-3] + bytes.fromhex("01 92 86 86 86 86 86"))
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_attribute_pair_boundaries(self):
+        self.activate()
+        # One valid key and value. Preserve outer terminators while corrupting
+        # the count, class, type, size, scalar or a reference.
+        original = STREAMS[4]
+        prefix = original[:original.index(b"\x01\x92\x84\x96\x96\x1d")]
+        key = b"\x92\x84\x96\x96\x1d__kIMMessagePartAttributeName\x86"
+        value = original[len(prefix) + 1 + len(key):-2]
+        self.assertEqual(original, prefix + b"\x01" + key + value + b"\x86\x86")
+        for fields in [
+            b"\x00" + key + value, b"\x02" + key + value, b"\x01" + key,
+            b"\x01" + value + key, b"\x01" + key + b"\x92\xff",
+            b"\x01\x92\x99" + value, b"\x01" + key + b"\x92\x98",
+            b"\x01" + key + value.replace(b"NSNumber", b"BadClass"),
+            b"\x01" + key.replace(b"\x1d", b"\x1c") + value,
+            b"\x01" + key + value[:-2] + b"\x86", b"\x01" + key + value + b"\x86",
+            b"\x02" + key + value + b"\x92\x99\x92\x9a",  # Duplicate key.
+        ]:
+            self.append(None, attributedBody=prefix + fields + b"\x86\x86")
+        reference = STREAMS[8].replace(b"\x92\x99\x92\x9a", b"\x92\x99\x92\xff")
+        self.assertNotEqual(reference, STREAMS[8])
+        self.append(None, attributedBody=reference)
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_truncated_pair_with_closing_markers(self):
+        self.activate()
+        original = STREAMS[4]
+        start = original.index(b"\x92\x84\x96\x96\x1d")
+        # Reattach the two outer closing markers after every incomplete prefix.
+        for end in range(start, len(original) - 2):
+            self.append(None, attributedBody=original[:end] + b"\x86\x86")
+        last = self.append(None, attributedBody=original)
+        for _ in range(0, len(original) - 2 - start + 1, 64):
+            self.tick("ready")
+        self.assertEqual(set(self.records()), {last})
+
+    def test_valid_attribute_pairs_and_references(self):
+        self.activate()
+        keys = {self.append(None, attributedBody=s) for s in STREAMS[13:17]}
+        self.assertEqual(len(keys), 4)
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()},
+                         {k: "Meet tomorrow" for k in keys})
+
     def test_relative_paths_and_audio_filenames(self):
         self.activate()
         for name in ["Photos/IMG_001.JPG", "../private/voice.m4a", "recording.aac",

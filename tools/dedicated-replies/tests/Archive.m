@@ -34,5 +34,16 @@ int main(void) {
                 puts([data base64EncodedStringWithOptions:0].UTF8String);
             }
         }
+        for (NSDictionary *attrs in @[
+            @{@"When": [NSDate dateWithTimeIntervalSinceReferenceDate:118.5], @"Part": @0},
+            @{@"Part": @0, @"Other": @1, @"Duration": @2.5, @"Flag": @YES},
+            @{@"Label": @"shared", @"Title": @"shared"},
+            @{@"First": [NSURL URLWithString:@"https://first.invalid"],
+              @"Second": [NSURL URLWithString:@"https://second.invalid"]}
+        ]) {
+            id string = [[NSAttributedString alloc] initWithString:@"Meet tomorrow" attributes:attrs];
+            NSData *data = [NSArchiver archivedDataWithRootObject:string];
+            puts([data base64EncodedStringWithOptions:0].UTF8String);
+        }
     }
 }

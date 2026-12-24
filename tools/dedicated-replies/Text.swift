@@ -29,56 +29,192 @@ enum PlainRun {
         return (128...recordLimit).contains(n) ? n : nil
     }
 
-    // A new run can introduce a dictionary or refer to one already written.
-    // Foundation assigns different type references for mutable class chains.
-    // Attribute values stay opaque. Only consume the dictionary envelope.
-    private static func dictionary(_ tail: inout ArraySlice<UInt8>, first: Bool,
-                                   mutable: Bool, runType: UInt8) -> Bool {
-        var header: [UInt8] = [0x92, 0x84]
-        if first {
-            header += [0x84, 0x84, 12] + "NSDictionary".utf8
-            header += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69]
-        } else {
-            header += [runType + 1, runType + 2]
+    // Verify each declared key/value before consuming the dictionary end.
+    // The two one-byte reference spaces start after the known class chain.
+    // Unknown layouts fail closed. No class lookup or object decoding occurs.
+    private struct Fields {
+        enum Value { case string(String), other }
+        var tail: ArraySlice<UInt8>
+        let mutable: Bool
+        var runType: UInt8 { mutable ? 0x99 : 0x97 }
+        var rootClass: UInt8 { mutable ? 0x95 : 0x94 }
+        var stringClass: UInt8 { runType - 1 }
+
+        // Class, instance and numeric encoding references share one sequence.
+        // Only completed values may be referenced as dictionary entries.
+        var nextObject: Int
+        var classes: [Int: String] = [:]
+        var values: [Int: Value] = [:]
+        var encodings: [Int: String] = [:]
+        var symbols: [Int: String] = [:]
+        var nextSymbol: Int
+
+        init(_ bytes: ArraySlice<UInt8>, mutable: Bool) {
+            tail = bytes
+            self.mutable = mutable
+            let run = mutable ? 0x99 : 0x97
+            nextObject = run + 2 // First dictionary instance and class.
+            nextSymbol = run + 3 // iI, NSDictionary and i.
+            symbols[run + 2] = "i"
+            classes[run - 1] = "NSString"
         }
-        guard tail.starts(with: header) else { return false }
-        tail = tail.dropFirst(header.count)
-        guard let count = tail.popFirst(), count <= 127 else { return false }
-        if count == 0 { return tail.popFirst() == 0x86 }
-        guard tail.first == 0x92 else { return false }
-        // A dictionary ends immediately before another run or the outer
-        // terminator. Its last value ends an object or references an earlier one.
-        for end in tail.indices where tail[end] == 0x86 {
-            let next = end + 1
-            guard next < tail.endIndex,
-                  tail[next] == runType || (next == tail.endIndex - 1 && tail[next] == 0x86) else { continue }
-            guard end - tail.startIndex >= Int(count) * 4,
-                  tail[end - 1] == 0x86 || tail[end - 1] >= 0x92 else { return false }
-            tail = tail[next...]
-            return true
+
+        mutating func byte() throws -> UInt8 {
+            guard let b = tail.popFirst() else { throw Fault.invalidRecord }
+            return b
         }
-        return false
+
+        mutating func expect(_ tag: UInt8) throws {
+            guard try byte() == tag else { throw Fault.invalidRecord }
+        }
+
+        mutating func string() throws -> String {
+            guard let size = readSize(&tail), size <= tail.count,
+                  let text = String(bytes: tail.prefix(size), encoding: .utf8) else { throw Fault.invalidRecord }
+            tail = tail.dropFirst(size)
+            return text
+        }
+
+        mutating func symbol() throws -> String {
+            let tag = try byte()
+            if tag != 0x84 {
+                guard let name = symbols[Int(tag)] else { throw Fault.invalidRecord }
+                return name
+            }
+            let name = try string()
+            guard !symbols.values.contains(name) else { throw Fault.invalidRecord }
+            symbols[nextSymbol] = name
+            nextSymbol += 1
+            return name
+        }
+
+        mutating func className() throws -> String {
+            let tag = try byte()
+            if tag != 0x84 {
+                guard let name = classes[Int(tag)] else { throw Fault.invalidRecord }
+                return name
+            }
+            let name = try symbol()
+            guard ["NSNumber", "NSDate", "NSURL"].contains(name),
+                  !classes.values.contains(name) else { throw Fault.invalidRecord }
+            classes[nextObject] = name
+            nextObject += 1
+            try expect(0)
+            if name == "NSNumber" {
+                try expect(0x84)
+                guard try symbol() == "NSValue" else { throw Fault.invalidRecord }
+                try expect(0)
+                nextObject += 1
+            }
+            try expect(rootClass)
+            return name
+        }
+
+        mutating func numberType() throws -> String {
+            guard try symbol() == "*" else { throw Fault.invalidRecord }
+            let tag = try byte()
+            if tag != 0x84 {
+                guard let type = encodings[Int(tag)] else { throw Fault.invalidRecord }
+                return type
+            }
+            let type = try symbol()
+            encodings[nextObject] = type
+            nextObject += 1
+            return type
+        }
+
+        mutating func scalar(_ type: String) throws {
+            guard ["c", "i", "q", "f", "d"].contains(type), try symbol() == type else { throw Fault.invalidRecord }
+            let tag = try byte()
+            let size: Int
+            switch tag {
+            case 0x81: size = 2
+            case 0x82: size = 4
+            case 0x83 where type == "d": size = 8
+            case 0x83 where type == "f": size = 4
+            case 0...127, 0x92...0xff: size = 0
+            default: throw Fault.invalidRecord
+            }
+            guard size <= tail.count else { throw Fault.invalidRecord }
+            tail = tail.dropFirst(size)
+        }
+
+        mutating func object(stringOnly: Bool = false) throws -> Value {
+            try expect(0x92) // shared @ type
+            let tag = try byte()
+            if tag != 0x84 {
+                guard let value = values[Int(tag)] else { throw Fault.invalidRecord }
+                if stringOnly, case .other = value { throw Fault.invalidRecord }
+                return value
+            }
+            let id = nextObject
+            nextObject += 1
+            let name = try className()
+            // A URL may contain one string, never another URL or an object graph.
+            guard !stringOnly || name == "NSString" else { throw Fault.invalidRecord }
+            var value = Value.other
+            switch name {
+            case "NSString":
+                try expect(stringClass) // shared + type
+                value = .string(try string())
+            case "NSNumber":
+                let type = try numberType()
+                try scalar(type)
+            case "NSDate":
+                try scalar("d")
+            case "NSURL":
+                guard try symbol() == "c" else { throw Fault.invalidRecord }
+                try expect(0) // no base URL
+                _ = try object(stringOnly: true)
+            default: throw Fault.invalidRecord
+            }
+            try expect(0x86)
+            values[id] = value
+            return value
+        }
+
+        mutating func dictionary(first: Bool) throws {
+            var header: [UInt8] = [0x92, 0x84]
+            if first {
+                header += [0x84, 0x84, 12] + "NSDictionary".utf8
+                header += [0, rootClass, 0x84, 1, 0x69]
+            } else {
+                header += [runType + 1, runType + 2]
+                nextObject += 1
+            }
+            guard tail.starts(with: header) else { throw Fault.invalidRecord }
+            tail = tail.dropFirst(header.count)
+            let count = try byte()
+            guard count <= 127 else { throw Fault.invalidRecord }
+            var keys = Set<String>()
+            for _ in 0..<Int(count) {
+                guard case .string(let key) = try object(stringOnly: true), !key.isEmpty,
+                      keys.insert(key).inserted else { throw Fault.invalidRecord }
+                _ = try object()
+            }
+            try expect(0x86)
+        }
     }
 
     private static func completeRuns(_ attributes: ArraySlice<UInt8>, mutable: Bool, length: Int) -> Bool {
         let start: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49]
-        let runType: UInt8 = mutable ? 0x99 : 0x97
         guard attributes.starts(with: start),
               Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return false }
-        var tail = attributes.dropFirst(start.count)
+        var fields = Fields(attributes.dropFirst(start.count), mutable: mutable)
         var remaining = length
         var dictionaries = 0
         while remaining > 0 {
-            guard let id = readSize(&tail), id > 0, id <= dictionaries + 1,
-                  let units = readSize(&tail), units > 0, units <= remaining else { return false }
+            guard let id = readSize(&fields.tail), id > 0, id <= dictionaries + 1,
+                  let units = readSize(&fields.tail), units > 0, units <= remaining else { return false }
             if id > dictionaries {
-                guard dictionary(&tail, first: dictionaries == 0, mutable: mutable, runType: runType) else { return false }
+                do { try fields.dictionary(first: dictionaries == 0) }
+                catch { return false }
                 dictionaries += 1
             }
             remaining -= units
-            if remaining > 0 && tail.popFirst() != runType { return false }
+            if remaining > 0 && fields.tail.popFirst() != fields.runType { return false }
         }
-        return tail.elementsEqual([0x86])
+        return fields.tail.elementsEqual([0x86])
     }
 
     static func decode(_ archive: Data) -> String? {
