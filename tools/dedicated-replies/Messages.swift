@@ -84,6 +84,16 @@ final class Messages {
         for (table, list) in required {
             let kind = try db.scalar("SELECT type FROM pragma_table_list WHERE schema='main' AND name=? AND wr=0", [table])
             try require(kind == "table", .unsupportedSchema)
+            // Metadata qualification and body extraction must address the same
+            // unique row. A user-defined ROWID can shadow SQLite's row key.
+            if ["message", "chat", "handle"].contains(table) {
+                let shadow = try db.scalar("""
+                    SELECT 1 FROM pragma_table_xinfo(?) WHERE lower(name)='rowid' AND
+                        (upper(type)<>'INTEGER' OR pk<>1 OR hidden<>0 OR
+                         EXISTS(SELECT 1 FROM pragma_index_list(?) WHERE origin='pk'))
+                    """, [table, table])
+                try require(shadow == nil, .unsupportedSchema)
+            }
             var columns = Set<String>()
             try db.rows("SELECT lower(name) FROM pragma_table_xinfo(?) WHERE hidden=0", [table]) { row in
                 columns.insert(String(cString: sqlite3_column_text(row, 0)))

@@ -4,7 +4,7 @@ This standalone macOS reader is disabled by default. It has no outbound sender, 
 
 ## Offline verification
 
-Run `./test.sh` on macOS 13 or later with Xcode tools. It creates an ad hoc signed, non-serving test app in a temporary directory, checks its signature and runs a separate fixture driver restricted to synthetic data. Production builds use `SIGN_IDENTITY` set to a stable code-signing certificate fingerprint and `./build.sh /fresh/output`. The signed executable supports only `/Applications/Theseus Replies.app/Contents/MacOS/TheseusReplies --serve` in its dedicated GUI login. The supplied LaunchAgent is disabled and unloaded. Keep the signing identity and bundle identifier stable across upgrades. Changing either can invalidate Full Disk Access.
+Run `./test.sh` on macOS 13 or later with Xcode tools. It creates an ad hoc signed, non-serving test app in a temporary directory, checks its signature and runs a separate fixture driver restricted to synthetic data. Production builds use `SIGN_IDENTITY` set to a stable code-signing certificate fingerprint and `./build.sh /fresh/output`. The signed executable supports only `/Applications/Theseus Replies.app/Contents/MacOS/TheseusReplies --serve` in its dedicated GUI login. The supplied LaunchAgent for `~/Library/LaunchAgents/local.theseus.replies.plist` is disabled and unloaded. Keep the signing identity and bundle identifier stable across upgrades. Changing either can invalidate Full Disk Access.
 
 ## Consent and records
 

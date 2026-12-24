@@ -365,6 +365,12 @@ class Intake(unittest.TestCase):
         self.db.commit()
         self.tick("cursorRegression", disabled=True)
 
+    def test_unsupported_rowid(self):
+        self.db.execute("ALTER TABLE message RENAME COLUMN ROWID TO original_id")
+        self.db.execute("ALTER TABLE message ADD COLUMN ROWID INTEGER")
+        self.db.commit()
+        self.tick("unsupportedSchema", metadata=True, disabled=True)
+
     def test_schema(self):
         self.db.execute("ALTER TABLE message RENAME COLUMN date_retracted TO unknown")
         self.tick("unsupportedSchema", metadata=True, disabled=True)
