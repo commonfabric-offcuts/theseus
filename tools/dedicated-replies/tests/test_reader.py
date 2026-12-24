@@ -439,6 +439,12 @@ class Intake(unittest.TestCase):
         self.tick("access", disabled=True)
         self.assertFalse(self.source.exists())
 
+    def test_expired_consent_stops_before_store(self):
+        self.activate()
+        self.source.unlink()
+        self.tick("staleConsent", delta=90000, metadata=True, disabled=True)
+        self.assertFalse(self.source.exists())
+
     def test_private_policy_and_paths(self):
         raw = encoded(self.policy)
         write(self.private / "policy.json", b'{"enabled":false,' + raw[1:], 0o600)
