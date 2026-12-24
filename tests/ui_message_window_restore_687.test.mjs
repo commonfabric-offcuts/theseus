@@ -225,6 +225,43 @@ test('Ready saved panels measure together, clamp folded and open positions and a
   assert.deepEqual([...view.windows.values()].map(w => [w.x, w.y]), [[8, 392], [692, 80], [30, 80]]);
 });
 
+test('A long reply cannot move the saved top of an auto-height window on restore', async () => {
+  let stored, height = 180;
+  const { view, admit, events } = placementSurface({
+    win: { innerHeight: 800, innerWidth: 1000, localStorage: {
+      getItem: () => stored, setItem(key, value) { stored = value; },
+    } },
+    save: MessageWindows.prototype.save,
+    add(index) {
+      this.windows.set(index.id, index);
+      if (index.id === 'root') index.panel.getBoundingClientRect = () => ({ width: 300, height });
+    },
+    sync() { height = 500; }, // Attaching a direct reply grows the panel.
+  });
+  admit('root');
+  admit('other');
+  stored = JSON.stringify({ topic: [record('root', 'root', { y: 500 }), record('other')]
+    .map(saved => ({ ...saved, seen: Date.now() })) });
+  await view.restore();
+  assert.equal(height, 500);
+  assert.equal(view.windows.get('root').y, 500);
+  assert.equal(JSON.parse(stored).topic[0].y, 500);
+  assert.ok(events.includes('place root 500px'));
+});
+
+test('A later saved reply raises its owning panel instead of opening a second copy', async () => {
+  const { view, admit, events } = placementSurface({
+    sync() { this.moved.set('reply', { window: this.windows.get('root') }); },
+    raise(id, focus) { events.push(['raise', id, focus]); },
+  });
+  admit('root');
+  admit('reply', 'root');
+  view.messages().get('reply').reply_to = 'root';
+  await view.restoreSaved([record('root'), record('reply', 'root')]);
+  assert.deepEqual([...view.windows.keys()], ['root']);
+  assert.deepEqual(events.filter(Array.isArray), [['raise', 'reply', false]]);
+});
+
 test('A pending read cannot hold ready panels or absorb an interactive open', async () => {
   const waiting = Promise.withResolvers(), visible = Promise.withResolvers();
   const { view, admit, events } = placementSurface({

@@ -262,7 +262,10 @@ export class MessageWindows {
       }));
       for (const { index, saved, box, barHeight } of measured)
         this.position(index, saved.x, saved.y, true, box, barHeight);
+      // As in place(), clamp the root before sync attaches replies and grows the panel.
+      this.sync();
       this.layout();
+      this.windowsChanged();
     };
     try {
       // Reads are independent across dossiers. Opening in saved order still
@@ -298,6 +301,9 @@ export class MessageWindows {
         } else {
           const item = this.messages().get(saved.id);
           if (item && !this.eligible(item)) continue;
+          // A previous panel can claim a reply. Resolve its owner before open
+          // decides whether to raise that panel or create a new one.
+          if (item?.reply_to || this.moved.has(saved.id)) flush();
           if (!item || !this.open(saved.id, { saved, focus: false, load: false, placements }))
             this.unrestored.set(saved.id, saved);
         }
@@ -474,13 +480,11 @@ export class MessageWindows {
     this.move(index, item, entry, true, existing);
     this.paint(index);
     if (placements) {
-      // Keep card ownership and stacking current for the next saved record.
       placements.push({ index, saved });
-      this.sync();
       this.front(index);
-    } else {
-      this.place(index, { rect, fromPanel, avoidComposer, point, saved, focus, save });
+      return index;
     }
+    this.place(index, { rect, fromPanel, avoidComposer, point, saved, focus, save });
     this.windowsChanged();
     if (load) void this.loadHistory(index);
     return index;
