@@ -183,8 +183,9 @@ class AgentPostingCarryCase(ReaderCase):
             "aim-next", "reply", root, "--quote", "PASSAGE", "--asks", "owner",
             "--option", "", "--option", "", "--default", "I'll wait.", "-",
         ])
-        self.assertLess(lines.index(example), lines.index("The person can always press Other… and write their own answer."))
-        self.assertLess(advice.index("Other…"), advice.index("--go-ahead for permission"))
+        other = lines.index("The person can always press Other… and write their own answer.")
+        self.assertLess(lines.index(example), other)
+        self.assertLess(other, lines.index("Use --go-ahead for permission to act."))
         self.assertIn("Leave the choice to the person.", advice)
         self.assertIn('If you\'ll wait, say "I\'ll wait."', advice)
         self.assertIn("Send each as its own reply with its own --exchange label.", advice)
