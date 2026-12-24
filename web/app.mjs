@@ -8345,8 +8345,14 @@ async function copyOutcomeLink(id) {
 }
 async function copyLinkOnPage(link) {
   const copyStatus = $('app-status');
-  const copied = await copyLinkWithNotice(link, { line: copyStatus, notice: words => status(words, 'trouble', link),
-    current: () => !retired && $('app-status') === copyStatus });
+  const copied = await copyLinkWithNotice(link, {
+    line: copyStatus, current: () => !retired && $('app-status') === copyStatus,
+    notice: words => {
+      // Only the current clipboard attempt can retire an earlier confirmation.
+      if (words) status('', 'done', 'copy-link');
+      status(words, 'trouble', link);
+    },
+  });
   if (copied) {
     // Only this link's refusal is settled. All links share one confirmation.
     status('', 'done', link);

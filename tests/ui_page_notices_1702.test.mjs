@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { copyLinkWithNotice } from '../web/message-menu.mjs';
 import { copyWordsChoice } from '../web/copy-words.mjs';
 import { Removals } from '../web/message-removal.mjs';
 import { Withdrawals } from '../web/question-withdrawal.mjs';
@@ -185,4 +186,30 @@ test('1702 only a modal Reader takes navigation feedback and retires the previou
   showLine(nav, 'The dossier has moved.');
   assert.equal(notice.textContent, 'The dossier has moved.');
   assert.equal(rows().length, 0);
+});
+
+test('1702 only a current link refusal retires the previous copy confirmation, keeping other URLs', async t => {
+  const { line, rows } = fixture(t);
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = source.match(/^async function copyLinkOnPage\([\s\S]*?^\}/m)[0];
+  const late = Promise.withResolvers();
+  const copied = new Map([['A', true], ['late', late.promise]]);
+  const copy = vm.runInNewContext('(' + handler + ')', {
+    $: () => line, retired: false,
+    status: (text, tone, owner) => showLine(line, text, { tone, owner }),
+    copyLinkWithNotice: (link, options) => copyLinkWithNotice(link, { ...options, copy: key => copied.get(key) }),
+  });
+  const messages = () => rows().map(row => row.querySelector('span').textContent);
+  const refusal = link => 'The link could not be copied here. Select it to copy it: ' + link;
+  await copy('other');
+  const pending = copy('late');
+  await copy('A');
+  late.resolve(false);
+  await pending;
+  assert.deepEqual(messages(), [refusal('other'), 'Link copied.']);
+  await copy('B');
+  assert.deepEqual(messages(), [refusal('other'), refusal('B')]);
+  copied.set('B', true);
+  await copy('B');
+  assert.deepEqual(messages(), [refusal('other'), 'Link copied.']);
 });

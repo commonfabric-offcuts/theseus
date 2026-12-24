@@ -57,8 +57,13 @@ try {
     await context.addInitScript(look => {
       localStorage.setItem('theseus-look', look);
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => {
-        if (window.refuse) throw Error('Denied');
+        if (window.refuse) {
+          window.denied = value;
+          window.hadConfirmation = !!document.querySelector('.page-toast[data-tone=done]');
+          throw Error('Denied');
+        }
         window.copied = value;
+        window.copiedAt = performance.now();
       } } });
     }, look);
     await open('/?topic=' + topic_id);
@@ -105,13 +110,24 @@ try {
     if (!base) await notice.filter({ hasText: 'Link copied.' }).waitFor();
     await snap('copy');
     await page.evaluate(() => { window.refuse = true; });
-    await action(seen, 'Copy Link');
+    await action(unseen, 'Copy Link');
     await page.getByText(/^The link could not be copied here/).first().waitFor({ state: 'attached' });
+    // Sample immediately. Waiting for the old timer would hide a contradictory confirmation.
+    const result = await page.evaluate(() => ({
+      copied: window.copied, denied: window.denied, hadConfirmation: window.hadConfirmation,
+      elapsed: performance.now() - window.copiedAt,
+      notices: [...document.querySelectorAll('.page-toast > span')].map(node => node.textContent),
+    }));
+    (report.copyRefusal ??= {})[key] = result;
+    assert.ok(result.copied.includes(seen) && result.denied.includes(unseen));
+    if (!base) {
+      assert.ok(result.hadConfirmation && result.elapsed < 3500, JSON.stringify(result));
+      assert.deepEqual(result.notices, ['The link could not be copied here. Select it to copy it: ' + result.denied]);
+    }
     await page.locator('#inline-send:visible').first().evaluate(button => button.scrollIntoView({ block: 'end' }));
     await snap('refused');
     if (!base) {
       await page.mouse.move(2, 2);
-      await page.locator('.page-toast[data-tone=done]').first().waitFor({ state: 'hidden', timeout: 6500 });
       assert.equal(await notice.count(), 1);
       assert.equal(await notice.getAttribute('data-tone'), 'trouble');
       await press(notice.getByRole('button', { name: 'Dismiss notice' }));
