@@ -2,8 +2,10 @@
 
 Theseus Messages is the signed macOS app that asks for permission to control
 Messages and sends to approved recipients. The [hosted MCP route and queue](../../docs/codex-hosting.md#approved-imessage-sender)
-keep their existing format, recipient file, request IDs and private ledger.
-The app adds no inbound message access.
+retain the existing individual route, recipient file, request IDs and private
+ledger. A group request uses one local alias. The app reads chat membership
+on the sending iMessage account for group requests only. It never reads
+message history or sends chat metadata back to the caller.
 
 ## Build and verify offline
 
@@ -23,7 +25,7 @@ For an unpacked standalone source package, pass the absolute path of the checkou
 
 * Finder opens a consent check only. It has no worker and cannot send. Only **Request Permission** can ask macOS, and only when consent is undecided. A one-shot launchd job can use `--status` for a passive numeric result without UI.
 * The per-user LaunchAgent starts the same signed executable with `--serve`. The app stays the parent. It starts `/usr/bin/python3 -I -B -S /Library/TheseusMessages/imessage_bridge.py` on private pipes. This child imports the existing helper and calls its locked drain with a replacement runner. Python issues no Apple Events. Routine updates to the three external Python files leave the app signature intact.
-* The helper selects approved addresses and prepares images. It persists a failed receipt before the first effect. For each recipient the bridge forwards a length-prefixed JSON list containing address, text and generated paths. The app reads only from its child. Each dispatch requires a fresh passive permission result of zero. A compiled handler gets typed arguments on the main thread and sends text, then images, through the first iMessage account. No arbitrary send command, external listener or URL handler exists.
+* The helper selects approved addresses and prepares images. It persists a failed receipt before the first effect. For individual sends the bridge forwards each address, text and generated paths in a separate length-prefixed JSON list. Group mode forwards one typed list with the reserved marker, both operator-approved handles, text and generated paths. The app reads only from its child. Each dispatch requires a fresh passive permission result of zero. A compiled handler gets typed arguments on the main thread and sends text, then images, through the first iMessage account. No arbitrary send command, external listener or URL handler exists.
 * The parent acknowledges success only after the entire handler returns. Denial, error, crash or timeout leaves the operation failed or unconfirmed. A sent receipt means Messages accepted the commands. Attachment transfer and device delivery are unverified. Never replay a failed or unknown request under another ID.
 
 A negative acknowledgment fails only the current request. If the pipe breaks,
@@ -31,6 +33,45 @@ times out or returns an unknown response, the worker stops immediately. On
 restart the helper publishes the interrupted ID’s saved failure without
 resending it. Untouched requests remain queued and follow the original
 validation and expiry rules.
+
+## Register a group
+
+1. Start a blue iMessage conversation with exactly the sender account and
+   the two people. A person on either side can start it in Messages. The
+   app has no ability to start a chat. Verify the actual iMessage identities
+   being used, including phone versus email. Both other addresses must
+   already be on the sender's private approval list.
+2. After release, update the hosted tool and spool module, signed application,
+   bridge, helper and spool module together. Stop the worker with the queue
+   empty before switching. Keep the permission, backup and restart checks
+   below. The new helper refuses group requests through the legacy runner.
+   In the same administrator step install the reviewed registration helper
+   from this directory alongside the other Python files using
+   `sudo install -o root -g wheel -m 0644 register_group.py /Library/TheseusMessages/`.
+3. In a private terminal in the dedicated sender login, run
+   `/usr/bin/python3 -I -B -S /Library/TheseusMessages/register_group.py old-well`.
+   The numbered list appears only there. Do not share the screen or transcript.
+   Pick the two exact addresses used by the other participants. Verify both
+   and confirm by typing the alias. Registration requires a local terminal,
+   does not contact Messages, and refuses to overwrite any mapping. For a
+   change, pause submissions and the worker, check the queue is empty and
+   have the operator securely archive the old mapping before re-registering.
+4. With explicit authorization submit a single request with group set to
+   `old-well`, no recipients, and a fresh ID. Confirm a single conversation
+   received the picture and caption. Check both devices. A sent receipt
+   alone only means Messages accepted the commands. Never repeat a live
+   test under a fresh ID to resolve uncertainty.
+
+The sender reads the private owner-only approved-groups.json, checks the
+approved pair against approved-recipients and requires one matching chat
+on its iMessage account. No match, duplicate matches, missing access or an
+unexpected member stop the operation. Phone and email handles must match
+exactly, including case. A chat title alone never selects a destination.
+The signed script rechecks the account, chat ID and member handles before
+each command. Messages cannot lock membership between a check and a send.
+Changes during dispatch can lead to partial or uncertain delivery. Each
+request has one durable receipt. No group error triggers individual sends.
+The group mapping remains private during upgrades and rollback.
 
 ## Image handoff
 

@@ -58,8 +58,7 @@ async function check(width, look, attempt) {
     const receipt = await (await committed).json();
     assert.equal(receipt.status,'committed',JSON.stringify(receipt.error));
     const id = receipt.result.message_id;
-    // Replying to the peer's Tell opens an Ask. A self-reply sends a Tell.
-    const notice = await fixture.control({method:emoji && click === 'reply' ? 'ask' : 'mention',message:id});
+    const notice = await fixture.control({method:'mention',message:id});
     assert.equal(notice?.recipient,'other-reader',JSON.stringify(notice));
     assert.equal(notice.message_id,id);
     report.mentions.push(id);

@@ -150,10 +150,11 @@ choice revision. For older edits whose choice revision is still stale, the
 card and cover show the options as muted text and offer Other… to write an
 answer.
 Other… opens a reply headed “Answering [asker]'s question.” A default reply
-to the asker whose words leave intent unclear goes as a Tell and settles the
-writer's wait. The cover briefly shows “✓ You answered” with the time.
-A clear request or an explicit “Ask [asker] back” leaves the original
-question open. A go-ahead or a record-owned decision keeps its settlement path.
+to the asker goes as a Tell and settles the writer’s wait. The cover briefly
+shows “✓ You answered” with the time. A question mark in the writer’s own
+words or choosing “Ask [asker] back” leaves the original question open.
+Question marks in quoted passages do not count. A go-ahead or a record-owned
+decision keeps its settlement path.
 
 On a dossier cover, choosing an option sends the words and files in that
 cover’s Ask field with the answer. The field says “Your note goes with the

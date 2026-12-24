@@ -53,7 +53,17 @@ class Parent:
                 or not 4 <= len(command) <= 7 or not check
                 or input != helper.SCRIPT.encode("utf-8")):
             raise OSError("Unexpected delivery contract")
-        data = json.dumps(command[2:], ensure_ascii=False, separators=(",", ":")).encode()
+        self._dispatch(command[2:], timeout)
+
+    def send_group(self, recipients, text, paths):
+        if not self.healthy:
+            raise TransportLost("Sender unavailable")
+        if len(recipients) != 2 or len(paths) > 3:
+            raise OSError("Invalid group frame")
+        self._dispatch(["#group-v1", *recipients, text, *paths], 60)
+
+    def _dispatch(self, payload, timeout):
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
         if len(data) > MAX_FRAME:
             raise OSError("Oversized delivery")
         self.healthy = False
