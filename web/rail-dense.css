@@ -332,3 +332,38 @@
     --topic-height:var(--rail-touch-row,2rem);--topic-size:.9rem;--topic-start:1.15rem;
   }
 }
+
+/* Keep the clock against the title, leaving counts at the end of the row. */
+.topic-rail-title:has(+ .topic-rail-clock) { flex: 0 1 auto; }
+.topic-rail-clock {
+  display: inline-flex;
+  flex: none;
+  margin-inline: .35rem .1rem;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+}
+.topic-rail-clock ~ .rail-need { margin-inline-start: auto; }
+.topic-rail-clock > .glyph { width: 12px; height: 12px; }
+.topic-clock-tip { display: none; }
+.topic-rail-clock:hover > .topic-clock-tip, .nav-item:focus-visible > .topic-rail-clock > .topic-clock-tip {
+  display: block;
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  inset-inline-start: 0;
+  top: 100%;
+  width: max-content;
+  max-width: 100%;
+  padding: .4rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--panel, var(--paper));
+  color: var(--ink);
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: pre;
+  box-shadow: 0 4px 16px rgb(0 0 0 / .25);
+}
+.topic-clock-tip > span { display: flex; }
+.topic-clock-tip > span::before { content: attr(data-what); overflow: hidden; text-overflow: ellipsis; }
+.topic-clock-tip > span::after { content: attr(data-when); flex: none; }

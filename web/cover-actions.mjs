@@ -281,6 +281,17 @@ function createRow(doc) {
   const update = {
     row,
     tick() { if (row.isConnected) paint(); },
+    focus(root, { act, choice }) {
+      if (ctx.rootId !== root || act !== 'schedule' || action.id !== choice ||
+          !row.isConnected || !row.getClientRects().length) return false;
+      const chip = [...row.querySelectorAll('[data-schedule-action]')].find(el =>
+        el.dataset.scheduleAction === choice && !el.disabled && el.getClientRects().length);
+      const target = chip ?? row;
+      if (!chip) row.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+      return true;
+    },
     show(next, context, runtime, version) {
       next = runStatus(next);
       if (revision !== version) {
@@ -299,6 +310,17 @@ function createRow(doc) {
     },
   };
   return update;
+}
+
+// Resolve by the live cover's action ID, never title or row position. Older
+// covers have a row but no picker. Neither destination activates a control.
+export function focusCoverAction(section, root, route) {
+  for (const host of section?.querySelectorAll('.cover-actions') ?? []) {
+    for (const entry of sections.get(host)?.values() ?? []) {
+      if (entry.focus(root, route)) return true;
+    }
+  }
+  return false;
 }
 
 export function drawCoverActions(doc, host, cover, context, services) {

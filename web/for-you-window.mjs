@@ -534,6 +534,29 @@ export class ForYouWindow {
     return this.openSheet(null, true);
   }
 
+  openComingUp(opener, keyboard) {
+    if (!this.openOutcome(opener)) return;
+    // openOutcome also opens a topic's everywhere view. For a cold window,
+    // wait for that view's first paint without stealing a later user focus.
+    const request = { opener, keyboard, active: this.doc.activeElement };
+    this.comingFocus = null;
+    if (!this.focusComingUp(request)) {
+      this.comingFocus = request;
+      this.refresh(0);
+    }
+  }
+
+  focusComingUp(request) {
+    if (!request || this.fenced || request.active !== this.doc.activeElement ||
+        request.opener !== (this.scope?.opener ?? this.outcomeOpener)) return true;
+    const toggle = this.snoozedSection?.querySelector('h3.for-you-group button');
+    if (!toggle || !this.hasSnoozed) return false;
+    if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+    toggle.focus({ preventScroll: true, focusVisible: request.keyboard });
+    toggle.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
+  }
+
   openOutcome(opener) {
     if (this.topic) return this.openTopic(opener, true);
     if (!this.available() || !this.workspace || this.fenced) return false;
@@ -567,6 +590,7 @@ export class ForYouWindow {
     const opener = this.outcomeOpener;
     if (!opener) return false;
     this.outcomeOpener = null;
+    this.comingFocus = null;
     opener.setAttribute('aria-expanded', 'false');
     if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
     opener.focus({ preventScroll: true });
@@ -609,6 +633,7 @@ export class ForYouWindow {
     if (!this.scope) return false;
     const { opener } = this.scope;
     this.scope = null;
+    this.comingFocus = null;
     if (this.answerCount || this.topic?.answers) this.refresh(0);
     opener.setAttribute('aria-expanded', 'false');
     if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
@@ -2118,6 +2143,14 @@ export class ForYouWindow {
       next = element.nextElementSibling;
     }
     this.scheduleSourceReads();
+    // Coming up can arrive after the first For you paint. Finish the jump
+    // only once its group exists, after the panel restores its scroll.
+    const jump = this.comingFocus;
+    if (jump && this.hasSnoozed) queueMicrotask(() => {
+      if (this.comingFocus !== jump) return;
+      this.comingFocus = null;
+      this.focusComingUp(jump);
+    });
   }
 
   sourceReadBody() {

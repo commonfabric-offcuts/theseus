@@ -8,6 +8,7 @@ import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
 import { splitInlineSentence } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
+import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -273,10 +274,18 @@ function cardFor(doc, data, context) {
   const card = node('article', 'wheelhouse');
   card.setAttribute('aria-label', rich ? 'Wheelhouse' : workspaceId ? 'Outcome summary' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
+  const coming = () => {
+    if (!context.upcoming) return;
+    const section = node('section', 'wh-moving wh-upcoming');
+    section.hidden = true;
+    card.append(section);
+    context.upcoming(section, node);
+  };
   let active;
   if (!rich) {
     card.classList.add('wh-topic');
     topicHeader(doc, node, card, data, context);
+    if (workspaceId) coming();
   } else {
     const top = node('div', 'wh-top');
     if (!readOnly) {
@@ -287,6 +296,7 @@ function cardFor(doc, data, context) {
     if (top.children.length) card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
+      coming();
       if (!asks?.length) return { card };
     } else {
       active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
@@ -307,6 +317,7 @@ function cardFor(doc, data, context) {
         card.append(heading);
       }
       card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
+      coming();
     }
   }
   const face = id => {
@@ -444,6 +455,7 @@ function cardFor(doc, data, context) {
     const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
+    coming();
     return { card, updateMap };
   }
   if (!pulse) return { card };
@@ -747,6 +759,15 @@ export class TopicWheelhouse {
     };
     const options = { ...this.options, current, feed };
     const reading = rich ? readWheelhouse({ ...options, beforeFirst: !options.workspaceId }) : readTopicSummary(options);
+    // A slow or unavailable schedule must not delay the summary or its questions.
+    let upcoming, mounted;
+    // Fail closed if this Core does not confirm a scoped result.
+    const schedule = options.openComingUp && readComingUp(options).catch(() => null);
+    visit.schedule = schedule;
+    schedule?.then(result => {
+      upcoming = result;
+      mounted?.();
+    });
     reading.then(async data => {
       // Answering a topic question does not require a writer's first headline.
       if (rich && !options.workspaceId && data?.pulse === null) data = await summaryQuestions(data, options);
@@ -785,7 +806,19 @@ export class TopicWheelhouse {
           visit.rich = !rich;
           this.refresh();
         },
-        mapOpener: this.card?.querySelector('button.wh-more'),
+        upcoming: options.openComingUp && ((section, node) => {
+          const draw = () => {
+            if (upcoming) paintComingUp(section, upcoming, node, context);
+            else section.remove();
+          };
+          if (upcoming !== undefined) draw();
+          else mounted = () => {
+            if (!current() || visit.schedule !== schedule || card !== this.card || !section.isConnected) return;
+            if (feed) this.options.hold(draw);
+            else draw();
+          };
+        }),
+        mapOpener: this.card?.querySelector('button.wh-more:not(.wh-upcoming-more)'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
