@@ -44,6 +44,8 @@ class ScheduledActions(ScheduleCase):
             topic_id="t1", workspace_id="w1")])
         self.assertFalse(self.page("other-reader").get("action_notices"))
         self.assertFalse(self.page("agent-a").get("action_notices"))
+        self.assertEqual(self.page(workspace_ids=["w2", "w1"])["action_notices"], page["action_notices"])
+        self.assertNotIn("action_notices", self.page(workspace_ids=["w2"]))
         self.assertFalse(self.page(exclude_workspace_id="w1").get("action_notices"))
         self.assertFalse(self.sql("SELECT 1 FROM topic_waiting WHERE actor_id='owner'"))
         self.tick(NOW + 2 * HOUR)

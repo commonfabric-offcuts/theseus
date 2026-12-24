@@ -347,6 +347,11 @@ class DataSubjectCase(ReaderCase):
                 self.assertEqual([line for line in plan if line.startswith("SCAN ") and line.split()[1] in aliases],
                                  [], plan)
 
+        for args in ({}, {"answer_cursor": 2**62}):
+            included = answers(workspace_ids=["w2", "w1"], **args)
+            self.assertEqual(included["answers"], listed["answers"])
+            self.assertEqual(included["counts"], {"w1": 1, "w2": 0})
+            self.assertEqual(answers(workspace_ids=["w2"], **args)["answer_count"], 0)
         self.assertEqual(answers(dismissed_answers={new: 1})["answer_count"], 1)
         self.assertIn(new, {item["message_id"] for item in self.about(fact)["items"] if item["unread"]})
         message = self.feed()[new]
@@ -396,6 +401,13 @@ class DataSubjectCase(ReaderCase):
         scope = {"workspace_id": "w1", "window": True}
         answer = self.store.view("owner", "for_you", {**scope, "answer_topic_id": "t1"})
         self.assertEqual([(row["message_id"], row["topic_id"]) for row in answer["answers"]], [(reply, other)])
+        for ids in (["w1"], ["w1", "w2"], ["w1", "w-file-source"]):
+            selected = dict(window=True, answer_topic_id="t1", workspace_ids=ids)
+            for extra in ({}, {"answer_cursor": 2**62}):
+                linked = self.store.view("owner", "for_you", {**selected, **extra})
+                self.assertEqual((linked["answer_count"], linked["answers"]), (1, answer["answers"]))
+        unscoped = dict(window=True, workspace_ids=["w1", "w2"])
+        self.assertEqual(self.store.view("owner", "for_you", unscoped)["answers"], [])
         self.assertEqual(self.store.view("owner", "for_you", scope)["answers"], [])
         self.assertEqual(self.store.view("owner", "knowledge_wikis", {"topic_id": "t1"})["unread_counts"], {})
 

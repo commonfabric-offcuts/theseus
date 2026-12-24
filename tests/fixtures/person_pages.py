@@ -66,6 +66,20 @@ def main():
                 at(yesterday - timedelta(hours=4), "Long message " + "g" * 300)
                 at(yesterday - timedelta(hours=3), "https://example.org/" + "a" * 300)
                 at(yesterday - timedelta(hours=2), "A reply across pages", parent=parent)
+            if "--emoji" in sys.argv:
+                early = yesterday - timedelta(minutes=10)
+                parent = at(early, "Bulbs?", "other-reader")
+                at(early, "👍🏽", parent=parent)
+                for text in ("👨‍👩‍👧", "🇺🇸", "1️⃣", "©", "™", "↔", "1", "♥", "ok 👍", "😂😂😂😂"):
+                    at(early, text, "other-reader")
+                thumb = at(early, "I'll bring gloves.")
+                case.committed(case.command("message.thumb", {"thumbed": True}, {"message_id": thumb},
+                                            {"thumb_revision": 0}, actor="other-reader"))
+                several = at(early, "🌱", "other-reader")
+                case.committed(case.command("message.thumb", {"thumbed": True}, {"message_id": several},
+                                            {"thumb_revision": 0}))
+                case.committed(case.command("message.react", {"emoji": "🌻", "reacted": True},
+                                            {"message_id": several}, {"emoji_revision": 0}))
             at(yesterday, "Can we move the bulb planting to 10 AM on Saturday?", "other-reader")
             at(yesterday + timedelta(minutes=2), "Yes, 10 works. I’ll bring the trowels and the kneeling pads.")
             at(yesterday + timedelta(minutes=4), "Perfect. The school gate opens late on Saturdays.", "other-reader")
@@ -76,6 +90,16 @@ def main():
             at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
             at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
             at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+            if "--emoji" in sys.argv:
+                at(today + timedelta(minutes=7), "🌷🌼🌷", "other-reader")
+                at(today + timedelta(minutes=8), "That's a lot of bulbs 😅🌱", "other-reader")
+                laugh = at(today + timedelta(minutes=9), "😂")
+                at(today + timedelta(minutes=10), "See you Saturday ☕️")
+                ok = at(today + timedelta(minutes=11), "👍", "other-reader")
+                case.committed(case.command("message.react", {"emoji": "❤️", "reacted": True},
+                                            {"message_id": laugh}, {"emoji_revision": 0}, actor="other-reader"))
+                case.committed(case.command("message.react", {"emoji": "🙌", "reacted": True},
+                                            {"message_id": ok}, {"emoji_revision": 0}))
         if "--status" in sys.argv:
             mine = post(dm, "I booked the hall for Friday.", actor="owner")
             post(dm, "I checked the seating too.", actor="owner")
@@ -133,6 +157,8 @@ def main():
                 elif request["method"] == "clear_mark":
                     answer = case.committed(case.command("message.mark", {"marked": False}, {"message_id": marked},
                                                         {"mark_revision": 1}))
+                elif request["method"] == "retract_laugh":
+                    answer = case.committed(case.command("message.retract", target={"message_id": laugh}))
                 elif request["method"] == "change_status":
                     answer = []
                     for kind, message, actor in (("retract", mine, "owner"), ("retract", theirs, "other-reader"),
@@ -141,8 +167,8 @@ def main():
                                                                   actor=actor)))
                 elif request["method"] == "withdraw":
                     answer = case.committed(case.command("message.withdraw", target={"message_id": withdrawal}))
-                elif request["method"] == "mention":
-                    key = owner_signal.NOTICE + "mention:" + request["message"] + ":other-reader"
+                elif request["method"] in ("mention", "ask"):
+                    key = owner_signal.NOTICE + request["method"] + ":" + request["message"] + ":other-reader"
                     result = case.sql("SELECT value FROM metadata WHERE key=?", (key,))
                     answer = json.loads(result[0][0]) if result else None
                 elif request["method"] == "people":

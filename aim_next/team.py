@@ -9,6 +9,7 @@ import uuid
 from collections import OrderedDict
 from hashlib import sha256
 from heapq import nlargest, nsmallest
+from itertools import islice
 from secrets import token_urlsafe
 from threading import Lock
 
@@ -429,6 +430,44 @@ VISIBLE_UNANSWERED_WAKE = """
 """
 
 
+def _fit_for_you(page, excess, rows, cursor, checking):
+    """Make room for the complete count map without re-reading or skipping a row."""
+    def size(value):
+        return len(_json(plain(value)).encode("utf-8"))
+
+    def shorten(items, key, position):
+        nonlocal excess
+        # Leave a first row and resume strictly after the last row actually shown.
+        while excess > 0 and len(items) > 1:
+            excess -= size(items.pop()) + 1
+            previous = page[key]
+            page[key] = position(len(items) - 1)
+            excess += size(page[key]) - size(previous)
+
+    checks = page.get("checking", [])
+    if len(checks) > 1:
+        visible = {item["ask_id"] for item in checks}
+        check_positions = {row["source"][1]["ask_id"]: row["position"] for row in checking
+                           if row["source"][1]["ask_id"] in visible}
+        shorten(checks, "checking_next_cursor", lambda i: list(check_positions[checks[i]["ask_id"]]))
+    answers = page.get("answers", [])
+    shorten(answers, "next_answer_cursor", lambda i: answers[i]["seq"])
+    items = page.get("items", [])
+    if excess > 0 and len(items) > 1:
+        eligible = (row["position"] for row in rows if cursor is None or row["position"] > cursor)
+        positions = list(islice(eligible, len(items)))
+        shorten(items, "next_cursor", lambda i: -positions[i][0] if len(positions[i]) == 1 else list(positions[i]))
+    # Action notices are already a newest-first preview. Older ones surface on dismissal.
+    notices = page.get("action_notices", [])
+    while excess > 0 and len(notices) > 1:
+        excess -= size(notices.pop()) + 1
+    if excess > 0:
+        if items:
+            items[0]["wait"].pop("ask_context", None)
+        if size(page) > LIMITS["summary_utf8_bytes"]:
+            raise Refusal("VIEW_TOO_LARGE", "A For you preview cannot fit in the bounded response")
+
+
 class Team(TeamOutputs):
     def _legacy_freeze_piece(self, db, member, result):
         # Old receipts omit the piece ID. Require a unique match to the
@@ -753,7 +792,7 @@ class Team(TeamOutputs):
         return {"checking": items, "checking_count": count,
                 "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
 
-    def _for_you_sources(self, db, actor, routes, dossiers, workspace, excluded_workspace=None, checking=None,
+    def _for_you_sources(self, db, actor, routes, dossiers, workspaces=None, excluded_workspace=None, checking=None,
                          woken=None):
         """Choose the same active prompt per dossier for For you and the outcome Wheelhouse."""
         groups = [(dossier, list(routes.entries(dossier["workspace_id"], authors)))
@@ -772,7 +811,7 @@ class Team(TeamOutputs):
 
         for dossier, entries in groups:
             root, topic_id = dossier["message_id"], dossier["topic_id"]
-            in_scope = workspace is None or dossier["workspace_id"] == workspace
+            in_scope = workspaces is None or dossier["workspace_id"] in workspaces
             active = []
             for entry in entries:
                 ask_id = entry[1].get("ask_id")
@@ -811,6 +850,10 @@ class Team(TeamOutputs):
         workspace = args.get("workspace_id")
         if workspace is not None and excluded_workspace is not None:
             raise Refusal("INVALID_ARGUMENT", "Choose an outcome to include or exclude")
+        ids = args.get("workspace_ids", [workspace] if workspace is not None else None)
+        workspaces = frozenset(ids) if ids is not None else None
+        workspaces_json = _json(ids) if ids is not None else None
+        counts = dict.fromkeys(ids, 0) if "workspace_ids" in args else None
         check_cursor = args.get("checking_cursor")
         if "checking_cursor" in args:
             if (not isinstance(check_cursor, list) or len(check_cursor) != 2
@@ -828,25 +871,34 @@ class Team(TeamOutputs):
         timers = snoozes.Timers(False, {}, {}) if release_only else snoozes.read(db, actor)
         sleeping, woken = timers.active, timers.woken
 
+        def answers():
+            return discussion_answers(db, actor, workspaces_json=workspaces_json, excluded_workspace=excluded_workspace,
+                                      topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor,
+                                      quiet=routes.quiet, window=window)
+
         def finish(page):
             page["instance_id"] = self.instance_id
+            if counts is not None:
+                page["counts"] = counts
             if not release_only:
-                page["snoozed"] = snoozes.section(self, db, actor, sleeping, workspace, excluded_workspace, routes)
-                previews = page["snoozed"]["items"]
-                if previews:
-                    # Keep the total and the earliest previews that fit alongside the other sections.
-                    excess = len(_json(plain(page)).encode("utf-8")) - LIMITS["summary_utf8_bytes"]
-                    while previews and excess > 0:
-                        removed = previews.pop()
-                        excess -= len(_json(removed).encode("utf-8")) + (1 if previews else 0)
+                page["snoozed"] = snoozes.section(self, db, actor, sleeping, workspaces_json, excluded_workspace, routes)
+            previews = page["snoozed"]["items"] if not release_only else []
+            if previews or counts is not None:
+                # Preserve totals and keep the earliest snoozes that fit beside the other sections.
+                excess = len(_json(plain(page)).encode("utf-8")) - LIMITS["summary_utf8_bytes"]
+                while previews and excess > 0:
+                    removed = previews.pop()
+                    excess -= len(_json(removed).encode("utf-8")) + (1 if previews else 0)
+                if counts is not None and excess > 0:
+                    _fit_for_you(page, excess, rows, cursor, checking)
             return page
 
         if answer_cursor is not None:
             if not timers.human:
                 raise Refusal("INVALID_ARGUMENT", "Answers to you belong to the reader's For you window")
-            return finish(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
-                                             topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor,
-                                             quiet=routes.quiet, window=True))
+            # Only set requests need the wait counts alongside an answer-only page.
+            if counts is None:
+                return finish(answers())
         elsewhere = 0
         rows, checking = [], []
         cursor = args.get("cursor")
@@ -855,16 +907,21 @@ class Team(TeamOutputs):
         by_arrival = (releases or bool(woken)) if cursor is None else isinstance(cursor, list)
         dossiers = () if release_only else self._waiting_dossiers(db, actor, snoozed=sleeping)
         for dossier, source, confirmation in self._for_you_sources(
-                db, actor, routes, dossiers, workspace, excluded_workspace, checking, woken):
+                db, actor, routes, dossiers, workspaces, excluded_workspace,
+                checking if answer_cursor is None else None, woken):
             root, topic_id = dossier["message_id"], dossier["topic_id"]
             if root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]:
                 continue
-            if workspace is not None and dossier["workspace_id"] != workspace:
+            if workspaces is not None and dossier["workspace_id"] not in workspaces:
                 if root != excluded:
                     elsewhere += 1
                 continue
             # A confirmation can put its dossier under the reader while returning the Ask to For you.
             if root == excluded and confirmation is None:
+                continue
+            if counts is not None:
+                counts[dossier["workspace_id"]] += 1
+            if answer_cursor is not None:
                 continue
             when, seq = confirmation or (source[0]["sent_ms"], source[0]["seq"])
             wake = woken.get(source[0]["id"])
@@ -873,6 +930,8 @@ class Team(TeamOutputs):
             position = (-(when or 0), 0, -seq) if by_arrival else (-seq,)
             rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position,
                          "confirmed_ms": confirmation[0] if confirmation else None})
+        if answer_cursor is not None:
+            return finish(answers())
         wait_count = len(rows)
         elsewhere_releases = 0
         elsewhere_deadlines = 0
@@ -884,7 +943,7 @@ class Team(TeamOutputs):
                 if (notice["root_id"] == excluded or scope == excluded_workspace
                         or scope in routes.quiet or notice["workspace_id"] in routes.quiet):
                     continue
-                if workspace is not None and scope != workspace:
+                if workspaces is not None and scope not in workspaces:
                     elsewhere_releases += 1
                     continue
                 rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
@@ -899,7 +958,7 @@ class Team(TeamOutputs):
                     deadline_refresh = delay if deadline_refresh is None else min(deadline_refresh, delay)
                     if not notice["visible"]:
                         continue
-                    if workspace is not None and scope != workspace:
+                    if workspaces is not None and scope not in workspaces:
                         elsewhere_deadlines += 1
                         continue
                     rows.append({"root_id": notice["page_id"], "deadline": notice,
@@ -948,7 +1007,7 @@ class Team(TeamOutputs):
                     page["wiki_deadline_refresh_in_ms"] = deadline_refresh
         elif not by_arrival and page["next_cursor"] is not None:
             page["next_cursor"] = -page["next_cursor"][-1]
-        if workspace is not None:
+        if workspaces is not None:
             page["elsewhere"] = elsewhere
             if releases:
                 page["elsewhere_releases"] = elsewhere_releases
@@ -957,11 +1016,10 @@ class Team(TeamOutputs):
         page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         if (not release_only and "cursor" not in args and "checking_cursor" not in args
                 and timers.human):
-            notices = action_notices.pending(db, actor, workspace, excluded_workspace, excluded, quiet=routes.quiet)
+            notices = action_notices.pending(db, actor, workspaces_json, excluded_workspace, excluded, quiet=routes.quiet)
             if notices:
                 page["action_notices"] = notices
-            page.update(discussion_answers(db, actor, workspace=workspace, excluded_workspace=excluded_workspace,
-                                           topic=answer_topic, dismissed=dismissed_answers, window=window, quiet=routes.quiet))
+            page.update(answers())
         return finish(page)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
@@ -1596,7 +1654,7 @@ class Team(TeamOutputs):
                 row["text"] += " (default: %s)" % wait["default"]
             return row
         edit_time = "," + edited() + " AS edited_ms" if for_you else ""
-        result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + words("m", chars=280, plain=True) + " AS prompt "
+        result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + revision() + " AS revision," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
         prompt = " ".join((result["prompt"] or "").split())
         row["text"] = wait.get("text") or prompt or "Open the message"
@@ -1604,10 +1662,17 @@ class Team(TeamOutputs):
                        if answer["actor_id"] == actor and answer["answer"] is None), {})
         row.update(action, kind="go-ahead" if result["go_ahead"] else "ask",
                    ask_id=source["id"], actor_id=actor)
+        if not action and not result["go_ahead"] and self._actor_kind(db, result["author_id"]) == "human":
+            from .no_response import close_fields
+            topic = db.execute("SELECT id,kind,workspace_id FROM topics WHERE id=?", (result["topic_id"],)).fetchone()
+            if self._ask_waits(db, topic, result, actor):
+                fields = close_fields(db, actor, result, topic)
+                if fields:
+                    row.update(fields, revision=result["revision"])
         if result["go_ahead"]:
             reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
                                   "AND kind='answer'", (source["id"], actor)).fetchone()
-            row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
+            row.update(go_ahead=True, revision=1, go_ahead_changed=result["revision"] != 1,
                        answer_revision=reaction[0] if reaction else 0)
         if edit_time and result["edited_ms"] is not None:
             row.update(edited_ms=result["edited_ms"], text=prompt or row["text"])

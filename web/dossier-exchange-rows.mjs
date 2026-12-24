@@ -1,4 +1,27 @@
-const compare = (left, right) => left.seq - right.seq;
+// Keep the activity key from the moment a row first appeared. A live
+// answer updates the summary, but later pages must still merge around
+// the same occupied slots until the next opening.
+function insertRows(view, lookup) {
+  const { slots } = view;
+  const added = [];
+  for (const [id, row] of lookup) {
+    if (slots.has(id)) continue;
+    slots.set(id, row.newest ?? row.seq);
+    added.push(id);
+    if (row.summary?.state === 'open') view.open.add(id);
+  }
+  if (!added.length) return;
+  const compare = (a, b) => slots.get(a) - slots.get(b) || (a < b ? -1 : a > b ? 1 : 0);
+  added.sort(compare);
+  const order = [];
+  let next = 0;
+  for (const id of view.order) {
+    while (next < added.length && compare(added[next], id) < 0) order.push(added[next++]);
+    order.push(id);
+  }
+  while (next < added.length) order.push(added[next++]);
+  view.order = order;
+}
 
 // Keep ids and presentation choices for one opening. The reply objects always
 // come from the current page, so an edit or a fresh answer can repaint in place.
@@ -16,17 +39,20 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
     }
   }
   if (!previous && labelled.size < minLabelled) return null;
-  const view = previous ?? { order: [], members: new Map(), open: new Set(), tail: new Set(), summaries: new Map(), newest: 0 };
+  const view = previous ?? { order: [], members: new Map(), open: new Set(), summaries: new Map(), slots: new Map() };
   const groups = new Map(), ordinary = new Map(), promoted = new Set();
   // Process parents first, even when an incremental page is out of order.
   // An unlabelled follow-up inherits the group just assigned to its parent.
-  for (const item of [...replies].sort(compare)) {
+  for (const item of [...replies].sort((left, right) => left.seq - right.seq)) {
     let summary = item.dossier_exchange;
     if (item.author_kind === 'human' && !labelled.has(summary?.id)) {
       summary = answers.get(item.id)?.dossier_exchange ?? summary;
     }
     const previousGroup = view.members.get(item.id);
-    const id = previousGroup ?? (summary && labelled.has(summary.id) ? summary.id : view.members.get(item.reply_to) ?? null);
+    // A sparse feed preview may have no summary yet. Core uses the first
+    // labelled message's id for its group, so it must share that slot.
+    const assigned = labelled.has(summary?.id) ? summary.id : labelled.has(item.id) ? item.id : null;
+    const id = previousGroup ?? assigned ?? view.members.get(item.reply_to) ?? null;
     if (previousGroup !== id) view.members.set(item.id, id);
     // A labelled answer can give a standalone question its first exchange.
     // Keep the question visible even if the answer already settled the group.
@@ -58,33 +84,11 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
   }
   const eligible = [...groups.values()].filter(row => row.summary);
   const lookup = new Map([...ordinary, ...eligible.map(row => [row.id, row])]);
-  if (!previous) {
-    const folded = eligible.filter(row => row.summary.state !== 'open');
-    const expanded = eligible.filter(row => row.summary.state === 'open');
-    expanded.sort((left, right) => left.newest - right.newest);
-    view.order = [...[...ordinary.values(), ...folded].sort(compare).map(row => row.id ?? row.item.id),
-      ...expanded.map(row => row.id)];
-    for (const row of expanded) { view.open.add(row.id); view.tail.add(row.id); }
-  } else {
-    if (promoted.size) view.order = view.order.filter(id => !promoted.has(id));
-    const known = new Set(view.order);
-    const newRows = [...lookup].filter(([id]) => !known.has(id)).sort((left, right) => compare(left[1], right[1]));
-    for (const [id, row] of newRows) {
-      // A new group opened by a promotion belongs with live rows, even if
-      // its first message predates the latest page and its answer settled it.
-      if (row.summary?.state === 'open' || view.open.has(id)) {
-        view.open.add(id);
-        view.tail.add(id);
-      }
-      // An older page supplies rows the visit had not seen. Keep the occupied
-      // slots in place and put those earlier rows before the live exchanges.
-      const before = row.seq <= view.newest && !view.tail.has(id)
-        ? view.order.findIndex(other => view.tail.has(other) || (lookup.get(other)?.seq ?? 0) > row.seq) : -1;
-      if (before < 0) view.order.push(id);
-      else view.order.splice(before, 0, id);
-    }
+  if (promoted.size) {
+    for (const id of promoted) view.slots.delete(id);
+    view.order = view.order.filter(id => !promoted.has(id));
   }
-  for (const item of replies) view.newest = Math.max(view.newest, item.seq);
+  insertRows(view, lookup);
   const rows = view.order.filter(id => lookup.has(id)).map(id => {
     const row = lookup.get(id);
     if (row.kind === 'exchange') row.open = view.open.has(id);
