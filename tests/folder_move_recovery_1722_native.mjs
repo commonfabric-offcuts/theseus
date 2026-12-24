@@ -226,7 +226,10 @@ try {
 
     // Outcome cards share the sidebar's topic locks without its DOM marker.
     // Hold the middle card's move while the two outer cards move together.
-    const cards = page.locator('.outcome-topic-cards a[data-folder-selectable]:visible');
+    // The outcome shows top-level topics only. The earlier six all live in folders.
+    const rootTopics = ['Red', 'Green', 'Blue'].map(title => ({ id: 'card-' + title.toLowerCase(), title }));
+    (await control({ method: 'navigation_topics', topics: rootTopics })).forEach(saved);
+    const cards = page.locator('.outcome-topic-cards a[data-folder-selectable][data-topic-id^="card-"]:visible');
     reloading = true;
     try { await page.goto(origin + '/?workspace=w1'); } finally { reloading = false; }
     await cards.nth(2).waitFor();
@@ -248,15 +251,27 @@ try {
       await dialog.getByRole('button', { name: 'Move', exact: true }).click();
     };
     const placement = r => r.url().endsWith('/api/command') && r.postDataJSON().kind === 'folder.place';
+    // On the unchanged control, opening the card selection bar in desktop
+    // WebKit can report one resize notice. Record it only during selection.
+    const selectCard = async (id, modifier) => {
+      assert.deepEqual(report.errors, []);
+      await card(id).click({ modifiers: [modifier] });
+      if (engine !== 'webkit') return;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (!report.resizeNotice && report.errors.length === 1 &&
+          report.errors[0] === 'ResizeObserver loop completed with undelivered notifications.') {
+        report.resizeNotice = report.errors.pop();
+      }
+    };
     const started = page.waitForRequest(placement);
-    await card(b).click({ modifiers: ['Meta'] });
+    await selectCard(b, 'Meta');
     await moveCards();
     await started;
-    await card(a).click({ modifiers: ['Meta'] });
-    await card(c).click({ modifiers: ['Shift'] });
+    await selectCard(a, 'Meta');
+    await selectCard(c, 'Shift');
     const selected = () => cards.and(page.locator('[data-folder-selected]')).evaluateAll(rows => rows.map(row => row.dataset.topicId));
     assert.deepEqual(await selected(), [a, c]);
-    await card(b).click({ modifiers: ['Meta'] });
+    await selectCard(b, 'Meta');
     assert.deepEqual(await selected(), [a, c]);
     await shot('cards');
     const placed = page.waitForResponse(r => placement(r.request()));
