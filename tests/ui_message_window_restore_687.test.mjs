@@ -262,6 +262,19 @@ test('A later saved reply raises its owning panel instead of opening a second co
   assert.deepEqual(events.filter(Array.isArray), [['raise', 'reply', false]]);
 });
 
+test('Returning to desktop preserves the feed anchor after each replacement during reflow', async () => {
+  const { view, admit, events } = placementSurface({
+    savedWindows: () => [record('a'), record('b')],
+  });
+  admit('a');
+  admit('b');
+  await view.restore({ resizing: true });
+  assert.deepEqual(events, [
+    'box a', 'place a 80px', 'layout', 'front a',
+    'box b', 'place b 80px', 'layout', 'front b',
+  ]);
+});
+
 test('A pending read cannot hold ready panels or absorb an interactive open', async () => {
   const waiting = Promise.withResolvers(), visible = Promise.withResolvers();
   const { view, admit, events } = placementSurface({

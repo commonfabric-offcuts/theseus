@@ -146,7 +146,7 @@ export class MessageWindows {
     }, options);
     this.desktop.addEventListener('change', () => {
       if (!this.desktop.matches) this.suspend();
-      else void this.restore();
+      else void this.restore({ resizing: true });
     }, options);
   }
 
@@ -206,13 +206,13 @@ export class MessageWindows {
     if (this.canLand(id)) return this.restore();
   }
 
-  restore() {
+  restore(options) {
     if (this.restoreFlight) return this.restoreFlight;
     if (this.disposed || !this.current() || !this.desktop.matches || this.windows.size) return;
     const saved = this.savedWindows();
     if (!saved.length) return;
     this.restoring = true;
-    this.restoreFlight = this.restoreSaved(saved).finally(() => {
+    this.restoreFlight = this.restoreSaved(saved, options).finally(() => {
       this.restoreFlight = null;
       this.restoring = false;
       if (!this.current() || !this.desktop.matches) return;
@@ -222,7 +222,7 @@ export class MessageWindows {
     return this.restoreFlight;
   }
 
-  async restoreSaved(records) {
+  async restoreSaved(records, { resizing = false } = {}) {
     let active = true;
     const current = () => active && !this.disposed && this.current() && this.desktop.matches;
     const groups = new Map(), byRecord = new Map();
@@ -253,9 +253,11 @@ export class MessageWindows {
 
     // Place adjacent ready cards in saved order, then arrange the feed once.
     // Never hold a layout across a pending read or a cover or dossier open.
-    const placements = [];
+    // Crossing the desktop breakpoint reflows an existing feed. Keep its
+    // anchor through each replacement, just as for an interactive open.
+    const placements = resizing ? null : [];
     const flush = () => {
-      if (!placements.length || !current()) return;
+      if (!placements?.length || !current()) return;
       const measured = placements.splice(0).map(({ index, saved }) => ({
         index, saved, box: index.panel.getBoundingClientRect(),
         barHeight: index.folded ? index.header.getBoundingClientRect().height : null,
