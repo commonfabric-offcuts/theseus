@@ -118,7 +118,10 @@ def main():
         incoming = None if bubbles else post(dm, "Can we move the bulb planting to 10 AM?", "ask")
         outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
         activity = post("t1", "The sign shop needs the artwork by Thursday.")
-        shared = post("t1", "Can we use blue for the signs at 10 AM?", "ask")
+        shared_body = "Can we use blue for the signs at 10 AM?"
+        if "--ask-code" in sys.argv:
+            shared_body = 'Use `blue` for the signs?\n\n~~~sh\npaint --blue\n  check "café"\n~~~'
+        shared = post("t1", shared_body, "ask")
         jordan = post("t1", "Can I order the green paint?", "ask", "third")
         if "--rail" in sys.argv:
             for topic, title in (("t2", "Paint gate"), ("t3", "Shopping list")):
