@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .people import reader_title
-from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
+from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
@@ -694,7 +694,8 @@ class Conversation:
                 raise Refusal("INVALID_ARGUMENT", "Default reply intent belongs to a person's public reply")
             if not snapshot["addressees"]:
                 return None
-            return reply_intent(snapshot["body"], snapshot["attachments"]) or "ask"
+            # Resolve this only at publication, against the writer's current wait.
+            return DEFAULT_REPLY
         # A whisper neither asks nor tells.
         if whispers.whispering(snapshot):
             return intent
@@ -771,16 +772,19 @@ class Conversation:
         basis = None if health_recovery or run_notice or action_confirmation else reply_passages.validate(
             self, db, writer, snapshot, decision_reply=decision_reply)
         intent = self._intent(db, actor, snapshot)
-        ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
-            snapshot["body"], snapshot["attachments"]) is None
-        # Check the exact wait before the new reply can affect it.
-        answers_wait = ((ambiguous or intent == "tell") and not record_only and private is None
+        # Only authored questions keep the default from answering a waiting
+        # asker. Check that exact wait before publication can affect it.
+        words = reply_words(snapshot["body"]) if intent == DEFAULT_REPLY else None
+        answers_wait = ((intent == "tell" or words is not None and "?" not in words) and not record_only and private is None
                         and parent is not None and parent["intent"] == "ask"
                         and parent["author_id"] in snapshot["addressees"] and self._actor_kind(db, actor) == "human"
                         and self._reply_settles_ask(db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
                         and self._ask_waits(db, topic, parent, actor))
-        if ambiguous and answers_wait:
-            intent, ambiguous = "tell", False
+        ambiguous = False
+        if words is not None:
+            inferred = "tell" if answers_wait else words_intent(words, snapshot["attachments"])
+            ambiguous = inferred is None
+            intent = inferred or "ask"
         authored = snapshot['body'] if own_words is None else own_words
         reply_passages.insert(snapshot, basis)
         agent_post = not internal_notice and self._actor(db, actor)["kind"] == "agent"
