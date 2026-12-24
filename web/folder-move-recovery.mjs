@@ -29,7 +29,7 @@ export class FolderMoveRecovery {
     });
     // Topic navigation can replace the tray while retaining this outline.
     for (const entry of this.entries.values()) {
-      if (entry.manual) {
+      if (entry.manual && !entry.answer) {
         entry.toast?.move(this.selection.doc.body);
         this.offer(entry);
       }
@@ -118,8 +118,14 @@ export class FolderMoveRecovery {
     }
   }
 
-  attention(row) {
-    if (!row?.hasAttribute?.('data-move-pending')) return false;
+  pending(row, workspace) {
+    // Outcome cards share the topic lock but do not have the rail's marker.
+    return row?.hasAttribute?.('data-move-pending') ||
+      Boolean(row?.dataset?.topicId && this.locked.get(workspace)?.has('topic:' + row.dataset.topicId));
+  }
+
+  attention(row, workspace) {
+    if (!this.pending(row, workspace)) return false;
     this.selection.outline.tree.say('Waiting for this move to finish.');
     row.animate?.([{ opacity: 1, backgroundColor: 'var(--row-hover)' }, {}], 650);
     return true;
@@ -163,7 +169,8 @@ export class FolderMoveRecovery {
 
   resume(reconnected = false) {
     for (const entry of this.entries.values()) {
-      if (entry.waiting && (reconnected || !entry.timer)) void this.run(entry, true);
+      if (entry.answer) void this.finish(entry);
+      else if (entry.waiting && (reconnected || !entry.timer)) void this.run(entry, true);
     }
   }
 
@@ -171,7 +178,7 @@ export class FolderMoveRecovery {
     const { selection } = this, { action } = entry, { envelope } = action;
     const handles = selection.outline.handles;
     const current = () => this.entries.get(envelope.operation_id) === entry;
-    if (!current() || entry.running || !selection.admits(handles)) return;
+    if (!current() || entry.running || entry.answer || !selection.admits(handles)) return;
     clearTimeout(entry.timer);
     entry.waiting = false;
     entry.running = true;
@@ -190,10 +197,20 @@ export class FolderMoveRecovery {
       return;
     }
     if (!answer) return this.offer(entry);
+    entry.answer = answer;
+    entry.recovered = checking;
+    return this.finish(entry);
+  }
+
+  finish(entry) {
+    // A receipt can arrive after begin() detached the old page. Keep each
+    // result until bind/resume admits the same identity. An identity change
+    // resets all entries before the new page can consume them.
+    const { selection } = this, { action, answer, recovered } = entry;
+    if (!selection.admits(selection.outline.handles)) return;
     this.remove(entry);
     selection.keep();
-    if (!selection.admits(selection.outline.handles)) return;
     const sameRun = !action.restored && entry.handles === selection.outline.handles;
-    await selection.finish({ ...action, recovered: checking }, answer, sameRun);
+    return selection.finish({ ...action, recovered }, answer, sameRun);
   }
 }

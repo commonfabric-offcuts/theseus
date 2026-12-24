@@ -48,7 +48,9 @@ function scenario(t, saved = null) {
     removeItem() { saved = null; },
   } };
   const selection = Object.assign(Object.create(FolderSelection.prototype), {
-    outline, identity: 'actor', deferredRenames: [], ids: new Set(), folderIds: new Set(),
+    outline, identity: JSON.stringify(['i', 'a', authority.authority_id, authority.authority_epoch]),
+    deferredRenames: [], ids: new Set(), folderIds: new Set(),
+    bar: {}, paint() {}, say() {}, mountCurrent() {}, presentUndo() {},
     finish(action, answer, sameRun) { finished.push([action.mode, answer.status, sameRun && !action.recovered]); },
   });
   const moves = selection.moves = new FolderMoveRecovery(selection);
@@ -181,4 +183,66 @@ test('an authority change or a stale receipt from the previous page cannot reviv
   selection.restore();
   assert.equal(moves.entries.size, 0);
   assert.equal(snapshot.moves.length, 1);
+});
+
+test('each receipt arriving between page runs finishes once when the same identity can read again', async t => {
+  const { selection, handles, moves, finished, saved } = scenario(t);
+  const replies = [];
+  handles.api.command = envelope => new Promise(resolve =>
+    replies.push(status => resolve({ ...committed(envelope), status })));
+  const first = moves.start(move()), second = moves.start(moveFolder());
+  selection.begin();
+  selection.outline.handles = null;
+  replies[0]('rejected');
+  replies[1]('committed');
+  await Promise.all([first, second]);
+  assert.deepEqual(finished, []);
+  const next = selection.outline.handles = { ...handles, readable: () => false };
+  selection.bind(next);
+  assert.deepEqual(finished, []);
+  next.readable = () => true;
+  selection.resumeCompleted();
+  selection.resumeCompleted();
+  assert.deepEqual(finished, [['move', 'rejected', false], ['move-folder', 'committed', false]]);
+  assert.equal(moves.entries.size, 0);
+  assert.equal(saved(), null);
+});
+
+test('a deferred refusal never appears for a different identity', async t => {
+  const { selection, handles, moves, finished } = scenario(t);
+  handles.api.command = async envelope => ({ ...committed(envelope), status: 'rejected' });
+  const pending = moves.start(move());
+  selection.outline.handles = null;
+  await pending;
+  const next = selection.outline.handles = { ...handles, bootstrap: { ...handles.bootstrap, actor: 'someone-else' } };
+  selection.outline.tabStorage = null;
+  selection.bind(next);
+  assert.deepEqual(finished, []);
+  assert.equal(moves.entries.size, 0);
+});
+
+test('outcome cards skip a pending topic in ranges and direct selection only in its own workspace', async t => {
+  const { selection, moves, writes } = scenario(t);
+  const cards = ['a', 'b', 'c'].map(topicId => ({
+    dataset: { topicId }, matches: () => false, hasAttribute: () => false, getClientRects: () => [{}],
+  }));
+  const surface = { stops: () => cards, items: new Map(cards.map(({ dataset: { topicId: id } }) =>
+    [id, { id, home: null, aliases: [] }])) };
+  Object.assign(selection, { mac: true, mount(host) { this.surface = host; } });
+  selection.outline.bootstrap = { limits: { folder_topic_ids: 3 } };
+  selection.outline.tree = { say() {} };
+  const outcome = { id: 'w' };
+  const select = (index, gesture, workspace = outcome) => selection.click(workspace,
+    surface.items.get(cards[index].dataset.topicId), cards[index], { button: 0, preventDefault() {}, ...gesture }, { surface });
+  await moves.start(move('waiting', ['b']));
+  select(0, { metaKey: true });
+  select(2, { shiftKey: true });
+  assert.deepEqual([...selection.ids], ['a', 'c']);
+  select(1, { metaKey: true });
+  assert.deepEqual([...selection.ids], ['a', 'c']);
+  selection.place('move', 'dest', 'Research');
+  await settled();
+  assert.deepEqual(writes.map(bytes => JSON.parse(bytes).args.topic_ids), [['b'], ['a', 'c']]);
+  select(1, { metaKey: true }, { id: 'another' });
+  assert.deepEqual([...selection.ids], ['b']);
 });

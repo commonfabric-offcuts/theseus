@@ -223,6 +223,49 @@ try {
     assert.equal(await page.locator('#outline [data-move-pending]').count(), 0);
     await silent();
     await shot('manual');
+
+    // Outcome cards share the sidebar's topic locks without its DOM marker.
+    // Hold the middle card's move while the two outer cards move together.
+    const cards = page.locator('.outcome-topic-cards a[data-folder-selectable]:visible');
+    reloading = true;
+    try { await page.goto(origin + '/?workspace=w1'); } finally { reloading = false; }
+    await cards.nth(2).waitFor();
+    const [a, b, c] = await cards.evaluateAll(rows => rows.map(row => row.dataset.topicId));
+    const card = id => cards.and(page.locator('[data-topic-id="' + id + '"]'));
+    const middle = new Promise(resolve => { release = resolve; });
+    report.cardMoves = [];
+    await page.route('**/api/command', async route => {
+      const command = route.request().postDataJSON();
+      if (command.kind !== 'folder.place') return route.fallback();
+      report.cardMoves.push(command.args.topic_ids);
+      if (command.args.topic_ids[0] === b) await middle;
+      await route.continue();
+    });
+    const moveCards = async () => {
+      await bar.getByRole('button', { name: 'Move to…' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Move to' });
+      await dialog.locator('select').selectOption(archive);
+      await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    };
+    const placement = r => r.url().endsWith('/api/command') && r.postDataJSON().kind === 'folder.place';
+    const started = page.waitForRequest(placement);
+    await card(b).click({ modifiers: ['Meta'] });
+    await moveCards();
+    await started;
+    await card(a).click({ modifiers: ['Meta'] });
+    await card(c).click({ modifiers: ['Shift'] });
+    const selected = () => cards.and(page.locator('[data-folder-selected]')).evaluateAll(rows => rows.map(row => row.dataset.topicId));
+    assert.deepEqual(await selected(), [a, c]);
+    await card(b).click({ modifiers: ['Meta'] });
+    assert.deepEqual(await selected(), [a, c]);
+    await shot('cards');
+    const placed = page.waitForResponse(r => placement(r.request()));
+    await moveCards();
+    saved(await (await placed).json());
+    assert.deepEqual(report.cardMoves, [[b], [a, c]]);
+    const last = page.waitForResponse(r => placement(r.request()));
+    release();
+    saved(await (await last).json());
   }
   assert.deepEqual(report.errors, []);
   report.passed = true;

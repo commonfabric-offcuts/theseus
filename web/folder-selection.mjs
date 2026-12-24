@@ -279,7 +279,7 @@ export class FolderSelection {
   }
 
   selectForDrag(outcome, item, link) {
-    if (this.moves?.attention(link)) return null;
+    if (this.moves?.attention(link, outcome.id)) return null;
     if (this.folderIds.size && this.outcome === outcome && this.hasRow(link)) return null;
     if (!this.admits(this.outline.handles) || this.pending || this.busy || !hasPlacement(item)) return null;
     if (this.surface || this.outcome !== outcome || !this.ids.has(item.id)) {
@@ -311,7 +311,7 @@ export class FolderSelection {
   click(outcome, item, link, event, { surface = null, touch = false, hold = false, folder = false } = {}) {
     if (event && (event.button !== 0 || event.altKey)) return false;
     if (!this.identity || !this.admits(this.outline.handles)) return false;
-    if (this.moves?.attention(link)) {
+    if (this.moves?.attention(link, outcome.id)) {
       event?.preventDefault();
       return true;
     }
@@ -343,7 +343,7 @@ export class FolderSelection {
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids), folders = new Set(this.folderIds);
     if (range) {
-      const rows = this.rows(outcome, surface).filter(row => !row.hasAttribute('data-move-pending') && row.getClientRects().length &&
+      const rows = this.rows(outcome, surface).filter(row => !this.moves?.pending(row, outcome.id) && row.getClientRects().length &&
         (folderIdOf(row) || hasPlacement(surface ? surface.items.get(row.dataset.topicId) : this.outline.loadedTopic(row))));
       const target = rows.indexOf(link);
       if (target < 0) return true;
