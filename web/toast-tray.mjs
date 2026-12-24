@@ -22,6 +22,7 @@ function positionTray(tray, doc, host) {
   children.observe(tray, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
+  if (sheet && !local) sizes.observe(sheet);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
   win.visualViewport?.addEventListener('resize', schedule);
@@ -62,7 +63,14 @@ function positionTray(tray, doc, host) {
       if (tray.style.getPropertyValue(name) !== pixels) tray.style.setProperty(name, pixels);
     };
     const height = () => Math.max(tray.scrollHeight, tray.offsetHeight);
-    const send = sendButton?.getBoundingClientRect();
+    // A page notice can outlive the action. Keep the whole composer clear,
+    // including its first row above Send, as the feed moves underneath.
+    const pageNotice = tray.querySelector('.page-toast');
+    const composer = pageNotice && (!local || host === sheet) && sheet?.getBoundingClientRect();
+    const button = sendButton?.getBoundingClientRect();
+    const send = composer?.width && composer.height &&
+      Math.max(composer.top, win.innerHeight - composer.bottom) >= (button?.height || 0) + gap + inset
+      ? composer : button;
     const avoidsSend = (right, bottom) => {
       if (!send?.width || !send.height) return true;
       const x = win.innerWidth - right, y = win.innerHeight - bottom;
@@ -121,7 +129,7 @@ function positionTray(tray, doc, host) {
       const edge = fitRight(Math.max(inset, win.innerWidth - right + inset));
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
-      if (reload || tray.querySelector('.draft-move-notice')) {
+      if (reload || (pageNotice && host === sheet) || tray.querySelector('.draft-move-notice')) {
         // Keep the writing and actions visible during the Undo window.
         // A full-height Wiki may only have space above its sticky footer.
         if (placeAbove(host.getBoundingClientRect(), edge)) return;

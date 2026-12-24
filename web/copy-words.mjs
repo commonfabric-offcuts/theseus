@@ -187,7 +187,7 @@ export function copyWordsChoice({ selection, cards = false, empty = false, conte
       if (!copied) { status(COPY_REFUSED); return; }
       const words = selection ? 'Selection copied' : cards ? 'Cards copied' : 'Text copied';
       if (say?.getClientRects().length) sayOn(say, words, doc);
-      else status(words + '.');
+      else status(words + '.', 'done');
     },
   };
 }

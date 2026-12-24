@@ -43,9 +43,9 @@ function failedRefresh(error) {
   return Boolean(at?.view) && at.status !== 401 && at.status !== 403 &&
     (at.status >= 500 || at.details?.error?.code === 'REQUEST_UNCONFIRMED' || isBusy(at));
 }
-export function connectionRow(element, write) {
+export function connectionRow(element, write, local) {
   if (!write) { connectionRows.delete(element); connection.delete(element); return; }
-  connectionRows.set(element, write);
+  connectionRows.set(element, { write, local });
   if (connection.has(element)) settle(element, connection.get(element));
 }
 // A line with persistent status text and controls can repaint its own
@@ -67,14 +67,15 @@ const settle = (element, { given, at, refresh }) => {
     const cleared = refreshedAfter(at);
     if (cleared) connection.delete(element);
     // No local paint here. A previous save notice may still own the line.
-    row(cleared ? '' : refresh, 'refresh');
+    row.write(cleared ? '' : refresh, 'refresh');
     return;
   }
   if (answeredAfter(at)) connection.delete(element);
   const shows = unanswered(at);
   if (row) {
-    row(shows ? lineText(given) : '');
-    paint(element, []);
+    row.write(shows ? lineText(given) : '');
+    // A transient warning never owns a blocking banner on this page.
+    if (!row.local) paint(element, []);
     return;
   }
   paint(element, shows ? given : []);
@@ -82,7 +83,7 @@ const settle = (element, { given, at, refresh }) => {
 };
 heard(() => { for (const [element, line] of connection) settle(element, line); });
 
-export function showLine(element, what) {
+export function showLine(element, what, { inline, tone, owner } = {}) {
   let given = parts(what);
   if (given.length && element.parentElement?.id === 'page-notices') {
     given = given.filter(part => !attemptOf(part)?.checking && !reportScriptFault(part));
@@ -102,7 +103,13 @@ export function showLine(element, what) {
     settle(element, line);
   } else {
     connection.delete(element);
-    connectionRows.get(element)?.('');
+    const row = connectionRows.get(element);
+    row?.write('');
+    const local = row?.local;
+    if (local && !inline && given.every(words)) {
+      local(lineText(given), { tone, owner, given });
+      return;
+    }
     paint(element, given);
     delete element.dataset.unreached;
   }

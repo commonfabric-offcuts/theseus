@@ -34,12 +34,12 @@ export class Withdrawals {
         target: { message_id: item.id }, expected: { authority: { authority_id, authority_epoch } }, args: {} };
       this.pending.set(item.id, request);
     }
-    this.busy.add(item.id); this.say('Withdrawing question…', item);
+    this.busy.add(item.id); this.say('Withdrawing question…', item, 'progress');
     try {
       const receipt = await this.api.command(request);
       if (receipt?.status === 'committed' && receipt.result?.message_id === item.id && receipt.result.withdrawal) {
         this.pending.delete(item.id);
-        if (this.current()) { this.learned(receipt.result); this.say('Question withdrawn.', item); this.recorded(receipt); }
+        if (this.current()) { this.learned(receipt.result); this.say('Question withdrawn.', item, 'withdrawn'); this.recorded(receipt); }
         return receipt;
       }
       if (receipt?.recorded === true) this.pending.delete(item.id);

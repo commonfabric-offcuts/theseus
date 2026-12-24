@@ -1,0 +1,213 @@
+// Run from either checkout, passing chromium|webkit, an evidence folder and optional "base".
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [engine, out, side = 'candidate'] = process.argv.slice(2);
+const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['lines.mjs', 'page-notices.mjs', 'toast-tray.mjs', 'message-removal.mjs', 'question-withdrawal.mjs']);
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
+const { control, exit } = fixtureControl(fixture);
+const report = { side, engine, errors: [], checks: [] };
+const base = side === 'base';
+let browser, page;
+const assertCommitted = receipt => {
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+const frame = name => page.screenshot({ path: out + '/' + name + '.png', caret: 'initial' });
+const passed = line => { report.checks.push(line); console.log(engine, line); };
+
+try {
+  const { origin, agent, actor } = await control({ method: 'ready' });
+  browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  report.version = browser.version();
+  for (const width of [1440, 390]) for (const look of ['paper', 'black']) {
+    const key = width + '-' + look;
+    const { topic_id } = await control({ method: 'agent_topic', operation_id: key, title: 'Garden plans ' + key,
+      body: 'Which part of the garden should we plant first?' });
+    const post = async (id, body, intent = 'tell') => assertCommitted(await control({
+      method: 'agent_message', topic_id, whole_topic: true, sender: 'person', operation_id: key + id, body,
+      post_args: { intent, addressees: [agent], divergence_reason: 'Another part of the garden.' },
+    })).message_id;
+    const seen = await post('-read', 'The roof garden opens on Thursday.');
+    assertCommitted(await control({ method: 'agent_read_and_ack', operation_id: key + '-ack', sender: agent, message_id: seen }));
+    const root = assertCommitted(await control({ method: 'agent_message', topic_id, whole_topic: true,
+      sender: agent, operation_id: key + '-root', post_args: { divergence_reason: 'Seeds for the garden.' }, body: 'Ready for planting.' })).message_id;
+    const ask = assertCommitted(await control({ method: 'agent_message', topic_id, whole_topic: true, sender: 'person',
+      operation_id: key + '-ask', body: 'Could you bring the seeds?', post_args: { reply_to: root, intent: 'ask', addressees: [agent] } })).message_id;
+    assertCommitted(await control({ method: 'stack_act', sender: actor, operation_id: key + '-open',
+      kind: 'stack.level', message_id: root, args: { level: 'open' } }));
+    const unseen = assertCommitted(await control({ method: 'agent_message', topic_id, whole_topic: true, sender: 'person',
+      operation_id: key + '-new', body: 'I can bring some seedlings.', post_args: { reply_to: root } })).message_id;
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
+      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+    const open = async path => {
+      page = await context.newPage();
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', error => report.errors.push(error.stack || error.message));
+      await page.goto(origin + path);
+      await page.locator('body[data-ready=true]').waitFor();
+    };
+    await context.addInitScript(look => {
+      localStorage.setItem('theseus-look', look);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => {
+        if (window.refuse) throw Error('Denied');
+        window.copied = value;
+      } } });
+    }, look);
+    await open('/?topic=' + topic_id);
+    report.served ??= await verifyPencilBuild(page, build);
+    await page.evaluate(() => {
+      window.topNotices = [];
+      for (const line of document.querySelectorAll('#app-status, #topic-navigation-status')) {
+        const check = () => { if (!line.hidden) window.topNotices.push(line.textContent); };
+        check();
+        new MutationObserver(check).observe(line, { childList: true, attributes: true, subtree: true });
+      }
+    });
+    const card = id => page.locator('#messages .message-card[data-id="' + id + '"]');
+    const press = control => phone ? control.tap() : control.click();
+    const action = async (id, label) => {
+      await card(id).scrollIntoViewIfNeeded();
+      await card(id).focus();
+      const more = page.locator('.message-bar:visible').getByRole('button', { name: 'More for this message', exact: true });
+      await press(more);
+      await press(page.getByRole('menuitem', { name: new RegExp('^' + label + '$', 'i') }));
+    };
+    const notice = page.locator('.toast-tray .page-toast');
+    const snap = async name => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await frame(key + '-' + name);
+      if (base) return;
+      const boxes = await page.evaluate(() => {
+        const box = el => el?.getBoundingClientRect().toJSON();
+        return { tray: box(document.querySelector('.page-toast')?.parentElement), send: box(document.querySelector('#inline-send')),
+          sheet: box(document.querySelector('#new-message-sheet')) };
+      });
+      (report.geometry ??= {})[key + '-' + name] = boxes;
+      const { tray, send, sheet } = boxes;
+      if (tray) {
+        assert.ok(tray.right <= width && tray.left >= 0 && tray.top >= 0 && tray.right > width * .8, JSON.stringify(boxes));
+        for (const box of [send, sheet]) if (box?.height && box.width)
+          assert.ok(tray.bottom <= box.top || tray.top >= box.bottom || tray.right <= box.left || tray.left >= box.right, JSON.stringify(boxes));
+      }
+    };
+    await action(seen, 'Copy Link');
+    await page.waitForFunction(() => window.copied?.includes('http'));
+    if (!base) await notice.filter({ hasText: 'Link copied.' }).waitFor();
+    await snap('copy');
+    await page.evaluate(() => { window.refuse = true; });
+    await action(seen, 'Copy Link');
+    await page.getByText(/^The link could not be copied here/).first().waitFor({ state: 'attached' });
+    await page.locator('#inline-send:visible').first().evaluate(button => button.scrollIntoView({ block: 'end' }));
+    await snap('refused');
+    if (!base) {
+      await page.mouse.move(2, 2);
+      await page.locator('.page-toast[data-tone=done]').first().waitFor({ state: 'hidden', timeout: 6500 });
+      assert.equal(await notice.count(), 1);
+      assert.equal(await notice.getAttribute('data-tone'), 'trouble');
+      await press(notice.getByRole('button', { name: 'Dismiss notice' }));
+      assert.equal(await notice.count(), 0);
+    }
+    {
+      // A recorded refusal is final for this attempt. A repeat gets a new operation.
+      const refuseOnce = route => {
+        const request = route.request().postDataJSON();
+        if (request.kind !== 'message.retract') return route.continue();
+        return route.fulfill({ json: { ...request, status: 'rejected', recorded: true,
+          error: { code: 'FORBIDDEN', message: 'Only the author can retract this message.' } } });
+      };
+      await page.route('**/api/command', refuseOnce);
+      await action(seen, 'Retract');
+      await (base ? page.locator('#app-status') : notice).filter({ hasText: 'Only the author can retract this message.' })
+        .waitFor({ state: 'attached' });
+      await snap('refusal');
+      await page.unroute('**/api/command', refuseOnce);
+    }
+    await action(seen, 'Retract');
+    await card(seen).locator('.message-retracted').first().waitFor();
+    await snap('retract');
+    await page.waitForLoadState('networkidle');
+    assert.equal(await notice.count(), 0);
+    await action(unseen, 'Unsend');
+    await card(unseen).waitFor({ state: 'hidden' });
+    if (!base) await notice.filter({ hasText: 'Message unsent.' }).waitFor();
+    await snap('unsend');
+    await page.waitForLoadState('networkidle');
+    await action(ask, 'Withdraw question');
+    await card(ask).locator('.question-withdrawn').first().waitFor({ state: 'attached' });
+    if (!base) await notice.filter({ hasText: 'Question withdrawn.' }).waitFor();
+    await snap('withdraw');
+    await page.evaluate(() => { window.refuse = false; });
+    await press(page.locator('#topic-team-link'));
+    const pill = page.locator('.topic-header-roster button[data-topic-agent="' + agent + '"]:visible').first();
+    await pill.click({ button: 'right' });
+    await press(page.getByText('Copy @name', { exact: true }));
+    await page.waitForFunction(() => window.copied?.startsWith('@'));
+    if (!base) await notice.filter({ hasText: 'Name copied.' }).waitFor();
+    await snap('name');
+    assert.equal(await page.locator('html').getAttribute('data-look'), look);
+    // Exercise the installed page and navigation writers, not a separate mock tray.
+    await page.evaluate(async () => {
+      const app = document.querySelector('script[type=module][src$="/app.mjs"]');
+      const { showLine } = await import(new URL('lines.mjs', app.src));
+      showLine(document.getElementById('app-status'), 'This message was edited. Open it again for the new words.', { tone: 'note' });
+      showLine(document.getElementById('topic-navigation-status'), Error('This dossier is no longer available in the feed.'));
+    });
+    if (!base) {
+      await page.locator('.page-toast[data-tone=note]').waitFor();
+      await page.locator('.page-toast[data-tone=trouble]').waitFor();
+    }
+    await snap('navigation');
+    const top = await page.evaluate(() => window.topNotices);
+    (report.top ??= {})[key] = top;
+    if (base) assert.ok(top.some(words => words.includes('Message retracted.')));
+    else assert.deepEqual(top, []);
+    passed(key + ' retract, withdraw, unsend, copy name/link and clipboard refusal');
+    if (look === 'paper') {
+      // Don't interrupt the feed's pending reads and marks with a WebKit navigation.
+      await page.close();
+      await open('/?topic=' + topic_id + '&message=' + root);
+      const reader = page.locator('#reader[open]');
+      await reader.waitFor();
+      await press(reader.locator('#reader-menu'));
+      await press(page.getByRole('menuitem', { name: /^copy link$/i }));
+      await page.waitForFunction(() => window.copied?.includes('http'));
+      if (!base) {
+        await page.locator('.page-toast').filter({ hasText: 'Link copied.' }).waitFor();
+        assert.equal(await page.locator('#app-status').isVisible(), false);
+        if (await reader.evaluate(node => node.matches(':modal')))
+          assert.equal(await reader.locator('.page-toast').count(), 1);
+      }
+      await frame(key + '-reader');
+    }
+    await context.close();
+  }
+  // A failed startup must still offer its own Reload even without the tray.
+  page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.route('**/app.mjs', route => route.abort('failed'));
+  await page.goto(origin);
+  await page.locator('#app-status').getByRole('button', { name: 'Reload Theseus', exact: true }).waitFor();
+  await frame('startup');
+  passed('startup retains an inline Reload');
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  if (page && !page.isClosed()) {
+    await frame('failure').catch(() => {});
+    console.error(await page.locator('.message-menu-list:visible, .page-toast, #app-status').allTextContents());
+  }
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const ended = await exit;
+  await writeFile(out + '/results.json', JSON.stringify(report, null, 2));
+  assert.equal(ended.code, 0);
+}

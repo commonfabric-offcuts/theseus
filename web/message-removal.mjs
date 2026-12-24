@@ -48,12 +48,17 @@ export class Removals {
       this.pending.set(item.id, request);
     }
     const label = request.kind === 'message.unsend' ? 'Unsend' : 'Retract';
-    this.busy.add(item.id); this.say(label === 'Unsend' ? 'Unsending…' : 'Retracting…', item);
+    this.busy.add(item.id); this.say(label === 'Unsend' ? 'Unsending…' : 'Retracting…', item, 'progress');
     try {
       const receipt = await this.api.command(request);
       if (receipt?.status === 'committed' && receipt.result?.message_id === item.id && receipt.result.removal) {
         this.pending.delete(item.id);
-        if (this.current()) { this.learned(receipt.result); this.say(label === 'Unsend' ? 'Message unsent.' : 'Message retracted.', item); this.recorded(receipt); }
+        if (this.current()) {
+          this.learned(receipt.result);
+          const unsent = label === 'Unsend';
+          this.say(unsent ? 'Message unsent.' : 'Message retracted.', item, unsent ? 'unsent' : 'retracted');
+          this.recorded(receipt);
+        }
         return receipt;
       }
       if (receipt?.recorded === true || receipt?.error?.code === 'MESSAGE_SEEN') this.pending.delete(item.id);

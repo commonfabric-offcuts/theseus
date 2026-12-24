@@ -70,7 +70,8 @@ try {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
         if (opener) {
           await opener.waitFor();
-          assert.equal((await opener.textContent()).trim(), 'Link copied');
+          await page.locator('.page-toast[data-tone=done]').filter({ hasText: 'Link copied.' }).waitFor();
+          assert.notEqual((await opener.textContent()).trim(), 'Link copied');
         }
         assert.equal(await page.evaluate(() => window.linkCopies.at(-1)), link);
         assert.equal(await banner().count(), 0, name + ' must not display a success banner');
@@ -85,14 +86,15 @@ try {
       await page.evaluate(() => { window.refuseLinkCopy = true; });
       await press(outcomeMenu);
       await press(menuItem());
-      const refusal = await page.locator('#app-status:visible').evaluate(node =>
-        [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE)?.textContent);
+      const trouble = page.locator('.page-toast[data-tone=trouble] > span');
+      const refusal = await trouble.textContent();
+      assert.equal(await page.locator('#app-status').isVisible(), false);
       assert.equal(refusal, 'The link could not be copied here. Select it to copy it: ' + outcomeLink);
       checks.push({ name: 'clipboard refusal', link: outcomeLink, refusal });
       await page.evaluate(() => { window.refuseLinkCopy = false; });
       await press(outcomeMenu);
       await copy('outcome retry', outcomeLink);
-      assert.equal(await page.locator('#app-status').isVisible(), false, 'successful outcome retry clears its refusal');
+      assert.equal(await trouble.count(), 0, 'successful outcome retry clears its refusal');
 
       await open(topicLink);
       if (phone) await press(page.locator('#rail-open'));
