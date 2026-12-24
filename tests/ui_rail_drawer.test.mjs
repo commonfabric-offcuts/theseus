@@ -75,6 +75,24 @@ function page({ current = 't2', place = null } = {}) {
 }
 const OPEN = { open: true, backdrop: true, inert: true, expanded: 'true' }, SHUT = { open: false, backdrop: false, inert: false, expanded: 'false' };
 
+test('an outstanding action belongs to one opening even when the drawer keeps the same controls', () => {
+  const p = page();
+  assert.equal(p.drawer.opening, null);
+  p.press(p.control);
+  const first = p.drawer.opening;
+  assert.ok(first);
+  p.drawer.open();
+  assert.equal(p.drawer.opening, first, 'opening an already open drawer is a no-op');
+  p.key('Escape');
+  assert.equal(p.drawer.opening, null);
+  p.press(p.control);
+  const second = p.drawer.opening;
+  assert.ok(second && second !== first);
+  p.drawer.close();
+  p.drawer.resume(p.topics[0], 17);
+  assert.ok(p.drawer.opening && p.drawer.opening !== second);
+});
+
 test('1543 restoring a phone drawer cannot cover the page after a resize to desktop', () => {
   const p = page();
   p.drawer.open(true);
