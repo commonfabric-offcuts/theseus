@@ -1012,12 +1012,22 @@ For a message wait or a payload, `wait.message_id` and `wait.message_revision`
 identify the selected source. A payload's own destination, when present, is
 `wait.link`. A separate wait in the same dossier does not inherit it.
 The window reads separately after topic opening and refreshes on live changes.
-On desktop it opens on the current outcome from a topic or outcome page.
+On desktop it includes the current outcome and the outcomes expanded in
+the sidebar. With multiple outcomes open, the window groups waits by current
+topic, then by outcome in sidebar order with the current outcome first.
+Outcome headings show full totals even when more pages remain. Use Show
+under a heading to read that outcome’s next page of waits directly. Show
+more continues through the whole selection without repeating those rows.
+Opening or folding another outcome keeps revealed waits in the outcomes
+that stay selected. Live updates recheck those waits even when they are
+beyond the first page. The byline counts waits outside the selection. If it exceeds 64 outcomes,
+the window shows the current outcome alone.
+
 The topic header still opens the topic's waits. The line below the list
-widens the topic to its outcome, then offers Everywhere when other outcomes
-have waits or release notices. In Everywhere, it switches back to the current
-outcome. A scope change starts at the first page. The choice lasts for the
-visit, and the Outcomes home and left-rail waiting total stay global.
+widens the topic to the selected outcomes, then offers Everywhere when other
+outcomes have waits or release notices. In Everywhere, it switches back to
+the selection. A scope change starts at the first page. The choice lasts
+for the visit, and the Outcomes home and left-rail waiting total stay global.
 
 Web links in the window and phone sheet appear as pills with the authored
 label or a shortened address. A pill opens its full destination in a new
