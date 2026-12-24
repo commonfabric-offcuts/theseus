@@ -29,8 +29,8 @@ try {
 
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME_FOR_TESTING } : {});
   const report = { before, engine, version: browser.version(), cases: [] };
-  for (const folded of [false, true]) {
-    const scene = folded ? 'folded' : 'open';
+  for (const scene of ['open', 'folded', 'new', 'follow-up']) {
+    const folded = scene === 'folded', fresh = scene === 'new';
     const topic = 'workshop-' + scene;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Community workshop' }] });
     let serial = 0;
@@ -43,9 +43,9 @@ try {
       return receipt.result.message_id;
     }
     const root = await post('Plan the workshop.', null, null, true);
-    const group = await post('The studio opens at nine.', root, 'Access');
+    const access = await post('The studio opens at nine.', root, 'Access');
     await post('The brushes are ready.', root, 'Supplies');
-    if (!folded) await post('I will meet the first group.', group, null, true);
+    if (!folded) await post('I will meet the first group.', access, null, true);
     const other = await post('The last session ends at noon.', root, 'Schedule');
     await post('I can stay to clean up.', other, null, true);
     const level = await control({ method: 'stack_act', sender: actor, operation_id: scene + '-open',
@@ -57,18 +57,20 @@ try {
     page.on('pageerror', e => failures.push(e.message));
     const dossier = page.locator('#messages > [data-center-dossier][data-stack="' + root + '"]');
     const card = id => dossier.locator('.message-card[data-id="' + id + '"]');
-    const toggle = dossier.locator('.stack-exchange-toggle').filter({ hasText: 'Access' });
+    const toggle = label => dossier.locator('.stack-exchange-toggle').filter({ hasText: label });
     const entry = id => dossier.locator('.stack-replies > [data-id="' + id + '"]');
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const shot = suffix => page.screenshot({ path: join(out, engine + '-' + scene + '-' + suffix + '.png') });
     try {
       await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
       await page.locator('body[data-ready=true]').waitFor();
-      await toggle.waitFor();
+      await toggle('Access').waitFor();
       report.build ??= await verifyPencilBuild(page, build);
-      assert.equal(await toggle.getAttribute('aria-expanded'), String(!folded));
+      assert.equal(await toggle('Access').getAttribute('aria-expanded'), String(!folded));
       const human = await post('Can the second group use the side door?', root, null, true);
       await card(human).waitFor();
+      const followUp = scene === 'follow-up' ? await post('They will arrive at ten.', human, null, true) : null;
+      if (followUp) await card(followUp).waitFor();
       const original = await card(human).elementHandle();
       await original.evaluate(node => {
         node.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -83,16 +85,18 @@ try {
       });
       await frames();
       const start = await snapshot();
-      assert.equal(start.order.at(-1), human);
+      assert.equal(start.order.at(-1), followUp ?? human);
       assert.equal(start.group, null);
       assert.ok(start.focus);
       await shot('question');
-      const answer = await post('Yes, the side door will be open.', human, 'Access');
+      const label = fresh ? 'Arrival' : 'Access';
+      const answer = await post('Yes, the side door will be open.', human, label);
+      const group = fresh ? answer : access;
       await entry(answer).waitFor({ state: 'attached' });
       await frames();
       const end = await snapshot();
       await shot('answered');
-      const expanded = await toggle.getAttribute('aria-expanded');
+      const expanded = await toggle(label).getAttribute('aria-expanded');
       const echo = await dossier.locator('.reply-echo-excerpt[data-words*="side door"]').count();
       assert.equal(await entry(human).count(), 1);
       assert.equal(await entry(answer).count(), 1);
@@ -101,8 +105,8 @@ try {
       assert.ok(end.focus, 'the original focused card survives the live move');
       if (before) {
         assert.equal(end.group, null);
-        assert.equal(expanded, String(!folded));
-        if (folded) assert.ok(!end.order.includes(answer), 'the folded exchange hides the new answer');
+        assert.equal(expanded, String(!folded && !fresh));
+        if (folded || fresh) assert.ok(!end.order.includes(answer), 'the folded exchange hides the new answer');
         else {
           assert.ok(end.order.includes(answer) && end.order.indexOf(answer) < end.order.indexOf(human));
           assert.equal(echo, 1);
@@ -112,17 +116,26 @@ try {
         assert.ok(Math.abs(end.top - start.top) <= 1, 'the focused question keeps its screen position');
         assert.equal(expanded, 'true');
         assert.ok(end.order.includes(human));
-        assert.equal(end.order[end.order.indexOf(human) + 1], answer);
+        const expected = followUp ? [human, followUp, answer] : [human, answer];
+        const index = end.order.indexOf(human);
+        assert.deepEqual(end.order.slice(index, index + expected.length), expected);
+        if (fresh) assert.deepEqual(end.order, [...start.order, answer], 'new exchange stays after the older open ones');
+        if (followUp) {
+          assert.equal(await entry(followUp).getAttribute('data-dossier-exchange'), group);
+          assert.equal(await card(followUp).count(), 1);
+        }
         assert.equal(echo, 0, 'the answer no longer needs a separate preview of its parent');
         assert.equal(await card(answer).count(), 1);
         assert.ok(await card(answer).isVisible());
-        assert.equal(await card(answer).locator('.message-reply-to:visible, .reply-echo-marker').count(), 0);
-        assert.ok(await card(answer).evaluate(node => node.hasAttribute('data-reply-parent-visible')));
+        const adjacent = card(followUp ?? answer);
+        assert.equal(await adjacent.locator('.message-reply-to:visible, .reply-echo-marker').count(), 0);
+        assert.ok(await adjacent.evaluate(node => node.hasAttribute('data-reply-parent-visible')));
+        assert.equal(await card(answer).locator('.reply-echo-marker').count(), 0);
       }
       console.log(engine, scene, 'on', before ? 'base' : 'candidate', 'expanded', expanded,
         'echoes', echo, 'question moved', end.top - start.top, 'px');
       assert.deepEqual(failures, []);
-      report.cases.push({ scene, group, human, answer, start, end, expanded, echo });
+      report.cases.push({ scene, group, human, followUp, answer, start, end, expanded, echo });
     } catch (error) {
       await shot('error');
       console.error(failures, await dossier.innerText({ timeout: 500 }).catch(() => 'missing dossier'), errors());

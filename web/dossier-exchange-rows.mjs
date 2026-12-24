@@ -18,13 +18,15 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
   if (!previous && labelled.size < minLabelled) return null;
   const view = previous ?? { order: [], members: new Map(), open: new Set(), tail: new Set(), summaries: new Map(), newest: 0 };
   const groups = new Map(), ordinary = new Map(), promoted = new Set();
-  for (const item of replies) {
+  // Process parents first, even when an incremental page is out of order.
+  // An unlabelled follow-up inherits the group just assigned to its parent.
+  for (const item of [...replies].sort(compare)) {
     let summary = item.dossier_exchange;
     if (item.author_kind === 'human' && !labelled.has(summary?.id)) {
       summary = answers.get(item.id)?.dossier_exchange ?? summary;
     }
     const previousGroup = view.members.get(item.id);
-    const id = previousGroup ?? (summary && labelled.has(summary.id) ? summary.id : null);
+    const id = previousGroup ?? (summary && labelled.has(summary.id) ? summary.id : view.members.get(item.reply_to) ?? null);
     if (previousGroup !== id) view.members.set(item.id, id);
     // A labelled answer can give a standalone question its first exchange.
     // Keep the question visible even if the answer already settled the group.
@@ -68,7 +70,9 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
     const known = new Set(view.order);
     const newRows = [...lookup].filter(([id]) => !known.has(id)).sort((left, right) => compare(left[1], right[1]));
     for (const [id, row] of newRows) {
-      if (row.summary?.state === 'open') {
+      // A new group opened by a promotion belongs with live rows, even if
+      // its first message predates the latest page and its answer settled it.
+      if (row.summary?.state === 'open' || view.open.has(id)) {
         view.open.add(id);
         view.tail.add(id);
       }
@@ -83,10 +87,7 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
   for (const item of replies) view.newest = Math.max(view.newest, item.seq);
   const rows = view.order.filter(id => lookup.has(id)).map(id => {
     const row = lookup.get(id);
-    if (row.kind === 'exchange') {
-      row.items.sort(compare);
-      row.open = view.open.has(id);
-    }
+    if (row.kind === 'exchange') row.open = view.open.has(id);
     return row;
   });
   return { rows, view };

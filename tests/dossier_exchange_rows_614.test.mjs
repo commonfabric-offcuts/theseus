@@ -114,3 +114,33 @@ test('only an explicit label assigns a human parent and a server label takes pre
   dossierExchangeRows([assigned, { ...inherited, exchange: 'Access' }, named], view);
   equal(view.members.get(human.id), 'Schedule');
 });
+
+test('a new settled exchange adopting a visible question stays after older open exchanges', () => {
+  const open = [reply(1, 'Access', 'open'), reply(2, 'Schedule', 'open')];
+  const { view } = dossierExchangeRows(open, null);
+  const question = { ...reply(3), author_kind: 'human' };
+  dossierExchangeRows([...open, question], view);
+  const answer = { ...reply(4, 'm-4'), exchange: 'Door', reply_to: question.id };
+  const { rows } = dossierExchangeRows([...open, question, answer], view);
+  deepEqual(order(rows), ['Access', 'Schedule', 'm-4']);
+  deepEqual(rows[2].items.map(item => item.seq), [3, 4]);
+  equal(rows[2].open, true);
+  view.open.delete(answer.id);
+  equal(dossierExchangeRows([...open, question, answer], view).rows[2].open, false);
+});
+
+test('unlabelled follow-ups inherit a live assignment down the chain in sequence order', () => {
+  const open = [reply(1, 'Access', 'open'), reply(2, 'Schedule', 'open')];
+  const question = { ...reply(3, 'm-3', 'open', false), author_kind: 'human' };
+  const more = { ...reply(4, 'm-3', 'open', false), reply_to: question.id, author_kind: 'human' };
+  const detail = { ...reply(5), reply_to: more.id };
+  const separate = { ...reply(6, 'Schedule', 'open'), reply_to: more.id };
+  const { view } = dossierExchangeRows([...open, question, more, detail, separate], null);
+  const answer = { ...reply(7, 'Access'), exchange: 'Access', reply_to: question.id };
+  const page = [...open, answer, detail, separate, more, question];
+  const { rows } = dossierExchangeRows(page, view);
+  deepEqual(view.order, ['Access', 'Schedule']);
+  deepEqual(rows.map(row => row.items.map(item => item.seq)), [[1, 3, 4, 5, 7], [2, 6]]);
+  equal(page.at(-1), question, 'sorting does not reorder the caller’s page');
+  equal(more.dossier_exchange.labelled, false);
+});
