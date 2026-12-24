@@ -257,6 +257,11 @@ class ComingUpCase(ScheduleCase):
 
     def test_answered_delivery_cannot_bypass_unfollow_on_another_question(self):
         self.answered_delivery()
+        # The fixture coordinator received the original delivery and would
+        # otherwise cover this Ask even with no explicit stand-in.
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": None}, {"workspace_id": "w1"},
+                                    {"workspace_revision": version}))
         self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
                                     {"workspace_id": "w1"}, {"unfollow_revision": 0}))
         with self.clock(NOW):
