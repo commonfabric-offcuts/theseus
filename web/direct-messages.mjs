@@ -61,12 +61,29 @@ export class DirectMessages {
     list.append(this.bottom);
     this.lines = new Map();
     this.navigation = 0;
-    this.scroll = () => {
+    this.events = new win.AbortController();
+    const on = (type, handler) => win.addEventListener(type, handler, {passive:true, signal:this.events.signal});
+    // WebKit can deliver an old scroll offset after the person header grows.
+    // During opening, only a reader gesture or a targeted jump releases the end.
+    const release = () => {
+      if (this.opening && this.visible()) this.opening = this.pinned = false;
+    };
+    on('wheel', event => { if (event.deltaY && !event.ctrlKey) release(); });
+    on('touchmove', release);
+    on('pointerdown', event => { if (event.target === doc.documentElement) release(); });
+    on('keydown', event => {
+      if (event.key === 'Tab' || (!event.defaultPrevented &&
+          !event.target.closest?.('input,textarea,select,[contenteditable]') &&
+          ['Home','End','PageUp','PageDown','ArrowUp','ArrowDown',' '].includes(event.key))) release();
+    });
+    on('scroll', () => {
       if (!this.visible()) return;
-      // The scroll event from latest() can arrive after the header grows.
-      // Only a change of position can release that bottom anchor.
-      if (win.scrollY !== this.lastY)
-        this.pinned = doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32;
+      const distance = doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight;
+      if (this.opening) {
+        if (distance > 1) this.latest();
+        return;
+      }
+      if (win.scrollY !== this.lastY) this.pinned = distance < 32;
       const near = this.before.getBoundingClientRect().bottom;
       if (near > 0 && win.scrollY < this.lastY) this.load();
       else if (win.scrollY !== this.lastY && !this.fetching) {
@@ -79,8 +96,7 @@ export class DirectMessages {
         }
       }
       this.lastY = win.scrollY;
-    };
-    win.addEventListener('scroll', this.scroll, { passive:true });
+    });
     // The person header, images and a growing draft can change the bottom
     // after the opening paint. Follow only while reading the newest row.
     this.resize = new win.ResizeObserver(() => {
@@ -91,7 +107,7 @@ export class DirectMessages {
   }
   visible() { return this.current() && this.doc.body.dataset.personTab === 'messages' && this.list.isConnected; }
   dispose() {
-    this.win.removeEventListener('scroll', this.scroll);
+    this.events.abort();
     this.resize.disconnect();
   }
   async load(button = this.before, forward = false) {
@@ -115,8 +131,9 @@ export class DirectMessages {
   }
   show() {
     const navigation = ++this.navigation;
+    this.opening = this.pinned = true;
     this.win.requestAnimationFrame(() => {
-      if (navigation === this.navigation) this.latest();
+      if (this.opening && navigation === this.navigation) this.latest();
     });
   }
   async jump(id, current = () => true) {
@@ -130,7 +147,7 @@ export class DirectMessages {
     if (!active()) return false;
     const card = this.entries.get(id);
     if (!card) { this.failed(Error('The earlier message is unavailable.')); return false; }
-    this.pinned = false;
+    this.opening = this.pinned = false;
     card.scrollIntoView({block:'center',behavior:'instant'});
     card.focus({preventScroll:true});
     card.animate([{outline:'3px solid var(--ink)'},{outline:'3px solid transparent'}], {duration:1200});
@@ -185,7 +202,7 @@ export class DirectMessages {
   paint(messages, unread, hasEarlier, intervals = []) {
     const { list, doc, entries, win } = this;
     const visible = this.visible();
-    const follow = visible && this.first && ((this.pinned && win.scrollY === this.lastY) ||
+    const follow = visible && this.first && (this.opening || (this.pinned && win.scrollY === this.lastY) ||
       doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32);
     const anchor = visible && !follow && [...list.querySelectorAll('.dm-bubble')].find(card => card.getBoundingClientRect().bottom > 0);
     const top = anchor && anchor.getBoundingClientRect().top;

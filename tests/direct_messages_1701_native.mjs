@@ -12,14 +12,15 @@ const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const preview = process.argv.includes('--preview');
 const history = process.argv.includes('--history');
+const landing = process.argv.includes('--landing');
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const build = pencilBuild(['person-pages.css', 'inline-composer.mjs', ...before ? [] : ['direct-messages.mjs']]);
 await mkdir(out, {recursive:true});
 const browser = await launcher.launch(engine === 'chromium' ? {executablePath:process.env.AIM_CHROME} : {});
 const failures = [];
-async function check(width, look) {
-  const label = engine + '-' + width + '-' + look;
+async function check(width, look, attempt) {
+  const label = engine + '-' + width + '-' + look + (landing ? '-' + attempt : '');
   if (!new RegExp(filter).test(label)) return;
   const phone = width === 390;
   const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : []]);
@@ -95,6 +96,37 @@ async function check(width, look) {
       await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (landing) {
+        // Let the header, unread line and fonts settle. One transient frame
+        // at the bottom is not enough if WebKit later restores an old offset.
+        const measure = () => page.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const last = [...document.querySelectorAll('#messages > .dm-bubble')].at(-1);
+          return {distance:document.scrollingElement.scrollHeight - scrollY - innerHeight,
+            clearance:document.querySelector('#inline-composer').getBoundingClientRect().top - last.getBoundingClientRect().bottom};
+        });
+        if (attempt === 1) await page.waitForTimeout(4000);
+        report.open = await measure();
+        await shot('open');
+        assert.ok(Math.abs(report.open.distance) < 4 && report.open.clearance >= 0, JSON.stringify(report.open));
+        // Recreate the 119px stale offset after landing, without reader input.
+        await page.evaluate(() => scrollBy({top:-119,behavior:'instant'}));
+        report.restored = await measure();
+        assert.ok(Math.abs(report.restored.distance) < 4 && report.restored.clearance >= 0, JSON.stringify(report.restored));
+        report.gesture = ['touchmove','wheel','keydown'][(attempt-1)%3];
+        await page.evaluate(kind => {
+          const event = kind === 'wheel' ? new WheelEvent(kind,{deltaY:-240,bubbles:true})
+            : kind === 'keydown' ? new KeyboardEvent(kind,{key:'PageUp',bubbles:true}) : new Event(kind,{bubbles:true});
+          document.querySelector('.dm-bubble').dispatchEvent(event);
+          scrollBy({top:-240,behavior:'instant'});
+        }, report.gesture);
+        report.reader = await measure();
+        assert.ok(report.reader.distance >= 239, 'a reader can leave the bottom');
+        assert.deepEqual(report.errors,[]);
+        report.passed = true;
+        console.log(label,'landing PASS',report.open.distance,report.restored.distance,report.reader.distance);
+        return;
+      }
       await shot('open');
       assert.equal(await page.locator('#messages .reply-stack,#messages .dossier-cover,#messages .message-author').count(),0);
       assert.equal(await field.getAttribute('placeholder'),'Message Maya');
@@ -207,7 +239,10 @@ async function check(width, look) {
       });
       const more = page.waitForRequest(r => new URL(r.url()).pathname === '/api/view' &&
         r.postDataJSON().name === 'topic_messages' && r.postDataJSON().args.direction === 'before' && r.postDataJSON().args.cursor);
-      await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
+      await page.evaluate(() => {
+        document.body.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true}));
+        window.scrollTo({top:0,behavior:'instant'});
+      });
       await more;
       const anchor = await bubbles.first().getAttribute('data-id');
       const anchorTop = async () => (await page.locator('.dm-bubble[data-id="' + anchor + '"]').boundingBox()).y;
@@ -364,6 +399,7 @@ async function check(width, look) {
   }
 }
 try {
-  for (const width of [1440,390]) for (const look of ['black','paper']) await check(width,look);
+  for (const width of landing ? [390] : [1440,390]) for (const look of ['black','paper'])
+    for (let n = 1; n <= (landing ? 6 : 1); n++) await check(width,look,n);
 } finally { await browser.close(); }
 assert.deepEqual(failures,[]);
