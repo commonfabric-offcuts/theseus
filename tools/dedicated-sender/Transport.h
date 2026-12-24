@@ -69,26 +69,31 @@ static BOOL readExactly(int fd, void *bytes, size_t size) {
 static BOOL validPayload(id value, NSString *outbox) {
     if (![value isKindOfClass:NSArray.class]) return NO;
     NSArray<NSString *> *payload = value;
-    if (payload.count < 2 || payload.count > 5) return NO;
+    if (payload.count < 2 || payload.count > 7) return NO;
     for (id part in payload) {
         if (![part isKindOfClass:NSString.class] || ![part length] ||
             [part rangeOfString:@"\0"].location != NSNotFound) return NO;
     }
-    if (payload[0].length > 254 || [payload[1] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536)
+    BOOL group = [payload[0] isEqualToString:@"#group-v1"];
+    NSUInteger firstImage = group ? 4 : 2;
+    if (payload.count < firstImage || payload.count > firstImage + 3) return NO;
+    if (group && (payload[1].length > 254 || payload[2].length > 254 ||
+                  [payload[1] caseInsensitiveCompare:payload[2]] == NSOrderedSame)) return NO;
+    if (payload[0].length > 254 || [payload[firstImage-1] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536)
         return NO;
     // The authoritative recipient, bytes and ledger checks are in the helper.
     // Accept only its generated private paths, in order and in one request.
-    for (NSUInteger i = 2; i < payload.count; ++i) {
+    for (NSUInteger i = firstImage; i < payload.count; ++i) {
         NSString *path = payload[i];
         NSString *dir = path.stringByDeletingLastPathComponent;
-        NSString *base = [NSString stringWithFormat:@"image-%lu", (unsigned long)i - 2];
+        NSString *base = [NSString stringWithFormat:@"image-%lu", (unsigned long)i - firstImage];
         NSString *ext = path.pathExtension;
         if (![(@[@"png", @"jpg", @"jpeg", @"gif"]) containsObject:ext] ||
             ![dir.stringByDeletingLastPathComponent isEqualToString:outbox] ||
             dir.lastPathComponent.length != 64 ||
             [dir.lastPathComponent rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location != NSNotFound ||
             ![path isEqualToString:[dir stringByAppendingPathComponent:[base stringByAppendingPathExtension:ext]]] ||
-            ![dir isEqualToString:payload[2].stringByDeletingLastPathComponent]) return NO;
+            ![dir isEqualToString:payload[firstImage].stringByDeletingLastPathComponent]) return NO;
     }
     return YES;
 }

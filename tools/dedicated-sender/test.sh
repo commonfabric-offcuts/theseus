@@ -8,6 +8,12 @@ import sys
 from tempfile import TemporaryDirectory
 tools = Path(sys.argv[1]).resolve(strict=True)
 python = ["/usr/bin/python3", "-I", "-B", "-S"]
+from subprocess import run
+pure, boundary, _ = Path("Deliver.applescript").read_text().partition("-- Messages boundary.")
+if not boundary or "tell application" in pure or "send " in pure:
+    raise RuntimeError("The offline suite only executes pure checks")
+run(["/usr/bin/osascript", "-"], input=pure + Path("tests/GroupOffline.applescript").read_text(), text=True, check=True)
+check_call(python + ["tests/test_group_routes.py"])
 with TemporaryDirectory(prefix="theseus-offline-") as temp:
     check_call(["/usr/bin/plutil", "-lint", "local.theseus.imessage.plist"])
     check_call(["./build.sh", temp])

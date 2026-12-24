@@ -19,6 +19,7 @@ TOOLS, FAKE, APP = map(Path, sys.argv[1:4])
 del sys.argv[1:4]
 sys.path[:0] = [str(SOURCE), str(TOOLS)]
 import imessage_bridge as bridge
+import register_group
 import imessage_spool as spool
 import imessage_send_mcp as mcp
 
@@ -43,7 +44,7 @@ class SenderTests(unittest.TestCase):
         self.fname = spool.key_for(self.msg["id"]) + ".json"
 
     def queue(self, seconds=30):
-        key, request = spool.pack(self.msg)
+        key, request = spool.pack(self.msg, allow_group=True)
         spool.publish(self.req / (key + ".json"), dict(expires=time.time()+seconds, request=request))
 
     def fake(self, status=0, fail_at=0, *, outbox=None):
@@ -99,6 +100,140 @@ class SenderTests(unittest.TestCase):
         self.queue()
         self.assertEqual(self.drain(), b"")
         self.verify("sent")
+
+    def test_register_private_pair_once(self):
+        path = self.state / "approved-groups.json"
+        def register(numbers, confirm="old-well"):
+            answers = iter([numbers, confirm])
+            register_group.register(self.state, "old-well", lambda _: next(answers), lambda _: None)
+        for selection in ["1 1", "1 3", "1 2 1", "a b", "0 2", "-1 1", "1 01"]:
+            self.assertRaises(spool.Refused, register, selection)
+        self.assertRaises(spool.Refused, register, "1 2", "no")
+        self.assertFalse(path.exists())
+        register("2 1")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertRaises(spool.Refused, register, "1 2")
+        self.assertEqual(bridge.helper.approved_group(self.state, "old-well"), [EMAIL, PHONE])
+
+    def test_mcp_group_pipeline(self):
+        self.register_group()
+        with ThreadPoolExecutor(1) as pool:
+            response = pool.submit(mcp.send_imessage, self.msg, spool=self.root, timeout=4)
+            deadline = time.monotonic() + 2
+            while not (self.req / self.fname).exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual(self.drain(), b"G")
+            self.assertEqual(response.result(timeout=5), "sent")
+            self.assertEqual(mcp.send_imessage(self.msg, spool=self.root, timeout=0), "sent")
+            self.assertEqual(self.drain(), b"")
+        self.verify("sent")
+
+    def register_group(self):
+        self.groups = self.state / "approved-groups.json"
+        self.groups.write_text(json.dumps({"fixture-pair": [EMAIL.lower(), PHONE]}))
+        self.groups.chmod(0o600)
+        del self.msg["recipients"]
+        self.msg["group"] = "fixture-pair"
+
+    def test_one_group_frame_with_picture_and_no_replay(self):
+        self.register_group()
+        image = self.root / "one.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        self.msg["attachments"] = [str(image)]
+        self.queue()
+        self.assertNotIn(PHONE, (self.req / self.fname).read_text())
+        self.assertEqual(self.drain(), b"G")
+        self.verify("sent")
+        self.queue()
+        self.assertEqual(self.drain(), b"")
+        self.verify("sent")
+
+    def test_group_receipt_failure_is_terminal(self):
+        self.register_group()
+        self.queue()
+        self.assertEqual(self.drain(fail_at=1), b"G")
+        self.verify("failed")
+        self.queue()
+        self.assertEqual(self.drain(), b"")
+        self.verify("failed")
+
+    def test_group_denied_permission(self):
+        self.register_group()
+        self.queue()
+        self.assertEqual(self.drain(status=-1743), b"")
+        self.verify("failed")
+
+    def test_no_group_with_legacy_runner(self):
+        self.register_group()
+        self.queue()
+        def legacy_runner(*args, **kwargs):
+            raise AssertionError("no legacy send")
+        bridge.helper.drain(self.root, self.state, runner=legacy_runner)
+        self.verify("refused")
+
+    def test_group_with_legacy_spool_refuses_and_drains_individual(self):
+        self.register_group()
+        self.queue()
+        key, individual = spool.pack(dict(id="next-individual", recipients=[PHONE], text=TEXT))
+        individual_name = key + ".json"
+        spool.publish(self.req / individual_name, dict(expires=time.time() + 30, request=individual))
+
+        unpack = spool.unpack
+
+        def legacy_unpack(request, key):
+            return unpack(request, key)
+
+        with patch.object(spool, "GROUP", None), patch.object(bridge.helper, "unpack", legacy_unpack):
+            self.assertEqual(self.drain(), b"D")
+        self.verify("refused")
+        self.verify("sent", individual_name)
+
+    def test_group_wire_requires_explicit_codec_opt_in(self):
+        self.register_group()
+        with self.assertRaises(spool.Refused):
+            spool.fields(self.msg)
+        with self.assertRaises(spool.Refused):
+            spool.pack(self.msg)
+
+        key, request = spool.pack(self.msg, allow_group=True)
+        with self.assertRaises(spool.Refused):
+            spool.unpack(request, key)
+        self.assertEqual(spool.unpack(request, key, allow_group=True), [])
+
+    def test_group_only_from_private_pair(self):
+        self.register_group()
+        valid = self.groups.read_text()
+        bad = [None, "[]", "{}", '{"fixture-pair":null}', '{"fixture-pair":555}',
+               json.dumps({"fixture-pair": [EMAIL]}),
+               json.dumps({"fixture-pair": [PHONE, EMAIL, PHONE]}),
+               json.dumps({"fixture-pair": [EMAIL.lower(), EMAIL]}),
+               json.dumps({"fixture-pair": [EMAIL, "other@example.test"]}),
+               json.dumps({"fixture-pair": [PHONE, 1]}),
+               '{"fixture-pair":[],' + valid[1:], "nonprivate", "revoked"]
+        for i, raw in enumerate(bad):
+            with self.subTest(case=i):
+                self.msg["id"] = "group-invalid-" + str(i)
+                self.fname = spool.key_for(self.msg["id"]) + ".json"
+                self.queue()
+                if raw is None:
+                    self.groups.unlink()
+                else:
+                    self.groups.write_text(valid if raw in ("nonprivate", "revoked") else raw)
+                    self.groups.chmod(0o644 if raw == "nonprivate" else 0o600)
+                if raw == "revoked":
+                    self.allowed.write_text(PHONE + "\n")
+                self.assertEqual(self.drain(), b"")
+                self.verify("refused")
+
+    def test_group_wire_is_explicit_and_exclusive(self):
+        props = mcp.TOOL["inputSchema"]["properties"]
+        self.assertIn("group", props)
+        self.assertNotIn("recipients", mcp.TOOL["inputSchema"]["required"])
+        self.register_group()
+        for alias in ["", "Mixed Case", "../foo", "x" * 49, True, 1, [], None, "ok\n"]:
+            self.assertRaises(spool.Refused, spool.pack, dict(self.msg, group=alias), allow_group=True)
+        self.assertRaises(spool.Refused, spool.pack, dict(self.msg, recipients=[PHONE, EMAIL]), allow_group=True)
+        self.assertRaises(spool.Refused, spool.pack, dict(id="missing", text=TEXT), allow_group=True)
 
     def test_denied_then_allowed_does_not_replay(self):
         self.queue()
