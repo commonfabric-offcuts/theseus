@@ -7606,6 +7606,7 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current, submis
   }
 }
 
+// Every page of the person's marks in this topic.
 // Each page owns its timer. The recorded change pass can advance to unread
 // and the other projections immediately once this owner has taken the work.
 const markReads = new ChangeRefresh((openingTrigger, signal) => {
