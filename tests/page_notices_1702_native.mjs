@@ -207,6 +207,7 @@ try {
     }
     await context.close();
   }
+  await checkDirectComposer();
   // A failed startup must still offer its own Reload even without the tray.
   page = await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -228,4 +229,64 @@ try {
   const ended = await exit;
   await writeFile(out + '/results.json', JSON.stringify(report, null, 2));
   assert.equal(ended.code, 0);
+}
+
+// The direct-message Send circle is inset inside a separate sticky composer.
+// Exercise the shared message menu and measure the pill, not just its button.
+async function checkDirectComposer() {
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/person_pages.py', '--bubbles']);
+  const dmFixture = fixtureControl(child);
+  try {
+    const { origin, dm } = await dmFixture.control({ method: 'ready' });
+    report.direct = {};
+    for (const width of [390, 760, 1440]) for (const look of ['paper', 'black']) {
+      const phone = width <= 760;
+      page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 },
+        isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', error => report.errors.push(error.stack || error.message));
+      await page.addInitScript(look => {
+        localStorage.setItem('theseus-look', look);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async link => { window.copied = link; } } });
+      }, look);
+      await page.goto(origin + '/?topic=' + dm);
+      const pill = page.locator('#messages[data-direct] #inline-composer');
+      await pill.waitFor();
+      const bubble = page.locator('#messages > .dm-bubble').filter({ hasText: 'receipts tonight' });
+      const id = await bubble.getAttribute('data-id');
+      await page.evaluate(() => document.fonts.ready);
+      // The initial jump to the latest message can close a menu on scroll.
+      await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (phone) await bubble.dispatchEvent('contextmenu', { button: 2 });
+      else {
+        await bubble.hover();
+        await bubble.locator('.dm-more').click();
+      }
+      const menu = page.locator('.message-menu-list:visible').first();
+      await menu.waitFor();
+      assert.doesNotMatch(await menu.ariaSnapshot(), /new dossier|file to wiki/i);
+      await menu.getByRole('menuitem', { name: /^Copy Link$/i }).click();
+      await page.waitForFunction(id => window.copied?.includes(id), id);
+      if (!base) await page.locator('.page-toast').filter({ hasText: 'Link copied.' }).waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const key = width + '-' + look;
+      const boxes = await pill.evaluate(el => ({
+        pill: el.getBoundingClientRect().toJSON(),
+        tray: document.querySelector('.page-toast')?.parentElement.getBoundingClientRect().toJSON(),
+        gap: parseFloat(getComputedStyle(document.documentElement).fontSize) / 2,
+      }));
+      report.direct[key] = boxes;
+      await frame('dm-' + key);
+      if (!base) {
+        const { pill, tray, gap } = boxes;
+        assert.ok(pill.height && tray?.height, JSON.stringify(boxes));
+        if (phone) assert.ok(tray.bottom <= pill.top - gap + 0.5, JSON.stringify(boxes));
+        else assert.ok(tray.left >= pill.right && tray.bottom > pill.top, JSON.stringify(boxes));
+      }
+      await page.close();
+    }
+  } finally {
+    child.stdin.end();
+    assert.equal((await dmFixture.exit).code, 0);
+  }
 }
