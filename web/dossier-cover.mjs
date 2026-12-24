@@ -26,7 +26,7 @@ import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
+import { askNodes, wireCodeWords, composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { fenceOpen } from './fences.mjs';
 import { releaseChart } from './release-chart.mjs';
@@ -525,6 +525,7 @@ function briefStatus(doc, text, quotable, literal) {
   } else if (first?.kind === 'paragraph') {
     const [sentence] = splitInlineSentence(doc, inlineNodes(first.words, { doc }), { splitLinks: true });
     lead.append(...sentence);
+    wireCodeWords(lead, { doc });
     quotable(lead, 'stands', text);
   } else {
     lead.textContent = standLead(doc, first);
@@ -657,6 +658,7 @@ function coverStands(doc, text, cover, context, quote) {
       parts.push({ node: host, offset: fragment.offset, end: fragment.offset + fragment.text.length });
     }
   }
+  wireCodeWords(words, { doc });
   if (quote) {
     words.dataset.coverQuotePart = 'stands';
     composeFormattedWords(words, text, cover.revision, parts);
@@ -1068,7 +1070,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const label = 'Done when';
     const text = cover.birth.done_when;
     const words = element(doc, 'span');
-    words.append(...inlineNodes(text, { doc }));
+    words.append(...askNodes(text, { doc }));
+    wireCodeWords(words, { doc });
     line('cover-criterion', [label, text]).append(element(doc, 'span', 'cover-label', label), ' ', quotable(words, 'done_when', text));
   }
   const closed = cover.closed_asks ?? [], now = clock.now();
@@ -1128,6 +1131,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       drawSettledEntries(doc, body, nodes, blocks, evidence, makeRule);
     } else body.append(...nodes.filter((_, index) => !evidence.has(index)));
     wrapCoverItemReferences(doc, body);
+    wireCodeWords(body, { doc });
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text, key === 'settled' ? older : null]).append(section);
   }
@@ -1176,12 +1180,15 @@ export function coverSheet(doc, cover, context, previous = null) {
     const context = wait.ask_context;
     const ask = inBlock && context ? askCardContext(context, wait.text) : null;
     const words = element(doc, 'span', 'cover-words');
-    words.append(...inlineNodes(wait.text, { doc }));
+    words.append(...askNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
     const link = links.length === 1 ? links[0] : null;
     if (link) {
       const linkText = link.textContent;
       const label = inheritSourceSpan(element(doc, 'span'), link);
+      // The link moves to its own chip. Keep its code copyable and its
+      // label quotable as the same atomic Markdown link.
+      for (const code of link.querySelectorAll('.md-code')) inheritSourceSpan(code, link);
       label.append(...link.childNodes);
       link.parentNode.insertBefore(label, link);
       link.remove();
@@ -1212,6 +1219,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(' ', quotable(words, `wait.${index}`, wait.text));
       if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
     }
+    wireCodeWords(words, { doc });
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
@@ -1378,7 +1386,11 @@ export function coverSheet(doc, cover, context, previous = null) {
     const reopen = !ctx.readOnly && isReaderWait(wait) && answer?.kind === 'stale' && wait.can_reopen_stale;
     const row = line('cover-wait', [wait], reopen ? sheet : details);
     const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
-    if (choices) row.append(element(doc, 'span', 'cover-words', withoutInlineEmphasis(wait.text)), choices);
+    if (choices) {
+      const title = element(doc, 'span', 'cover-words');
+      literalWords(title, withoutInlineEmphasis(wait.text), wait.revision, { doc, copyCode: true });
+      row.append(title, choices);
+    }
   }
   if (decided.length) {
     decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
