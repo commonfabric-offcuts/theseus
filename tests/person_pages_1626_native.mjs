@@ -50,7 +50,12 @@ async function check(width, look, strip) {
   };
   const person = id => page.locator((strip ? '.person-tile' : '.person-row') + '[data-person-id="' + id + '"]');
   const tab = name => page.locator('#person-' + name);
-  const openSheet = () => page.locator('#new-message-sheet[open] #inline-writing-body').waitFor();
+  const openPill = async name => {
+    const pill = page.locator('#messages .dm-dock #inline-composer');
+    await pill.locator('#inline-writing-body[placeholder="Message ' + name + '"]:focus').waitFor();
+    assert.equal(await page.locator('#new-message-sheet[open]').count(), 0);
+    return pill;
+  };
   try {
     const data = await fixture.control({ method: 'ready' });
     if (process.env.PERSON_FIXTURES && !before) {
@@ -111,14 +116,8 @@ async function check(width, look, strip) {
     await page.locator('.person-tell').first().waitFor({ state:'attached' });
     if (phone) assert.equal(await page.locator('.person-bar .topic-header-tab svg:visible').count(), 0);
     await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
-    if (!phone) {
-      const spacing = await page.locator('.person-message').evaluate(button => {
-        const count = document.querySelector('.topic-title-area .open-dossiers-count');
-        return (button.getBoundingClientRect().left - count.getBoundingClientRect().right) /
-          parseFloat(getComputedStyle(document.documentElement).fontSize);
-      });
-      assert.ok(Math.abs(spacing - 1) < .1, 'Message button gap in rem: ' + spacing);
-    }
+    assert.equal(await page.locator('.topic-title-area .open-dossiers-count:visible,.person-tells:visible').count(),0);
+    await page.locator('#messages .dm-bubble').first().waitFor();
     await shot('messages');
     if (phone) {
       await drawer();
@@ -225,11 +224,8 @@ async function check(width, look, strip) {
     await action('Withdraw','message.withdraw');
     await press(tab('messages'));
     await press(page.locator('.person-message'));
-    await openSheet();
-    assert.match(await page.locator('#new-message-sheet #inline-who-chip').textContent(), /To Maya Chen · private/);
-    await page.locator('#new-message-sheet').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await openPill('Maya');
     await shot('pencil');
-    await press(page.locator('#new-message-close'));
     await drawer();
     await press(person('third'));
     await page.locator('.person-message:enabled').filter({ hasText:'Jordan' }).waitFor();
@@ -247,21 +243,18 @@ async function check(width, look, strip) {
     let pair;
     for (const words of ['Private garden notes', 'The shop opens at ten.']) {
       await press(page.locator('.person-message'));
-      await openSheet();
-      const sheet = page.locator('#new-message-sheet[open]');
-      assert.match(await sheet.locator('#inline-who-chip').textContent(), /To Jordan Ruiz · private/);
-      await sheet.locator('#inline-writing-body').fill(words);
+      const pill = await openPill('Jordan');
+      await pill.locator('#inline-writing-body').fill(words);
       const sent = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
-      await press(sheet.locator('#inline-send:enabled'));
+      await press(pill.locator('#inline-send:enabled'));
       const receipt = await (await sent).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
       const id = (await fixture.control({ method:'people' })).third.dm_topic_id;
       assert.ok(id);
       if (pair) assert.equal(id, pair);
       pair = id;
-      await sheet.waitFor({ state: 'hidden' });
-      // The sheet can close while a send is still pending. Confirm the
-      // committed card in the private feed before using the pencil again.
+      assert.ok(await pill.isVisible());
+      // Confirm the committed bubble before using the pencil again.
       const card = page.locator('#messages .message-card[data-id="' + receipt.result.message_id + '"]');
       await card.waitFor();
       assert.equal((await card.locator('.message-preview').innerText()).trim(), words);

@@ -31,6 +31,31 @@ leaves the count unless the reader is a named recipient outside the outcome.
 Personal marks do not create deliveries. Refresh separately when refreshing
 outcome counts. The initial `workspaces` read does no People work.
 
+## Private Messages on a person page
+
+Once a pair has a private topic, its Messages tab reads `topic_messages`
+with `direction: "before"` and the returned sequence cursor. Show the newest
+page in ascending sequence, initially at the bottom. Prepend earlier pages
+without moving the visible message. The conversation uses the ordinary topic
+read marks and delivery receipts. Its New messages divider marks the first
+unread message. Links to a particular message load its sequence directly.
+If the latest message is the reader’s own withdrawn question, a link to the
+latest message opens at the bottom without revealing that question.
+The normal 300-record budget still applies. When a range has left memory,
+More messages loads the missing records in the direction of travel.
+
+The peer's bubbles sit on the left and the reader's on the right. Group
+consecutive messages from the same author within ten minutes on the same
+local day. A reply header, unread divider or missing range breaks the group.
+A retraction keeps the words struck through with the retraction time below.
+An incoming withdrawn question keeps its words and a withdrawal label. Hide
+the reader’s own withdrawn questions. A status label ends a group. Clear the
+unread divider when the topic releases its read marker.
+Show the day and time at day changes and gaps of an hour or more.
+A reply links back to its parent. Message actions and the registered writing
+session remain available. The bottom composer sends to the other person,
+including on subsequent sends. Shared topics keep their dossier feed.
+
 ## Person and shared reads
 
 Read `person` with `{person_id, part, cursor?}`. The parts are
