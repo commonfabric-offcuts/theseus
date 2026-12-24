@@ -4,6 +4,27 @@
 #include <unistd.h>
 #include <errno.h>
 #include <arpa/inet.h>
+#include <sys/stat.h>
+#include <limits.h>
+
+static BOOL privateImageDirectory(const char *path) {
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode) &&
+        st.st_uid == geteuid() && (st.st_mode & 07777) == 0700;
+}
+
+// Independently derive the same private directory as the isolated child.
+// The queue, the caller's environment and the pipe cannot choose this root.
+static NSString *imageOutbox(void) {
+    char path[PATH_MAX], resolved[PATH_MAX];
+    size_t n = confstr(_CS_DARWIN_USER_TEMP_DIR, path, sizeof(path));
+    if (n < 2 || n > sizeof(path) || path[0] != '/' || !realpath(path, resolved)) return nil;
+    if (!privateImageDirectory(resolved)) return nil;
+    NSString *root = [NSString stringWithUTF8String:resolved];
+    if (![root hasPrefix:@"/private/var/folders/"] ||
+        ![root.lastPathComponent isEqualToString:@"T"]) return nil;
+    return [root stringByAppendingPathComponent:@"local.theseus.imessage.outbox"];
+}
 
 typedef OSStatus (^PermissionQuery)(BOOL prompt);
 typedef BOOL (^DispatchPayload)(NSArray<NSString *> *payload);

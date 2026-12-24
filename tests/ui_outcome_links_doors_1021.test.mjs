@@ -219,3 +219,60 @@ test('1510 a private Knowledge share only opens and cannot become a public Link'
     assert.equal(opened, 1);
   }
 });
+
+test('1665 Link menus put the topic pin after Copy, and only save previews when permitted', async t => {
+  const f = fixture('human'), saved = [], pins = [];
+  t.after(f.cleanup);
+  const handles = f.rail.handles;
+  handles.linkPinItems = (seq, save) => [{ glyph: seq ? 'unpin' : 'pin', label: seq ? 'Unpin' : 'Pin to top',
+    act: async () => pins.push(seq ?? await save()) }];
+  f.links.write = async (_handles, row) => { saved.push(row); return { ...row, seq: 17, revision: 1, removed: false }; };
+  const show = anchor => {
+    f.links.menu(anchor);
+    return f.links.openMenu.root.children.map(node => node.textContent);
+  };
+  assert.ok(!show(f.anchor).includes('Unpin'));
+  f.links.openMenu.close(false);
+  handles.topic = { id: 't1' };
+  const reader = f.paint([f.record], false);
+  const labels = show(reader);
+  assert.equal(labels[labels.indexOf('Copy link') + 1], 'Unpin');
+  await f.press('Unpin');
+  assert.deepEqual(pins, [1]);
+  const preview = { url: f.record.url, title: 'Current title', revision: 0 };
+  assert.ok(!show(f.paint([preview], false)).includes('Pin to top'));
+  f.links.openMenu.close(false);
+  const writable = show(f.paint([preview]));
+  assert.equal(writable[writable.indexOf('Copy link') + 1], 'Pin to top');
+  await f.press('Pin to top');
+  assert.deepEqual(saved, [preview]);
+  assert.deepEqual(pins, [1, 17]);
+  show(f.paint([preview]));
+  f.links.mayWrite = false;
+  await f.press('Pin to top');
+  assert.equal(saved.length, 1);
+  assert.equal(pins.length, 2);
+});
+
+test('1665 preview pin ignores repeated clicks until the save completes and permits a retry on failure', async t => {
+  const f = fixture('human');
+  t.after(f.cleanup);
+  const handles = f.rail.handles, pins = [], held = Promise.withResolvers();
+  handles.topic = { id: 't1' };
+  handles.linkPinItems = (_seq, save) => [{ label: 'Pin to top', glyph: 'pin', act: async () => pins.push(await save()) }];
+  const preview = { url: f.record.url, title: 'Current title', revision: 0 };
+  const anchor = f.paint([preview]);
+  let saves = 0;
+  f.links.write = async () => ++saves === 1 ? held.promise : { ...preview, seq: 17, revision: 1 };
+  const press = () => { f.links.menu(anchor); return f.press('Pin to top'); };
+  await press();
+  await press();
+  assert.equal(saves, 1);
+  assert.deepEqual(pins, []);
+  held.reject(Error('Save refused'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.links.feedback.textContent, 'Save refused');
+  await press();
+  assert.equal(saves, 2);
+  assert.deepEqual(pins, [17]);
+});

@@ -500,7 +500,9 @@ sudo install -o root -g wheel -m 0644 /absolute/live/tools/imessage_helper.py /a
 5. **Update or roll back.** Pause submissions and check for outstanding
    requests before stopping the service. For a Python-only update, replace
    the reviewed bridge, helper and spool files together outside the signed
-   bundle. Replacing the app can require fresh consent. To
+   bundle. The private image handoff also changes the app’s path checks.
+   Upgrade the signed app, bridge and helper together before resuming
+   submissions. Replacing the app can require fresh consent. To
    [roll back](../tools/dedicated-sender/README.md#roll-back), boot out the
    new agent, move its plist out of LaunchAgents and restore only an
    authorized configuration. Keep the old plist outside LaunchAgents if it
@@ -542,14 +544,17 @@ publishes a receipt containing only a hashed ID and status, then removes
 the request. Reusing an ID returns the original outcome even if the caller
 changed the content. Never recycle an ID for another message.
 
-Messages can read an image after the send command returns. The helper
-keeps its copies under the Messages user's private
-`~/.theseus-messages/outbox/` for 15 minutes after the last send attempt,
-including partial sends. It removes older copies on the next queue check.
-If the helper stops, cleanup resumes at its next start. Keep the private
-receipt files in the state directory so earlier IDs stay protected.
+Messages can open an image after accepting the send command. The dedicated
+sender stages images in `local.theseus.imessage.outbox/` inside the sender’s
+private macOS temporary directory. The app and worker independently resolve
+that path. Upgrade the signed app, bridge and helper together. Keep approvals,
+the lock and receipt files in `~/.theseus-messages/`. The worker removes
+images from the current and legacy outboxes on the first queue check 15
+minutes after the last attempt, including partial sends. If the worker stops,
+cleanup resumes at the next start.
 
-- `sent` means Messages accepted the commands. Delivery to a device is unverified.
+- `sent` means Messages accepted the commands. Attachment transfer and device
+  delivery are unverified. A caption can arrive alone. Never replay the request.
 - `refused` means validation or approval failed before sending.
 - `failed` can mean a partial send or interruption. The helper records this
   outcome before asking the app to send so a restart cannot repeat the send.

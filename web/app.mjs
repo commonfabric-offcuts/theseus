@@ -1941,6 +1941,15 @@ const cardEditWords = target => {
   const designed = target?.closest?.('.inline-code-editable')?.closest('[data-designed-words]');
   return designed?.closest('.message-card') ? designed : null;
 };
+// Extend a double-click only to the card's own padding and waiting line.
+// Sibling tools, folded headers and nested replies have their own actions.
+function editCardPadding(target) {
+  const card = target.closest('.message-card');
+  if (target === card || target.closest('.reply-wait')?.parentElement === card) return card;
+  // The design's layout can own the margin outside the formatted words.
+  return card && target.closest('.designed-card')?.parentElement === card &&
+    target.querySelector('[data-designed-words]') ? card : null;
+}
 const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
 const activeMessageField = () => messageEdit?.view?.field ?? reader?.editing?.field;
 
@@ -1948,22 +1957,34 @@ function editOwnWords(event, cardWords) {
   const previous = openingWordEdit;
   if (retired || !reader || !bootstrap || event.defaultPrevented || event.detail < 1 ||
       messageEdit && (!previous || messageEditShowing())) return false;
+  const twice = event.detail === 2;
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
-  const words = presentation ? reader.sourceBody : cardWords;
-  if (!words) return false;
-  const card = !presentation && words.closest('.message-card');
+  const target = event.target;
+  // Designed prose has its own source offsets. Resolve it only for desktop
+  // Edit so touch and other authors' card gestures keep their usual targets.
+  const designed = target?.closest?.('[data-designed-words]');
+  if ((twice || designed) && (editClickControl(target) ||
+      target.closest('svg, .chip, .message-reactions, .message-author, .card-image, .attachments'))) return false;
+  const words = designed ?? (presentation ? reader.sourceBody : cardWords);
+  const card = !presentation && (words?.closest('.message-card') || (twice && editCardPadding(target)));
+  if (!presentation && (!card || card.dataset.folded === 'true')) return false;
   const id = presentation ? presentation.source.source_ref.id : card?.dataset.id;
   const openingReply = card && card.hasAttribute('data-agent-day-reply');
   const surface = openingReply ? topicAgents?.day?.openingReplySurface(card) : null;
   if (!presentation && (reader.dialog.open || (openingReply && !surface?.current()) ||
       !mayEdit(openingReply ? surface.item : feedMessages().get(id), editRights()))) return false;
-  const point = messageEditPoint(words, event.clientX, event.clientY);
-  if (!point) return false;
+  const point = words && messageEditPoint(words, event.clientX, event.clientY);
+  if (!point && (!twice || previous || messageEdit)) return false;
   event.preventDefault();
   event.stopImmediatePropagation();
   window.getSelection?.()?.removeAllRanges();
   if (editPointer.hadSelection) {
     if (presentation) reader.disarm();
+    return true;
+  }
+  if (!point) {
+    // Use the menu's end-of-message placement, even with a retained draft.
+    run(() => presentation ? editMessage(id, $('reader-menu')) : editMessageInCard(id, null, surface));
     return true;
   }
   if (previous?.words === words && previous.point.selectWord && previous.point.gesture === readingGesture) return true;
@@ -6938,17 +6959,49 @@ function thumbFromReader(closeOnGive = true, expected = null) {
     } catch (error) { reader.notice(error); } finally { paintReaderThumb$(); }
   });
 }
-// Reader answers (including linked Waiting-on cover choices) use the normal
-// close/save owner after Core records success. A late answer owns only the
-// presentation and reading gesture captured at the press.
+// The Reader owns the presentation, not the command. A bare choice can
+// start the normal close/save path at press. Writing waits for its receipt.
 function readerAnswerCompletion(presentation) {
-  const gesture = readingGesture;
-  return (receipt, { followUp = false } = {}) => {
-    if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
+  const gesture = readingGesture, owner = registry, pin = owner.runtime.current;
+  const source = presentation.source, ref = source.source_ref;
+  const active = () => !retired && registry === owner && !owner.disposed && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && samePin(pin, owner.runtime.current);
+  let closing;
+  const complete = async (receipt, { followUp = false } = {}) => {
+    if (receipt?.status !== 'committed' || gesture !== readingGesture || !active()) return;
     const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
-    return closeReaderAfterAction(presentation, { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
-      current: () => gesture === readingGesture });
+    const answer = { messageId: followUp ? null : messageId, topicId: receipt.result?.topic_id,
+      current: () => gesture === readingGesture && active() };
+    if (!closing) return closeReaderAfterAction(presentation, answer);
+    await closing;
+    if (answer.current()) await landReaderAnswer(presentation, answer);
   };
+  complete.leave = () => {
+    const current = () => gesture === readingGesture && active();
+    if (!closing && current()) closing = closeReaderAfterAction(presentation, { current });
+  };
+  complete.reopen = () => {
+    if (active()) return run(() => openSource(ref, presentation.opener, null, 'reply', null, { still: active }));
+    // Route through the current page after a topic switch. The old
+    // registry and its opener have retired, even for the same authority.
+    const now = shell.handles?.bootstrap;
+    if (!retired || shell.peopleFenced || api.signedOut || !samePin(pin, now?.authority) ||
+        now.actor !== bootstrap.actor || now.instance_id !== bootstrap.instance_id || ref.kind !== 'message') return;
+    return shell.open(topicTarget(source.topic_id, ref.id), 'the question');
+  };
+  return complete;
+}
+
+async function landReaderAnswer(p, answer) {
+  if (!answer?.messageId || answer.topicId !== topic?.id) return;
+  const current = () => answer.current() && !registry.current && !registry.pendingOpen;
+  // A linked Ask can be beyond the feed window. A failed focus return
+  // must not look like a failed answer or delay closing the Reader.
+  const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
+    ? p.source : null;
+  if (current() && !topicUnavailable) {
+    await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
+  }
 }
 
 function wikiChoiceFollowUp(row, ordinal) {
@@ -8391,11 +8444,12 @@ function readerPaletteControls(items) {
 }
 
 // The Reader's text borrows the same Edit descriptor and More focus return.
-// Controls and whitespace keep their own gestures; eligibility is read anew.
+// Only a double-click also accepts the source pane’s own empty space.
 function readerTextEdit(event) {
   const body = $('source-body'), target = event.target;
-  if (!reader.dialog.open || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-      target === body || !body.contains(target) || target.closest('a, button, input, textarea, select, [contenteditable], [role="button"], img, svg')) return null;
+  const padding = event.detail === 2 && (target === body || target === body.closest('.reading-pane'));
+  if (!reader.dialog.open || !plainPointerClick(event) || (!padding && (target === body || !body.contains(target))) ||
+      target.closest('a, button, input, textarea, select, [contenteditable], [role="button"], img, svg')) return null;
   const p = registry.current, ref = p?.source?.source_ref;
   return ref?.kind === 'message' && !p.sourceUnavailable && editableReaderSource(p.source) ? p : null;
 }
@@ -11428,6 +11482,7 @@ async function initialize() {
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverImage, payloadFiles: drawCoverPayloadFiles,
     runs: runServices({ api, binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
+      canSchedule: () => bootstrap.actor_kind === 'human',
       canRun: topicId => coverWritingAvailable(topicId) && topic?.reader_may_say === true && !topic.replaced_by,
       changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
       knownReply: id => views?.messages.get(id),
@@ -12261,16 +12316,7 @@ async function initialize() {
       const p = reader.presentation;
       try {
         if (!await registry.close(p, { explicit: true, current: answer?.current })) return false;
-        if (answer?.messageId && answer.topicId === topic.id) {
-          const current = () => answer.current() && !registry.current && !registry.pendingOpen;
-          // The Reader may have opened a same-topic link beyond the feed window.
-          const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
-            ? p.source : null;
-          if (current() && !topicUnavailable) {
-            // A failed focus return must not look like a failed answer.
-            await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
-          }
-        }
+        if (answer?.messageId) await landReaderAnswer(p, answer);
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
           const current = () => accessEpoch === listAccessEpoch && !topicUnavailable && !registry.current;
@@ -13393,6 +13439,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     },
     undoTopicClose: id => topicClosing.undo(id),
     floatStarredPage, floatStarredDossier, captureImageStar, picturePinItems,
+    linkPinItems: (seq, save) => topicPins && topicPins.topicId === handles.topic?.id
+      ? topicPins.linkItems(seq, workspaceId, save) : [],
     floatStarredImage: (ref, opener) => {
       const windows = imageWindowsForPage();
       if (!windows.desktop.matches) return panes.outline?.menus.notice('Widen this page to open picture windows.', opener);

@@ -664,3 +664,28 @@ test('1588 fresh For you choices include Snooze in arrow navigation and disable 
   finishAnswerFeedback(fb, 'clear');
   assert.equal(chips[3].disabled, false);
 });
+
+test('1692 a stale refresh cannot restart the collapse of an in-flight choice', async t => {
+  const item = makeAsk('pending', { sentMs: BASE_NOW - 1 });
+  const env = setupEnv([item]);
+  t.after(() => env.fy.dispose());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row = () => env.fy.rows.get(item.root_id);
+  const first = row();
+  const fb = startAnswerFeedback(env.doc, 'pending', 'tony', 1, 0, () => {}, first.element);
+  assert.ok(first.collapsing);
+  env.fireTimersWhere(timer => timer.ms === 220);
+  assert.equal(first.element.hidden, true);
+  // Stale Ask data with an updated dossier title forces a fresh row node.
+  env.setAnswer({ count: 1, next_cursor: null, items: [{ ...item, title: 'A new title' }] });
+  await env.fy.load();
+  assert.notEqual(row(), first);
+  assert.equal(row().element.hidden, true);
+  assert.equal(row().element.inert, true);
+  assert.ok(!row().collapsing);
+  finishAnswerFeedback(fb, 'uncertain');
+  assert.equal(row().element.hidden, false);
+  assert.equal(row().element.inert, false);
+});
