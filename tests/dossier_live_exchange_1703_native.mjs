@@ -62,9 +62,20 @@ try {
     const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const shot = suffix => page.screenshot({ path: join(out, engine + '-' + scene + '-' + suffix + '.png') });
     try {
-      await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
+      // The shell can paint a provisional exchange before the dossier read
+      // finishes. Post only after the initial visit has its own snapshot.
+      const [initial] = await Promise.all([
+        page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/view')) return false;
+          const request = response.request().postDataJSON();
+          return request.name === 'topic_messages' && request.args.dossier_id === root;
+        }),
+        page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier'),
+      ]);
+      await initial.finished();
       await page.locator('body[data-ready=true]').waitFor();
       await toggle('Access').waitFor();
+      await frames();
       report.build ??= await verifyPencilBuild(page, build);
       assert.equal(await toggle('Access').getAttribute('aria-expanded'), String(!folded));
       const human = await post('Can the second group use the side door?', root, null, true);
