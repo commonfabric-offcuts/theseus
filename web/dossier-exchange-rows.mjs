@@ -1,20 +1,37 @@
 const compare = (left, right) => left.seq - right.seq;
-const labelsIn = replies => new Set(replies.filter(item =>
-  item.dossier_exchange && (item.dossier_exchange.labelled || item.exchange)).map(item => item.dossier_exchange.id));
 
 // Keep ids and presentation choices for one opening. The reply objects always
 // come from the current page, so an edit or a fresh answer can repaint in place.
 export function dossierExchangeRows(replies, previous, minLabelled = 2) {
-  const labelled = labelsIn(replies);
-  if (!previous && labelled.size < minLabelled) return null;
-  const view = previous ?? { order: [], members: new Map(), open: new Set(), tail: new Set(), summaries: new Map(), newest: 0 };
-  const groups = new Map(), ordinary = new Map();
+  const labelled = new Set(), answers = new Map();
   for (const item of replies) {
     const summary = item.dossier_exchange;
-    if (!view.members.has(item.id)) {
-      view.members.set(item.id, summary && labelled.has(summary.id) ? summary.id : null);
+    if (!summary || !(summary.labelled || item.exchange)) continue;
+    labelled.add(summary.id);
+    // A live page can contain only the answer, without an updated parent.
+    // Like Core, use the first explicitly labelled reply for a human parent.
+    if (item.exchange && item.reply_to) {
+      const first = answers.get(item.reply_to);
+      if (!first || item.seq < first.seq) answers.set(item.reply_to, item);
     }
-    const id = view.members.get(item.id);
+  }
+  if (!previous && labelled.size < minLabelled) return null;
+  const view = previous ?? { order: [], members: new Map(), open: new Set(), tail: new Set(), summaries: new Map(), newest: 0 };
+  const groups = new Map(), ordinary = new Map(), promoted = new Set();
+  for (const item of replies) {
+    let summary = item.dossier_exchange;
+    if (item.author_kind === 'human' && !labelled.has(summary?.id)) {
+      summary = answers.get(item.id)?.dossier_exchange ?? summary;
+    }
+    const previousGroup = view.members.get(item.id);
+    const id = previousGroup ?? (summary && labelled.has(summary.id) ? summary.id : null);
+    if (previousGroup !== id) view.members.set(item.id, id);
+    // A labelled answer can give a standalone question its first exchange.
+    // Keep the question visible even if the answer already settled the group.
+    if (previousGroup === null && id !== null) {
+      promoted.add(item.id);
+      view.open.add(id);
+    }
     if (id === null) {
       ordinary.set(item.id, { kind: 'reply', item, seq: item.seq });
       continue;
@@ -29,8 +46,7 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
     if (summary?.id === id) row.summary = summary;
     row.items.push(item);
   }
-  // A server update can assign a new label to a reply already on screen.
-  // Retain the former heading until the next opening.
+  // Keep an existing labelled membership and its heading until the next opening.
   for (const row of groups.values()) {
     const last = view.summaries.get(row.id);
     row.summary = row.summary ?? last;
@@ -48,6 +64,7 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
       ...expanded.map(row => row.id)];
     for (const row of expanded) { view.open.add(row.id); view.tail.add(row.id); }
   } else {
+    if (promoted.size) view.order = view.order.filter(id => !promoted.has(id));
     const known = new Set(view.order);
     const newRows = [...lookup].filter(([id]) => !known.has(id)).sort((left, right) => compare(left[1], right[1]));
     for (const [id, row] of newRows) {
