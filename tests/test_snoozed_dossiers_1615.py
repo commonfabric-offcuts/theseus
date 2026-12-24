@@ -24,7 +24,7 @@ class SnoozedDossiers(ReaderCase):
         super().setUp()
         self.until = _now_ms() + 3600000
 
-    def check(self, root, stage, until=None):
+    def check(self, root, stage, until=None, questions=1):
         for name, options in (("topic_open_dossiers", {}), ("topic_open_dossiers", {"one_dossier": True}),
                               ("topic_open_dossiers_by_tag", {"name": "Project"}),
                               ("topic_open_dossiers_by_tag", {"name": "Project", "one_dossier": True}),
@@ -37,13 +37,18 @@ class SnoozedDossiers(ReaderCase):
                 self.assertNotIn("error", result, result)
                 self.assertGreater(snapshot.call_count, 0)
                 self.assertEqual(read.call_count, snapshot.call_count)
+                if until and name != "dossier_tagged":
+                    self.assertNotIn(root, [item["root_id"] for item in result["items"]])
+                    row = next(row for row in result["snoozed"] if row["root_id"] == root)
+                    self.assertEqual(row["until_ms"], until)
+                    continue
                 row = next(row for row in result["items"] if row["root_id"] == root)
                 self.assertEqual(row["stage"], stage)
                 awake = stage == "Waiting on you"
                 self.assertEqual(row["waits"], awake)
                 self.assertEqual("wait_counts" in row, awake)
                 if awake:
-                    self.assertEqual(row["wait_counts"], {"questions": 1, "to_accept": 0})
+                    self.assertEqual(row["wait_counts"], {"questions": questions if options.get("one_dossier") else 1, "to_accept": 0})
                 if until is None:
                     self.assertNotIn("snoozed_until_ms", row)
                 else:
@@ -84,7 +89,7 @@ class SnoozedDossiers(ReaderCase):
         self.committed(self.snooze(second))
         self.check(root, "Snoozed", self.until)
         self.undo(second)
-        self.check(root, "Waiting on you")
+        self.check(root, "Waiting on you", questions=2)
 
     def test_archiving_suspends_the_wake_and_bringing_back_restores_it(self):
         root = self.ask()
@@ -102,6 +107,9 @@ class SnoozedDossiers(ReaderCase):
                                           ("dossier_tagged", {"name": "Project"})):
                         with self.subTest(action=action, view=name):
                             page = self.store.view("owner", name, dict(options, topic_id="t1"))
+                            if name != "dossier_tagged":
+                                self.assertFalse(page.get("snoozed"))
+                                continue
                             row = next(item for item in page["items"] if item["root_id"] == root)
                             self.assertNotEqual(row["stage"], "Snoozed")
                             self.assertNotIn("snoozed_until_ms", row)
@@ -134,8 +142,9 @@ class SnoozedDossiers(ReaderCase):
             result = self.store.view("owner", "topic_open_dossiers", {
                 "topic_id": "t1", "limit": 1, "include_notices": True, "include_moving": True})
             self.assertEqual(read.call_count, 1)
-        row = next(item for item in result["moving"]["items"] if item["root_id"] == root)
-        self.assertEqual((row["stage"], row.get("snoozed_until_ms")), ("Snoozed", self.until))
+        self.assertNotIn(root, [row["root_id"] for row in result.get("moving", {}).get("items", [])])
+        row, = result["snoozed"]
+        self.assertEqual((row["root_id"], row["until_ms"]), (root, self.until))
 
     def test_unrelated_timers_do_not_require_a_stack_lookup(self):
         topics.BuildTopicsCase.topic(self, "t2")

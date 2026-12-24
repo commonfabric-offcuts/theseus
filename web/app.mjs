@@ -51,7 +51,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
-import { canSnooze, openSnooze, wakeAsk } from './ask-snooze.mjs';
+import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { refreshRunReplies, runServices } from './cover-actions.mjs';
@@ -9468,7 +9468,7 @@ async function dossierRootForMessage(id) {
   if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
   return source.dossier?.root_id ?? null;
 }
-async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal: revealHeader = false, keepSaved = false, beforeRead, landWindow } = {}) {
+async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal: revealHeader = false, snoozed = false, keepSaved = false, beforeRead, landWindow } = {}) {
   if (!root) return false;
   const loaded = singleDossier?.enabled ? views.dossierPaging?.replies.has(root) && views.messages.has(root)
     : dossierSection(root) || revealHeader && views.messages.has(root);
@@ -9498,7 +9498,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   else {
     if (revealHeader && !dossierSection(root)) {
       const position = views.messages.get(root)?.stack_position;
-      if (!position?.below || position.starred?.length) stackFeed?.land(root);
+      if (!position?.below || position.starred?.length || snoozed && position.aside_until_ms) stackFeed?.land(root);
     }
     section = dossierSection(root);
   }
@@ -9811,7 +9811,7 @@ async function followDossierJump(open) {
   finally { if (view.pendingJump === jump) view.pendingJump = null; }
 }
 
-async function jumpOpenDossier(root, still = () => true, { focus = true, action = 'open' } = {}) {
+async function jumpOpenDossier(root, still = () => true, { focus = true, action = 'open', snoozed = false } = {}) {
   if (singleDossier?.enabled) {
     panes.things?.leave();
     // While a cold destination loads, the old section still occupies space.
@@ -9825,7 +9825,7 @@ async function jumpOpenDossier(root, still = () => true, { focus = true, action 
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();
   panes.things?.leave();
   releaseTopArrivals();
-  if (!await landAtDossierHeader(root, null, null, { current, reveal: true })) {
+  if (!await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed })) {
     if (current()) status('This dossier is no longer available in the feed.');
     return;
   }
@@ -9950,6 +9950,10 @@ async function readOpenDossiers(args, current, tag, { whileBusy } = {}) {
   if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
+      (answer.snoozed !== undefined && (!Array.isArray(answer.snoozed) || answer.snoozed.some(row =>
+        typeof row?.root_id !== 'string' || typeof row.title !== 'string' ||
+        !Number.isSafeInteger(row.until_ms) || row.until_ms <= 0 ||
+        !Number.isSafeInteger(row.aside_revision) || row.aside_revision <= 0))) ||
       (answer.notice_count !== undefined && (!Number.isSafeInteger(answer.notice_count) || answer.notice_count < 0 ||
         answer.notice_count > (answer.counts.open_dossiers ?? answer.counts.open) ||
         !Number.isSafeInteger(answer.notice_unread) || answer.notice_unread < 0)) ||
@@ -10466,6 +10470,23 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
     { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => trashOpenDossier(id, row) },
   ];
   return openMessageMenu({ anchor: row, at, items: items.filter(Boolean), label: 'Kept dossier', sheet: true, selectRow: false });
+}
+
+function menuSnoozedDossier(anchor, at, row) {
+  const owner = snoozeOwner(), dock = openDossiers;
+  if (!owner) return null;
+  const wake = async () => {
+    if (dock !== openDossiers || !canReadOpenDossiers()) return;
+    try {
+      await sendTimer(owner, row.root_id, row.until_ms, true, row.aside_revision);
+    } catch (error) {
+      if (dock === openDossiers) failed(error);
+    } finally {
+      if (dock === openDossiers) dock.invalidate();
+    }
+  };
+  return openMessageMenu({ anchor, at, label: 'Snoozed dossier', sheet: true,
+    items: [{ label: 'Wake now', glyph: 'clock', act: wake }] });
 }
 
 async function menuOpenDossier(root, row, at, current, projection, moveItems) {
@@ -11966,7 +11987,7 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), newMessage: $('new-message'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierRow,
-      jump: jumpOpenDossier, jumpUnread: root => followDossierJump(() => jumpOpenDossierUnread(root)), restore: landKeptDossier, menu: menuOpenDossier,
+      jump: jumpOpenDossier, jumpUnread: root => followDossierJump(() => jumpOpenDossierUnread(root)), restore: landKeptDossier, menu: menuOpenDossier, snoozeMenu: menuSnoozedDossier,
       mayMove: () => !partner && canReadOpenDossiers() && !shell.peopleFenced && !holdCardReplyRestores,
       planMove: (rows, way) => stackFeed?.planRailMove(rows, way) ?? { reason: 'The feed is still loading' },
       prepareJoin: async (rows, current, titlesMatch) => {
