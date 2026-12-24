@@ -245,13 +245,10 @@ class ComingUpCase(ScheduleCase):
             errors.append(page["error"])
         self.assertEqual(errors, [errors[0]] * len(errors))
 
-    def answered_delivery(self, *, thumb=False):
+    def answered_delivery(self):
         self.participation("other-reader", True)
         question = self.post("Already answered?", actor="other-reader", intent="ask", addressees=["owner"])
-        if thumb:
-            self.committed(self.thumb(question))
-        else:
-            self.post("Yes", reply_to=question, intent="tell", addressees=["other-reader"])
+        self.post("Yes", reply_to=question, intent="tell", addressees=["other-reader"])
         self.post("Still open?", actor="other-reader", intent="ask", addressees=["owner"])
         self.committed(self.cover(question, {"payload": dict(kind="answer", message_id=question, text="Read this")}))
         self.snooze(question, NOW + HOUR)
@@ -279,12 +276,18 @@ class ComingUpCase(ScheduleCase):
                 self.assertEqual(self.upcoming(scope=scope)["items"], [])
         self.assertEqual(self.rail(), [])
 
-    def test_thumbed_delivery_cannot_bypass_unfollow_on_another_question(self):
-        self.answered_delivery(thumb=True)
-        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
-                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+    def test_thumbed_delivery_cannot_restore_an_ask_with_a_stale_timer(self):
+        self.participation("other-reader", True)
+        question = self.post("Ready?", actor="other-reader", intent="ask", addressees=["owner"])
+        self.committed(self.cover(question, {"payload": dict(kind="answer", message_id=question, text="Read this")}))
+        self.snooze(question, NOW + HOUR)
+        key = snoozes.record_key("owner", question)
+        value, = self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0]
+        self.committed(self.thumb(question))
+        self.post("Still open?", actor="other-reader", intent="ask", addressees=["owner"])
+        self.sql("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, value))
         self.assertEqual(self.upcoming()["items"], [])
-        self.assertEqual(len(self.rail()), 1)
+        self.assertEqual(self.rail(), [])
 
     def test_timers_check_each_reply_in_one_batch(self):
         self.participation("other-reader", True)
@@ -304,7 +307,9 @@ class ComingUpCase(ScheduleCase):
         def measured():
             page, statements = self.traced_read(self.upcoming)
             self.assertEqual([r["target"]["message_id"] for r in page["items"]], expected)
-            return len(statements)
+            # First-exposure inserts (and their triggers) grow with new human
+            # snippets. The projection must use a fixed number of reads.
+            return sum(q.lstrip().upper().startswith(("SELECT", "WITH")) for q in statements)
         pair()
         one = measured()
         for _ in range(4):
