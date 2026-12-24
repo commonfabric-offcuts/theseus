@@ -123,6 +123,7 @@ const RAILS = '#rail, #things';
 const inRails = el => Boolean(el?.closest?.(RAILS));
 // The outline, where a press on a row keeps the keys on it (key-tree.mjs).
 const inOutline = el => Boolean(el?.closest?.('#outline'));
+const wayIsTopicCreation = (popped, target) => !popped && target?.kind === 'topic' && target.act === 'topic-write';
 // The keys that only change another key: pressed alone, they say nothing of how the person moves.
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn']);
 const selectorOf = node => node.nodeType === 1 ? [...HOLDERS, ...KEPT, ...AS_READ].find(selector => node.matches(selector)) ?? null : null;
@@ -581,6 +582,7 @@ export class Shell {
     // Between runs the retained rails still belong to the previous writer.
     // Keep them covered through the account change, then reopen from the server.
     this.peopleReloading = true;
+    this.topicCreationPaint?.skipTransition();
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
     this.win.clearTimeout(this.peopleReloadTimer);
@@ -591,6 +593,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.topicCreationPaint?.skipTransition();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
     this.confirming?.abort();
@@ -870,11 +873,40 @@ export class Shell {
     if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing, timing }, cached) {
-    this.enteringTiming = timing;
-    if (!popped) this.places.push(routeHref(target));
-    this.landing = landing; this.writing = writing;
-    this.move(cached);
+  proceed(way, cached) {
+    const { target, popped, landing, writing, timing } = way;
+    const newTopic = wayIsTopicCreation(popped, target);
+    const enter = () => {
+      this.enteringTiming = timing;
+      if (!popped) this.places.push(routeHref(target));
+      this.landing = newTopic ? null : landing;
+      this.writing = writing;
+      return this.move(cached);
+    };
+    if (!newTopic || !cached || !this.doc.startViewTransition) { enter(); return; }
+    // Let the browser hold the rendered old page while the new run replaces
+    // its parts. No duplicate live DOM, and no fade between the two pages.
+    const root = this.doc.documentElement;
+    root.setAttribute('data-topic-creation-paint', '');
+    const transition = this.doc.startViewTransition(async () => {
+      try {
+        if (this.peopleFenced || this.owed || !this.mayLeave(way)) { this.stay(way); return; }
+      } catch (error) {
+        this.stay(way);
+        this.page?.refused?.(error);
+        return;
+      }
+      const run = await enter();
+      await run?.started;
+    });
+    this.topicCreationPaint = transition;
+    const release = () => {
+      if (this.topicCreationPaint !== transition) return;
+      this.topicCreationPaint = null;
+      root.removeAttribute('data-topic-creation-paint');
+    };
+    void transition.ready.catch(() => {});
+    void transition.finished.then(release, release);
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
@@ -905,9 +937,10 @@ export class Shell {
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
-  stay({ popped, ready, noteOpening }) {
+  stay({ popped, ready, noteOpening, target }) {
     this.dropOpening();
     if (!this.owed) this.outline?.finishTopicArrival?.();
+    if (wayIsTopicCreation(popped, target)) this.outline?.finishTopicVisit?.(target.id);
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
@@ -1087,7 +1120,7 @@ export class Shell {
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
     this.inPlaceRun = true;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
+    return this.load(++this.runs, cached).then(run => { this.moving = false; return run; }, () => this.recoverLoad());
   }
 }
 

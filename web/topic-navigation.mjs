@@ -808,14 +808,20 @@ export class TopicRail {
     }
     // A row drawn again with what it already shows is left alone, so the
     // pointer's hover and a click under way stay on what they were on.
-    const standing = waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null;
-    const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
     const alias = this.aliasOf?.(item);
     const aliasesTruncated = this.outline && item.aliases_truncated === true && hasPlacement(item);
     const showWaitBadge = hasReaderWait(item, this.reader);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
-    const shows = JSON.stringify([alias, aliasesTruncated, item.title, item.unread, item.addressed,
-      item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
+    const fallback = Number.isSafeInteger(waiting) && waiting > 0 ? waiting : Number(showWaitBadge);
+    const need = needsYou(item, fallback);
+    // The outline does not draw work or state descriptions. A newer version
+    // of those facts must not replace its title or badges.
+    const labels = [alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
+    const shows = JSON.stringify(this.outline ? [...labels, need, showWaitBadge] : [
+      ...labels, item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts,
+      waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null,
+      item.work?.by ? this.nameOf?.(item.work.by) : null,
+    ]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       if (this.outline || showWaitBadge || alias || aliasesTruncated) {
@@ -834,10 +840,8 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      if (this.outline) {
-        const fallback = Number.isSafeInteger(waiting) && waiting > 0 ? waiting : Number(showWaitBadge);
-        paintRailMarks(link, item, needsYou(item, fallback), showWaitBadge);
-      } else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
+      if (this.outline) paintRailMarks(link, item, need, showWaitBadge);
+      else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
     }
@@ -854,8 +858,9 @@ export class TopicRail {
       // A newly created link can outlive its root placement until the
       // post-publish read settles. Its confirmed folder owns the bar.
       const filed = arrival?.confirmed && this.pages.selectedHome?.topic_id === item.id && this.pages.selectedHome.home !== null;
-      if (item.id === this.selected?.id && !alias && !filed) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
+      const selected = item.id === this.selected?.id && !alias && !filed;
+      if (selected && link.getAttribute?.('aria-current') !== 'page') link.setAttribute('aria-current', 'page');
+      else if (!selected) link.removeAttribute('aria-current');
     }
     this.rowItems.set(link, item);
     return link;
@@ -961,10 +966,21 @@ export class TopicRail {
       const held = owner.get(item.id);
       if (!held || list.pages.readAt > held.pages.readAt) owner.set(item.id, list);
     }
+    // A previous current row can sit beyond the loaded extent. Retain
+    // its existing position for this visit without changing paging cursors.
+    const previous = this.visitPrevious;
+    const visitList = previous && !owner.has(previous.id)
+      ? this.lists.find(list => list.name === listOf(previous, this.pages.apart) && !list.moved?.has(previous.id))
+      : null;
+    if (visitList && !this.denied) owner.set(previous.id, visitList);
     // Done always follows completion time. Keep saved ranks intact for reopening.
     const saved = book.ids(this.scope), mixed = this.pages.order?.level;
     const rows = this.lists.map(list => {
       const items = list.pages.items.filter(item => owner.get(item.id) === list && this.creating.get(item.id)?.confirmed !== false);
+      if (list === visitList && !this.denied) {
+        items.push(previous);
+        items.sort((a, b) => compare(listKey(a), listKey(b)));
+      }
       return (mixed || list.name === 'done' ? items : arrangeItems(items, saved)).map(item => this.row(item));
     });
     // Folder labels and disclosure facts update even while the pointer

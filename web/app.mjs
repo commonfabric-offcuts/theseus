@@ -11732,6 +11732,7 @@ async function initialize() {
     if (list === 'addressable-names') refreshMembers();
   });
   let route = asked;
+  const newTopicArrival = shell.inPlaceRun && asked.kind === 'topic' && asked.act === 'topic-write';
   if (route.kind === 'health' || route.kind === 'people') {
     // Legacy links open over Outcomes. Keep the deep link through reload,
     // and replace this same history entry on a section change or dismissal.
@@ -11950,7 +11951,7 @@ async function initialize() {
   }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
-    title: partner ? 'People' : topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+    title: partner ? 'People' : topic.outcome_title ?? (newTopicArrival ? 'This outcome' : topic.workspace_id), view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
   const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -12097,6 +12098,10 @@ async function initialize() {
       messageAnswer = partner ? checkedView(await displayView(api, 'topic_messages',
         { topic_id:topicId, audience:'all', direction:'before', limit:30 }), bootstrap.instance_id) : opening.feed;
       openTiming?.burstAnswered();
+      if (newTopicArrival && !partner) {
+        workspace = await displayView(api, 'workspace', { workspace_id: topic.workspace_id })
+          .then(answer => validate(answer).workspace).catch(() => null);
+      }
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? displayView(api, 'topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
         displayView(api, 'topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
@@ -13200,10 +13205,12 @@ async function initialize() {
         if (!views.memoryTail) keepListAnchor(() => views.memoryPage(memory, { initial: true }));
         inline.paintStatus();
       }
-      const workspace = partner ? null : await optional.view('workspace', { workspace_id: topic.workspace_id })
-        .then(answer => validate(answer).workspace).catch(() => null);
-      if (!current()) return;
-      keepListAnchor(() => paintWorkspace(workspace));
+      if (!newTopicArrival || !workspace) {
+        const latestWorkspace = partner ? null : await optional.view('workspace', { workspace_id: topic.workspace_id })
+          .then(answer => validate(answer).workspace).catch(() => null);
+        if (!current()) return;
+        keepListAnchor(() => paintWorkspace(latestWorkspace));
+      }
       await openingMembers;
       if (!current()) return;
       await (colorsRead ?? colors.load().catch(() => {}));
@@ -13390,7 +13397,10 @@ async function initialize() {
   if (isKnowledgeRoute(route) && stillArriving()) run(() => openWikiAddress(route, stillArriving, wikiAccess));
   const pickTopicAgents = !partner && !isKnowledgeRoute(route) && !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
     managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
-  if (!partner) restoreTopicAgents(teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+  const initialAgents = !partner && restoreTopicAgents(
+    teamLanding ?? teamAgentArrival ?? (route.view === 'agents' || pickTopicAgents ? {} : null), stillArriving);
+  if (newTopicArrival) await initialAgents;
+  if (retired) return;
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -15718,7 +15728,8 @@ function takeAgentsReload(place) {
 
 function restoreTopicAgents(arrival, stillArriving) {
   const options = takeAgentsReload(topic.id) ?? arrival;
-  if (options && stillArriving() && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
+  if (options && stillArriving() && !shell.queuedBeforeReady)
+    return run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
 function emptyTopicForFirstMessage() {
@@ -17551,4 +17562,4 @@ function begin(starting = start) {
     return false;
   });
 }
-begin();
+export const started = begin();
