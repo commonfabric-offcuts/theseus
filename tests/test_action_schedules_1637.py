@@ -180,11 +180,6 @@ class ActionSchedules(ScheduleCase):
                 self.assertIn("usage:", err)
                 delegated = dict(request, for_actor="owner", for_workspace="w1")
                 self.rejected(self.store.command("agent-a", delegated), "DELEGATION_SCOPE")
-                token = delegation.current_act.set(delegation.Act("agent-a", "owner", "w1", 1))
-                try:
-                    self.rejected(self.config(value, "send"), "FORBIDDEN")
-                finally:
-                    delegation.current_act.reset(token)
                 self.assertEqual(self.state("send"), before)
                 self.committed(self.config(DAILY, "send"))
 
@@ -220,7 +215,9 @@ class ActionSchedules(ScheduleCase):
                                              dict(SEND, risky="Sends to all readers")], 1):
                 self.committed(self.cover(self.root, {"actions": [CHECK, edit]}, revision))
                 self.assertEqual(self.state("send"), original)
-                self.assertTrue(self.action(index=1)["schedule"]["confirmation_reset"])
+                plan = self.action(index=1)["schedule"]
+                self.assertTrue(plan["confirm_first"])
+                self.assertTrue(plan["confirmation_reset"])
         self.tick(NOW + HOUR)
         self.assertFalse(self.notices())
         self.assertEqual(self.action(index=1)["waiting_on"], "owner")

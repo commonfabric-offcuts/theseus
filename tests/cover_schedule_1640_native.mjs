@@ -72,10 +72,30 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
   results.push(record);
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => faults.push([key, error.message, error.stack]));
+  const reads = new Set();
+  let readCount = 0;
+  page.on('requestfinished', request => reads.delete(request));
+  page.on('requestfailed', request => reads.delete(request));
   page.on('request', request => {
+    if (request.url().endsWith('/api/view')) {
+      reads.add(request);
+      readCount++;
+    }
     if (request.url().endsWith('/api/command') && request.postDataJSON()?.kind.startsWith('action.'))
       commands.push(request.postDataJSON());
   });
+  // Reloading during a cover refresh aborts its outstanding fetches in WebKit.
+  async function reloadAfterReads() {
+    for (let turn = 0; turn < 100; turn++) {
+      const before = readCount;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (reads.size || before !== readCount) continue;
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      return;
+    }
+    assert.fail('Cover reads did not settle before reload');
+  }
   // Only advance the display to show marks instead of the recent result. Core's
   // action times, revision, schedule and receipts all use its own clock.
   await page.addInitScript(() => {
@@ -260,8 +280,7 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     await shot('warning-off', dialog);
     await apply('Schedule', 'publish', { confirm_first: false, tell_when_done: true });
     await actions.locator('[data-schedule-action="publish"].has-schedule').waitFor();
-    await page.reload();
-    await page.locator('body[data-ready=true]').waitFor();
+    await reloadAfterReads();
     await edit('publish');
     assert.equal(await ask.isChecked(), false);
     assert.equal(await note.textContent(), warning);
@@ -300,8 +319,7 @@ async function exercise(context, key, topic, phone, origin, { root, view, cover_
     assert.deepEqual(added.days, [1, 2, 3]);
     await chip('winds').getByText(/Mon, Tue, Wed ready by 7:15 AM/).waitFor();
     await changeWarning();
-    await page.reload();
-    await page.locator('body[data-ready=true]').waitFor();
+    await reloadAfterReads();
     await edit('publish');
     assert.ok(await ask.isChecked() && await ask.isEnabled());
     assert.equal(await note.textContent(), 'Asking again: the action changed');
