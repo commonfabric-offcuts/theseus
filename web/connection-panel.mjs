@@ -1,5 +1,6 @@
 // Only the brand and modal Reader reserve header space for the button.
 // Other dialogs keep their own controls and local feedback.
+import { observeProblems } from './api.mjs';
 import { activeToastScope } from './toast-tray.mjs';
 
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -11,6 +12,10 @@ export class ConnectionPanel {
   constructor(doc, retry) {
     this.doc = doc;
     this.retry = retry;
+    this.stopProblems = observeProblems(problem => {
+      this.lastProblem = problem;
+      if (this.opened) { this.paintProblem(); this.position(); }
+    });
     this.dot = this.button('connection-dot', '', () => this.opened ? this.close() : this.open());
     this.dot.setAttribute('aria-haspopup', 'dialog');
     this.dot.setAttribute('aria-expanded', 'false');
@@ -85,7 +90,9 @@ export class ConnectionPanel {
     this.state.append(this.node('i', ''), words, this.tryNow);
     this.list = this.node('ul', 'connection-rows');
     this.empty = this.node('p', 'connection-empty', 'No warnings.');
-    panel.append(heading, this.state, this.list, this.empty);
+    this.problem = this.node('small', 'connection-problem');
+    panel.append(heading, this.state, this.problem, this.list, this.empty);
+    this.paintProblem();
     host.append(panel);
     this.opened = true;
     this.dot.setAttribute('aria-expanded', 'true');
@@ -136,7 +143,13 @@ export class ConnectionPanel {
     if (restore) this.dot.focus({ preventScroll: true });
   }
 
+  paintProblem() {
+    this.problem.hidden = !this.lastProblem;
+    if (this.lastProblem) this.problem.textContent = 'Last problem · ' + at(this.lastProblem.time) + ' · ' + this.lastProblem.reason;
+  }
+
   dispose() {
+    this.stopProblems();
     this.close(false);
     this.doc.removeEventListener?.('close', this.dialogChanged, true);
     this.doc.removeEventListener?.('toggle', this.dialogChanged, true);
@@ -158,9 +171,9 @@ export class ConnectionPanel {
     return item;
   }
 
-  paint({ tone, title, began, held, last, now, reload, rows, refreshOnly, live }) {
+  paint({ tone, title, began, held, last, now, reload, rows, refreshOnly, slow, live }) {
     const label = tone === 'red' ? 'can’t reach Theseus' : tone === 'warn'
-      ? (refreshOnly ? 'refresh failed' : 'reconnecting') + ' · ' + elapsed(now - began)
+      ? (slow ? 'slow request' : refreshOnly ? 'refresh failed' : 'reconnecting') + ' · ' + elapsed(now - began)
       : reload ? 'all good · Theseus updated' : 'all good';
     const dot = this.dot;
     if (dot.dataset.state !== tone) {

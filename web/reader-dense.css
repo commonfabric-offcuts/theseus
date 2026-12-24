@@ -156,7 +156,29 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
     grid-template-columns: minmax(0, 1fr) auto auto;
     & > .who-chip { grid-column: 1; justify-self: start; max-inline-size: min(100%, 16rem); }
     & > .save-status { grid-column: 2; }
+    /* A delayed save can grow from a dot to a full sentence. Give it
+       the full width without squeezing either the recipient or Send. */
+    & > .save-status:has(> :is([data-save=device], [data-save=attention])) {
+      grid-column: 1 / -1;
+      order: 11;
+      margin-inline: 0;
+      justify-content: flex-start;
+      & > span { white-space: normal; overflow-wrap: anywhere; }
+    }
+    /* Keep the dot in place for quick saves. Move the status at the
+       same time the existing saving animation reveals the text. */
+    & > .save-status:has(> [data-save=saving]) {
+      animation: reader-saving-row 0s 1.5s forwards;
+      & > [data-save=saving] { animation: reader-saving-text 0s 1.5s forwards; }
+    }
     & > .compose-actions { grid-column: 3; margin-inline-start: auto; }
     & > :is(.review-chips, .destination-note) { grid-column: 1 / -1; }
   }
+}
+
+@keyframes reader-saving-row {
+  to { grid-column: 1 / -1; order: 11; margin-inline: 0; justify-content: flex-start; }
+}
+@keyframes reader-saving-text {
+  to { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
