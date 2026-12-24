@@ -20,6 +20,7 @@ TOTAL_LIMIT = 20_000_000
 # Base64 expansion plus the escaped text, recipients and request metadata.
 REQUEST_LIMIT = 4 * ((TOTAL_LIMIT + 2) // 3) + 1024 * 1024
 HANDLES = re.compile(r"\+[1-9][0-9]{1,14}|[A-Za-z0-9_+.'%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+GROUP = re.compile(r'[a-z][a-z0-9-]{0,47}')
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 MAGIC = {'.png': (b'\x89PNG\r\n\x1a\n',), '.gif': (b'GIF87a', b'GIF89a'),
          '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',)}
@@ -40,14 +41,22 @@ def key_for(request_id):
     return hashlib.sha256(request_id.encode('ascii')).hexdigest()
 
 
-def fields(request):
-    require(isinstance(request, dict) and {'id', 'recipients', 'text'} <= request.keys()
-            and not request.keys() - {'id', 'recipients', 'text', 'attachments'})
-    key = key_for(request['id'])
-    recipients, text = request['recipients'], request['text']
+def check_handles(recipients):
     require(isinstance(recipients, list) and 1 <= len(recipients) <= 100)
     require(all(isinstance(r, str) and len(r) <= 254 and HANDLES.fullmatch(r) for r in recipients))
     require(len({r.lower() for r in recipients}) == len(recipients))
+
+
+def fields(request):
+    require(isinstance(request, dict) and {'id', 'text'} <= request.keys()
+            and not request.keys() - {'id', 'recipients', 'group', 'text', 'attachments'})
+    require(('group' in request) != ('recipients' in request))
+    if 'group' in request:
+        require(isinstance(request['group'], str) and GROUP.fullmatch(request['group']))
+    else:
+        check_handles(request['recipients'])
+    key = key_for(request['id'])
+    text = request['text']
     require(isinstance(text, str) and text.strip() and '\0' not in text and len(text.encode('utf-8')) <= 65536)
     attachments = request.get('attachments', [])
     require(isinstance(attachments, list) and len(attachments) <= 3)

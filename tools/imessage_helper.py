@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imessage_spool import (HANDLES, RECEIPT_TIMEOUT, REQUEST_LIMIT, Refused, key_for,
+from imessage_spool import (GROUP, HANDLES, check_handles, RECEIPT_TIMEOUT, REQUEST_LIMIT, Refused, key_for,
                             publish, read_file, read_json, receipt, require, unpack)
 
 
@@ -55,6 +56,21 @@ def approved(state, recipients):
     return [allowed[r.lower()] for r in recipients]
 
 
+def approved_group(state, alias):
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs))
+        return result
+
+    encoded = read_file(state / 'approved-groups.json', 65536, private=True)
+    groups = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
+    require(isinstance(groups, dict) and alias in groups and all(GROUP.fullmatch(k) for k in groups))
+    pair = groups[alias]
+    check_handles(pair)
+    require(len(pair) == 2)
+    return approved(state, pair)
+
+
 def check_outbox(outbox):
     info = outbox.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -90,6 +106,10 @@ def deliver(state, request, images, recipients, runner, *, outbox=None):
                 stream.write(data)
             paths.append(str(path))
     try:
+        if 'group' in request:
+            # Only the dedicated app understands group frames. Never use the direct runner.
+            runner.send_group(recipients, request['text'], paths)
+            return
         for recipient in recipients:
             runner(['/usr/bin/osascript', '-', recipient, request['text'], *paths],
                    input=SCRIPT.encode('utf-8'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -112,7 +132,11 @@ def process(path, state, runner, *, outbox=None):
         require(isinstance(envelope, dict) and envelope.keys() == {'expires', 'request'})
         request = envelope['request']
         images = unpack(request, key)
-        recipients = approved(state, request['recipients'])
+        if 'group' in request:
+            require(callable(getattr(runner, 'send_group', None)))
+            recipients = approved_group(state, request['group'])
+        else:
+            recipients = approved(state, request['recipients'])
         require(type(envelope['expires']) in (int, float))
     except INVALID:
         result = {'key': key, 'status': 'refused'}

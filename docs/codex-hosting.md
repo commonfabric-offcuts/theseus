@@ -525,16 +525,27 @@ the runner, add this entry to the intended route's existing
 ```
 
 `send_imessage` takes a unique opaque `id` (1–128 letters, digits, dots,
-underscores or hyphens, starting with a letter or digit), `recipients`
-(1–100 distinct addresses), nonblank `text` (up to 64 KiB in UTF-8), and
+underscores or hyphens, starting with a letter or digit), either `recipients`
+(1–100 distinct addresses) or `group` (a private alias), nonblank `text` (up to 64 KiB in UTF-8), and
 optional `attachments` (up to three absolute local PNG, JPEG or GIF paths).
 Use physical paths without symlinks. On macOS the tool maps the standard
 `/tmp` and `/var` prefixes to `/private/tmp` and `/private/var`. It checks
 the image signature and requires a matching suffix when one is present.
 Each file may contain up to 10 MB and the total up to 20 MB before encoding
 (1 MB equals 1,000,000 bytes).
-The app sends each recipient a separate message, text first and then
-images in order. It does not create a group conversation.
+For individual delivery the app sends to each recipient separately, text first
+and then images in order. For group delivery, omit `recipients` and specify
+`group` as a single operator-approved local alias (1–48 lowercase letters,
+digits or hyphens, starting with a letter). Exactly one destination form
+is required. The local Messages operator must first register the two other
+participants of a new iMessage conversation using the
+[group setup instructions](../tools/dedicated-sender/README.md#register-a-group).
+The private mapping is rechecked against approved-recipients for every send.
+The signed app needs a unique exact pair on the sending iMessage account.
+It checks the selected chat again before each send. Nothing creates a chat,
+reads message bodies or falls back to individual sends. An interruption
+or membership change may leave just the caption delivered. Check the original
+operation without replaying. Mixed-version receivers must refuse group jobs.
 
 Each request contains the copied image bytes in one atomically published
 file. Treat this folder as sensitive. Both group members can read pending
