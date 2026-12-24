@@ -380,8 +380,8 @@ class ComingUpCase(ScheduleCase):
             db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
                        "SELECT 'aside',id,topic_id,seq,'owner','owner',json_object('through',seq,'until_ms',?),?,1 "
                        "FROM messages WHERE id=?", (NOW + HOUR, NOW, ask))
-        self.assertEqual(self.upcoming()["items"][0]["target"]["message_id"], ask)
-        self.assertEqual(self.rail()[0]["next_ms"], NOW + HOUR)
+        self.assertEqual([i["target"]["message_id"] for i in self.upcoming()["items"]], [ask])
+        self.assertEqual([i["next_ms"] for i in self.rail()], [NOW + HOUR])
 
     def test_hidden_wait_sources_do_not_leave_a_clock(self):
         ask = questions.QuestionResolution932.ask(self)
