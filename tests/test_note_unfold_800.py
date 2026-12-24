@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from aim_next import journal
 from reader_fixture import ReaderCase
 
 
@@ -45,7 +46,7 @@ class NoteUnfold800Case(ReaderCase):
         self.assertTrue(message('owner')['acts']['folded'])
         readbacks.append({'actor': 'owner-after-clear', 'message': message('owner')})
         runtime = self.store.view('owner', 'capabilities', {})['runtime']
-        self.assertEqual(runtime['journal_mode'], 'delete')
+        self.assertEqual(runtime['journal_mode'], journal.preferred())
         self.assertEqual(runtime['foreign_keys'], 1)
         print(json.dumps({'runtime': runtime, 'effective_cache': sys.pycache_prefix, 'readbacks': readbacks}, indent=2))
 

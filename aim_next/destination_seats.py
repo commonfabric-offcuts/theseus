@@ -167,7 +167,7 @@ def _active(db, actor, kind):
 def _context(store, fence, request, snapshots):
     db = None
     try:
-        db, _ = _connect(store.path); db.execute('BEGIN'); fence.verify(); store._check_instance(db); result = {}
+        db, _ = _connect(store.path, fence=fence); db.execute('BEGIN'); fence.verify(); store._check_instance(db); result = {}
         for entry in request['seats']:
             row = _row(db, entry['seat_id'])
             # Schema 70 added two nullable columns. Keep the exact v1 digest and

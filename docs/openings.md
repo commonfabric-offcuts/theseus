@@ -260,11 +260,35 @@ binding as the server and is never exposed over HTTP.
   guard is held, takes `BEGIN IMMEDIATE`, verifies instance and binding,
   applies each registered step from the stored version to
   `SCHEMA_VERSION` in order, writes the new `schema_version`, advances the
-  commit sequence and commits once. A failure commits nothing. A database
-  already at the current version reports so and changes nothing. A newer or
+  commit sequence and commits once. A failed schema step commits nothing. A database
+  already at the current version needs no schema work. A newer or
   unknown version refuses. Reads and the server never migrate. Because older
   code accepts only its own version, a committed upgrade fences every older
   writer.
+- After the schema check, a stopped `migrate` without `--to` selects WAL on
+  a qualified SQLite runtime. The selection requires a build containing the
+  [WAL reset fix](https://sqlite.org/wal.html#the_wal_reset_bug). Unqualified
+  installations can still use DELETE databases and must never serve WAL.
+  Stop the server and runner and verify a recovery backup before switching.
+  The default migration holds the same authority and runner guards through
+  the schema transaction and the subsequent journal selection. The admin
+  command reports the confirmed journal mode. If selection is unconfirmed,
+  keep the services stopped and retry. The schema may already be current.
+  Use `migrate ... --journal-mode wal` to select WAL explicitly, or
+  `migrate ... --journal-mode delete` on that same qualified runtime before
+  rolling the executable back. These journal-only operations require the
+  current schema and exclusive authority. They leave the schema, commit
+  sequence and binding unchanged. Repeating the same selection confirms it.
+  A fenced open checks the bound file identity and permissions just before
+  and after SQLite opens it, again after setup, and checks the full binding
+  inside the transaction. This includes views that record exposure to a
+  message. These pathname checks cannot detect a file swapped out and
+  restored entirely within SQLite's open call. Python does not expose that
+  file descriptor. Keep the directory private and use the authority locks
+  for every move, replacement, or activation.
+  Never copy a running database by filename. Use the online backup API.
+  A completed bundle contains a self-contained SQLite snapshot and media.
+  A WAL header alone is valid. Reject unexpected SQLite sidecars.
 - `migrate ... --to VERSION` moves to an earlier version through the same
   guard, transaction and checks, and is the rollback for a deployment. A
   step back runs only while the newer version holds no records the older

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest import mock
 from aim_next import Store, StoreError, initialize
 from aim_next import store as store_module
 from aim_next import authority as authority_module
+import reader_fixture
 import test_authority as fixture
 
 
@@ -80,6 +82,61 @@ class AuthorityReviewCase(fixture.AuthorityCase):
         self.assertFalse(result["recorded"], result)
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(replacement.read_bytes(), before)
+
+    def test_writer_rechecks_database_at_sqlite_open_before_touching_a_journal(self):
+        self.create()
+        connect = sqlite3.connect
+        handles, statements = [], []
+
+        def change_during_open(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            handles.append(db)
+            db.set_trace_callback(statements.append)
+            self.path.chmod(0o644)
+            return db
+
+        try:
+            with mock.patch.object(store_module.sqlite3, "connect", change_during_open):
+                result = self.another_workspace("changed-at-open")
+        finally:
+            self.path.chmod(0o600)
+        self.assertEqual(len(handles), 1)
+        self.assertEqual(statements, [])
+        self.assertEqual(result["error"]["code"], "AUTHORITY_CHANGED")
+        self.assertFalse(result["recorded"])
+        with self.assertRaises(sqlite3.ProgrammingError):
+            handles[0].execute("SELECT 1")
+        self.assertEqual(self.sql("SELECT id FROM operations"), [("once",)])
+
+    def test_runner_database_check_requires_both_guard_descriptors(self):
+        guard = self.store.runner_guard("fixture")
+        with guard:
+            guard.verify_database(self.path)
+            with mock.patch.object(guard, "_runner_fd", None):
+                with self.assertRaises(StoreError) as caught:
+                    guard.verify_database(self.path)
+                self.assertEqual(caught.exception.code, "INVALID_BINDING")
+
+    def test_database_mode_changed_during_setup_is_refused_before_connection_handoff(self):
+        connect = sqlite3.connect
+        handles = []
+
+        def change_in_setup(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            handles.append(db)
+            db.set_trace_callback(lambda sql: self.path.chmod(0o644))
+            return db
+
+        with self.store._authority.shared() as fence:
+            try:
+                with mock.patch.object(store_module.sqlite3, "connect", change_in_setup):
+                    with self.assertRaises(StoreError) as caught:
+                        store_module._connect(self.path, fence=fence)
+            finally:
+                self.path.chmod(0o600)
+            self.assertEqual(caught.exception.code, "AUTHORITY_CHANGED")
+            with self.assertRaises(sqlite3.ProgrammingError):
+                handles[0].execute("SELECT 1")
 
     def test_runner_inode_is_checked_on_enter_verify_and_pass_fds(self):
         runner_lock = Path(str(self.anchor) + ".runner.lock")
@@ -185,6 +242,39 @@ finally:
 for _name in list(fixture.AuthorityCase.__dict__):
     if _name.startswith("test_") and _name not in AuthorityReviewCase.__dict__:
         setattr(AuthorityReviewCase, _name, None)
+
+
+class ExposureAuthorityCase(reader_fixture.ReaderCase):
+    def test_view_cannot_record_message_exposure_on_an_opened_copy(self):
+        message = self.committed(self.command("message.post", {
+            "body": "Hand these words to the agent", "addressees": ["agent-a"], "intent": "tell",
+        }, target={"topic_id": "t1"}))["message_id"]
+        args = {"source_ref": {"kind": "message", "id": message}}
+        original = self.path.with_name("original.sqlite3")
+        replacement = self.path.with_name("replacement.sqlite3")
+        with closing(sqlite3.connect(str(self.path))) as db:
+            self.assertEqual(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
+        shutil.copy2(self.path, replacement)
+        connect = store_module._connect
+
+        def temporary_copy(path, *args, **kwargs):
+            os.replace(self.path, original)
+            os.replace(replacement, self.path)
+            try:
+                return connect(path, *args, **kwargs)
+            finally:
+                os.replace(self.path, replacement)
+                os.replace(original, self.path)
+
+        with mock.patch.object(store_module, "_connect", temporary_copy):
+            result = self.store.view("agent-a", "source", args)
+        self.assertEqual(result["error"]["code"], "AUTHORITY_CHANGED")
+        self.assertEqual(replacement.read_bytes(), self.path.read_bytes())
+        query = "SELECT actor_id FROM message_exposures WHERE message_id=?"
+        self.assertEqual(self.sql(query, (message,)), [])
+        self.assertNotIn("error", self.store.view("agent-a", "source", args))
+        self.assertEqual(self.sql(query, (message,)), [("agent-a",)])
+        self.assertEqual(self.sql("SELECT by FROM message_first_exposures WHERE message_id=?", (message,)), [("agent-a",)])
 
 
 if __name__ == "__main__":

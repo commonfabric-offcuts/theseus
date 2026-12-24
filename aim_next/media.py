@@ -479,7 +479,7 @@ class Media:
         from .validation import _view_arguments
         args = _view_arguments("media", args)
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db, _ = _connect(self.path, fence=fence)
             try:
                 db.execute("BEGIN")
                 fence.verify()

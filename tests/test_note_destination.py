@@ -123,8 +123,8 @@ class NoteDestinationCase(StoreCase):
         before = self.records()
         traced = []
         original = store_module._connect
-        def connect(path):
-            db, runtime = original(path)
+        def connect(path, **kwargs):
+            db, runtime = original(path, **kwargs)
             db.set_trace_callback(traced.append)
             return db, runtime
         for args in ({}, {"topic_id": None}):

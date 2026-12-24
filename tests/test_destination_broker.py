@@ -315,8 +315,8 @@ class BrokerCase(unittest.TestCase):
 
     def test_manifest_write_failure_retains_output_and_transactions_are_already_closed(self):
         real=io.write_record;seen=[];connections=[];connect=broker._connect
-        def observe(path):
-            answer=connect(path);connections.append(answer[0]);return answer
+        def observe(path, **kwargs):
+            answer=connect(path, **kwargs);connections.append(answer[0]);return answer
         def fail(path,value,*args):
             self.assertTrue(connections)
             for db in connections:

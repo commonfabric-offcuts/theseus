@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Real SQLite lock contention and HTTP busy-answer accounting, scratch only."""
 import concurrent.futures
 import http.client
@@ -10,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from aim_next import journal
 from aim_next import Store, initialize
 from aim_next.server import create_server, RequestError
 
@@ -23,7 +26,7 @@ class BusyWriteTests(unittest.TestCase):
                                   authority_path=Path(scratch.name).resolve() / "control" / "authority.json")["binding"]
         self.store = Store(self.path, "busy1194", expected_binding=self.binding)
 
-    def test_writer_commits_after_a_real_reader_holds_commit_for_one_second(self):
+    def test_writer_commits_while_or_after_a_real_reader_holds_a_snapshot(self):
         blocker = sqlite3.connect(self.path, isolation_level=None)
         self.addCleanup(blocker.close)
         blocker.execute("BEGIN")
@@ -43,7 +46,11 @@ class BusyWriteTests(unittest.TestCase):
             pending = pool.submit(self.store.command, "person", envelope)
             try:
                 self.assertTrue(committing.wait(3), "real writer must reach COMMIT behind the SHARED reader")
-                time.sleep(1)
+                if journal.preferred() == "wal":
+                    self.assertEqual(pending.result(timeout=2)["status"], "committed")
+                    self.assertEqual(blocker.execute("SELECT count(*) FROM workspaces").fetchone()[0], 0)
+                else:
+                    time.sleep(1)
             finally:
                 blocker.rollback()
             receipt = pending.result(timeout=7)
@@ -59,9 +66,10 @@ class BusyWriteTests(unittest.TestCase):
         runtime = self.store.view("person", "capabilities", {})["runtime"]
         self.assertEqual(runtime["busy_timeout"], 250)
         self.assertEqual({k: runtime[k] for k in ("journal_mode", "synchronous", "fullfsync", "foreign_keys")},
-                         {"journal_mode": "delete", "synchronous": 3, "fullfsync": 1, "foreign_keys": 1})
+                         {"journal_mode": journal.preferred(), "synchronous": 3, "fullfsync": 1, "foreign_keys": 1})
         blocker = sqlite3.connect(self.path, isolation_level=None)
         self.addCleanup(blocker.close)
+        blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
         blocker.execute("BEGIN EXCLUSIVE")
         began = time.monotonic()
         try:

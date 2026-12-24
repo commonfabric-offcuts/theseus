@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 
+from .authority import AuthorityError
 from .contract import Refusal, StoreError, _identifier, _json
 from .runner_faults import busy
 
@@ -173,7 +174,9 @@ class RoutePins:
         try:
             with self._authority.shared() as fence:
                 try:
-                    db, _ = _connect(self.path)
+                    db, _ = _connect(self.path, fence=fence)
+                except AuthorityError:
+                    raise
                 except StoreError as error:
                     raise RoutePinError("ROUTE_PIN_STORAGE_ERROR", "Route pin setup could not be confirmed") from error
                 except KeyboardInterrupt as error:

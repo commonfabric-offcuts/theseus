@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import copy
 import fcntl
 import hashlib
@@ -168,7 +169,7 @@ class PublicationCase(unittest.TestCase):
                              ('instance_id', 'changed'), ('authority_id', 'changed'),
                              ('authority_path', str(self.root/'other'/'anchor.json'))):
             with self.subTest(field=field):
-                with sqlite3.connect(str(self.db)) as db:
+                with closing(sqlite3.connect(str(self.db), isolation_level=None)) as db:
                     db.execute('UPDATE metadata SET value=? WHERE key=?', (value, field))
                 self.refused(lambda: publication.prepare_publication_intent(self.fresh_journal_request()),
                              'PUBLICATION_SOURCE_MISMATCH')
@@ -205,6 +206,7 @@ class PublicationCase(unittest.TestCase):
 
     def test_sqlite_busy_is_not_missing_or_a_completed_intent(self):
         with sqlite3.connect(str(self.db), isolation_level=None) as db:
+            db.execute('PRAGMA locking_mode=EXCLUSIVE')
             db.execute('BEGIN EXCLUSIVE')
             try:
                 error = self.refused(lambda: publication.prepare_publication_intent(self.request), 'DATABASE_BUSY')
@@ -328,7 +330,7 @@ class PublicationCase(unittest.TestCase):
         command = copy.deepcopy(self.operation); command['operation_id'] = 'later-operation'
         command['args'] = {'id': 'later-work', 'title': 'Later source write'}
         self.assertEqual(self.store.command('fixture-owner', command)['status'], 'committed')
-        self.assertNotEqual(io.read_metadata(self.db)['commit_id'], self.preparation['commit']['id'])
+        self.assertNotEqual(io.read_metadata(self.db, policy='live')['commit_id'], self.preparation['commit']['id'])
         self.assertEqual(publication.prepare_publication_intent(self.request), first)
         self.refused(lambda: publication.prepare_publication_intent(self.fresh_journal_request()), 'PUBLICATION_SOURCE_MISMATCH')
 

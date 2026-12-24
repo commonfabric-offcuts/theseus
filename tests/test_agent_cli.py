@@ -16,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -479,7 +480,7 @@ class AgentCLICase(AgentCLIBase):
         read_fd, write_fd = os.pipe()
         os.close(read_fd)
         try:
-            process = subprocess.run(["/usr/bin/python3", str(launcher), "--profile",
+            process = subprocess.run([sys.executable, str(launcher), "--profile",
                 str(self.profiles["agent-a"]), "command", "-"], input=payload, stdout=write_fd,
                 stderr=subprocess.PIPE, timeout=5)
         finally:
@@ -673,20 +674,20 @@ class AgentCLICase(AgentCLIBase):
         (Path(self.temp.name) / "profile.json").write_bytes(self.profiles["agent-b"].read_bytes())
         env = dict(os.environ, AIM_NEXT_PROFILE=str(self.profiles["agent-b"]))
         before = self.records()
-        missing = subprocess.run(["/usr/bin/python3", str(launcher), "binding"],
+        missing = subprocess.run([sys.executable, str(launcher), "binding"],
             cwd=self.temp.name, env=env, capture_output=True, timeout=5)
         self.assertEqual(missing.returncode, 2)
         self.assertFalse(missing.stdout)
-        relative = subprocess.run(["/usr/bin/python3", str(launcher), "--profile", "agent-a.json", "binding"],
+        relative = subprocess.run([sys.executable, str(launcher), "--profile", "agent-a.json", "binding"],
             cwd=self.temp.name, capture_output=True, timeout=5)
         self.assertEqual(relative.returncode, 2)
         self.assertFalse(relative.stdout)
-        process = subprocess.run(["/usr/bin/python3", str(launcher), "--profile",
+        process = subprocess.run([sys.executable, str(launcher), "--profile",
             str(self.profiles["agent-a"]), "binding"], cwd=self.temp.name,
             capture_output=True, timeout=5)
         self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8"))
         self.assertEqual(json.loads(process.stdout), {"v": 1, "binding": self.captured})
-        override = subprocess.run(["/usr/bin/python3", str(launcher), "--profile",
+        override = subprocess.run([sys.executable, str(launcher), "--profile",
             str(self.profiles["agent-a"]), "--actor", "agent-b", "binding"],
             cwd=self.temp.name, capture_output=True, timeout=5)
         self.assertEqual(override.returncode, 2)
@@ -838,6 +839,8 @@ class AgentCLICorrectionCase(AgentCLIBase):
         try:
             self.assertEqual(self.invoke("binding")[0], 0)
             for begin in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+                if begin == "BEGIN EXCLUSIVE":
+                    writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute(begin)
                 with self.subTest(site="profile", begin=begin):
                     try:
@@ -847,13 +850,15 @@ class AgentCLICorrectionCase(AgentCLIBase):
                         else:
                             self.assertEqual(code, 0)
                     finally:
-                        writer.rollback()
+                        writer.close()
+                writer = sqlite3.connect(str(self.path), isolation_level=None)
                 self.assertEqual(self.invoke("binding")[0], 0)
             payload = json.dumps(self.request("command", self.memory_command())).encode()
             class LockOnInput(io.BytesIO):
                 locked = False
                 def read(source, count):
                     if not source.locked:
+                        writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                         writer.execute("BEGIN EXCLUSIVE")
                         source.locked = True
                     return super().read(count)
@@ -862,7 +867,7 @@ class AgentCLICorrectionCase(AgentCLIBase):
                     code, result, diagnostic = self.invoke("command", source=LockOnInput(payload))
                     self.assert_open_refusal(code, result, diagnostic, "DATABASE_BUSY", True)
                 finally:
-                    writer.rollback()
+                    writer.close()
             self.assertEqual(self.invoke("binding")[0], 0)
             self.assertEqual(self.records(), before)
             code, result, _ = self.invoke("command", self.memory_command())
@@ -886,7 +891,7 @@ class AgentCLICorrectionCase(AgentCLIBase):
             '"isolated":sys.flags.isolated,"inputs":{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() '
             'for p in list((root/"aim_next").glob("*.py"))+[Path(launcher)]}}))\n'
             'sys.argv=sys.argv[2:]\nrunpy.run_path(launcher,run_name="__main__")\n')
-        command = ["/usr/bin/python3", "-I", "-X", "pycache_prefix=" + str(cache),
+        command = [sys.executable, "-I", "-X", "pycache_prefix=" + str(cache),
                    str(bootstrap), str(facts), str(root / "bin/aim-next")] + arguments
         process = subprocess.run(command, input=payload, env=env, stdout=stdout, stderr=stderr, timeout=10)
         observed = json.loads(facts.read_text())

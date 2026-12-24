@@ -81,6 +81,9 @@ def _failure(error):
 
 
 class Connection(sqlite3.Connection):
+    # An interruption during start_trace must still allow close().
+    _trace = _span = None
+
     def start_trace(self, destination, operation, clock_ns):
         self._destination = destination
         self._trace = {'operation': operation, 'pid': os.getpid(),
