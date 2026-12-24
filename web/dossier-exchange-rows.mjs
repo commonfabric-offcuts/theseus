@@ -1,29 +1,25 @@
-const activity = row => row.newest ?? row.seq;
-const rowId = row => row.id ?? row.item.id;
-const byActivity = (left, right) => activity(left) - activity(right) ||
-  (rowId(left) < rowId(right) ? -1 : rowId(left) > rowId(right) ? 1 : 0);
-
-// Only new rows compete for a slot. The occupied rows can be out of order
-// after a live answer, so walk them once without sorting them again.
+// Keep the activity key from the moment a row first appeared. A live
+// answer updates the summary, but later pages must still merge around
+// the same occupied slots until the next opening.
 function insertRows(view, lookup) {
-  const known = new Set(view.order);
-  const added = [...lookup.values()].filter(row => !known.has(rowId(row))).sort(byActivity);
+  const { slots } = view;
+  const added = [];
+  for (const [id, row] of lookup) {
+    if (slots.has(id)) continue;
+    slots.set(id, row.newest ?? row.seq);
+    added.push(id);
+    if (row.summary?.state === 'open') view.open.add(id);
+  }
   if (!added.length) return;
-  for (const row of added) if (row.summary?.state === 'open') view.open.add(row.id);
-
+  const compare = (a, b) => slots.get(a) - slots.get(b) || (a < b ? -1 : a > b ? 1 : 0);
+  added.sort(compare);
   const order = [];
   let next = 0;
   for (const id of view.order) {
-    const current = lookup.get(id);
-    // A live row belongs after the occupied slots, even when the same
-    // update also brought a newer answer into an earlier exchange.
-    while (current && next < added.length && activity(added[next]) <= view.newest &&
-        byActivity(added[next], current) < 0) {
-      order.push(rowId(added[next++]));
-    }
+    while (next < added.length && compare(added[next], id) < 0) order.push(added[next++]);
     order.push(id);
   }
-  while (next < added.length) order.push(rowId(added[next++]));
+  while (next < added.length) order.push(added[next++]);
   view.order = order;
 }
 
@@ -43,7 +39,7 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
     }
   }
   if (!previous && labelled.size < minLabelled) return null;
-  const view = previous ?? { order: [], members: new Map(), open: new Set(), summaries: new Map(), newest: 0 };
+  const view = previous ?? { order: [], members: new Map(), open: new Set(), summaries: new Map(), slots: new Map() };
   const groups = new Map(), ordinary = new Map(), promoted = new Set();
   // Process parents first, even when an incremental page is out of order.
   // An unlabelled follow-up inherits the group just assigned to its parent.
@@ -88,9 +84,11 @@ export function dossierExchangeRows(replies, previous, minLabelled = 2) {
   }
   const eligible = [...groups.values()].filter(row => row.summary);
   const lookup = new Map([...ordinary, ...eligible.map(row => [row.id, row])]);
-  if (promoted.size) view.order = view.order.filter(id => !promoted.has(id));
+  if (promoted.size) {
+    for (const id of promoted) view.slots.delete(id);
+    view.order = view.order.filter(id => !promoted.has(id));
+  }
   insertRows(view, lookup);
-  for (const row of lookup.values()) view.newest = Math.max(view.newest, activity(row));
   const rows = view.order.filter(id => lookup.has(id)).map(id => {
     const row = lookup.get(id);
     if (row.kind === 'exchange') row.open = view.open.has(id);

@@ -493,7 +493,8 @@ Open exchanges start expanded in place. Settled and moved-on ones start
 folded. Opening an exchange shows its loaded messages without another read.
 
 Show earlier replies inserts newly discovered rows before the first row
-with later activity. Existing rows keep their relative order. New live
+whose activity was later when it entered the visit. Live answers update
+the displayed summary without changing that placement key. New live
 rows append in activity order. A reply to a visible exchange joins it in
 send order without moving it. A labelled answer can bring a standalone
 question into its exchange and open it. A reader's fold or expansion

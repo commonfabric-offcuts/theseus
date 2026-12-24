@@ -135,6 +135,8 @@ try {
         await post('The tables are set.', root, 'Tables');
         await toggle('Tables').waitFor();
         assert.deepEqual(await snap('added'), [...start, 'Tables']);
+        // Let reads and read receipts finish before replacing the document.
+        await page.waitForLoadState('networkidle');
         await enter();
         assert.deepEqual(await snap('reopened'), ['Plain', 'Signs', 'Tools', 'Access', 'Tables']);
       }

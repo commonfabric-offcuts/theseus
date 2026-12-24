@@ -204,3 +204,28 @@ test('unlabelled follow-ups inherit a live assignment down the chain in sequence
   equal(page.at(-1), question, 'sorting does not reorder the caller’s page');
   equal(more.dossier_exchange.labelled, false);
 });
+
+test('an earlier page compares against the slots from entry even after a live reply', () => {
+  const initial = [reply(10, 'A', 'open'), reply(20), reply(30, 'B')];
+  const { view } = dossierExchangeRows(initial, null);
+  const updated = [...initial, reply(70, 'A')];
+  dossierExchangeRows(updated, view);
+  const earlier = [...updated, reply(25, 'Mid'), reply(5, 'Early')];
+  const { rows } = dossierExchangeRows(earlier, view);
+  deepEqual(order(rows), ['Early', 'A', 'm-20', 'Mid', 'B']);
+  equal(rows[1].newest, 70, 'the displayed summary still reflects the latest answer');
+  deepEqual(order(dossierExchangeRows(earlier, null).rows), ['Early', 'm-20', 'Mid', 'B', 'A']);
+});
+
+test('a delayed answer promotes a question by answer activity after another group updated', () => {
+  const question = { ...reply(30), author_kind: 'human' };
+  const initial = [reply(10, 'A', 'open'), reply(20, 'B'), question];
+  const { view } = dossierExchangeRows(initial, null);
+  const updated = [...initial, reply(35, 'A')];
+  dossierExchangeRows(updated, view);
+  const answer = { ...reply(32, 'm-32'), exchange: 'C', reply_to: question.id };
+  const { rows } = dossierExchangeRows([...updated, answer], view);
+  deepEqual(order(rows), ['A', 'B', 'm-32']);
+  deepEqual(rows.at(-1).items.map(item => item.seq), [30, 32]);
+  equal(rows.at(-1).open, true);
+});

@@ -109,7 +109,11 @@ export function forgetStackMessages(list, retained) {
     const groups = new Set(view.members.values());
     for (const id of view.open) if (!groups.has(id)) view.open.delete(id);
     for (const id of view.summaries.keys()) if (!groups.has(id)) view.summaries.delete(id);
-    view.order = view.order.filter(id => retained.has(id) || groups.has(id));
+    view.order = view.order.filter(id => {
+      if (retained.has(id) || groups.has(id)) return true;
+      view.slots.delete(id);
+      return false;
+    });
   }
   for (const node of state.scrolled.keys()) if (!node.isConnected) state.scrolled.delete(node);
   state.stacks = state.stacks.filter(stack => retained.has(stack.head.id)).map(stack => ({ ...stack,
