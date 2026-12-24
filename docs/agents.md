@@ -1040,7 +1040,11 @@ Use this list on its own, without `workspace_id` or `exclude_workspace_id`.
 Only list requests return `counts`, the number of visible waits in each
 selected outcome before pagination, including zeros. `count` totals the
 selected waits and `elsewhere` counts waits outside the list. Checking,
-snoozes, answers and notices follow the selection and stay out of wait totals.
+snoozes, answers and notices stay out of wait totals. An explicit
+`answer_topic_id` keeps the topic’s linked Wiki answers even when a source
+lives in another outcome. Otherwise, answers follow the outcome selection.
+Large count maps can shorten a page. Use each section’s continuation cursor
+to fetch its remaining rows.
 
 For other clients, `exclude_workspace_id` filters out an outcome before
 paging and `release_only: true` narrows a release-aware read to notices.

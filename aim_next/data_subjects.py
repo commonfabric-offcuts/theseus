@@ -373,9 +373,8 @@ ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
 
 # Every candidate starts at the reader's pending group indexes. Only direct
 # replies to the reader's questions can contribute to For you.
-_ANSWER_INCLUDED = "t.workspace_id IN (SELECT value FROM json_each(:workspaces))"
 _ANSWER_WORKSPACE = (
-    " AND (:workspaces IS NULL OR " + _ANSWER_INCLUDED + ")"
+    " AND (:workspaces IS NULL OR t.workspace_id IN (SELECT value FROM json_each(:workspaces)))"
     " AND (:excluded_workspace IS NULL OR t.workspace_id<>:excluded_workspace)"
 )
 _ANSWER_TOPICS = """
@@ -456,10 +455,9 @@ _ANSWER_PAGE = (
     " SELECT total.answer_count,page.* FROM (SELECT count(*) AS answer_count FROM answers) total"
     " LEFT JOIN page ON 1 ORDER BY page.seq DESC"
 )
-_SCOPED_ANSWER_TOPICS = (
-    "SELECT scope.id FROM (SELECT :topic AS id UNION SELECT id FROM (" + _WIKI_TOPICS + ")) scope"
-    " WHERE :workspaces IS NULL OR EXISTS (SELECT 1 FROM topics t WHERE t.id=scope.id AND " + _ANSWER_INCLUDED + ")"
-)
+# An explicit topic scopes answers to its own discussions and linked Wiki sources,
+# even when those discussions live outside the selected outcomes.
+_SCOPED_ANSWER_TOPICS = "SELECT :topic UNION SELECT id FROM (" + _WIKI_TOPICS + ")"
 _ANSWER_QUERIES = {scoped: _answer_tags(topics) + _ANSWER_ROWS
                    for scoped, topics in ((False, _ANSWER_TOPICS), (True, _SCOPED_ANSWER_TOPICS))}
 

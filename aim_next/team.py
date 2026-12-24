@@ -9,6 +9,7 @@ import uuid
 from collections import OrderedDict
 from hashlib import sha256
 from heapq import nlargest, nsmallest
+from itertools import islice
 from secrets import token_urlsafe
 from threading import Lock
 
@@ -429,6 +430,44 @@ VISIBLE_UNANSWERED_WAKE = """
 """
 
 
+def _fit_for_you(page, excess, rows, cursor, checking):
+    """Make room for the complete count map without re-reading or skipping a row."""
+    def size(value):
+        return len(_json(plain(value)).encode("utf-8"))
+
+    def shorten(items, key, position):
+        nonlocal excess
+        # Leave a first row and resume strictly after the last row actually shown.
+        while excess > 0 and len(items) > 1:
+            excess -= size(items.pop()) + 1
+            previous = page[key]
+            page[key] = position(len(items) - 1)
+            excess += size(page[key]) - size(previous)
+
+    checks = page.get("checking", [])
+    if len(checks) > 1:
+        visible = {item["ask_id"] for item in checks}
+        check_positions = {row["source"][1]["ask_id"]: row["position"] for row in checking
+                           if row["source"][1]["ask_id"] in visible}
+        shorten(checks, "checking_next_cursor", lambda i: list(check_positions[checks[i]["ask_id"]]))
+    answers = page.get("answers", [])
+    shorten(answers, "next_answer_cursor", lambda i: answers[i]["seq"])
+    items = page.get("items", [])
+    if excess > 0 and len(items) > 1:
+        eligible = (row["position"] for row in rows if cursor is None or row["position"] > cursor)
+        positions = list(islice(eligible, len(items)))
+        shorten(items, "next_cursor", lambda i: -positions[i][0] if len(positions[i]) == 1 else list(positions[i]))
+    # Action notices are already a newest-first preview. Older ones surface on dismissal.
+    notices = page.get("action_notices", [])
+    while excess > 0 and len(notices) > 1:
+        excess -= size(notices.pop()) + 1
+    if excess > 0:
+        if items:
+            items[0]["wait"].pop("ask_context", None)
+        if size(page) > LIMITS["summary_utf8_bytes"]:
+            raise Refusal("VIEW_TOO_LARGE", "A For you preview cannot fit in the bounded response")
+
+
 class Team(TeamOutputs):
     def _legacy_freeze_piece(self, db, member, result):
         # Old receipts omit the piece ID. Require a unique match to the
@@ -833,9 +872,7 @@ class Team(TeamOutputs):
         sleeping, woken = timers.active, timers.woken
 
         def answers():
-            # Legacy topic reads include linked Wiki discussions from other outcomes.
-            scope = None if answer_topic is not None and workspace is not None else workspaces_json
-            return discussion_answers(db, actor, workspaces_json=scope, excluded_workspace=excluded_workspace,
+            return discussion_answers(db, actor, workspaces_json=workspaces_json, excluded_workspace=excluded_workspace,
                                       topic=answer_topic, dismissed=dismissed_answers, before=answer_cursor,
                                       quiet=routes.quiet, window=window)
 
@@ -845,13 +882,15 @@ class Team(TeamOutputs):
                 page["counts"] = counts
             if not release_only:
                 page["snoozed"] = snoozes.section(self, db, actor, sleeping, workspaces_json, excluded_workspace, routes)
-                previews = page["snoozed"]["items"]
-                if previews:
-                    # Keep the total and the earliest previews that fit alongside the other sections.
-                    excess = len(_json(plain(page)).encode("utf-8")) - LIMITS["summary_utf8_bytes"]
-                    while previews and excess > 0:
-                        removed = previews.pop()
-                        excess -= len(_json(removed).encode("utf-8")) + (1 if previews else 0)
+            previews = page["snoozed"]["items"] if not release_only else []
+            if previews or counts is not None:
+                # Preserve totals and keep the earliest snoozes that fit beside the other sections.
+                excess = len(_json(plain(page)).encode("utf-8")) - LIMITS["summary_utf8_bytes"]
+                while previews and excess > 0:
+                    removed = previews.pop()
+                    excess -= len(_json(removed).encode("utf-8")) + (1 if previews else 0)
+                if counts is not None and excess > 0:
+                    _fit_for_you(page, excess, rows, cursor, checking)
             return page
 
         if answer_cursor is not None:

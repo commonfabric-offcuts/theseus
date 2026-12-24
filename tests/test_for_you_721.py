@@ -67,11 +67,11 @@ class ForYouCase(ReaderCase):
         self.cover(root, **fields)
         return root, delivery
 
-    def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False):
+    def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False, **extra):
         revision = self.store.view(author, "dossier_cover", {"message_id": root})["cover_revision"] if root else 0
         opts = [] if go_ahead else ["Now", "Later"]
         return self.post("Context for " + text, topic, author, reply_to=root, intent="ask",
-                         addressees=[recipient], go_ahead=go_ahead,
+                         addressees=[recipient], go_ahead=go_ahead, **extra,
                          ask_wait={"root_id": root, "cover_revision": revision, "questions": [
                              {"actor_id": recipient, "text": text, "options": opts,
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
@@ -1122,6 +1122,69 @@ class ForYouCase(ReaderCase):
         filtered = self.for_you(**args, exclude_root=here[0], dismissed={there[0]: revision})
         self.assertEqual((filtered["count"], filtered["counts"]), (7, {"w1": 3, "w2": 4, "empty": 0}))
         self.assertEqual(self.for_you("outsider", **args)["counts"], {"w1": 0, "w2": 0, "empty": 0})
+
+    def test_long_workspace_counts_fit_with_waits_checks_and_releases_without_losing_rows(self):
+        ids = ["🌿" * 198 + f"{index:02}" for index in range(64)]
+        topic = self.conversation(ids[0])
+
+        def ask(index):
+            return self.ask(str(index) + "🌿" * 1999, topic=topic, long_reason="Exercise the response byte limit.")
+
+        checked = [ask(i) for i in range(8)]
+        for root in checked:
+            self.committed(self.check_ask(root))
+        waits = [ask(i) for i in range(7)]
+        self.committed(self.on(ships_in_releases=True))
+        source = self.post("Release request", actor="owner")
+        self.ship(42, self.file("Ready", source))
+
+        def walk(args, section, cursor, next_cursor):
+            counts = dict.fromkeys(args["workspace_ids"], 0)
+            counts[ids[0]] = len(waits)
+            found = []
+            more = {}
+            for _ in range(10):
+                page = self.for_you(**args, **more)
+                self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+                self.assertEqual((page["count"], page["counts"], page["checking_count"]), (7, counts, 8))
+                self.assertTrue(page[section])
+                found.extend(row["root_id"] for row in page[section])
+                if page[next_cursor] is None:
+                    return found
+                more = {cursor: page[next_cursor]}
+            self.fail("The cursor did not finish the section")
+
+        for releases in (False, True):
+            selected = ids[:-1] + ["w1"] if releases else ids
+            args = dict(window=True, releases=releases, workspace_ids=selected)
+            expected = ([source] if releases else []) + waits[::-1]
+            self.assertEqual(walk(args, "items", "cursor", "next_cursor"), expected)
+            self.assertEqual(walk(args, "checking", "checking_cursor", "checking_next_cursor"), checked[::-1])
+        only = self.release_rows(workspace_ids=selected, release_only=True)
+        self.assertLessEqual(self.json_size(only), LIMITS["summary_utf8_bytes"])
+        self.assertEqual(only["counts"], dict.fromkeys(selected, 0))
+        self.assertEqual([row["root_id"] for row in only["items"]], [source])
+
+    def test_full_answer_and_notice_sections_leave_usable_wait_and_answer_cursors(self):
+        ids = ["w1"] + ["🌿" * 198 + f"{index:02}" for index in range(63)]
+        waits = [self.ask(str(i) + "🌿" * 1999, long_reason="Exercise the response byte limit.") for i in range(2)]
+        # Fill the independent sections without needing twenty scheduled runs and Wiki discussions.
+        answers = [{"seq": i, "excerpt": "🌿" * 480} for i in range(20, 0, -1)]
+        notices = [{"workspace_id": ids[1], "topic_id": ids[2], "text": "🌿" * 80} for _ in range(20)]
+        for releases in (False, True):
+            args = dict(window=True, releases=releases, workspace_ids=ids)
+            with patch("aim_next.team.action_notices.pending", return_value=notices[:]), patch(
+                    "aim_next.team.discussion_answers", return_value=dict(answers=answers[:], answer_count=20,
+                                                                          next_answer_cursor=None)):
+                page = self.for_you(**args)
+            self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+            self.assertEqual((page["count"], page["answer_count"]), (2, 20))
+            self.assertEqual(page["next_answer_cursor"], page["answers"][-1]["seq"])
+            self.assertEqual([r["root_id"] for r in page["items"]], waits[1:])
+            self.assertIsNotNone(page["next_cursor"])
+            tail = self.for_you(**args, cursor=page["next_cursor"])
+            self.assertEqual([r["root_id"] for r in tail["items"]], waits[:1])
+            self.assertIsNone(tail["next_cursor"])
 
     def test_workspace_set_reuses_one_wait_read_at_the_limit(self):
         self.ask("Here?")
