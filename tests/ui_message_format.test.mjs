@@ -1489,3 +1489,20 @@ test('1695 Team Ask titles can show inline code while other marks and destinatio
   const fence = format.literalWords(new Element('p'), '~~~\nTitle\n~~~', 1, { inlineCode: true });
   assert.equal(fence.textContent, '~~~\nTitle\n~~~');
 });
+
+test('1697 selecting final Ask code after CRLFs includes both delimiters in the original text', () => {
+  for (const prefix of ['A\r\nB\r\n', '🚢\r\n~~~\r\n`example`\r\n~~~\r\n']) {
+    const source = prefix + '`Pier 7`';
+    const question = format.literalWords(new Element('p'), source, 4, { inlineCode: true });
+    assert.equal(question.textContent, prefix.replaceAll('\r\n', '\n') + 'Pier 7');
+    const [code] = byTag(question, 'code');
+    const text = code.childNodes[0];
+    const start = format.sourcePosition(text, 0);
+    const end = format.sourcePosition(text, text.data.length, true);
+    assert.equal(start, prefix.length);
+    assert.equal(end, source.length);
+    assert.deepEqual(format.sourceSpan(question), { start: 0, end });
+    assert.equal(format.drawnText(question), source);
+    assert.equal(format.copyDrawnPassage(question, start, end), '`Pier 7`');
+  }
+});

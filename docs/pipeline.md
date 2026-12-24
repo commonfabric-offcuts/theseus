@@ -172,6 +172,22 @@ row. The reader then seeks by journal row number, applying the time window
 and team filter until it finds one page plus a lookahead or reaches the end.
 Core adds the time to the existing operation insert.
 
+## Viewing sections
+
+The Web pipeline opens on Now and remembers the last tab on this device for
+each instance and outcome. Counts follow the item rows in each section,
+including every Candidates group. All shows the whole board. Waiting on you,
+release information, Stages, Times, Shipped, and Dropped remain available on
+every tab. Arrows and Home or End move focus between tabs. Enter or Space
+selects the focused section.
+
+Moving an item updates the counts and keeps the current section selected.
+An item link still opens its record. Returning from the record reveals and
+focuses the item on the board, selecting its section if the current tab hides it.
+A matching board fragment also reveals its item. Choosing a tab clears that
+fragment so the new choice survives reload. Native Find can reveal hidden
+sections in browsers that support `beforematch`.
+
 ## Adding an item
 
 Each section of the page (Now, Next, Later, Candidates) opens with one line,
