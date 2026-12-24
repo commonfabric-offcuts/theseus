@@ -60,7 +60,9 @@ try {
       const list = document.getElementById('messages'), title = document.getElementById('topic-title')?.textContent;
       const card = list?.querySelector('.message-card');
       sample.frames.push({ at: performance.now(), title, card: card?.getClientRects().length ? card.textContent : '',
-        ready: document.body?.dataset.ready === 'true', active: document.activeElement?.id });
+        ready: document.body?.dataset.ready === 'true', active: document.activeElement?.id,
+        composerReady: document.getElementById('new-message')?.matches(':enabled') === true &&
+          !document.documentElement.hasAttribute('data-topic-switch-pending') });
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -94,22 +96,36 @@ try {
   }));
   const clickedC = performance.now();
   await page.locator(row(c)).click();
-  await delay(320);
-  report.cStartedBeforeRelease = Number.isFinite(sentC);
-  report.cDispatchMs = sentC && sentC - clickedC;
-  released.resolve();
-  await ready(c);
-  const editor = page.locator('#inline-writing-body');
-  await page.locator('#new-message').click();
-  await editor.pressSequentially('Writing is on C only');
-  await editor.evaluate(node => { window.switchSample.typedAt = performance.now(); window.switchSample.editorFocused = document.activeElement === node; });
-  await page.keyboard.press('Escape');
+  await Promise.all([
+    delay(320).then(() => {
+      report.cStartedBeforeRelease = Number.isFinite(sentC);
+      report.cDispatchMs = sentC && sentC - clickedC;
+      released.resolve();
+    }),
+    (async () => {
+      await ready(c);
+      const editor = page.locator('#inline-writing-body');
+      await page.locator('#new-message').click();
+      await editor.evaluate(node => {
+        window.switchSample.focusedAt = performance.now();
+        window.switchSample.editorFocused = document.activeElement === node;
+      });
+      await editor.pressSequentially('Writing is on C only');
+      await editor.evaluate(node => {
+        if (node.value !== 'Writing is on C only') throw new Error('C did not accept the typed text.');
+        window.switchSample.typedAt = performance.now();
+      });
+      await page.keyboard.press('Escape');
+    })(),
+  ]);
   report.sample = await page.evaluate(() => { window.switchSample.done = true; return window.switchSample; });
   report.reads = calls.filter(row => row.id === b.id || row.id === c.id);
   const newestClick = report.sample.clicks.findLast(click => click.target === c.id);
   assert.ok(newestClick, 'the newest choice must come from a trusted click');
   const afterC = report.sample.frames.filter(frame => frame.at >= newestClick.at);
   report.clickToCardMs = afterC.find(frame => frame.title === c.title && frame.card)?.at - newestClick.at;
+  report.clickToEditorReadyMs = afterC.find(frame => frame.title === c.title && frame.ready && frame.composerReady)?.at - newestClick.at;
+  report.clickToFocusMs = report.sample.focusedAt - newestClick.at;
   report.clickToTypingMs = report.sample.typedAt - newestClick.at;
   report.skippedFrames = afterC.filter(frame => frame.title === b.title || frame.card.includes(b.id)).length;
   report.blankFrames = report.sample.frames.filter(frame => frame.at >= report.sample.clicks[0].at && !frame.card).length;
@@ -138,6 +154,7 @@ try {
     assert.equal(report.back, a.id);
     assert.equal(report.forward, c.id);
     assert.ok(report.clickToCardMs >= 0 && report.clickToTypingMs >= report.clickToCardMs);
+    assert.ok(report.clickToFocusMs >= report.clickToCardMs && report.clickToTypingMs >= report.clickToFocusMs);
     assert.equal(report.sample.editorFocused, true);
     assert.ok(!calls.some(row => row.name === 'message.send' || row.name === 'submission.prepare'));
 
@@ -161,6 +178,13 @@ try {
     assert.equal(used.filter(read => read.name === 'topic_opening').length, 1);
     assert.ok(used.some(read => read.name === 'topic_dossiers'));
     report.fallback = used.map(read => read.name);
+    await page.evaluate(() => { window.sessionProbe = true; });
+    await control({ method: 'read_fault', name: 'topic_opening', status: 401,
+      body: { error: { code: 'SESSION_REQUIRED', message: 'This browser session expired.' } } });
+    await page.locator(row(c)).click();
+    await page.waitForFunction(() => !window.sessionProbe);
+    await ready(b);
+    report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), reloaded: true };
     assert.deepEqual(report.errors, []);
   }
 } finally {

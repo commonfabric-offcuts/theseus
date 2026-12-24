@@ -678,7 +678,9 @@ export class Shell {
     this.drawer?.close();
     const body = this.doc?.body;
     way.ready = body?.dataset.ready;
-    if (body && !way.keepSource) delete body.dataset.ready;
+    if (!way.keepSource) {
+      if (body) delete body.dataset.ready;
+    }
     this.checkMove(way);
     return true;
   }
@@ -709,13 +711,13 @@ export class Shell {
         sourceReads = way.noteOpening?.holdSourceReads?.();
         // Keep the source usable when a read hangs after the build answers.
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
-        const snapshot = this.prepareOpening(way);
-        const opening = this.opening;
+        let snapshot = this.prepareOpening(way);
+        let opening = this.opening;
         if (way.keepSource && opening) finishOpening = this.showOpening(way);
         let retried = false;
         const buildCheck = this.waitForBuild(() => {
           retried = true;
-          if (!confirm && !way.keepSource) this.dropOpening();
+          if (!confirm) this.dropOpening();
           releaseSource();
           this.reconnectingTo(this.owed ?? way);
         }, way.timing, () => waitingForBuild);
@@ -736,14 +738,23 @@ export class Shell {
           this.reconnecting(false);
         }
         waitingForBuild = false;
-        if (retried && !way.keepSource) this.dropOpening();
+        if (retried) {
+          this.dropOpening();
+          if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
+            snapshot = this.prepareOpening(way);
+            opening = this.opening;
+          }
+        }
         if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
           // Admit the topic before replacing the displayed run. The same
           // cancellation also stops a wait for a response that never arrives.
           const [fresh] = await waitForRead(Promise.all([opening.bootstrap, snapshot]), controller.signal);
-          if (fresh && !Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) {
+          if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) {
             page?.sessionRefused?.();
             allowed = false;
+          } else if (fresh.build !== this.build) {
+            this.dropOpening();
+            build = fresh.build ?? null;
           }
         }
         if (confirm && !controller.signal.aborted && current()) {
@@ -753,7 +764,7 @@ export class Shell {
             if (refusal) throw refusal;
             const answer = await snapshot;
             if (!answer) return null;
-            const fresh = await opening.bootstrap;
+            const fresh = await opening.bootstrap.catch(() => null);
             confirmed = build === this.build && fresh?.build === this.build &&
               Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key]);
             return confirmed ? answer : null;
@@ -801,7 +812,10 @@ export class Shell {
     const api = new Api(token), cancel = new AbortController();
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
-    const bootstrap = api.bootstrap(options).catch(() => null);
+    const bootstrap = api.bootstrap(options);
+    // A pending ordinary move needs the actual failure to distinguish a
+    // refused session from an unavailable combined view.
+    void bootstrap.catch(() => {});
     const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
@@ -830,7 +844,7 @@ export class Shell {
     const matches = (fresh, binding = opening.binding) => current() && fresh.build === this.build &&
       Object.entries(bindingOf(fresh)).every(([key, value]) => value === binding[key]);
     return {
-      bootstrap: opening.bootstrap.then(answer => current() ? answer : null),
+      bootstrap: opening.bootstrap.then(answer => current() ? answer : null, () => null),
       authored: fresh => opening.confirmed && matches(fresh),
       // Pass the authorized content only into the matching in-place run.
       note: fresh => opening.noteOpening?.token === token && matches(fresh, opening.noteOpening.binding)
@@ -852,6 +866,7 @@ export class Shell {
     const status = this.doc?.getElementById?.('topic-reconnecting');
     if (!status) return;
     this.waitingToOpen = waiting;
+    if (this.openingNotice) this.openingNotice.hidden = waiting;
     const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
     // Keep the first-load line until the page can present its own warning.
     if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {
