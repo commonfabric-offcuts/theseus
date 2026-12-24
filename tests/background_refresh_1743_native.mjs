@@ -12,7 +12,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine] = process.argv.slice(2), before = process.argv.includes('--before');
 await mkdir(out, { recursive: true });
 const build = pencilBuild(['api.mjs', 'attention.mjs', 'health-light.mjs', 'marks.mjs',
-  ...before ? [] : ['change-refresh.mjs']]);
+  ...before ? [] : ['change-reads.mjs']]);
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const traceFixture = `
 import contextlib, os, shutil, sys, time

@@ -105,7 +105,7 @@ import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
 import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
-import { ChangeRefresh, changeDriven } from './change-refresh.mjs';
+import { ChangeRefresh, changeDriven } from './change-reads.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader, paintWorkspaceName } from './topic-header.mjs';
@@ -7608,18 +7608,17 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current, submis
 
 // Each page owns its timer. The recorded change pass can advance to unread
 // and the other projections immediately once this owner has taken the work.
-const markReads = new ChangeRefresh(async (openingTrigger, signal) => {
+const markReads = new ChangeRefresh((openingTrigger, signal) => {
   if (authorityReviewPending() || shell.peopleFenced) return false;
   const landed = reading('marks');
-  const read = await marks.load(topic.id, async args => {
+  return marks.load(topic.id, async args => {
     const view = options => api.view('marks', args, { ...options, openingTrigger });
     const answer = signal ? await view({ readClass: 'background', retryBusy: false, signal })
       : await registry.cleanup.list(view);
     signal?.throwIfAborted();
     return checkedView(answer, bootstrap.instance_id);
-  });
-  if (read) landed();
-  return read;
+  })
+    .then(read => { if (read) landed(); return read; });
 }, () => !retired && !topicUnavailable && !registry.disposed);
 
 function loadMarks(openingTrigger = 'initial') {
