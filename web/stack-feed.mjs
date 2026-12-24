@@ -1772,7 +1772,7 @@ export class StackFeed {
   foldCenterDossier(stack, level, focus = false) {
     const state = this.state;
     if (state.only || levelOf(state, stack.id) === level ||
-        !stack.replies.length && !this.earlierReplies?.(stack.dossier)) return false;
+        !stack.replies.length && stack.readerAskSeq == null && !this.earlierReplies?.(stack.dossier)) return false;
     this.hold(() => {
       setLevel(state, stack, level);
       this.arrange();
