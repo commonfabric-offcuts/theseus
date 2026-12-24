@@ -177,6 +177,7 @@
 .wheelhouse h4 { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; }
 .wheelhouse h4::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .wh-waits { display: grid; gap: 8px; }
+.wheelhouse h4.wh-label[hidden], .wheelhouse .wh-waits[hidden], .wheelhouse .wh-wait[hidden] { display: none; }
 .wh-wait {
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) fit-content(55%);

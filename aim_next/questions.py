@@ -117,6 +117,11 @@ class Questions(AskReview):
             may_resolve = may_reply = False
         if may_reply:
             value['can_answer_by_reply'] = True
+            from .no_response import close_fields
+            value.update(close_fields(db, actor, message, topic))
+        if not message["go_ahead"] and self._actor_kind(db, message["author_id"]) == "human":
+            from .no_response import closed_fields
+            value.update(closed_fields(db, actor, message, topic, waiting))
         return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=may_resolve)
 
     def _question_fields(self, db, actor, items):

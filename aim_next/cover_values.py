@@ -348,6 +348,10 @@ def cover_wait_open(db, wait, owner=None):
                             (wait["ask_id"], wait.get("actor_id"))).fetchone()
         if linked is not None and not linked["active"]:
             return False
+    elif wait.get("message_id") and (wait.get("actor_id") or owner):
+        from .no_response import cover_closed
+        if cover_closed(db, wait["message_id"], wait.get("actor_id") or owner):
+            return False
     source = wait.get("ask_id") or wait.get("message_id")
     return not source or db.execute(
         "SELECT 1 FROM question_closures WHERE message_id=? "
@@ -377,6 +381,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if seen is None:
             payload = dict(payload, done={key: item for key, item in done.items() if key not in ("message_id", "seq")})
     waiting, quote_wait_indices = [], []
+    no_responses = {}
+    from .no_response import cover_action
     from .ask_choice_views import cover_wait_actions
     indexed = any(each.get("ask_id") or each.get("message_id") for each in value["waiting"])
     is_release = payload is not None and payload.get("kind") == "release"
@@ -386,7 +392,13 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if shipment:
             payload["shipment"] = shipment
     for index, each in enumerate(() if archived else value["waiting"]):
-        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each, owner):
+        if is_release and payload_wait(each, payload, root, owner):
+            continue
+        if not cover_wait_open(db, each, owner):
+            if each.get("message_id") and not each.get("ask_id"):
+                closing = cover_action(db, actor, each["message_id"], closed_by=each.get("actor_id") or owner)
+                if closing:
+                    no_responses[closing["reply_id"]] = closing
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
@@ -428,6 +440,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
                                    human and who == actor and not withheld(wait[key]))
                 if check:
                     wait["check"] = dict(check, sent_ms=source["sent_ms"], edited_ms=source["edited_ms"])
+        if human and actor == (wait.get("actor_id") or owner) and not wait.get("ask_id") and wait.get("message_id"):
+            wait.update(cover_action(db, actor, wait["message_id"]))
         if outside_owner is not None:
             wait.update(outside=True, outside_owner=outside_owner)
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
@@ -461,6 +475,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         cover["actions"] = action_schedules.project(db, actor, root, actions, delivery._now_ms())
     if closed_asks:
         cover["closed_asks"] = closed_asks
+    if no_responses:
+        cover["no_responses"] = list(no_responses.values())
     chart_asks, release_by_workspace = [], {}
     for ref in () if archived else value.get("chart_asks", ()):
         if ref["actor_id"] != actor:

@@ -18,6 +18,7 @@ const changes = {
   'message.edit_open': 'opening your edit', 'message.edit_close': 'closing your edit',
   'message.edit_draft': 'saving your edit',
   'message.withdraw': 'withdrawing your message', 'message.resolve': 'resolving the request',
+  'message.no_response': 'marking the request as needing no reply',
   'message.close_stale': 'closing the request', 'message.reopen_stale': 'reopening the request',
   'submission.prepare': 'preparing your reply', 'draft.save': 'saving your draft', 'note.save': 'saving your note',
   'submission.resolve': 'checking your reply',

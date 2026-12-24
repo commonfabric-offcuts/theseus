@@ -303,6 +303,7 @@ class Covers(VisualParts, CoverRuns):
             root, owner = row["message_id"], row["owner_id"]
             waits = [wait for wait in value["waiting"] if (wait.get("actor_id") or owner) == actor
                      and wait.get("ask_id") not in snoozed
+                     and (not wait.get("message_id") or cover_wait_open(db, wait, owner))
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
             payload = value["payload"] if actor == owner else None

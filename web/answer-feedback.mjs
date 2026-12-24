@@ -27,8 +27,9 @@ export function answerFeedback(doc, id, actor, revision) {
 // Numeric selections are message.choose. Go-aheads and row tables have
 // their own confirmation timing and unknown-outcome presentation.
 export const isOption = record => Number.isSafeInteger(record?.selection);
+export const instantAnswer = record => isOption(record) || record?.selection === 'no_response';
 const countsAsAnswered = record => record && record.phase !== 'refused' &&
-  !(isOption(record) && record.phase === 'uncertain');
+  !(instantAnswer(record) && record.phase === 'uncertain');
 
 export function waitingAnswered(doc, row) {
   const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
@@ -105,7 +106,7 @@ export function startAnswerFeedback(doc, id, actor, revision, selection, changed
   const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
   if (origin) record.origin = new WeakRef(origin);
   entries.set(key, record);
-  if (isOption(record)) {
+  if (instantAnswer(record)) {
     paintCopies(doc);
     return record;
   }
@@ -130,7 +131,7 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
   record.words = words;
   record.phase = phase;
   if (phase === 'clear') entries.delete(key);
-  if (phase === 'saved' && !isOption(record) && doc.defaultView?.setTimeout) {
+  if (phase === 'saved' && !instantAnswer(record) && doc.defaultView?.setTimeout) {
     record.showingSaved = true;
     record.shown = new Promise(resolve => {
       const timer = doc.defaultView.setTimeout(() => {
@@ -146,6 +147,14 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
     });
   }
   paintCopies(doc);
+}
+
+// A newer close can already be in flight when an earlier Reopen reaches another tab.
+export function learnReopenedWait(doc, row) {
+  if (!Number.isSafeInteger(row?.no_response_retracted_through)) return;
+  const state = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+  if (state?.selection === 'no_response' && state.phase === 'saved' &&
+      state.countCommit <= row.no_response_retracted_through) clearAnswerFeedbackReply(doc, state.replyId);
 }
 
 export function clearAnswerFeedbackReply(doc, replyId) {
