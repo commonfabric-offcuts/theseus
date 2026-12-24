@@ -1,0 +1,475 @@
+"""Offline only. No Messages login, installed application or live paths."""
+import base64
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+
+OUT = Path(sys.argv.pop(1)).resolve()
+STREAMS = [base64.b64decode(s) for s in (OUT / "streams").read_text().splitlines()]
+START = 1_800_000_000_000
+DAY = 86_400_000
+HANDLE = "sailor@example.invalid"
+CHAT = "iMessage;-;" + HANDLE
+ACCOUNT = "synthetic-account"
+SECRET = "private reply content"
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def guid():
+    return str(uuid.uuid4()).upper()
+
+
+def apple(ms):
+    return (ms - 978_307_200_000) * 1_000_000
+
+
+def directory(path, mode):
+    path.mkdir(parents=True)
+    path.chmod(mode)
+    return path
+
+
+def write(path, data, mode=0o640):
+    path.write_bytes(data)
+    path.chmod(mode)
+
+
+class Intake(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="theseus-synthetic-", dir=OUT)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        home = self.root / "fake-login"
+        self.private = directory(home / ".theseus-replies", 0o700)
+        self.source = directory(home / "Library" / "Messages", 0o700) / "chat.db"
+        share = directory(self.root / "fake-share", 0o750)
+        self.queue = directory(share / "replies", 0o2750)
+        self.acks = directory(share / "reply-acks", 0o2750)
+        self.policy = dict(enabled=True, generation=1, handle=HANDLE, chat=CHAT,
+                           account=ACCOUNT, host_uid=os.getuid(), alias="sailor")
+        self.configure()
+        self.now = START
+        self.db = sqlite3.connect(self.source)
+        self.addCleanup(self.db.close)
+        self.source.chmod(0o600)
+        self.db.executescript("""
+            CREATE TABLE message (ROWID INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT,
+              service TEXT DEFAULT 'iMessage', account_guid TEXT DEFAULT 'synthetic-account',
+              handle_id INTEGER DEFAULT 1, date INTEGER, is_from_me INTEGER DEFAULT 0,
+              associated_message_type INTEGER DEFAULT 0, date_edited INTEGER DEFAULT 0,
+              date_retracted INTEGER DEFAULT 0, cache_has_attachments INTEGER DEFAULT 0,
+              item_type INTEGER DEFAULT 0, is_system_message INTEGER DEFAULT 0,
+              text TEXT, attributedBody BLOB, is_audio_message INTEGER DEFAULT 0,
+              associated_message_guid TEXT, balloon_bundle_id TEXT);
+            CREATE TABLE handle (id TEXT, service TEXT);
+            CREATE TABLE chat (guid TEXT, chat_identifier TEXT, service_name TEXT, style INTEGER);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+            CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+            CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+            INSERT INTO handle VALUES ('sailor@example.invalid','iMessage'),('other@example.invalid','iMessage');
+        """)
+        for index, (chat, style, members) in enumerate([
+            (CHAT, 45, [1]), (CHAT, 43, [1]), (CHAT, 45, [1, 2]),
+            ("iMessage;-;other@example.invalid", 45, [1]), (CHAT, 45, [2])
+        ], 1):
+            self.db.execute("INSERT INTO chat VALUES(?,?,'iMessage',?)", (chat, HANDLE, style))
+            self.db.executemany("INSERT INTO chat_handle_join VALUES(?,?)", [(index, h) for h in members])
+        self.db.commit()
+
+    def configure(self, **changes):
+        self.policy.update(changes)
+        write(self.private / "policy.json", encoded(self.policy), 0o600)
+
+    def append(self, body=SECRET, chats=(1,), attachment=False, **changes):
+        fields = dict(guid=guid(), date=apple(self.now + 1), text=body)
+        fields.update(changes)
+        sql = "INSERT INTO message ({}) VALUES ({})".format(",".join(fields), ",".join("?" * len(fields)))
+        index = self.db.execute(sql, tuple(fields.values())).lastrowid
+        for chat in chats:
+            self.db.execute("INSERT INTO chat_message_join VALUES(?,?)", (chat, index))
+        if attachment:
+            self.db.execute("INSERT INTO message_attachment_join VALUES(?,10)", (index,))
+        self.db.commit()
+        return fields["guid"]
+
+    def tick(self, want, delta=100, metadata=False, disabled=False):
+        self.now += delta
+        env = dict(os.environ)
+        if metadata:
+            env["METADATA_ONLY"] = "1"
+        result = subprocess.run([OUT / "fixture", str(self.now)], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), want)
+        private = self.private / "status.json"
+        if private.exists() and stat.S_IMODE(self.private.stat().st_mode) == 0o700:
+            self.assertEqual(json.loads(private.read_bytes()), {"code": want, "at_ms": self.now})
+            self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+        public = self.queue / "status.json"
+        if not self.queue.is_symlink() and public.exists():
+            status = json.loads(public.read_bytes())
+            self.assertEqual(set(status), {"enabled", "generation", "expires_ms"})
+            self.assertEqual(stat.S_IMODE(public.stat().st_mode), 0o640)
+            if disabled:
+                self.assertFalse(status["enabled"])
+
+    def activate(self):
+        self.tick("activated", metadata=True)
+        self.assertEqual(self.records(), {})
+        self.assertEqual(json.loads((self.queue / "status.json").read_bytes()),
+                         dict(enabled=True, generation=self.policy["generation"], expires_ms=self.now + 90000))
+
+    def records(self):
+        return {p.stem: json.loads(p.read_bytes()) for p in self.queue.glob("*.json") if p.stem != "status"}
+
+    def ledger(self, sql):
+        path = self.private / "state.sqlite3"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            return db.execute(sql).fetchall()
+        finally:
+            db.close()
+
+    def test_history_pause_and_resume(self):
+        self.append(date=apple(START + 5000))
+        self.activate()
+        self.append(date=apple(START))
+        self.append(date=apple(self.now))
+        self.append(date=apple(self.now + 10000))
+        self.append(date="untrusted")
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        one = self.append()
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {one})
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+        self.append()
+        self.configure(enabled=True)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.configure(generation=2)
+        self.activate()
+        self.append(date=apple(START + 110))
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        latest = self.append()
+        self.tick("ready")
+        self.assertEqual(self.records()[latest]["generation"], 2)
+        state = json.loads(self.ledger("SELECT value FROM state")[0][0])
+        self.assertEqual((state["boundary"], state["cursor"]), (7, 9))
+
+    def test_paused_does_not_open_store(self):
+        self.source.unlink()
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(self.source.exists())
+
+    def test_filters_before_body(self):
+        self.activate()
+        for fields in [
+            dict(chats=()), dict(chats=(1, 2)), dict(chats=(2,)), dict(chats=(3,)), dict(chats=(4,)),
+            dict(chats=(5,), handle_id=2), dict(chats=(5,)), dict(handle_id=2), dict(is_from_me=1),
+            dict(account_guid=ACCOUNT.upper()), dict(service="SMS"), dict(associated_message_type=2001),
+            dict(associated_message_guid=guid()), dict(date_edited=1), dict(date_retracted=1),
+            dict(cache_has_attachments=1), dict(attachment=True), dict(item_type=1), dict(is_system_message=1),
+            dict(is_audio_message=1), dict(balloon_bundle_id="ext"), dict(guid="../unsafe"),
+            dict(guid=guid().lower()), dict(guid=guid() + "\0hidden"), dict(date=None),
+        ]:
+            self.append(**fields)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+
+    def test_supported_streams_and_text(self):
+        self.activate()
+        sent = self.now + 1
+        events = {self.append(None, attributedBody=stream): text for stream, text in zip(
+            STREAMS, ["Eau é 🐶 \nread"] * 2 + ["Hi" + "." * 178] * 2)}
+        self.assertEqual(len(events), 4)
+        events[self.append()] = SECRET
+        self.tick("ready")
+        self.assertEqual(self.records(), {key: dict(v=1, guid=key, alias="sailor", generation=1,
+                                                     sent_ms=sent, text=text) for key, text in events.items()})
+        for key in events:
+            self.assertEqual(stat.S_IMODE((self.queue / (key + ".json")).stat().st_mode), 0o640)
+        self.assertNotIn(SECRET.encode(), (self.private / "state.sqlite3").read_bytes())
+        self.tick("ready")
+        self.assertEqual(len(self.records()), 5)
+
+    def test_malformed_text_and_archive(self):
+        self.activate()
+        stream = STREAMS[0]
+        for bad in [b"", b"\xff", b"bplist00", b"prefix" + stream, stream[:-1], stream + b"junk",
+                    stream.replace(b"NSObject", b"BadClass"), stream.replace(b"Eau", b"\xffau"),
+                    stream.replace(b"NSDictionary", b"OtherPayload"), b"x" * 20000]:
+            self.append(None, attributedBody=bad)
+        for bad in ["", " \t\n", "a\0b", "image\ufffc", "IMG 0001.JPG", "/fake/file",
+                    "file:///foo.txt", "~/file", "x" * 16385, b"binary"]:
+            self.append(bad, attributedBody=stream)
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_record_byte_limit(self):
+        self.activate()
+        key = guid()
+        stub = dict(v=1, guid=key, alias="sailor", generation=1, sent_ms=self.now + 1, text="")
+        size = 16384 - len(encoded(stub))
+        self.append("x" * size, guid=key)
+        self.append("x" * (size + 1))
+        self.append("\n" * 9000)
+        self.append('"\\' * 6000)
+        self.tick("invalidRecord")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual((self.queue / (key + ".json")).stat().st_size, 16384)
+        self.tick("ready")
+        self.assertEqual(len(self.records()), 1)
+
+    def test_very_large_body_does_not_stall_new_messages(self):
+        self.activate()
+        self.append("x" * 400000)
+        self.append(None, attributedBody=b"x" * 400000)
+        key = self.append()
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+
+    def test_wal_missing_sidecars_fails_closed(self):
+        self.assertEqual(self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        self.assertEqual(list(self.source.parent.iterdir()), [self.source])
+        self.tick("access", metadata=True, disabled=True)
+        self.assertEqual(list(self.source.parent.iterdir()), [self.source])
+
+    def test_wal_commit_and_read_only(self):
+        self.assertEqual(self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        self.append()  # Initialize real WAL and SHM files via the synthetic writer.
+        self.activate()
+        key = self.append()
+        before = [p.read_bytes() for p in (self.source, Path(str(self.source) + "-wal"))]
+        self.tick("ready")
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual(before, [p.read_bytes() for p in (self.source, Path(str(self.source) + "-wal"))])
+
+    def test_conflict_and_matching_receipt(self):
+        self.activate()
+        sent = apple(self.now + 1)
+        one = self.append()
+        two = self.append()
+        self.tick("ready")
+        original = self.queue / (one + ".json")
+        inode = original.stat().st_ino
+        self.append(guid=one, date=sent)
+        self.append("different", guid=one)
+        self.tick("conflict")
+        self.assertEqual(self.records()[one]["text"], SECRET)
+        self.assertEqual(original.stat().st_ino, inode)
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE conflict=1"), [(one,)])
+        other = guid()
+        write(self.acks / other, other.encode())
+        write(self.acks / one, two.encode())
+        self.tick("invalidReceipt")
+        self.assertEqual(set(self.records()), {one, two})
+        write(self.acks / one, one.encode())
+        self.tick("ready")
+        self.append(guid=one, date=sent)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {two})
+        self.assertTrue((self.acks / one).exists())
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(two,)])
+
+    def test_stale_receipt_cannot_erase_future_event(self):
+        self.activate()
+        key = guid()
+        path = self.acks / key
+        write(path, key.encode())
+        self.append(guid=key)
+        self.tick("invalidReceipt")
+        self.tick("invalidReceipt")
+        self.assertEqual(set(self.records()), {key})
+        replacement = self.acks / "new"
+        write(replacement, key.encode())
+        replacement.replace(path)
+        self.tick("ready")
+        self.assertFalse(self.records())
+
+    def test_capacity_and_resume(self):
+        self.activate()
+        ids = [self.append() for _ in range(129)]
+        self.tick("ready")
+        self.tick("ready")
+        self.tick("full")
+        self.assertEqual(set(self.records()), set(ids[:-1]))
+        write(self.acks / ids[0], ids[0].encode())
+        self.tick("ready")
+        self.assertEqual(set(self.records()), set(ids[1:]))
+
+    def test_expiry_even_after_lease_loss(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        self.tick("staleConsent", delta=DAY - 100, disabled=True)
+        self.assertIn(key, self.records())
+        self.tick("expired", delta=1, disabled=True)
+        self.assertFalse(self.records())
+        self.assertEqual(self.ledger("SELECT pending FROM events"), [(0,)])
+
+    def test_crash_before_cursor_commit(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        path = self.queue / (key + ".json")
+        original = path.read_bytes()
+        for lost in (False, True):
+            # Simulate restart after reserving the ID with and without the rename.
+            if lost:
+                path.unlink()
+            db = sqlite3.connect(self.private / "state.sqlite3")
+            state = json.loads(db.execute("SELECT value FROM state").fetchone()[0])
+            state.update(cursor=0, high=0)
+            db.execute("UPDATE state SET value=?", (json.dumps(state),))
+            db.commit()
+            db.close()
+            orphan = self.queue / (".writing-" + guid())
+            write(orphan, b"partial", 0o600)
+            self.tick("ready")
+            self.assertFalse(orphan.exists())
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(self.ledger("SELECT count(*) FROM events"), [(1,)])
+
+    def test_replacement(self):
+        self.activate()
+        self.db.close()
+        saved = self.source.with_suffix(".old")
+        self.source.rename(saved)
+        shutil.copy(saved, self.source)
+        self.tick("replacedStore", disabled=True)
+        self.tick("staleConsent", disabled=True)
+
+    def test_cursor_regression(self):
+        self.append()
+        self.activate()
+        self.db.execute("DELETE FROM message")
+        self.db.commit()
+        self.tick("cursorRegression", disabled=True)
+
+    def test_schema(self):
+        self.db.execute("ALTER TABLE message RENAME COLUMN date_retracted TO unknown")
+        self.tick("unsupportedSchema", metadata=True, disabled=True)
+
+    def test_identity_and_fresh_consent(self):
+        self.activate()
+        self.append()
+        self.configure(account="not-the-account")
+        self.tick("changedIdentity", metadata=True, disabled=True)
+        self.configure(account=ACCOUNT)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.configure(generation=2)
+        self.activate()
+        self.append()
+        self.tick("staleConsent", delta=90000, metadata=True, disabled=True)
+        self.configure(generation=3)
+        self.activate()
+
+    def test_permissions_and_symlinks(self):
+        self.activate()
+        self.append()
+        self.source.chmod(0)
+        self.tick("unsafePath", disabled=True)
+        self.source.chmod(0o600)
+        self.tick("staleConsent", disabled=True)
+        self.configure(generation=2)
+        self.activate()
+        saved = self.source.with_suffix(".old")
+        self.source.rename(saved)
+        self.source.symlink_to(saved)
+        self.tick("unsafePath", disabled=True)
+        self.assertFalse(self.records())
+
+    def test_spool_link_and_unsafe_policy(self):
+        self.activate()
+        key = self.append()
+        link = self.queue / (key + ".json")
+        link.symlink_to(self.private / "policy.json")
+        self.tick("conflict", disabled=True)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((self.private / "policy.json").read_bytes(), encoded(self.policy))
+        link.unlink()
+        self.configure(generation=2)
+        (self.private / "policy.json").chmod(0o640)
+        self.tick("unsafePath", disabled=True)
+
+    def test_unsafe_receipt_directory_revokes_lease(self):
+        self.activate()
+        self.append()
+        self.acks.chmod(0o2770)
+        self.tick("unsafePath", disabled=True)
+        self.assertFalse(self.records())
+
+    def test_unsafe_ack_and_payload(self):
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        write(self.acks / key, key.encode(), 0o644)
+        self.tick("unsafePath", disabled=True)
+        self.assertIn(key, self.records())
+        (self.acks / key).unlink()
+        self.configure(generation=2)
+        self.activate()
+        key = self.append()
+        self.tick("ready")
+        write(self.queue / (key + ".json"), b" " * 16385)
+        self.tick("unsafePath", disabled=True)
+
+    def test_permission_loss_and_no_backfill(self):
+        self.activate()
+        self.source.unlink()
+        self.tick("access", disabled=True)
+        self.assertFalse(self.source.exists())
+
+    def test_private_policy_and_paths(self):
+        raw = encoded(self.policy)
+        write(self.private / "policy.json", b'{"enabled":false,' + raw[1:], 0o600)
+        self.tick("invalidPolicy", disabled=True)
+        self.configure(alias=HANDLE)
+        self.tick("invalidPolicy", disabled=True)
+        self.configure(alias="sailor")
+        self.queue.chmod(0o2770)
+        self.tick("unsafePath")
+        self.assertFalse(self.records())
+
+
+class Shipping(unittest.TestCase):
+    def test_disabled_and_separate(self):
+        job = plistlib.loads(Path("local.theseus.replies.plist").read_bytes())
+        self.assertIs(job["Disabled"], True)
+        self.assertEqual(job["Label"], "local.theseus.replies")
+        self.assertEqual(job["ProgramArguments"],
+                         ["/Applications/Theseus Replies.app/Contents/MacOS/TheseusReplies", "--serve"])
+        app = OUT / "build" / "Theseus Replies.app" / "Contents"
+        info = plistlib.loads((app / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], job["Label"])
+        self.assertNotIn("NSAppleEventsUsageDescription", info)
+        self.assertFalse((app / "Resources").exists())
+        fixture = app / "MacOS" / "TheseusReplies"
+        self.assertEqual(subprocess.run([fixture, "--serve"], timeout=5).returncode, 64)
+        swift = "\n".join(p.read_text() for p in Path(".").glob("*.swift"))
+        for forbidden in ["NSUnarchiver", "NSKeyedUnarchiver", "NSAppleScript", "Process(", "URLSession", "osascript"]:
+            self.assertNotIn(forbidden, swift)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    unittest.main()
