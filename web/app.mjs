@@ -11380,6 +11380,7 @@ function reached() {
 // replies go out, and stopped updates resume once.
 let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
 let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
+const pendingPeopleActions = new Map();
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
@@ -11391,6 +11392,7 @@ async function pausePeopleSession(reason) {
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
   closeSettingsPeople();
+  pendingPeopleActions.clear();
   deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
@@ -14837,7 +14839,7 @@ function showSettingsPeople(person) {
   const host = $('settings-directory'), add = $('settings-add-person');
   host.hidden = add.hidden = false;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView, pending: pendingPeopleActions,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => peopleAdminPage === page && $('settings-dialog').open && !retired && !api.signedOut,

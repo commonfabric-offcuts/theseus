@@ -120,8 +120,8 @@ async function exercise(page, origin, run) {
   assert.ok(await dialog.isVisible());
   assert.equal(await add.getAttribute('aria-expanded'), 'false');
 
-  // Hold a fixture confirmation, without changing any account. Escape must
-  // preserve the pending form and its eventual result even after focus moves.
+  // Escape closes a busy dialog even if the disabled submit lost focus.
+  // The late fixture answer must leave the next form and focus alone.
   if (!phone) {
     const release = Promise.withResolvers();
     const pending = async route => {
@@ -132,6 +132,8 @@ async function exercise(page, origin, run) {
         recorded: true, result: { person_id: target.person_id, sessions_ended: 0 } } });
     };
     await page.route('**/api/command', pending);
+    const answered = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON().kind === 'people.set_enabled');
     const visitor = dialog.locator('[data-person=visitor-person]');
     await press(visitor.getByRole('button', { name: 'Switch off…' }));
     const submit = visitor.getByRole('button', { name: 'Switch off', exact: true });
@@ -140,10 +142,15 @@ async function exercise(page, origin, run) {
       assert.ok(await submit.isDisabled());
       if (look === 'paper') await add.focus();
       await page.keyboard.press('Escape');
-      assert.ok(await dialog.isVisible());
-      assert.ok(await submit.isDisabled());
+      await dialog.waitFor({ state: 'hidden' });
+      await press(page.locator('#settings-open'));
+      await press(add);
+      await dialog.locator('.people-add input').fill('Next draft');
     } finally { release.resolve(); }
-    await visitor.locator('.people-success').waitFor();
+    await answered;
+    assert.equal(await dialog.locator('.people-add input:focus').inputValue(), 'Next draft');
+    assert.equal(await visitor.locator('.people-success').count(), 0);
+    await page.keyboard.press('Escape');
     await page.unroute('**/api/command', pending);
   }
 
@@ -240,23 +247,20 @@ async function exercise(page, origin, run) {
     await press(visitor.getByRole('button', { name: 'New setup link…' }));
     await press(visitor.getByRole('button', { name: 'Make setup link' }));
     await wait(pending, 'missing setup action');
-    await dismiss();
-    assert.ok(await dialog.isVisible(), 'Settings closed before the receipt arrived');
+    assert.ok(await visitor.getByRole('button', { name: 'Cancel' }).isEnabled());
     receipt.resolve();
     await wait(loading, 'missing directory refresh');
-    await dismiss();
-    assert.ok(await dialog.isVisible(), 'Settings closed before the result was displayed');
+    if (phone) await press(visitor.getByRole('button', { name: 'Cancel' }));
+    else await dismiss();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.people-link-address').count(), 0);
   } finally {
     receipt.resolve();
     refresh.resolve();
   }
-  const link = visitor.locator('.people-link-address');
-  await link.waitFor();
-  assert.equal(await link.innerText(), address);
-  await page.unroute('**/api/command', command);
-  await page.unroute('**/api/view', roster);
-  await dismiss();
-  await dialog.waitFor({ state: 'hidden' });
+  await page.unrouteAll({ behavior: 'wait' });
+  assert.equal(await dialog.isVisible(), false);
+  assert.ok(!await page.locator('body').textContent().then(text => text.includes(address)));
   await page.waitForFunction(() => !document.querySelector('.people-link-address, .people-card'));
 }
 
