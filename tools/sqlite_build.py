@@ -98,7 +98,9 @@ def verify(root, python=sys.executable):
     code = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from aim_next import admin, cli, effects_runner, serve, store
+from aim_next import admin, cli, effects_runner, store
+if sys.argv[2] == 'checkout':
+    from aim_next import serve
 import _sqlite3
 db = store.sqlite3.connect(':memory:')
 db.execute('create virtual table search using fts5(text)')
@@ -113,7 +115,11 @@ db.close()
     binary = runtime.installed(root.parent)
     if binary is None:
         raise ValueError("No guarded installation for this source root")
-    facts = json.loads(subprocess.check_output([python, "-IB", "-c", code, str(root)], text=True, timeout=30))
+    # A protected runner export has no web build tools. Its runner, CLI
+    # and admin use Core, but only a complete checkout can start a server.
+    snapshot = root.parent.name == "runner-sources" and (root / "source.json").is_file()
+    command = [python, "-IB", "-c", code, str(root), "runner" if snapshot else "checkout"]
+    facts = json.loads(subprocess.check_output(command, text=True, timeout=30))
     if facts["binary"] != str(binary) or facts["source_id"] != runtime.SOURCE_ID:
         raise ValueError("Source root selected another SQLite runtime")
     return dict(facts, root=str(root), sha256=runtime.SHA256)

@@ -110,10 +110,29 @@ class GuardedSQLite(unittest.TestCase):
             init.write_bytes(b"candidate")
             with patch.object(sqlite_build, "verify") as probe:
                 deploy.check_sqlite_runtime(config, "candidate", policy)
-                self.assertEqual(probe.call_args_list, [call(alias, "/usr/bin/python3"), call(alias, config.python)])
+                self.assertEqual(probe.call_args_list, [call(alias, "/usr/bin/python3"), call(alias, config.python),
+                                                         call(runners / "revision", config.python)])
                 probe.side_effect = [None, subprocess.CalledProcessError(1, "other-python")]
                 with self.assertRaisesRegex(deploy.Refused, "could not be verified"):
                     deploy.check_sqlite_runtime(config, "candidate", policy)
+
+    def test_only_prepared_runner_snapshots_skip_the_web_server_import(self):
+        sources = self.parent / "runner-sources"
+        root = sources / "revision"
+        root.mkdir(parents=True)
+        binary = sources / runtime.DIRECTORY / runtime.FILENAME
+        response = json.dumps(dict(binary=str(binary), source_id=runtime.SOURCE_ID))
+        with patch.object(runtime, "installed", return_value=binary), \
+                patch.object(subprocess, "check_output", return_value=response) as probe:
+            sqlite_build.verify(root)
+            self.assertEqual(probe.call_args.args[0][-1], "checkout")
+            (root / "source.json").write_text("{}")
+            sqlite_build.verify(root)
+            self.assertEqual(probe.call_args.args[0][-1], "runner")
+            self.root.mkdir()
+            (self.root / "source.json").write_text("{}")
+            sqlite_build.verify(self.root)
+            self.assertEqual(probe.call_args.args[0][-1], "checkout")
 
     def test_compilation_rejects_a_different_python_before_reading_sources(self):
         with patch.object(sys, "version_info", (3, 9, 8)):

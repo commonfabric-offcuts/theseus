@@ -206,6 +206,8 @@ def check_sqlite_runtime(config, candidate, policy):
                         "install the candidate SQLite guard before deploying this build")
             for python in dict.fromkeys((PYTHON, config.python)):
                 sqlite_build.verify(config.live, python)
+            if source:
+                sqlite_build.verify(Path(source['root']), config.python)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, runner_runtime.Refused) as error:
         raise Refused("the guarded SQLite runtime could not be verified") from error
 

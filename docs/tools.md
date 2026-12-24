@@ -43,6 +43,8 @@ the same digest and source ID for every root. Each isolated CLI and recovery
 child selects it afresh. Tools that import Core must do so before importing
 `sqlite3`. Verification imports the CLI, server, admin and runner modules
 in a fresh process and checks JSON, FTS5, RTree and column metadata.
+A prepared runner snapshot omits the web build tools, so its probe imports
+the runner, CLI and admin only.
 Deploy probes both launch interpreters before stopping the old processes.
 Paired speed comparisons copy the same checked binary beside both extracted
 trees. The seed key distinguishes managed and system SQLite.
@@ -65,7 +67,10 @@ the new pin and repeat the isolated rehearsal before replacing anything.
    needs the separately qualified backup normalization before activation.
 2. Stage the reviewed guard and include `aim_next/__init__.py`,
    `aim_next/sqlite_runtime.py` and `tools/sqlite_build.py` in its verified
-   file manifest. Never edit an installed guard. Before a managed deploy,
+   file manifest. Never edit an installed guard. First release the loader
+   with the system binding while still in DELETE mode. Stop the processes,
+   install the reviewed extension and verify each root before restarting.
+   Before a managed deploy,
    verify every root as above. Keep the previous checkout and bundle.
    A runtime installation or removal requires a full stop and restart.
    Never switch an extension underneath a running process.
