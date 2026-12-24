@@ -216,7 +216,7 @@ import { endPeopleSession } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
-import { connectionRow, showLine, showLineVisibility, lineText } from './lines.mjs';
+import { connectionRow, failedRefresh, showLine, showLineVisibility, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
@@ -10966,7 +10966,8 @@ async function retrySource() {
     if (current()) {
       const failure = readFailure(error);
       if (failure.kind === 'authority') { await registry.parkAuthority(bindingOf(bootstrap), failure.code); updateStatus(failure); }
-      registry.current.accessMessage = 'Could not confirm source access. Your private writing is kept. ' + failure.message;
+      if (failedRefresh(error) || failure.unreached) reader.notice(error);
+      else registry.current.accessMessage = 'Could not confirm source access. Your private writing is kept. ' + failure.message;
     }
   } finally {
     if (current()) {
