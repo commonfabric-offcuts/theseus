@@ -741,10 +741,13 @@ class Conversation:
             private = owner
         elif private_agent_notice:
             addressees = snapshot["addressees"]
-            if (actor != HEALTH_ACTOR or not internal_notice or not record_only or parent is not None
+            if (not internal_notice or not record_only or parent is not None
                     or snapshot.get("intent") is not None or not whispers.whispering(snapshot)
                     or len(addressees) != 1 or self._actor_kind(db, addressees[0]) != "agent"):
-                raise Refusal("FORBIDDEN", "A private Health notice belongs to one agent")
+                raise Refusal("FORBIDDEN", "A private notice belongs to one agent")
+            if actor != HEALTH_ACTOR:
+                from .imessage_intake import check_notice
+                check_notice(self, db, actor, operation_id, topic_id, snapshot)
             private = addressees[0]
         else:
             private = whispers.check_publish(db, actor, snapshot, parent)
@@ -1732,6 +1735,9 @@ class Conversation:
                 item.pop("private_to")
             elif item["author_id"] == actor:
                 item["no_answer"] = whispers.no_answer(db, item)
+            elif item["author_kind"] == "agent" and not item["reply_to"]:
+                from .imessage_intake import mark_wake
+                mark_wake(db, item, item["body"])
             item["reply_basis"] = None if item["withheld"] else reply_passages.for_reader(self, db, actor, item["id"])
             item["addressees"] = json.loads(item["addressees"])
             item["attachments"] = [] if item["withheld"] else json.loads(item["attachments"])
