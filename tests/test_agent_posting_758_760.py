@@ -203,6 +203,30 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertEqual(source["question"]["choice_rows"][0]["default"], "I'll wait.")
         self.assertEqual(len(self.public()["messages"]), len(before["messages"]) + 1)
 
+    def test_refused_attachment_sends_replay_through_the_saved_operation(self):
+        root = self.root()
+        attachment = Path(self.temp.name) / "review.txt"
+        attachment.write_text("A review to share.")
+        before = self.public()
+        for flag, error in (("--tells", "QUESTION_IN_TELL"), ("--asks", "CHOICES_NEEDED")):
+            with self.subTest(flag=flag), mock.patch.object(Store, "publish_media") as upload:
+                send = ("--json", "reply", root, "--quote", "Opening", flag, "owner", "--attach", str(attachment))
+                code, stdout, _ = self.run_cli(*send, "--operation", "with-file", "Could you review this?")
+                self.assertEqual(code, 2, stdout)
+                refused = json.loads(stdout.splitlines()[-1])
+                self.rejected(refused, "INVALID_ARGUMENT")
+                self.assertFalse(refused["recorded"])
+                code, stdout, _ = self.run_cli(*send, "Could you review this?")
+                self.assertEqual(code, 2, stdout)
+                receipt = json.loads(stdout.splitlines()[-1])
+                self.rejected(receipt, error)
+                self.assertTrue(receipt["recorded"])
+                code, stdout, _ = self.run_cli("--json", "retry", receipt["operation_id"])
+                self.assertEqual(code, 2, stdout)
+                self.assertEqual(json.loads(stdout.splitlines()[-1]), receipt)
+                upload.assert_not_called()
+        self.assertEqual(self.public(), before)
+
     def test_root_ask_example_preserves_the_reason_for_a_new_subject(self):
         code, _, advice = self.run_cli("post", "t1", "--asks", "owner",
             "--divergence-reason", "A separate fixture", "What format?")

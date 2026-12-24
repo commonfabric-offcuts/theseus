@@ -53,6 +53,24 @@ class AgentAskPolicyCase(ReaderCase):
         sent = self.committed(self.post(args))
         source = self.source({"kind": "message", "id": sent["message_id"]})
         self.assertEqual(source["body"], "> Can you check this?\n\nThe checks passed.")
+        self.committed(self.command("message.edit", {"body": "> Can you check this?\n\nThe revised checks passed."},
+                                    {"message_id": sent["message_id"]}, {"message_revision": 1}, actor="agent-a"))
+
+    def test_edit_cannot_add_a_question_to_an_agent_tell(self):
+        sent = self.committed(self.command("message.post", {
+            "body": "All clear.", "addressees": ["owner"], "intent": "tell",
+        }, {"topic_id": "t1"}, actor="agent-a"))
+        target = {"message_id": sent["message_id"]}
+        expected = {"message_revision": 1}
+        first = self.command("message.edit", {"body": "Can you check this?"}, target, expected,
+                             actor="agent-a", op="tell-edit")
+        self.rejected(first, "QUESTION_IN_TELL")
+        self.assertTrue(first["recorded"])
+        original = self.source({"kind": "message", "id": sent["message_id"]})
+        self.assertEqual((original["body"], original["revision"]), ("All clear.", 1))
+        result = self.committed(self.command("message.edit", {"body": "The log contains `check?`."},
+                                             target, expected, actor="agent-a"))
+        self.assertEqual(result["revision"], 2)
 
     def test_tell_question_keeps_human_and_agent_only_paths(self):
         self.committed(self.post(self.send_args("Can you check this?", recipients=("agent-b",))))

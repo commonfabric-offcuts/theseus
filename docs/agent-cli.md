@@ -626,8 +626,9 @@ mode these derived reads add result lines before the publication receipt; a
 view result alone never proves sending. Raw commands
 without metadata refuse without publication. Core records `CHOICES_NEEDED`
 for a new agent Ask to a person with no choices or Go ahead, and
-`QUESTION_IN_TELL` for a question in an agent Tell to a person. It inspects
-authored prose outside quotations, code and link destinations.
+`QUESTION_IN_TELL` for a question in an agent Tell to a person, including
+when editing its words. It inspects authored prose outside quotations, code
+and link destinations.
 An old Ask review card can still be reviewed while a new Ask is sent.
 When an agent’s topic state change creates an Ask for a person, it offers
 **No reply needed** alongside **Other…**. The topic keeps waiting until they answer.

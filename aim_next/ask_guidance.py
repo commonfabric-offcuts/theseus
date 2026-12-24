@@ -54,9 +54,11 @@ def question_in_prose(body):
     return False
 
 
-def question_in_tell():
-    return Refusal(QUESTION_IN_TELL, "This Tell to a person asks a question. Use --asks with --option choices "
-                   "and --default, or --go-ahead for permission. Nothing was sent.")
+def check_tell_question(store, db, author, recipients, body):
+    if ("?" in body and any(who != author and store._actor_kind(db, who) == "human" for who in recipients)
+            and question_in_prose(body)):
+        raise Refusal(QUESTION_IN_TELL, "This Tell to a person asks a question. Use --asks PERSON with --option choices "
+                      "and --default, or --go-ahead for permission. No words were published.")
 
 
 def missing_choices():

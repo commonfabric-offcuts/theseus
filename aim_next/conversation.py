@@ -848,10 +848,9 @@ class Conversation:
                 unavailable.append(row["actor_id"])
         addressees = self._recipients(db, snapshot["addressees"])
         if (intent == "tell" and private is None and not (internal_notice or record_only or mail)
-                and addressees and "?" in authored and self._actor_kind(db, writer) == "agent"
-                and any(recipient != actor and self._actor_kind(db, recipient) == "human" for recipient in addressees)
-                and ask_guidance.question_in_prose(authored)):
-            raise ask_guidance.question_in_tell()
+                and addressees and "?" in authored
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            ask_guidance.check_tell_question(self, db, actor, addressees, authored)
         for recipient in addressees:
             if recipient in unavailable:
                 continue
