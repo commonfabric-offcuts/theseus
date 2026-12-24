@@ -10588,8 +10588,10 @@ function paintUpdateNotice() {
   showLineVisibility(notice, local);
 }
 function updateStatus(state) {
+  // A stopped reader cannot service a sheet. Uncover the page's recovery action.
+  if (state.kind === 'authority' || (freshness?.stopped && forYouWindow?.sheet?.open)) fenceForYou();
   if (state.kind === 'authority') {
-    imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
+    imageWindows?.clear(); notebookWindows?.clear();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
@@ -11226,6 +11228,7 @@ let resumedToken;
 async function resumeSession(result) {
   reached();
   if (shell.reloadHiddenBuild()) return;
+  if (forYouWindow?.fenced) forYouWindow.refresh();
   if (result === 'renewed' && resumedToken !== api.token) {
     resumedToken = api.token;
     live?.reopen(); attention?.refresh();
@@ -11374,7 +11377,10 @@ async function initialize() {
     } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
-    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
+    identity = guardPeopleIdentity(document, { api, renewal, pause: () => {
+      shell.pausePeopleMoves();
+      if (forYouWindow?.sheet?.open) fenceForYou();
+    },
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
@@ -16033,7 +16039,7 @@ async function scopedReplyRecipients(opened, read, owns) {
   };
 }
 
-async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
+async function openScopedCardReply(id, topicId, workspaceId, host, opener, current, canOpen = () => true) {
   const owns = () => current() && host.isConnected;
   const read = async (name, args, { readClass = 'foreground' } = {}) => checkedView(await api.view(name, args, {
     readClass, whileBusy: owns,
@@ -16041,12 +16047,12 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   const elsewhere = topicId !== topic?.id;
   const opened = elsewhere ? await read('topic', { topic_id: topicId }) : null;
   const destination = elsewhere ? opened.topic : topic;
-  if (!owns()) return;
+  if (!owns() || !canOpen()) return false;
   if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
       destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
   const recipientScope = elsewhere ? await scopedReplyRecipients(opened, read, owns) : null;
-  if (!owns()) return;
-  await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
+  if (!owns() || !canOpen()) return false;
+  return Boolean(await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener, canOpen }));
 }
 
 function imageWindowsCurrent() {
@@ -16117,7 +16123,9 @@ function paintPhoneForYou() {
 async function openRailForYou(opener) {
   const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.isOpen();
   if (!current()) return;
+  if (freshness?.stopped) return shell.drawer.close();
   const panel = await openForYouWindow({ rail: true });
+  if (current() && freshness?.stopped) return shell.drawer.close();
   if (!current() || !panel?.phone.matches || panel.fenced) return;
   const top = $('rail').scrollTop;
   const resume = () => {
@@ -16240,8 +16248,8 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
     dismissalChanged: item => {
       if (current() && item.topic_id === topic?.id) paintHeader(topic);
     },
-    read: (args, signal, foreground, owns) => displayRead(api, 'for_you', args,
-      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns }),
+    read: (args, signal, foreground, owns, onRetry) => displayRead(api, 'for_you', args,
+      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns, onRetry }),
     readSource: (id, signal, owns, foreground = false) =>
       read('source', { source_ref: { kind: 'message', id } }, signal, foreground, owns),
     watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
@@ -16275,7 +16283,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
     checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
     uncheckAsk: (askId, questionId, operation) =>
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
-    reply: async (item, host, opener) => {
+    reply: async (item, host, opener, canOpen) => {
       if (!topic) return openWait(item, opener);
       const id = sourceOf(item);
       if (item.topic_id === topic.id && singleDossier?.enabled && singleDossier.root === id) {
@@ -16287,8 +16295,9 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
         if (!current() || !singleDossier?.enabled || singleDossier.root !== id) return;
         if (inline?.chooseKind('dossier-reply') === false) return;
         host = $('inline-center-dossier-reply');
+        canOpen = undefined; // The center took over after closing the sheet.
       }
-      await openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current);
+      return openScopedCardReply(id, item.topic_id, item.workspace_id, host, opener, current, canOpen);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {

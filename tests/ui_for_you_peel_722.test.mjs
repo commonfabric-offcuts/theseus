@@ -188,6 +188,107 @@ test('a deadline can leave a kept outcome through the drawer without reactivatin
   }
 });
 
+// Start the rail with no local waits. A previous wide list remains readable
+// while openRail is waiting for its own first page.
+async function railSheet(t) {
+  const item = sampleItems()[0];
+  const env = makeEnv([item]);
+  const { fy, doc } = env;
+  t.after(() => fy.dispose());
+  fy.chip = doc.createElement('button');
+  fy.phone.matches = true;
+  fy.desktop.matches = false;
+  fy.workspace = 'w2';
+  fy.setTopic('t2', 'Here', 0);
+  fy.sheet = fy.makeSheet();
+  fy.sheet.showModal = () => { fy.sheet.open = true; };
+  fy.sheet.close = () => { fy.sheet.open = false; };
+  fy.everywhere = true;
+  await fy.load();
+  assert.equal(fy.openRail(doc.createElement('button'), () => {}), true);
+  assert.equal(fy.loaded, false);
+  return { ...env, item, row: fy.rows.get('r1') };
+}
+
+test('a phone Reply survives a metadata refresh and repeat taps share the pending open', async t => {
+  const { fy, row, item, setAnswer } = await railSheet(t);
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  fy.reply = async (_item, host, _opener, canOpen) => {
+    calls++;
+    await gate.promise;
+    assert.ok(host.isConnected && canOpen());
+    return true;
+  };
+  const pending = row.replyButton.onclick();
+  assert.equal(row.status.textContent, 'Opening reply…');
+  await row.replyButton.onclick();
+  setAnswer({ count: 1, items: [{ ...item, topic_title: 'New topic name' }] });
+  await fy.load();
+  assert.equal(fy.rows.get('r1'), row);
+  assert.equal(calls, 1);
+  gate.resolve();
+  await pending;
+  assert.equal(row.status.textContent, '');
+  await fy.load();
+  assert.equal(fy.rows.get('r1').item.topic_title, 'New topic name');
+});
+
+test('a replaced Ask or a closed sheet cannot inherit a pending phone Reply', async t => {
+  for (const changed of ['edited', 'gone', 'closed']) {
+    const { fy, row, item, setAnswer, doc } = await railSheet(t);
+    const gate = Promise.withResolvers();
+    let allowed;
+    fy.reply = async (_item, _host, _opener, canOpen) => {
+      await gate.promise;
+      allowed = canOpen();
+      return allowed;
+    };
+    const pending = row.replyButton.onclick();
+    if (changed === 'closed') {
+      await fy.closeSheet();
+      fy.openRail(doc.createElement('button'), () => {});
+    } else {
+      setAnswer(changed === 'gone' ? { count: 0, items: [] }
+        : { count: 1, items: [{ ...item, wait: { ...item.wait, revision: 2 } }] });
+      await fy.load();
+    }
+    gate.resolve();
+    await pending;
+    assert.equal(allowed, false);
+    if (changed === 'closed') assert.equal(fy.sheetFeedback.hidden, true);
+    else assert.match(fy.sheetError.textContent, /request changed/);
+  }
+});
+
+test('a refused or parked list read leaves a usable Retry above the sheet controls', async t => {
+  const { fy, row, setRead, item } = await railSheet(t);
+  setRead(async () => { throw Object.assign(Error('refused'), { code: 'INVALID_ARGUMENT' }); });
+  await fy.load();
+  assert.ok(!fy.sheetFeedback.hidden && !fy.sheetFooter.hidden && !row.element.hidden);
+  assert.equal(fy.empty.hidden, true);
+  let attempts = 0;
+  fy.refresh = () => { attempts++; };
+  fy.sheetRetry.onclick();
+  assert.equal(attempts, 1);
+  const resumed = Promise.withResolvers();
+  setRead((_args, _signal, _foreground, _owns, parked) => {
+    parked(() => resumed.resolve({ count: 1, items: [item] }));
+    return resumed.promise;
+  });
+  const reading = fy.load();
+  fy.sheetRetry.onclick();
+  await reading;
+  assert.equal(attempts, 1, 'Retry resumed the suspended read without queuing behind it');
+  assert.ok(fy.loaded && fy.sheetFeedback.hidden);
+  fy.reply = async () => false;
+  await row.replyButton.onclick();
+  assert.match(row.status.textContent, /try again/);
+  fy.current = () => false;
+  await row.replyButton.onclick();
+  assert.equal(fy.sheet.open, false);
+});
+
 test('For you can open a reply even when its dossier is already open', async () => {
   const env = makeEnv(sampleItems());
   const opened = [];

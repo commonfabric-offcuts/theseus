@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine] = process.argv.slice(2);
+const before = process.argv.includes('--before');
+const { AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING, AIM_PEOPLE_FIXTURE } = process.env;
+const playwright = await import(pathToFileURL(resolve(AIM_PLAYWRIGHT_CORE, 'index.mjs')));
+const build = pencilBuild(['for-you-window.mjs', 'freshness.mjs', 'card-replies.mjs', 'stack-look.css']);
+await mkdir(out, { recursive: true });
+const server = spawn('/usr/bin/python3', ['-B', AIM_PEOPLE_FIXTURE || 'tests/fixtures/people_passkeys_358.py', '--return-check'], {
+  env: { ...process.env, PYTHONPATH: process.cwd() }, stdio: ['pipe', 'pipe', 'inherit'],
+});
+const stopped = once(server, 'exit');
+const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+async function receive(request) {
+  if (request) server.stdin.write(JSON.stringify(request) + '\n');
+  const { value, done } = await lines.next();
+  assert.equal(done, false, 'People fixture exited');
+  const reply = JSON.parse(value);
+  assert.equal(reply.error, undefined);
+  return request ? reply.value : reply;
+}
+
+let browser, page;
+try {
+  const { origin, topic } = await receive();
+  const other = await receive({ operation: 'elsewhere_ask' });
+  const value = await receive({ operation: 'return_session', person: 'alice' });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: AIM_CHROME_FOR_TESTING } : {});
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await context.addCookies([{ url: origin, name: '__Host-theseus-session', value, secure: true, httpOnly: true, sameSite: 'Lax' }]);
+  page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const report = { engine, version: browser.version(), before, results: [] };
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const sheet = page.locator('#for-you-sheet[open]');
+  const row = sheet.locator('.for-you-list-row').filter({ hasText: 'Could you check the pier map?' });
+  const reply = row.getByRole('button', { name: 'Reply…', exact: true });
+  const composer = row.locator('.card-reply-composer:not([hidden])');
+  const retry = sheet.getByRole('button', { name: 'Retry', exact: true });
+  const elsewhere = sheet.getByText('Elsewhere · 1', { exact: true });
+  const finished = async () => {
+    await elsewhere.waitFor();
+    await sheet.getByText('Fixture topic · 0', { exact: true }).waitFor();
+    await row.locator('.for-you-done').waitFor();
+  };
+  const shot = name => page.screenshot({ path: join(out, engine + '-' + name + '.png') });
+  const view = request => request.url().endsWith('/api/view') ? request.postDataJSON() : {};
+  const wide = ({ name, args }) => name === 'for_you' && args.window && !args.workspace_id;
+  const narrow = ({ name, args }) => name === 'for_you' && args.window && args.workspace_id === 'fixture';
+  const destination = ({ name, args }) => name === 'topic' && args.topic_id === other.topic;
+  const changes = ({ name, args }) => name === 'changes' && args.scope?.id === topic;
+  const refuse = route => route.fulfill({ status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'Cannot refresh this view.' } } });
+  const gates = [];
+  function hold(matches, answer = route => route.continue()) {
+    const gate = Promise.withResolvers();
+    const seen = page.waitForRequest(request => matches(view(request)));
+    const entry = { matches, handle: async route => { await gate.promise; await answer(route); } };
+    gates.push(entry);
+    return { seen, release() { gates.splice(gates.indexOf(entry), 1); gate.resolve(); } };
+  }
+  await page.route('**/api/view', route => {
+    const data = view(route.request());
+    const gate = gates.find(entry => entry.matches(data));
+    return gate ? gate.handle(route) : route.continue();
+  });
+  const open = async () => {
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    if (!report.build) {
+      report.build = await verifyPencilBuild(page, build);
+      assert.equal(await page.evaluate(() => innerWidth), 390);
+    }
+    await page.locator('#rail-open').tap();
+    const loaded = page.waitForResponse(response => wide(view(response.request())) && response.ok());
+    await page.locator('.ol-for-you').tap();
+    const result = await (await loaded).json();
+    await finished();
+    assert.equal(result.items[0].wait.ask_id, other.ask);
+    await reply.waitFor();
+    return result;
+  };
+  const checkWriting = async () => {
+    await composer.waitFor();
+    await page.waitForFunction(id => document.activeElement?.id.startsWith('reply-' + id + '-'), other.ask);
+    assert.equal(await composer.count(), 1);
+    assert.equal(new URL(page.url()).searchParams.get('topic'), topic);
+  };
+  const record = (check, result) => {
+    report.results.push({ check, result });
+    console.log(engine, check, result);
+  };
+
+  // Repeat the real drawer gesture with an empty local outcome and a human Ask elsewhere.
+  for (let i = 0; i < 2; i++) {
+    await open();
+    const read = page.waitForResponse(response => destination(view(response.request())));
+    await reply.tap();
+    assert.equal((await read).status(), 200);
+    await checkWriting();
+    if (!i) await shot('reply');
+    record('Reply ' + (i + 1), 'focused the original Ask in the sheet');
+  }
+
+  // Close and reopen before the narrow read completes. This leaves the previous
+  // Everywhere row tappable while openRail refreshes the widened list.
+  const reopen = async (answer) => {
+    const local = hold(narrow);
+    await sheet.locator('.for-you-sheet-close').tap();
+    await local.seen;
+    const list = hold(wide, answer);
+    await page.locator('.ol-for-you').tap();
+    await sheet.getByText('Elsewhere · 1+', { exact: true }).waitFor();
+    local.release();
+    await list.seen;
+    return list;
+  };
+  const answer = await open();
+  const list = await reopen(route => route.fulfill({ json: {
+    ...answer, items: [{ ...answer.items[0], topic_title: 'New pier title' }],
+  } }));
+  const target = hold(destination);
+  const previous = await reply.elementHandle();
+  await reply.tap();
+  await target.seen;
+  if (!before) {
+    await row.getByText('Opening reply…').waitFor();
+    await reply.tap();
+  }
+  list.release();
+  await elsewhere.waitFor();
+  const retained = await previous.evaluate(element => element.isConnected);
+  const resumed = page.waitForResponse(response => destination(view(response.request())));
+  target.release();
+  await resumed;
+  assert.equal(retained, !before);
+  if (!before) await checkWriting();
+  else {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.equal(await composer.count(), 0);
+  }
+  await shot('during-refresh');
+  record('Same Ask during reload', retained ? 'retained and focused' : 'lost the tapped row');
+
+  await open();
+  const rejected = await reopen(refuse);
+  const refused = page.waitForResponse(response => wide(view(response.request())) && response.status() === 400);
+  rejected.release();
+  await refused;
+  await reply.waitFor();
+  if (before) {
+    await sheet.getByText('Could not read For you').waitFor();
+    assert.equal(await retry.count(), 0);
+    await shot('read-failed');
+  } else {
+    await retry.waitFor();
+    await shot('read-failed');
+    await retry.tap();
+    await finished();
+    await retry.waitFor({ state: 'hidden' });
+    await reply.tap();
+    await checkWriting();
+  }
+  record('Refused list', before ? 'stale counts without retry' : 'retried, resolved counts, Done and Reply');
+
+  if (!before) {
+    // A transport failure parks the list in the page's display-read retry queue.
+    // The sheet can still resume that exact turn rather than waiting behind it.
+    await open();
+    const outage = await reopen(route => route.fulfill({ status: 503, body: 'Offline' }));
+    outage.release();
+    await retry.waitFor();
+    await retry.tap();
+    await finished();
+    await retry.waitFor({ state: 'hidden' });
+    record('Parked network read', 'sheet retry recovered the stale list');
+
+    const denied = hold(destination, refuse);
+    await reply.tap();
+    await denied.seen;
+    denied.release();
+    await page.waitForFunction(() => {
+      const words = document.querySelector('#for-you-sheet .cover-answer-status')?.textContent;
+      return words && words !== 'Opening reply…';
+    });
+    assert.equal(await composer.count(), 0);
+    await reply.tap();
+    await checkWriting();
+    record('Destination refused', 'visible feedback and a second tap succeeded');
+  }
+
+  await open();
+  const stop = hold(changes, refuse);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await stop.seen;
+  stop.release();
+  const updates = page.locator('#updates-retry');
+  await updates.waitFor();
+  if (before) {
+    await reply.tap();
+    assert.equal(await composer.count(), 0);
+    assert.equal(await row.locator('.cover-answer-status').textContent(), '');
+    await shot('stopped');
+  } else {
+    await sheet.waitFor({ state: 'hidden' });
+    await shot('stopped');
+    await updates.tap();
+    await updates.waitFor({ state: 'hidden' });
+    await page.locator('#rail-open').tap();
+    await page.locator('.ol-for-you').tap();
+    await finished();
+    await reply.tap();
+    await checkWriting();
+  }
+  record('Stopped updates', before ? 'modal blocked recovery and ignored Reply' : 'Retry updates exposed, recovered and replied');
+  assert.deepEqual(errors, []);
+  await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2) + '\n');
+} catch (error) {
+  if (page) console.error((await page.locator('body').innerText()).slice(-1300));
+  throw error;
+} finally {
+  await browser?.close();
+  server.stdin.end();
+  await stopped;
+}

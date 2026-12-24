@@ -120,7 +120,7 @@ export function displayView(api, name, args, options) {
     retry && api.connectionGate?.() ? { ...options, readClass: 'background' } : options), options);
 }
 
-export function displayRead(api, name, args, read, { signal, whileBusy } = {}) {
+export function displayRead(api, name, args, read, { signal, whileBusy, onRetry } = {}) {
   if (!readSubject(name)) return read();
   // The outline may queue a list before the shell has a page. Resolve the
   // page owning that read when it answers, then keep that owner for retries.
@@ -185,6 +185,8 @@ export function displayRead(api, name, args, read, { signal, whileBusy } = {}) {
       } };
       row.waiting.add(owner);
       signal?.addEventListener('abort', abort, { once: true });
+      // A modal can offer the same retry while the page indicator is covered.
+      onRetry?.(row.run);
     });
   });
 }
