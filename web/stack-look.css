@@ -1711,6 +1711,12 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-chip[data-result=other] { border-color:transparent; color:var(--muted); }
 .ask-choice-detail,.ask-choice-status { flex-basis:100%; color:var(--muted); font-size:.8rem; }
 .ask-choice-status:empty { display:none; }
+/* Keep the cover and its note field stationary while the receipt is pending. */
+.ask-choice-group[data-choice-answered] { position:relative; }
+.ask-choice-group[data-choice-answered] > :not(.ask-choice-status) { visibility:hidden; }
+.ask-choice-group[data-choice-answered] > .ask-choice-status {
+  position:absolute; inset-inline:0; inset-block-start:0; color:var(--ink); overflow-wrap:anywhere;
+}
 #reader-ask-choices { flex:none; max-block-size:45%; overflow:auto; }
 .ask-choice-panel { min-width:0; }
 #reader-ask-choices>.ask-choice-panel { padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }

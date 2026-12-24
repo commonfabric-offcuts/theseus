@@ -1,5 +1,6 @@
 import { Editor, editorKey, restoreEditor } from './editor.mjs';
 import { EditorSession } from './session.mjs';
+import { same } from './cleanup.mjs';
 import { Uploads } from './uploads.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
 import { WritingInput } from './writing-input.mjs';
@@ -18,6 +19,17 @@ function attachmentBlock(entry) {
   if (entry.uploads.removing.size) return 'Wait for the file to be removed.';
   if (entry.uploads.current().some(file => file.remove_requested)) return 'Retry removing the file before sending.';
   return imageBarrier(entry.editor);
+}
+
+// Uploads publish and remove files through their own journal transitions.
+// The last typing stamp can predate Ready, even for the draft just sent.
+function matchesChoiceDraft(entry, row) {
+  const { editor } = entry;
+  if (!row || row.snapshot.draft.body !== entry.writing.body) return false;
+  if (!editor.uploadState) return row.stamp === entry.stamp;
+  const saved = row.snapshot;
+  return saved.clientCycleId === editor.clientCycleId && saved.localVersion === editor.localVersion &&
+    saved.uploadState?.revision === editor.uploadState.revision && same(saved.draft, editor.draft);
 }
 
 function paintFileStemGaps(chips) {
@@ -135,10 +147,10 @@ export class CoverAsks {
     }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
-    controls.answer = (opener, send) => {
+    controls.answer = (opener, send, option = false) => {
       if (!controls.row.isConnected || entry.busy || entry.adopting) return;
       if (!this.hasWriting(entry)) return send();
-      return this.submit(entry, opener, true, { send });
+      return this.submit(entry, opener, true, { send, option });
     };
     controls.replyToChoice = (opener, choice, fallback) => {
       if (!controls.row.isConnected || entry.busy || entry.adopting) return;
@@ -537,7 +549,7 @@ export class CoverAsks {
     this.paint(entry);
   }
 
-  async submit(entry, opener, direct, { send, choice, openChoice } = {}) {
+  async submit(entry, opener, direct, { send, option, choice, openChoice } = {}) {
     if (!this.canWrite(entry) || !this.hasWriting(entry)) return;
     const { editor, writing } = entry;
     if (direct && !send && (writing.keeper === this.actor || !this.eligible(writing.keeper, entry.topicId))) return;
@@ -551,26 +563,33 @@ export class CoverAsks {
       if (imageWork && (!await imagesReadyForSend(editor, imageWork) || entry.editor !== editor ||
           entry.writing !== writing || !opener.isConnected ||
           (!send && !choice && !this.eligible(writing.keeper, entry.topicId)) || attachmentBlock(entry))) return;
-      await entry.saving;
-      if (entry.saveFailed) await this.save(entry);
-      if (entry.saveFailed || !this.available(entry.topicId)) return;
-      const row = await this.journal.own(entry.key);
+      // A ready choice sends the visible draft in this click task. Only
+      // retiring that draft needs the journal read and its exact stamp.
+      const immediate = option && !imageWork;
+      let row;
+      if (!immediate) {
+        await entry.saving;
+        if (entry.saveFailed) await this.save(entry);
+        if (entry.saveFailed || !this.available(entry.topicId)) return;
+        row = await this.journal.own(entry.key);
+        if (!row) throw Error('Your Ask could not be read from the device journal. Try saving it again.');
+      }
       const cleared = new Editor(entry.context);
-      if (!row) throw Error('Your Ask could not be read from the device journal. Try saving it again.');
       const attachments = entry.editor.draft.attachments;
       const attachmentProofs = entry.uploads?.current().map(file => ({
         ...file.ready_descriptor, id: file.ready_descriptor.media_id,
       })) ?? [];
       if (send || choice) {
         if (!opener.isConnected || entry.editor !== editor || entry.writing !== writing) return;
-        if (row.snapshot.draft.body !== writing.body)
+        if (row && row.snapshot.draft.body !== writing.body)
           throw Error('Your note changed on this device. Review it and try again.');
       }
       if (send) {
-        // Keep the journal stamp and editor from the original press. A
-        // later retry may come from another surface after further typing.
-        const journal = this.journal;
-        const owns = () => this.journal === journal && entry.editor === editor && entry.writing === writing;
+        // Retry can arrive from another surface after more typing or a
+        // file change. The upload revision can advance without a keystroke.
+        const journal = this.journal, version = editor.localVersion, uploadRevision = editor.uploadState?.revision;
+        const owns = () => this.journal === journal && entry.editor === editor && entry.writing === writing &&
+          editor.localVersion === version && editor.uploadState?.revision === uploadRevision;
         const note = writing.body.trim();
         const args = { ...(note && { note }), ...(attachments.length && {
           attachments: attachmentProofs.map(({ id }) => ({ id })),
@@ -581,6 +600,15 @@ export class CoverAsks {
         const committed = async () => {
           if (!owns()) return;
           try {
+            if (immediate) {
+              await entry.saving;
+              row = await journal.own(entry.key);
+              if (!owns()) return;
+              if (entry.saveFailed || !matchesChoiceDraft(entry, row)) {
+                refused('Answer saved. The cover draft changed and was kept.');
+                return;
+              }
+            }
             const stamp = await journal.clearCover(row, cleared.snapshot(), owns);
             if (!stamp || !owns()) {
               refused('Answer saved. The cover draft changed and was kept.');

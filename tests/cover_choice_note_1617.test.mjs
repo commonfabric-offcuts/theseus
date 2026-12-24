@@ -8,6 +8,7 @@ import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { clock } from '../web/times.mjs';
 import { Reactions } from '../web/reactions.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
+import { RuntimeAuthority } from '../web/session.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 function fixture() {
@@ -17,11 +18,14 @@ function fixture() {
   const rows = new Map(), moved = [], requests = [], reads = [];
   const journal = new RecoveryJournal({
     get: id => rows.get(id),
+    capture: (row, bytes) => { rows.set(row.id, row); rows.set(bytes.id, bytes); },
+    readBytes: (_, id) => rows.get(id),
     put: row => rows.set(row.id, row),
     forEditor: () => ({ items: [] }),
     transferCover: (row, clear, destination, owns) => {
       assert.equal(destination, null);
       if (rows.get(row.id)?.stamp !== row.stamp || !owns()) return false;
+      for (const file of row.snapshot.uploadState?.entries ?? []) rows.delete(file.bytes_ref);
       rows.set(row.id, clear);
       return true;
     },
@@ -59,7 +63,7 @@ function fixture() {
   const choice = { ask_id: 'ask', actor_id: 'owner', revision: 1, can_choose: true, options: ['North', 'South'] };
   const press = (controls, go) => controls.answer(controls.field, writing => go
     ? reactions.answer({ id: 'ask', revision: 1 }, 'yes', null, null, group, writing)
-    : choices.choose(choice, 0, () => {}, group, null, null, writing));
+    : choices.choose(choice, 0, () => {}, group, null, null, writing), !go);
   const receipt = ({request}, go) => ({
     instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
     recorded: true, status: 'committed', result: { message_id: 'ask', ...(go
@@ -78,6 +82,7 @@ for (const go of [false, true]) {
     assert.equal(a.controls.status.textContent, 'Your note goes with the option you pick.');
     assert.ok(a.controls.status.classList.contains('cover-note'));
     const pending = f.press(a.controls, go);
+    if (!go) assert.equal(f.requests.length, 1, 'the ready note sends on click');
     await turn();
     const first = f.requests[0];
     assert.deepEqual(first.request.args, { ...(go ? {answer: 'yes'} : {ordinal: 0}), note: 'Saturday works.' });
@@ -115,7 +120,7 @@ for (const go of [false, true]) {
     first.reject(new AttemptError('Lost receipt'));
     await pending;
     assert.deepEqual(f.reads[0], {name: 'operation', args: {operation_id: first.request.operation_id}});
-    assert.match(a.controls.status.textContent, /unconfirmed/i);
+    assert.match(a.controls.status.textContent, go ? /unconfirmed/i : /Couldn't save your answer/);
     await a.write('New words');
     const retry = f.press(a.controls, go);
     await turn();
@@ -354,3 +359,115 @@ for (const edited of [false, true]) {
     assert.equal((await a.draft()).body, 'Keep this');
   });
 }
+
+// Exercise the upload's own journal writes after the last keystroke.
+async function attachMap(f, a) {
+  const authority = { authority_id: 'local', authority_epoch: '1', continuity: 'initial' };
+  const runtime = new RuntimeAuthority({ instanceId: 'test', authority });
+  const media = new Map();
+  const api = {
+    command({ kind, instance_id, operation_id, target: { media_id }, args }) {
+      media.set(media_id, args);
+      return { kind, instance_id, operation_id, recorded: true, status: 'committed',
+        result: { media_id, media_revision: 1, state: 'pending' } };
+    },
+    upload({ kind, instance_id, operation_id, target: { media_id } }) {
+      const { name, content_type, size_bytes, sha256 } = media.get(media_id);
+      return { kind, instance_id, operation_id, recorded: true, status: 'committed',
+        result: { instance_id, media_id, name, content_type, size_bytes, sha256, inline: true, media_revision: 2, state: 'ready' } };
+    },
+  };
+  f.covers.uploadOwner = () => ({ api, runtime, bootstrap: { limits: {
+    media_name_utf8_bytes: 128, image_bytes: 1024, attachment_count: 5, attachment_bytes: 4096,
+  } } });
+  await f.covers.attach(a.entry, a.controls, [new File(['map'], 'map.png', { type: 'image/png' })], true);
+  const file = a.entry.uploads.current().at(-1);
+  assert.equal(file.ready_descriptor?.state, 'ready', JSON.stringify(file.attempts));
+  return { id: file.ready_descriptor.media_id };
+}
+
+test('1692 a note followed by a ready file clears both only after its choice commits', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('Check the bridge.');
+  const attachments = [await attachMap(f, a)];
+  const ref = a.entry.uploads.current()[0].bytes_ref;
+  const pending = f.press(a.controls, false);
+  const first = f.requests[0];
+  assert.deepEqual(first.request.args, { ordinal: 0, note: 'Check the bridge.', attachments });
+  assert.deepEqual((await a.draft()).attachments, attachments);
+  first.resolve(f.receipt(first, false));
+  await pending;
+  assert.equal(a.controls.field.value, '');
+  assert.equal(a.controls.status.textContent, '');
+  assert.equal(a.entry.uploads, null);
+  assert.ok(ref);
+  assert.equal(await f.covers.journal.readBytes(a.entry.key, ref), undefined);
+  assert.equal((await a.draft()).body, '');
+  assert.deepEqual((await a.draft()).attachments, []);
+});
+
+test('1692 a file alone clears on recovery of the original choice receipt', async () => {
+  const f = fixture(), a = await f.mount('root');
+  const attachments = [await attachMap(f, a)];
+  f.api.view = async () => f.receipt(f.requests[0], false);
+  const pending = f.press(a.controls, false);
+  assert.deepEqual(f.requests[0].request.args, { ordinal: 0, attachments });
+  f.requests[0].reject(new AttemptError('Lost receipt'));
+  await pending;
+  assert.equal(f.requests.length, 1);
+  assert.equal(a.entry.uploads, null);
+  assert.deepEqual((await a.draft()).attachments, []);
+});
+
+test('1692 a different saved upload revision or attachment list blocks choice cleanup', async () => {
+  for (const update of [saved => saved.uploadState.revision++, saved => saved.draft.attachments = []]) {
+    const f = fixture(), a = await f.mount('root');
+    await a.write('Check the bridge.');
+    await attachMap(f, a);
+    const pending = f.press(a.controls, false);
+    const journal = f.covers.journal, { snapshot } = await journal.own(a.entry.key);
+    const changed = structuredClone(snapshot);
+    update(changed);
+    const stamp = await journal.save(changed);
+    const first = f.requests[0];
+    first.resolve(f.receipt(first, false));
+    await pending;
+    assert.equal((await journal.own(a.entry.key)).stamp, stamp);
+    assert.equal(a.controls.field.value, 'Check the bridge.');
+    assert.match(a.controls.status.textContent, /draft changed and was kept/);
+  }
+});
+
+test('1692 retry of a lost receipt cannot erase an upload made since the choice', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('Check the bridge.');
+  const sent = await attachMap(f, a);
+  const pending = f.press(a.controls, false);
+  const first = f.requests[0];
+  first.reject(new AttemptError('Lost receipt'));
+  await pending;
+  const newer = await attachMap(f, a);
+  const retry = f.press(a.controls, false);
+  const second = f.requests[1];
+  assert.equal(second.request, first.request);
+  assert.deepEqual(second.request.args.attachments, [sent]);
+  second.resolve(f.receipt(second, false));
+  await retry;
+  assert.equal(a.controls.field.value, 'Check the bridge.');
+  assert.deepEqual((await a.draft()).attachments, [sent, newer]);
+});
+
+test('1692 a ready file sends on click and a changed question preserves the editable note and file', async () => {
+  const f = fixture(), a = await f.mount('root');
+  await a.write('Check the bridge.');
+  const attachments = [await attachMap(f, a)];
+  const pending = f.press(a.controls, false);
+  const first = f.requests[0];
+  assert.deepEqual(first.request.args, { ordinal: 0, note: 'Check the bridge.', attachments });
+  first.resolve({ ...f.receipt(first, false), status: 'rejected', result: null, error: { code: 'QUESTION_CHANGED' } });
+  await pending;
+  assert.equal(a.controls.field.readOnly, false);
+  assert.equal(a.controls.field.value, 'Check the bridge.');
+  assert.deepEqual((await a.draft()).attachments, attachments);
+  assert.match(a.controls.status.textContent, /This question changed/);
+});

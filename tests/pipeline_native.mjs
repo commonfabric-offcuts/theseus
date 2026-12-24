@@ -29,7 +29,14 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await q.send('Emulation.setDeviceMetricsOverride', SIZES[size]);
     if (SIZES[size].mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   } });
-  const ready = p => until(() => p.evaluate('document.body?.dataset.ready==="true"').catch(() => false), 'the page is ready');
+  const showAll = async p => {
+    if (await p.evaluate(`Boolean(document.querySelector('#pl-tab-all[aria-selected=false]'))`)) await tap(p, '#pl-tab-all');
+  };
+  const ready = async p => {
+    await until(() => p.evaluate('document.body?.dataset.ready==="true"').catch(() => false), 'the page is ready');
+    // The earlier pipeline interactions exercise the full board under All.
+    await showAll(p);
+  };
   // Which document is up: its timeOrigin as first read, kept on the window (WebKit's can move 1 ms with no load).
   const loaded = p => p.evaluate('(window.documentOrigin??=performance.timeOrigin)');
   // A pointer press on a control that may be below the fold: brought into view first, as a person scrolls to it.
@@ -236,6 +243,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     assert.equal((await view('pipeline', { workspace_id: 'w1', limit: 1 })).pipeline.enabled, true);
     await until(() => o.evaluate(`document.querySelector('#pipeline-links a')?.textContent==='Pipeline'`), 'the rail shows its Pipeline row, live');
     assert.equal(await o.evaluate(`document.querySelector('#pipeline-links a').getAttribute('aria-current')`), 'page');
+    await showAll(o);
     // One line at the top of each section, every one shown while empty, about a sentence wide.
     const lines = await o.evaluate(`[...document.querySelectorAll('.pl-line-input')].map(i=>[i.closest('section').getAttribute('aria-label'),i.placeholder,i.getBoundingClientRect().width])`);
     assert.deepEqual(lines.map(([section, placeholder]) => [section, placeholder]), [['Now', 'Add an item…'], ['Next', 'Add an item…'], ['Later', 'Add an item…'], ['Candidates', 'Add an item…']]);
@@ -630,7 +638,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
         await until(() => p.evaluate(`Boolean(document.querySelector('#pipeline-page .pl-section, #pipeline-page .pl-item'))`), `${at}: the ${name} is drawn`);
         const seen = await p.evaluate(`(()=>{const shown=e=>Boolean(e)&&e.getClientRects().length>0;return {people:shown(document.getElementById('topic-people')),
           messages:shown(document.getElementById('messages')),scroll:document.documentElement.scrollWidth,width:innerWidth,
-          wide:[...document.querySelectorAll('#pipeline-page *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).map(e=>e.className||e.tagName).slice(0,3)}})()`);
+          wide:[...document.querySelectorAll('#pipeline-page *')].filter(e=>!e.closest('.pl-tab-list')&&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.className||e.tagName).slice(0,3)}})()`);
         assert.deepEqual([seen.people, seen.messages], [false, false], `${at}: the ${name} has no People heading and no messages`);
         assert.ok(seen.scroll <= seen.width, `${at}: no sideways scroll on the ${name} (${seen.scroll} of ${seen.width})`);
         assert.deepEqual(seen.wide, [], `${at}: nothing on the ${name} runs past the screen`);

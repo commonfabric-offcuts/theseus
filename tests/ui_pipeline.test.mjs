@@ -1160,3 +1160,75 @@ test('864 item record description admits authored query links and keeps surround
   assert.equal(links.length, 1); assert.equal(links[0].text, 'The smoke checks');
   assert.equal(header.description.text, 'Keep **literal**: The smoke checks');
 });
+
+test('1699 selects and remembers pipeline sections without sending a Core change', async t => {
+  const originalStorage = globalThis.localStorage;
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  t.after(() => { globalThis.localStorage = originalStorage; });
+  const core = busyTheseus();
+  const { page, host } = busyPage(core);
+  await page.load();
+  page.answer.pipeline.section_words = { next: 'Queued' };
+  page.paint();
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const byId = id => walk(host).find(node => node.id === id);
+  assert.equal(byId('pl-tab-now')['aria-selected'], 'true');
+  assert.equal(byId('pl-panel-now').hidden, false);
+  assert.equal(byId('pl-panel-next').hidden, true);
+  assert.match(byId('pl-tab-next').text, /^Queued/);
+  assert.equal(byId('pl-tab-all').text, 'All');
+
+  byId('pl-tab-next').onclick();
+  assert.equal(byId('pl-panel-next').hidden, false);
+  assert.equal(byId('pl-panel-now').hidden, true);
+  assert.equal(byId('pl-tab-next').tabindex, '0');
+  const reopened = new PipelinePage({ host, header: {}, instanceId: 'i1', workspace: 'w1' });
+  assert.equal(reopened.sectionTab, 'next');
+  const sibling = new PipelinePage({ host, header: {}, instanceId: 'i1', workspace: 'w2' });
+  const otherInstance = new PipelinePage({ host, header: {}, instanceId: 'i2', workspace: 'w1' });
+  assert.equal(sibling.sectionTab, 'now');
+  assert.equal(otherInstance.sectionTab, 'now');
+
+  byId('pl-tab-all').onclick();
+  assert.equal(byId('pl-panel-all').role, 'tabpanel');
+  for (const name of ['now', 'next', 'later', 'candidates']) {
+    assert.equal(byId(`pl-panel-${name}`).hidden, false);
+  }
+  assert.equal(core.sends, 0);
+});
+
+test('1699 explicitly choosing a tab replaces the stale item fragment', async t => {
+  const { location: previousLocation, history: previousHistory, localStorage: previousStorage } = globalThis;
+  t.after(() => Object.assign(globalThis, { location: previousLocation, history: previousHistory, localStorage: previousStorage }));
+  const location = new URL('https://theseus.example/?pipeline=w1#pipeline-item-2');
+  const state = { aimPlace: 4 };
+  const replacements = [];
+  const saved = new Map();
+  Object.assign(globalThis, {
+    location,
+    history: {
+      state,
+      replaceState(nextState, title, href) {
+        replacements.push([nextState, title, href]);
+        location.href = new URL(href, location).href;
+      },
+    },
+    localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
+  });
+
+  const { page, host } = busyPage(busyTheseus());
+  await page.load();
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const select = name => walk(host).find(node => node.id === `pl-tab-${name}`).onclick();
+  select('later');
+  assert.equal(page.savedSection(), 'later');
+  assert.equal(location.hash, '');
+  assert.equal(page.revealNumber, null);
+  assert.deepEqual(replacements, [[state, '', '/?pipeline=w1']]);
+
+  location.hash = '#pl-panel-candidates';
+  select('now');
+  assert.equal(location.hash, '#pl-panel-candidates');
+  assert.equal(replacements.length, 1);
+});

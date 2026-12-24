@@ -1530,26 +1530,40 @@ export function literalTextAt(doc, text, offset) {
 // Literal labels keep their marks and links. Compact Ask titles can show
 // inline code. Notebook display titles can also show a complete fence.
 export function literalWords(host, text, revision, { fences = false, inlineCode = false } = {}) {
-  const words = Mapped.of(String(text)), doc=host.ownerDocument ?? globalThis.document;
+  const source = String(text), words = Mapped.of(source), doc = host.ownerDocument ?? globalThis.document;
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
   if(fences || (inlineCode && words.text.includes('`'))) {
-    const blocks=fences ? parseBlocks(words.text) : [];
-    if(blocks.length===1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
+    const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text) : [];
+    if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
-      let at=0;
-      for(const span of readInlineSpans(words)) if(span?.kind==='code' && span.start>=at) {
-        if(span.start>at)nodes.push(literal(at,span.start));
-        nodes.push(...inlineNodes(words.slice(span.start,span.end),{doc}));at=span.end;
+      let at = 0;
+      const drawCode = (from, to) => {
+        for (const span of readInlineSpans(words.slice(from, to))) {
+          if (span?.kind !== 'code' || from + span.start < at) continue;
+          const start = from + span.start, end = from + span.end;
+          if (start > at) nodes.push(literal(at, start));
+          nodes.push(...inlineNodes(words.slice(start, end), { doc }));
+          at = end;
+        }
+      };
+      // Ask titles keep fences verbatim. Backticks inside a fence must not
+      // open or close a code span in the prose on either side.
+      let from = 0;
+      if (!fences) for (const block of blocks) if (block.fenced) {
+        drawCode(from, block.start);
+        from = block.end;
       }
-      if(at<words.text.length || !nodes.length)nodes.push(literal(at,words.text.length));
+      drawCode(from, words.text.length);
+      if (at < words.text.length || !nodes.length) nodes.push(literal(at, words.text.length));
     }
     if(fences) host.classList.add('formatted');
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
-  SOURCE.set(host, { start: 0, end: words.text.length });
-  DRAWN.set(host, { text: words.text, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  // Child offsets refer to the original input, even when CRLF displays as LF.
+  SOURCE.set(host, { start: 0, end: source.length });
+  DRAWN.set(host, { text: source, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 

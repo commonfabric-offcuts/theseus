@@ -70,8 +70,9 @@ test('a closing answer owns the center during sending and feedback even without 
   assert.ok(feed.holdingDoneChoice('current'));
   assert.equal(feed.holdingDoneChoice('other'), false);
   finishAnswerFeedback(answer, 'saved', 'reply');
-  assert.ok(feed.holdingDoneChoice('current'));
-  answer.endHold();
+  // A choice owns the center up to its receipt, with no saved pause.
+  assert.equal(answer.showingSaved, undefined);
+  assert.equal(answer.endHold, undefined);
   assert.equal(feed.holdingDoneChoice('current'), false);
   finishAnswerFeedback(answer, 'clear');
 });
