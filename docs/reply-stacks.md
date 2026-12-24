@@ -483,19 +483,22 @@ reply reasons. If a reply only has a basis, the preview uses the most recent
 earlier reply with prose and shows that reply's author. The browser requests
 this shape on its existing dossier-scoped
 pages with `exchange_layout: true`. It uses no independent exchange read.
-A dossier groups replies when it opens with complete membership and at least
-two labelled exchanges. If there are members left to load, the visit keeps
-its ordinary order, even after Show earlier replies supplies the last page. Settled and moved-on exchanges start folded, ordered by their first
-message. Open exchanges follow in order of last activity. Replies without a
-labelled exchange keep their own chronological positions among the earlier
-rows. Opening an exchange shows the messages already loaded for it. Earlier
-pages continue through Show earlier replies. No exchange disclosure reads
-its own page.
+A dossier groups replies when its opening page has at least two labelled
+exchanges. A visit that starts in the ordinary layout keeps that layout
+when earlier replies arrive. When grouped, plain replies and exchanges
+share one timeline, oldest activity first. A plain reply uses its sequence.
+An exchange uses Core's `last_seq` across the exchange, falling back to
+the latest loaded member when the summary omits it. Ties use the row id.
+Open exchanges start expanded in place. Settled and moved-on ones start
+folded. Opening an exchange shows its loaded messages without another read.
 
-During the visit, a reply already drawn stays in its exchange even when a new
-answer changes the exchange's state or label. New replies join the same block
-in send order. An exchange that settles stays open until the dossier closes
-and reopens. Fold all and Open all change the visit alone.
+Show earlier replies inserts newly discovered rows before the first row
+with later activity. Existing rows keep their relative order. New live
+rows append in activity order. A reply to a visible exchange joins it in
+send order without moving it. A labelled answer can bring a standalone
+question into its exchange and open it. A reader's fold or expansion
+lasts for the visit, even if an exchange settles. Reopening the dossier
+orders the rows afresh.
 
 ## Personal pins in a topic or Conversation
 

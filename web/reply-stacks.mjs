@@ -2413,7 +2413,9 @@ function paintStack(section, stack, byId, context) {
   const groupExchanges = (arrival ? arrivalOpen : drawnOpen) && state.headerUnread && !state.only && stack.dossier === stack.id;
   const exchangeView = state.exchangeViews.get(stack.id);
   const historyReplies = arrival ? stack.replies.filter(item => arrival.ids.has(item.id)) : stack.replies;
-  const grouped = groupExchanges && (arrival || exchangeView !== null && !earlierReplies)
+  // A cursor can coexist with full exchange summaries. Keep the layout
+  // chosen on entry while Show earlier replies fills the gaps.
+  const grouped = groupExchanges && (arrival || exchangeView !== null)
     ? dossierExchangeRows(historyReplies, exchangeView) : null;
   if (groupExchanges) state.exchangeViews.set(stack.id, grouped?.view ?? (arrival ? undefined : null));
   else if (!arrival) state.exchangeViews.delete(stack.id);
