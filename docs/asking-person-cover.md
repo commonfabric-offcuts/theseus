@@ -224,6 +224,35 @@ After any choice has been written, roll back the choice command while retaining
 the preceding compatibility change. It clears settled choice metadata when a
 wait reopens and excludes it from the active waiting cover.
 
+## No reply needed on a plain Ask
+
+A person asked directly by another person can close their own public wait
+with `message.no_response`. Send the Ask as `target.message_id`, its displayed
+`expected.message_revision`, the usual authority pin and empty args. The
+question exposes `can_close_no_response` while this is available. Go-ahead
+and linked questions keep their existing actions.
+
+Core writes one public Tell in the same stack with no addressees, so the
+asker can see it without a Signal. Other recipients keep their waits.
+The receipt identifies the Ask, topic and generated `reply_id`. The closer
+and asker see `no_response` with `reply_id`, `by` and `at_ms`, and
+`can_reopen` while that reply can still be withdrawn. For multiple closers
+the asker also sees each entry with its own eligibility in `no_responses`.
+A hand-written cover wait naming that Ask exposes the action to its
+recipient. After closure, `cover.no_responses` carries the matching
+`ask_id` and closing entry so Reopen stays reachable on the cover.
+
+Use `message.reopen_stale` with that Ask and exact `args.reply_id` to retract
+the generated reply and restore its author's wait. An edit or another answer
+prevents this. Core identifies the closing operation from the reply's author
+and operation ID. Copying its words grants no authority. Keep the operation
+ID and original request on retry for both actions.
+
+When a wait returns, `no_response_retracted_through` gives the latest
+retracted close's `reply_commit_seq`. Lists can clear saved feedback up to
+that commit even if they missed the removal event in another tab. A delayed
+read cannot clear a newer close or a request still in flight.
+
 ## Read the active questions and recorded choices
 
 The normal message page, message source and delivered message add

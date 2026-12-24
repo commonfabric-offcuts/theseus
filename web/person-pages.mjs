@@ -5,7 +5,8 @@ import { afterPaint } from './after-paint.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange, routeHref, topicWikiTarget } from './topic-navigation.mjs';
-import { choiceControls } from './ask-choice-controls.mjs';
+import { choiceControls, noResponseChip, snoozeOwner } from './ask-choice-controls.mjs';
+import { snoozeChip } from './ask-snooze.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 
 export const personTarget = person => person.dm_topic_id
@@ -644,6 +645,11 @@ export class PersonPage {
           }).catch(() => {}); // The source link remains available.
         }
         if (!controls?.querySelector('.ask-choice-other')) actions.append(button(doc,'wh-reply',reply,'Reply…'));
+        const owner = row.question?.can_close_no_response && snoozeOwner();
+        if (owner) actions.append(snoozeChip(doc, row.message_id, owner, current), noResponseChip(doc, {
+          ask_id: row.message_id, actor_id: viewer, revision: row.revision, can_close_no_response: true,
+          no_response_retracted_through: row.question.no_response_retracted_through,
+        }, owner, current, entry, context.answering));
         const extra = node(doc,'div','wh-expanded');
         let generation = 0;
         const show = open => {

@@ -2,7 +2,7 @@
 // authority to answer, move or mark anything beyond the normal page actions.
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
+import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
@@ -331,7 +331,7 @@ function cardFor(doc, data, context) {
     };
     return a;
   };
-  const waits = node('div', 'wh-waits');
+  const waits = node('div', 'wh-waits'), plainAsks = [];
   for (const ask of asks) {
     const item = ask.withheld ? null : messages.get(ask.message_id);
     const question = item && questionOf(item);
@@ -395,6 +395,12 @@ function cardFor(doc, data, context) {
       const more = actions.querySelector('.wh-disclosure');
       if (more) more.before(chip);
       else actions.append(chip);
+      if (question.can_close_no_response) {
+        const row = { ask_id: ask.message_id, actor_id: viewer, revision: item.revision, can_close_no_response: true,
+          no_response_retracted_through: question.no_response_retracted_through };
+        plainAsks.push(row);
+        chip.after(noResponseChip(doc, row, owner, controls.current, entry, () => context.refresh));
+      }
     }
     for (const button of actions.querySelectorAll('button, a'))
       button.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, button.dataset.option, button.dataset.answer, button.className]);
@@ -409,6 +415,14 @@ function cardFor(doc, data, context) {
       check.setAttribute('aria-hidden', 'true');
       status.prepend(check, ' ');
     }
+    if (plainAsks.length) watchAnswerFeedback(status, () => {
+      const remaining = count - plainAsks.filter(row => {
+        const state = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+        return state?.phase === 'sending' || state?.phase === 'saved';
+      }).length;
+      status.hidden = remaining === 0;
+      if (remaining) status.textContent = remaining + (remaining === 1 ? ' question for you' : ' questions for you');
+    });
     card.append(status);
     if (count) card.append(waits);
     if (workspaceId) return { card };

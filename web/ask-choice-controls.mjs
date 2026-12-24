@@ -8,7 +8,7 @@ import { literalWords, withoutInlineEmphasis } from './message-format.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit, watchAskReviewAge } from './ask-check-age.mjs';
 import { choiceUndo, confirmDone } from './mark-done.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
-import { answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply,
+import { answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, clearAnswerFeedbackReply, learnReopenedWait,
   answerRefusal, paintAnswerStatus, recordAnswerForWaitCount, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const choiceFailed = "Couldn't save your answer.";
@@ -346,6 +346,46 @@ export class AskChoices {
     this.refresh(row.ask_id);
   }
 
+  async closeNoResponse(doc, row, answered) {
+    const { ask_id: id, actor_id: actor, revision } = row;
+    if (!this.human || !this.current() || !row.can_close_no_response || !id || !actor || !Number.isSafeInteger(revision)) return;
+    const previous = answerFeedback(doc, id, actor, revision);
+    if (previous && previous.phase !== 'refused') return;
+    const { authority_id, authority_epoch } = this.authority();
+    const request = previous?.retry ?? { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(),
+      kind: 'message.no_response', target: { message_id: id }, args: {},
+      expected: { message_revision: revision, authority: { authority_id, authority_epoch } } };
+    const pinned = () => samePin(request.expected.authority, this.authority());
+    if (request.kind !== 'message.no_response' || !pinned()) return;
+
+    // Dispatch first. All surfaces share the exact operation and rollback by Ask revision.
+    let sent, receipt;
+    try { sent = this.api.command(request); }
+    catch (error) { receipt = attemptOf(error)?.details; }
+    const record = startAnswerFeedback(doc, id, actor, revision, 'no_response');
+    answered?.leave?.();
+    try { receipt ??= await sent; }
+    catch (error) { receipt = attemptOf(error)?.details; }
+    if (!pinned()) return finishAnswerFeedback(record, 'clear');
+    const exact = exactOperation(receipt, request) && receipt.kind === request.kind && receipt.recorded === true;
+    const reply = exact && receipt.status === 'committed' && receipt.result?.message_id === id && receipt.result.reply_id;
+    if (reply && !this.removed(reply)) {
+      recordAnswerForWaitCount(record, reply, receipt.result.reply_commit_seq);
+      finishAnswerFeedback(record, 'saved', reply);
+      if (this.current()) await answered?.(receipt);
+    } else if (reply) {
+      finishAnswerFeedback(record, 'clear');
+    } else {
+      const refused = exact && receipt.status === 'rejected';
+      if (!refused && record) record.retry = request;
+      finishAnswerFeedback(record, 'refused', null, refused
+        ? 'This request changed. Check the latest question.' : 'Could not confirm. Retry');
+      if (answered?.leave && this.current()) choiceFailure(doc, 'Could not close the request.',
+        refused ? null : () => this.closeNoResponse(doc, row), answered.reopen);
+    }
+    if (this.current()) this.refresh(id);
+  }
+
   async changeStale(row, group, changed) {
     const replyId = row.answer?.reply_id ?? null;
     const reopening = replyId !== null;
@@ -662,11 +702,55 @@ export function snoozeLines(doc, timers, context) {
   });
 }
 
+export function noResponseChip(doc, row, owner, current, hide, answering) {
+  learnReopenedWait(doc, row);
+  const chip = staleButton(doc, 'No reply needed', 'ask-choice-chip ask-choice-other ask-no-response');
+  chip.onclick = event => {
+    event.stopPropagation();
+    if (current()) return owner.closeNoResponse(doc, row, answering?.());
+  };
+  watchAnswerFeedback(chip, () => {
+    const state = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+    const clearing = state?.phase === 'sending' || state?.phase === 'saved';
+    if (hide) hide.toggleAttribute('data-quiet-closing', clearing);
+    chip.disabled = clearing;
+    chip.textContent = state?.retry ? 'Retry' : 'No reply needed';
+    if (state?.words) chip.title = state.words;
+    else chip.removeAttribute('title');
+  });
+  return chip;
+}
+
+export function noResponseLine(doc, entry, context, owner) {
+  const words = entry.by === context.viewer ? 'You marked this as needing no reply'
+    : (context.nameOf?.(entry.by) ?? entry.by) + " marked this as needing no reply. Reopen if that's wrong.";
+  const line = text(doc, words, 'ask-review-actions ask-snooze-line ask-no-response-line');
+  if (owner && entry.can_reopen) {
+    const status = text(doc, '', 'ask-review-notice');
+    status.setAttribute('role', 'status');
+    const button = reviewButton(doc, 'Reopen', async () => {
+      if (!line.isConnected || context.current && !context.current()) return;
+      const reply = entry.reply_id;
+      const saved = await owner.review('reopen:' + reply, 'message.reopen_stale', { message_id: entry.ask_id },
+        { reply_id: reply }, {}, receipt => receipt.kind === 'message.reopen_stale' && receipt.recorded &&
+          receipt.result?.message_id === entry.ask_id && receipt.result.reply_id === reply && receipt.result.removal?.kind === 'retracted');
+      if (saved) {
+        clearAnswerFeedbackReply(doc, reply);
+        line.hidden = true;
+      }
+    }, status, 'ask-choice-chip ask-choice-other ask-reopen-no-response');
+    line.append(button, status);
+  }
+  return line;
+}
+
 export function paintChoiceRows(host, rows, context, { showQuestion = true, ask = null, checks = [] } = {}) {
   const now = clock.now();
   const times = checks.map(check => check.closed_ms == null
     ? askCheckTier({ wait: { ...ask, ...check, ask_id: ask.id } }, now) : now - check.closed_ms >= checkDayLimit);
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times, ask?.id, ask?.question?.snoozed, canSnooze(ask?.question, context.viewer)]);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit, checks, times, ask?.id,
+    ask?.revision, ask?.question?.can_close_no_response, ask?.question?.no_response_retracted_through, ask?.question?.no_response, ask?.question?.no_responses,
+    ask?.question?.can_reopen, ask?.question?.snoozed, canSnooze(ask?.question, context.viewer)]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
@@ -706,8 +790,18 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
       button.onclick = () => context.reviewReply(ask, button);
       actions.append(button);
     }
-    actions.append(snoozeChip(doc, ask.id, owner, context.current ?? (() => actions.isConnected)));
+    const current = context.current ?? (() => actions.isConnected);
+    actions.append(snoozeChip(doc, ask.id, owner, current));
+    if (ask.question.can_close_no_response) actions.append(noResponseChip(doc, {
+      ask_id: ask.id, actor_id: context.viewer, revision: ask.revision, can_close_no_response: true,
+      no_response_retracted_through: ask.question.no_response_retracted_through,
+    }, owner, current, actions, context.answering));
     panels.push(actions);
+  }
+  if (ask?.question?.no_response) {
+    const question = ask.question;
+    const entries = question.no_responses ?? [{ ...question.no_response, can_reopen: question.can_reopen }];
+    for (const entry of entries) panels.push(noResponseLine(doc, { ...entry, ask_id: ask.id }, context, owner));
   }
   for (const review of reviews.values()) {
     if (review.line) panels.push(review.line);
