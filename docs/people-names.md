@@ -38,11 +38,14 @@ with `direction: "before"` and the returned sequence cursor. Show the newest
 page in ascending sequence, initially at the bottom. Prepend earlier pages
 without moving the visible message. The conversation uses the ordinary topic
 read marks and delivery receipts. Its New messages divider marks the first
-unread message. Links to a particular message still land on that message.
+unread message. Links to a particular message load its sequence directly.
+The normal 300-record budget still applies. When a range has left memory,
+More messages loads the missing records in the direction of travel.
 
 The peer's bubbles sit on the left and the reader's on the right. Group
 consecutive messages from the same author within ten minutes on the same
-local day. Show the day and time at day changes and gaps of an hour or more.
+local day. A reply header, unread divider or missing range breaks the group.
+Show the day and time at day changes and gaps of an hour or more.
 A reply links back to its parent. Message actions and the registered writing
 session remain available. The bottom composer sends to the other person,
 including on subsequent sends. Shared topics keep their dossier feed.

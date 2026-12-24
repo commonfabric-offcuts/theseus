@@ -156,6 +156,9 @@ body[data-person-page] #messages > .wh-topic .wh-first { display:none }
 
 @media (max-width:700px) { .person-bar .topic-header-tab svg { display:none } }
 
+/* A DM has no dossier count or rename pencil to reserve space for. */
+body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-title { max-inline-size:100% }
+
 /* A private transcript flows forward. Keep the registered composer beside
    the messages so its drafts and uploads survive switches between tabs. */
 #messages[data-direct] {
@@ -192,6 +195,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:.8rem; min-height:1.4rem;
 }
 .dm-parent:hover { text-decoration:underline }
+#messages[data-direct] .dm-parent:disabled { cursor:default }
 #messages[data-direct] .dm-mine { align-self:flex-end }
 #messages[data-direct] > .dm-bubble, #messages[data-direct] > .pending-send {
   --dm-bg:var(--dm-peer);
@@ -241,6 +245,11 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble .emoji-add {
   position:absolute; left:100%; top:50%; transform:translateY(-50%);
   opacity:0; pointer-events:none;
+}
+#messages[data-direct] .dm-bubble[data-dm-unavailable] :is(.dm-actions,.emoji-add,.message-preview-cue),
+#messages[data-direct] > .pending-send .author-name { display:none }
+#messages[data-direct] .dm-bubble > button.message-preview-cue {
+  color:inherit; font-size:.86rem; text-decoration:underline; background:none; border:0; cursor:pointer;
 }
 #messages[data-direct] .dm-actions { display:flex; align-items:center; padding-left:2.3rem; gap:2px }
 #messages[data-direct] .own-message .dm-actions { left:auto; right:100%; padding:0 2.3rem 0 0 }

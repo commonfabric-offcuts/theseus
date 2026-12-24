@@ -11,6 +11,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const preview = process.argv.includes('--preview');
+const history = process.argv.includes('--history');
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const build = pencilBuild(['person-pages.css', 'inline-composer.mjs', ...before ? [] : ['direct-messages.mjs']]);
@@ -21,7 +22,7 @@ async function check(width, look) {
   const label = engine + '-' + width + '-' + look;
   if (!new RegExp(filter).test(label)) return;
   const phone = width === 390;
-  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : []]);
+  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : []]);
   const fixture = fixtureControl(child);
   const page = await browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
     isMobile:phone, colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
@@ -61,6 +62,11 @@ async function check(width, look) {
   };
   try {
     const data = await fixture.control({method:'ready'});
+    if (history) {
+      await page.goto(data.origin + '/?topic=' + data.dm + '&at=unread');
+      await page.locator('body[data-ready=true][data-person-tab=messages] .dm-bubble:focus').filter({hasText:'bulb planting'}).waitFor();
+      report.firstUnread = await page.locator('.dm-bubble:focus').getAttribute('data-id');
+    }
     await page.goto(data.origin + '/?topic=' + data.dm);
     await page.locator('body[data-ready=true] .person-message:enabled').waitFor();
     report.assets = await verifyPencilBuild(page,build);
@@ -77,6 +83,8 @@ async function check(width, look) {
       await shot('open');
       assert.equal(await page.locator('#messages .reply-stack,#messages .dossier-cover,#messages .message-author').count(),0);
       assert.equal(await field.getAttribute('placeholder'),'Message Maya');
+      assert.equal(await page.locator('#topic-title').evaluate(title => title.scrollHeight > title.clientHeight + 1),
+        false, 'the person name fits after removing the dossier count');
       assert.equal(await page.locator('.person-tells:visible,.open-dossiers-count:visible').count(),0);
       assert.ok(report.reads.some(([direction,cursor]) => direction === 'before' && cursor == null));
       report.layout = await page.evaluate(() => {
@@ -97,7 +105,7 @@ async function check(width, look) {
       const {rows, times, column, pill, send:arrow, unread, pageWidth, hit} = report.layout;
       assert.ok(column <= 760 && pageWidth <= width);
       assert.ok(times.some(t => t.startsWith('Today')) && times.some(t => t.startsWith('Yesterday')));
-      assert.match(unread ?? '', /bulb planting/);
+      if (!history) assert.match(unread ?? '', /bulb planting/);
       assert.equal(arrow.width,phone ? 36 : 34);
       if (phone) assert.equal(hit,'inline-send');
       assert.ok(rows.at(-1).bottom <= pill.y && rows.at(-1).bottom > pill.y - 55);
@@ -113,6 +121,43 @@ async function check(width, look) {
         assert.deepEqual(report.errors,[]);
         report.passed = true;
         console.log(label,'preview PASS');
+        return;
+      }
+      if (history) {
+        const ask = find('Should we plant');
+        await ask.waitFor();
+        await fixture.control({method:'withdraw'});
+        await page.locator('.dm-bubble[data-dm-unavailable]').filter({hasText:'Should we plant'}).waitFor({timeout:12000});
+        assert.equal(await ask.locator('.dm-actions').isVisible(),false);
+        if (phone) { await ask.tap(); await ask.tap(); }
+        else await ask.dblclick();
+        assert.equal(await ask.locator('.message-edit-in-card').count(),0);
+        await press(page.locator('.dm-parent').first());
+        await page.locator('.dm-bubble:focus').filter({hasText:'An early message'}).waitFor();
+        await shot('parent');
+        // Recover in both directions across real gaps. Keep the focused,
+        // first and latest rows while the middle exceeds the record budget.
+        for (let n = 0; n < 10; n++) {
+          const gap = page.locator('.dm-gap').first();
+          await gap.evaluate(button => button.click());
+          await find('Earlier message ' + (n*29+28)).waitFor();
+          assert.ok(await bubbles.count() <= 300);
+        }
+        report.resident = await bubbles.count();
+        assert.ok(report.reads.some(([direction]) => direction === 'after'));
+        assert.equal(await find('receipts tonight').count(),1);
+        assert.ok(await page.locator('.dm-gap').count() > 0);
+        await press(find('Start of excerpt').locator('button.message-preview-cue'));
+        await page.locator('#reader[open]').getByText('End of complete message', {exact:false}).first().waitFor();
+        await press(page.locator('#reader-close'));
+        await page.goto(data.origin + '/?topic=' + data.dm + '&at=unread');
+        await page.locator('body[data-ready=true][data-person-tab=messages]').waitFor();
+        await page.waitForFunction(() => document.activeElement.matches('.dm-bubble') ||
+          Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+        report.unread = await page.evaluate(() => document.activeElement.matches('.dm-bubble') ? document.activeElement.dataset.id : 'latest');
+        assert.deepEqual(report.errors,[]);
+        report.passed = true;
+        console.log(label,'history PASS', report.resident, report.unread);
         return;
       }
       // Hold the server response while measuring the first visible row.
@@ -186,6 +231,7 @@ async function check(width, look) {
         }
         await page.locator('.message-menu-list .menu-heading').waitFor();
         await shot('hold');
+        assert.doesNotMatch(await page.locator('.message-menu-list:visible').first().innerText(), /new dossier|file to wiki/i);
         await press(page.locator('.message-menu-list').getByText('React',{exact:true}));
       } else {
         await incoming.hover();

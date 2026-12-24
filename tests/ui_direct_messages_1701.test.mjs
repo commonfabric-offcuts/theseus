@@ -8,7 +8,7 @@ test('private rows order by sequence, group locally, and separate days and hour 
     id: 'm' + seq, seq, sent_ms: +at + minutes * 60000, author_id: seq >= 6 ? 'peer' : 'me',
   })).reverse(), 'me', 'm3', new Date(2026, 11, 22, 4));
   assert.deepEqual(rows.map(row => row.item.seq), [0,1,2,3,4,5,6,7]);
-  assert.deepEqual(rows.map(row => row.group), ['first','last','first','middle','last','single','single','single']);
+  assert.deepEqual(rows.map(row => row.group), ['first','last','single','first','last','single','single','single']);
   assert.deepEqual(rows.filter(row => row.day).map(row => row.day), ['Yesterday','Today','Today']);
   assert.deepEqual(rows.filter(row => row.unread).map(row => row.item.id), ['m3']);
   assert.deepEqual(rows.filter(row => !row.mine).map(row => row.item.id), ['m6','m7']);
@@ -26,4 +26,17 @@ test('reply excerpts work across page boundaries, respect removals and count Uni
   assert.equal(parentExcerpt(item, {body:'🙂'.repeat(61)}), '🙂'.repeat(60));
   assert.equal(parentExcerpt(item, {body:'new\nwords'}), 'new words');
   assert.equal(parentExcerpt(item, {removal:{}}), 'Message unavailable');
+  for (const flag of ['reply_to_removal','reply_to_withheld','reply_to_withdrawn']) {
+    const terminal = {...item, [flag]:true};
+    assert.equal(parentExcerpt(terminal), 'Message unavailable');
+    assert.equal(parentExcerpt(terminal, {body:'old words'}), 'Message unavailable');
+  }
+});
+
+test('unread, parent and missing history lines each break the adjacent corners', () => {
+  const messages = Array.from({length:6}, (_, seq) => ({
+    id:'m'+seq, seq, sent_ms:seq*60000, author_id:'me', reply_to:seq === 3 ? 'm0' : null,
+  }));
+  const rows = bubbleRows(messages, 'me', 'm1', new Date(), new Map([[4, {}]]));
+  assert.deepEqual(rows.map(row => row.group), ['single','first','last','single','first','last']);
 });

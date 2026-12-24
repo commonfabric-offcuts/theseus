@@ -57,8 +57,12 @@ def main():
 
             if "--preview" not in sys.argv:
                 parent = at(yesterday - timedelta(days=2), "An early message about the garden")
-                for n in range(36):
-                    at(yesterday - timedelta(hours=8, minutes=36 - n), f"Earlier message {n}")
+                count = 336 if "--history" in sys.argv else 36
+                for n in range(count):
+                    at(yesterday - timedelta(hours=8, minutes=count - n), f"Earlier message {n}")
+                if "--history" in sys.argv:
+                    withdrawal = post(dm, "Should we plant the extras?", "ask", "owner")
+                    at(yesterday - timedelta(hours=5), "Start of excerpt " + "many words " * 104 + "End of complete message")
                 at(yesterday - timedelta(hours=4), "Long message " + "g" * 300)
                 at(yesterday - timedelta(hours=3), "https://example.org/" + "a" * 300)
                 at(yesterday - timedelta(hours=2), "A reply across pages", parent=parent)
@@ -112,6 +116,8 @@ def main():
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")
                     answer = case.view("owner", "workspaces")
+                elif request["method"] == "withdraw":
+                    answer = case.committed(case.command("message.withdraw", target={"message_id": withdrawal}))
                 elif request["method"] == "mention":
                     key = owner_signal.NOTICE + "mention:" + request["message"] + ":other-reader"
                     result = case.sql("SELECT value FROM metadata WHERE key=?", (key,))

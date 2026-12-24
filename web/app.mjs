@@ -263,7 +263,7 @@ const status = what => showLine($('app-status'), what);
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
 let healthLight = null, releaseToasts = null, offeredBuild = null;
-let personPage = null, directMessages = null;
+let personPage = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
 let updatesLagging = false;
 let cardReplyRequest = 0;
@@ -2530,7 +2530,7 @@ function clearScrolledRoom() {
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
   // The transcript keeps its own top row or follows the bottom.
-  if (directMessages) return paint();
+  if (views?.directMessages) return paint();
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -3754,7 +3754,7 @@ function loadedAfter(list, before, last) {
 // topic opened, or further back as more became unread (TopicViews.line); faded
 // where it is once nothing holds it (TopicViews.held).
 function placeLine() {
-  if (directMessages) return paintDirectMessages();
+  if (views.directMessages) return paintDirectMessages();
   const list = $('messages'), state = stackState(list);
   if (singleDossier?.enabled) {
     state.newLine?.remove();
@@ -3776,8 +3776,8 @@ function placeLineAfresh() {
   views.placeAfresh();
 }
 function paintDirectMessages() {
-  if (!directMessages || topicUnavailable || retired) return;
-  directMessages.paint(views.messages, views.line?.id, views.olderCursor !== null);
+  if (!views.directMessages || topicUnavailable || retired) return;
+  views.directMessages.paint(views.messages, views.line?.id, views.olderCursor !== null, views.windowGaps);
 }
 
 function createBubble(item) {
@@ -3799,8 +3799,8 @@ function createBubble(item) {
 
 const messageCards = {
   paintBody(card, item, { adoption, pinCurrent }) {
-    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent || directMessages ? true : 'feed',
-      editableCode: !pinCurrent && !directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent || views.directMessages ? true : 'feed',
+      editableCode: !pinCurrent && !views.directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
       displayRules: displayRules() }));
     // The same design can be visible in the feed, a dossier pin and a message pin.
     if (pinCurrent && item.design) words.id = 'pin-words-' + crypto.randomUUID();
@@ -4337,7 +4337,7 @@ function paintViews(kind, reactionId = null) {
     return;
   }
   if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
-  if (directMessages && kind === 'messages') {
+  if (views.directMessages && kind === 'messages') {
     arrivalsForFeed = null;
     releaseWindowReferences();
     paintDirectMessages();
@@ -4352,7 +4352,7 @@ function paintViews(kind, reactionId = null) {
     if (item && entry) {
       const card = cardIn(entry);
       paintAnswerLinks(card, item);
-      if (!directMessages && item.added_edit_asks?.length) {
+      if (!views.directMessages && item.added_edit_asks?.length) {
         paintAwaiting(card, item);
         keepListAnchor(() => feedOf().updateReading([reactionId]), null, { openingActs: true });
       }
@@ -4389,7 +4389,7 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => {
       let affected = coverIds;
       const redraw = () => { affected = null; stackMessages(); };
-      if (coverIds && !directMessages) feedOf().updateReading(coverIds, redraw);
+      if (coverIds && !views.directMessages) feedOf().updateReading(coverIds, redraw);
       else redraw();
       paintMessageUpdates(affected);
       if (affected) paintReaderTitle();
@@ -4402,6 +4402,7 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
     keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true });
+    if (views.directMessages) paintDirectMessages();
     noteRead(); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).
@@ -4638,7 +4639,7 @@ function releaseWindowReferences() {
   }
   forgetStackMessages($('messages'), retained); stackFeed?.forgetMessages(retained);
 }
-async function readWindowGap(gap, arrival = false) {
+async function readWindowGap(gap, arrival = false, forward = false) {
   if (retired || topicUnavailable || registry.disposed || authorityReviewPending()) return false;
   const request = ++windowReadSerial, currentViews = views, currentTopic = topic, access = listAccessEpoch, generation = registry.generation;
   const windowReadStart = views.windowKnowledge;
@@ -4647,8 +4648,13 @@ async function readWindowGap(gap, arrival = false) {
   const foreground = registry.cleanup.foreground();
   try {
     const page = checkedView(await foreground.read(options => api.view('topic_messages', {
-      topic_id: currentTopic.id, audience: 'all', direction: 'before', cursor: gap.before, limit: 30 }, options)), bootstrap.instance_id);
+      topic_id: currentTopic.id, audience: 'all', direction: forward ? 'after' : 'before',
+      // Include the lower boundary in an ascending read so TopicViews can
+      // join the existing run even when global sequence numbers have gaps.
+      cursor: forward ? gap.after - 1 : gap.before, limit: 30 }, options)), bootstrap.instance_id);
     if (!current()) return false;
+    if (views.directMessages) return views.messagesPage(page, { anchored:true, contiguous:!forward,
+      cursor:forward ? Number.MAX_SAFE_INTEGER : gap.before, windowEpoch:views.windowEpoch, windowReadStart });
     const wanted = page.items.filter(item => item.seq > gap.after).at(-1);
     if (wanted) windowTargets.add(wanted.id);
     try {
@@ -4677,7 +4683,7 @@ async function readWindowGap(gap, arrival = false) {
 }
 function paintWindowGaps() {
   if (singleDossier?.enabled) { if (windowGapHost) windowGapHost.hidden = true; return; }
-  if (!views?.windowOptions) return;
+  if (!views?.windowOptions || views.directMessages) return;
   windowGapHost ??= node('nav', undefined, 'topic-window-gaps');
   const feed = $('messages'), dossierPaging = views.dossierPaging;
   windowGapHost.setAttribute('aria-label', dossierPaging ? 'Topic dossier pages' : 'More topic messages');
@@ -4908,7 +4914,7 @@ function syncDossierHeads() {
   if (views.windowOptions) releaseWindowReferences();
 }
 function stackMessages() {
-  if (directMessages) return paintDirectMessages();
+  if (views.directMessages) return paintDirectMessages();
   syncDossierHeads(); feedOf().arrange(); paintDossierSourceStatus(); paintWindowGaps(); paintDossierGaps(); paintSubmittedWriting();
 }
 function paintStarredStatus() {
@@ -5566,7 +5572,7 @@ function queueReadingPaint(id) {
   batch.ids.add(id);
 }
 function paintReadChanges(ids) {
-  if (directMessages) return;
+  if (views.directMessages) return;
   const messages = feedMessages();
   ids = [...new Set(ids)].filter(id => messages?.has(id));
   if (!ids.length) return;
@@ -5592,7 +5598,7 @@ const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id
 // Each loaded card's read look, agent talk, reply arrow and the dots on the
 // reader's own message while it waits for a reply, as they now stand.
 function paintCardReading(id = null, messages = views?.messages) {
-  if (directMessages) return;
+  if (views.directMessages) return;
   if (!views) return;
   const { kindOf } = whisperPeople();
   if (id === null) learnAnswered(messages, bootstrap.actor, kindOf);
@@ -5734,8 +5740,13 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
       const groups = new Set(dossier && page.next_cursor === null
         ? page.items.filter(item => item.dossier_exchange?.labelled).map(item => item.dossier_exchange.id) : []);
       const grouped = groups.size > 1;
+      const earlier = views.directMessages && !dossier && page.items[0]?.seq < Math.min(...[...views.messages.values()].map(item => item.seq));
       const applied = views.messagesPage(page, { anchored: true, cursor, windowReadStart, sparse: dossier,
-        ...(dossier && views.dossierPaging ? { draw: false } : {}) });
+        ...(earlier || dossier && views.dossierPaging ? { draw: false } : {}) });
+      if (applied && earlier) {
+        views.olderCursor = page.next_cursor;
+        views.paintMessages();
+      }
       if (applied && dossier) {
         views.dossierPaging?.replies.set(id, page.next_cursor);
         if (grouped) stackState($('messages')).exchangeViews.delete(id);
@@ -5749,10 +5760,10 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
   waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
-  if (directMessages && !windowOnly && current()) {
+  if (views.directMessages && !windowOnly) {
+    if (!current() || serial !== landingSerial) return false;
     personPage.show('messages');
-    await directMessages.jump(id);
-    return messageEntries.has(id);
+    return views.directMessages.jump(id, () => current() && serial === landingSerial);
   }
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
@@ -7650,11 +7661,12 @@ async function toggleMark() {
 function openMessageMore(item, more, anchor = more, at = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
-  const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
-  const bubble = directMessages && messageEntries.get(item.id);
-  if (bubble?.querySelector('.emoji-add')) choices.unshift({ label:'React', glyph:'add',
+  const bubble = anchor?.closest?.('.dm-bubble');
+  if (bubble && (item.removal || item.withdrawal || item.withheld)) return;
+  const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true, direct: Boolean(bubble) });
+  if (bubble?.querySelector?.('.emoji-add')) choices.unshift({ label:'React', glyph:'add',
     act: () => bubble.querySelector('.emoji-add')?.click() });
-  const keep = menu?.keepChoice?.(item);
+  const keep = !bubble && menu?.keepChoice?.(item);
   if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
   // A floating card keeps its keyboard action even after the feed unloads its dossier.
@@ -7717,7 +7729,7 @@ async function openDossierReply(item, anchor, presentation = null) {
     if (!registry.isSourceCurrent(presentation)) return;
     return reader.reply({ kind: 'message', id: item.id });
   }
-  if (directMessages && item.topic_id === topic?.id) return replyInCard(item.id, messageEntries.get(item.id));
+  if (anchor?.closest?.('.dm-bubble') && item.topic_id === topic?.id) return replyInCard(item.id, messageEntries.get(item.id));
   if (!coverWritingAvailable(item.topic_id)) return;
   const id = item.id;
   // A dossier on a shelf can be read and answered there without changing
@@ -7728,7 +7740,7 @@ async function openDossierReply(item, anchor, presentation = null) {
 }
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
-function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false, messageOnly = false } = {}) {
+function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null, dossier = false, messageOnly = false, direct = false } = {}) {
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
@@ -7748,7 +7760,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     }
   }
   items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
-  const filing = available && !ended && (remote || !topic?.archived) &&
+  const filing = !direct && available && !ended && (remote || !topic?.archived) &&
     (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
   if (!messageOnly && !remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
@@ -7795,7 +7807,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
       if (!messageOnly && (remote || pipelineRow?.on)) items.push({ label: 'Add to pipeline', glyph: 'pipeline',
         act: () => fromSource(() => pipelineAddFor === null ? openPipelineAdd() : closePipelineAdd(true)) });
     }
-    if (remote || !messageEdit && item.topic_id === topic.id) items.push({ label: 'Start a new dossier', glyph: 'new-dossier',
+    if (remote || !direct && !messageEdit && item.topic_id === topic.id) items.push({ label: 'Start a new dossier', glyph: 'new-dossier',
       act: () => fromSource(p => startNewDossier(p, inReader)) });
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
@@ -8620,7 +8632,7 @@ function learnQuestionState({ message_id, question }) {
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
-  if (waitingChanged && !directMessages) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
+  if (waitingChanged && !views.directMessages) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
@@ -9049,8 +9061,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: directMessages ? true : 'feed',
-        editableCode: !directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: views.directMessages ? true : 'feed',
+        editableCode: !views.directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
         displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
@@ -10564,6 +10576,14 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
   // this one. Those transient positions are not a person's reading place.
   unreadLandingBusy = true;
   try {
+    if (views.directMessages && current()) {
+      personPage.show('messages');
+      if (!wanted) return views.directMessages.show();
+      if (!await views.directMessages.jump(wanted.id, current) || !current()) return;
+      const card = messageEntries.get(wanted.id);
+      if (card) marks.read(act, () => current() && card.isConnected && document.activeElement === card && onScreen(card));
+      return true;
+    }
     if (!wanted) return;
     const id = wanted.id;
     const inDossier = () => !dossier || views.messages.get(id)?.stack_position?.root_id === dossier;
@@ -11875,6 +11895,7 @@ async function initialize() {
   const partner = privatePartner(topic, result.participants, bootstrap.actor);
   if (partner) {
     dossierHeads = null;
+    $('messages').dataset.direct = '';
     personPage = buildPersonPage(partner, topic.id);
   }
   railTag = savedRailTag();
@@ -12288,7 +12309,7 @@ async function initialize() {
     ...topicWritingCallbacks(),
     captureCenterPost,
     pending: (_p, _editor, item) => {
-      if (directMessages && _p === registry.inline) { directMessages.show(); return false; }
+      if (views.directMessages && _p === registry.inline) { views.directMessages.show(); return false; }
       const single = stackFeed?.singleDossierWorkflow?.view;
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic' && single?.enabled) {
@@ -12559,9 +12580,9 @@ async function initialize() {
     },
     say: (words, id) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === id) { reader.notice(words); reader.paintOrigin(registry.current.source); } },
     recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
+  mountFeedFences($('messages'));
   watchReadingIntent(document);
   if (!partner) {
-    mountFeedFences($('messages'));
     keepLineRoom($('main'), $('messages'));
     watchListAnchor();
   }
@@ -12857,12 +12878,12 @@ async function initialize() {
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
-    if (partner && target.closest('button,video,summary,.message-edit-in-card')) return null;
+    if (target.closest('.dm-bubble') && target.closest('button,video,summary,.message-edit-in-card,[data-dm-unavailable]')) return null;
     if (target.closest('[data-thumb-chip], [data-attachment-menu], a, input, textarea, select, [contenteditable]')) return null;
     const section = target.closest('.reply-stack');
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
-  }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false, guardSheetRelease: Boolean(partner) });
+  }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false, guardSheetRelease: $('messages').dataset?.direct !== undefined });
   $('messages').addEventListener('contextmenu', messageContextMenu);
   window.addEventListener('pagehide', cancelDossierHold);
   $('start-from-message').setAttribute('aria-expanded', 'false');
@@ -12997,20 +13018,24 @@ async function initialize() {
   });
   wakeOnPress($('messages'));
   if (partner) {
-    directMessages = new DirectMessages({
+    views.directMessages = new DirectMessages({
       list:$('messages'), viewer:bootstrap.actor, entries:messageEntries, create:createBubble,
       remove: card => { dropCardDocuments(card); dropCardImages(card); forgetReadEntry(card); card.remove(); },
       current: () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending(),
       older: () => listPage('messages', true),
+      lookup: id => views.messages.get(id),
+      locate: (id, current) => loadAnchoredMessagePage(id, { current, windowReadStart:views.windowKnowledge }),
+      connect: (gap, forward) => readWindowGap(gap, false, forward),
+      open: (id, card) => run(() => openMessageReader(id, card)),
       reply: (id, card, opener) => run(() => replyInCard(id, card, undefined, opener)),
-      edit: id => run(() => editMessageInCard(id)),
+      edit: id => mayEdit(views.messages.get(id), editRights()) && run(() => editMessageInCard(id)),
       more: (id, anchor) => {
         const item = views.messages.get(id);
         if (item) openMessageMore(item, anchor);
       }, failed,
     });
-    olderFeed = directMessages;
-    inline.dockDirect(directMessages.bottom, personPage.name ?? topic.title.split(' ')[0]);
+    olderFeed = views.directMessages;
+    inline.dockDirect(views.directMessages.bottom, personPage.name ?? topic.title.split(' ')[0]);
   } else olderFeed = new OlderFeed({ feed: $('messages'),
     end: dossierPaging ? () => windowGapHost?.querySelector('[data-window-gap="dossiers"]') : null,
     ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
@@ -13057,7 +13082,6 @@ async function initialize() {
   // card the page has already counted.
   const initialLanding = async () => {
     singleDossierStarted = true;
-    if (directMessages && !anchored && !pageAnchor && !atUnread) directMessages.show();
     if (singleDossier?.enabled) {
       const serial = landingSerial, access = listAccessEpoch;
       const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch;
@@ -13090,6 +13114,7 @@ async function initialize() {
         openingPage: fresh() ? messageAnswer : null });
       return;
     }
+    if (views.directMessages && !anchored && !pageAnchor && !atUnread) views.directMessages.show();
     if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || notebookReturning()) return;
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
@@ -13210,7 +13235,7 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (!directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
+  if (!views.directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;
@@ -14289,7 +14314,7 @@ function buildPersonPage(id, dm = null) {
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
     send: pipelineSend, open: openDestination, refresh: () => panes.outline?.reload(new Set(['counts'])),
     withdraw: message => withdrawals.withdraw({ id: message }),
-    messagesShown: () => directMessages?.show(),
+    messagesShown: () => views?.directMessages?.show(),
     nameChanged: name => inline?.setDirectName(name),
     counts: () => {
       const { unread, wait_counts, needs_you } = topic ? topicWithWaitCounts(topic) : {};
