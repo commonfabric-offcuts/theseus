@@ -128,6 +128,9 @@ async function exercise(browser, key, width, look) {
     // On the Records-capable projection an unread Tell retires just
     // Run now. Pause and the original scheduled time remain available.
     if (slot(upcoming, 'keeps').can_ask_again) {
+      // Scrolling the next Wiki into view can put its Run now under the
+      // last tap. Chromium correctly suppresses a second tap at that spot.
+      if (phone) await page.waitForTimeout(550);
       const records = await mutate(row('Harbor routes wiki').locator('.upcoming-run'), 'wiki.tell_keeper');
       assert.equal(records.wiki_id, ids.keeps);
       assert.deepEqual(report.commands.at(-1).args, { ask_again: true });
