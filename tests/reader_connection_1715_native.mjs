@@ -131,6 +131,8 @@ try {
         try { await client.view('topic_messages', {}, { signal: abort.signal }); }
         catch (error) { showLine(line, error); }
       }
+      // Sample before a concurrent successful refresh can clear the warning.
+      if (mode === 'sheet') return document.querySelector('.connection-panel').innerText;
       return { hidden: line.hidden, text: line.innerText, tone: document.querySelector('.connection-dot').dataset.state };
     }, mode);
     record.failure = await inject('busy');
@@ -138,8 +140,7 @@ try {
     await press(dot);
     await panel.waitFor();
     // Exercise a second failure while the sheet is already open.
-    await inject('busy');
-    record.sheet = await panel.innerText();
+    record.sheet = await inject('sheet');
     await shot('sheet');
     if (!before) {
       assert.ok(record.failure.hidden);
@@ -166,7 +167,18 @@ try {
     record.retry = await retry.locator('[data-retry-send=yes]').innerText();
     assert.match(record.retry, /Didn't send|Not sent/);
     assert.equal(await retry.locator('textarea[id$="writing-body"]').inputValue(), draft);
+    record.retryLayout = await retry.evaluate(editor => {
+      const line = editor.querySelector('[data-retry-send=yes]');
+      const chip = editor.querySelector('.who-chip').getBoundingClientRect();
+      const send = editor.querySelector('.compose-send').getBoundingClientRect();
+      const rect = line.getBoundingClientRect();
+      return { below: rect.top >= Math.max(chip.bottom, send.bottom),
+        rows: Math.round(rect.height / parseFloat(getComputedStyle(line).lineHeight)),
+        fits: line.scrollWidth <= line.clientWidth + 1 && rect.right <= innerWidth,
+        aligned: Math.abs(chip.y + chip.height / 2 - send.y - send.height / 2) < 2 };
+    });
     await shot('send');
+    if (!before && phone) assert.deepEqual(record.retryLayout, { below: true, rows: 1, fits: true, aligned: true });
     const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' && r.request().postDataJSON().kind === 'message.send');
     await press(retry.locator('.compose-send'));
     assert.equal((await (await receipt).json()).status, 'committed');

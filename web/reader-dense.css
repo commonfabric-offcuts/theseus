@@ -127,6 +127,14 @@ dialog#reader[open]:not([data-card-reply]){
   &.card-reply-composer .reply-height:hover{background:var(--soft);color:var(--ink)}
   @media(max-width:760px){
     &.card-reply-composer>.compose-head{column-gap:.25rem}
+    /* A failed Reader send restores its draft in the card reply. Give
+       that instruction its own row, even inside a narrow message. */
+    &.card-reply-composer>.compose-head:has(>.save-status>[data-retry-send=yes]){
+      flex-wrap:wrap;
+      &>.who-chip{flex:1 1 0;max-width:max-content}
+      &>.compose-actions{margin-inline-start:auto}
+      &>.save-status{order:11;flex:1 0 100%;margin-inline:0;justify-content:flex-start}
+    }
     &.card-reply-composer:not([data-full-field]) .reply-height{display:none}
     &.card-reply-composer>.compose-head>.save-status:has(>:is([data-save=saved],[data-save=saving])){
       flex:none;min-width:.8rem

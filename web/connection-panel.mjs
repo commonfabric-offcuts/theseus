@@ -5,6 +5,8 @@ import { activeToastScope } from './toast-tray.mjs';
 
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const at = time => localTime.format(time);
+const interval = ({ start, end }) => Math.floor(start / 60000) === Math.floor(end / 60000)
+  ? at(start) : at(start) + '–' + at(end);
 const elapsed = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
 const phone = '(max-width: 760px)';
 
@@ -199,7 +201,7 @@ export class ConnectionPanel {
     this.state.dataset.state = tone;
     this.title.textContent = title;
     this.detail.textContent = tone === 'good'
-      ? last ? 'Last interruption ' + at(last.start) + '–' + at(last.end) : ''
+      ? last ? 'Last interruption ' + interval(last) : ''
       : refreshOnly ? 'Since ' + at(began) + (live ? '. Live updates are on.' : '.')
       : 'Since ' + at(began) + '. ' + (held ? 'Trying again by itself; your writing is kept.'
         : 'Live updates are paused; you can still send.');

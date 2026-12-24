@@ -169,3 +169,39 @@ test('1715 a busy HTTP 200 Reader view keeps its type without changing command r
   showLine(notices[0], receipt.error);
   assert.equal(notices[0].hidden, false);
 });
+
+test('1715 interrupted connections show a single time only within the same minute', t => {
+  const { owner, panel } = setup(t);
+  const start = Date.UTC(2026, 5, 3, 18, 25, 10);
+  owner.last = { start, end: start + 2000 };
+  owner.paint();
+  assert.doesNotMatch(panel.detail.textContent, /–/);
+  assert.match(panel.detail.textContent, /^Last interruption .+/);
+  owner.last = { start, end: start + 60000 };
+  owner.paint();
+  assert.match(panel.detail.textContent, /^Last interruption .+–.+/);
+});
+
+test('1715 a lost write or upload stays by its composer even with a live feed', async t => {
+  const { panel, notices } = setup(t);
+  const api = new Api('fixture', () => { throw new TypeError('network detail'); });
+  const command = await failure(api.command({ kind: 'message.send' }));
+  const upload = await failure(api.upload({ kind: 'media.upload' }, new Blob(['image'])));
+  for (const line of notices) {
+    for (const error of [command, upload]) {
+      assert.equal(error.status, 0);
+      assert.ok(!error.view && !error.timedOut);
+      showLine(line, error);
+      assert.equal(line.hidden, false);
+      assert.equal(line.textContent, error.message);
+      assert.equal(panel.view.rows.length, 0);
+      answered();
+      assert.equal(line.textContent, error.message);
+    }
+    const lostRead = await read(() => { throw new TypeError('lost read'); });
+    showLine(line, [lostRead, Error('Keep the selected file.', { cause: upload })]);
+    assert.equal(line.textContent, 'Keep the selected file.');
+    assert.equal(panel.view.rows.length, 1);
+    answered();
+  }
+});

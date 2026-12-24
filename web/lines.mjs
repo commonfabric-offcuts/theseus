@@ -92,7 +92,8 @@ function composerFeedback(doc, given) {
     if (!failure(part)) return true;
     const attempt = attemptOf(part);
     if (attempt?.cancelled || isReadCancellation(part)) return false;
-    if (!unreached(part) && !failedRefresh(part)) return true;
+    const read = attempt?.view || attempt?.timedOut;
+    if (!read || !unreached(part) && !failedRefresh(part)) return true;
     if (!latest || latest.at < attempt.at) latest = attempt;
     return false;
   });
@@ -116,6 +117,12 @@ export function showLine(element, what, { inline, tone, owner } = {}) {
   if (given.some(failure) && connectionRows.has(doc) && element.matches?.('.composer > .notice')) {
     given = composerFeedback(doc, given);
     if (!given.some(failure) && given.every(words)) return;
+    // The remaining failures belong to the action. A live feed cannot
+    // confirm a write or upload, so it must not hide its local explanation.
+    connection.delete(element);
+    delete element.dataset.unreached;
+    paint(element, given);
+    return;
   }
   const failures = given.filter(failure);
   const refreshes = connectionRows.has(element) ? failures.filter(failedRefresh) : [];
