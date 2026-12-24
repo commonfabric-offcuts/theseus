@@ -486,6 +486,23 @@ class RoutePinCase(effects.EffectCleanupCase):
                     self.rejected(action, "ROUTE_PIN_INVALID")
             self.assertEqual(self.snapshot(), baseline)
 
+    def test_fenced_setup_preserves_authority_refusal_and_closes(self):
+        self.ready()
+        def change_mode(db, sql):
+            if sql == "PRAGMA synchronous=EXTRA":
+                self.path.chmod(0o644)
+
+        try:
+            with observed_connections(after=change_mode) as seen:
+                with self.assertRaises(AuthorityError) as caught:
+                    self.read()
+        finally:
+            self.path.chmod(0o600)
+        self.assertEqual(caught.exception.code, "AUTHORITY_CHANGED")
+        self.assertEqual([db.close_calls for db in seen["handles"]], [1])
+        self.fence_released()
+        self.assertEqual(self.read(), self.expected_pin())
+
     def test_read_durability_refusal_is_typed_after_cleanup(self):
         self.ready()
         baseline = self.snapshot()
