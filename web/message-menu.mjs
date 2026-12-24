@@ -276,6 +276,8 @@ export class MessageMenu {
         return;
       }
       const card = cardIn(entry), pill = replyPill(card);
+      // Bubble buttons already own their action, including the excerpt link.
+      if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
       if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
@@ -729,6 +731,7 @@ export class MessageMenu {
   // its light and keyboard actions. Only new shows messages outside the folder.
   barless(entry = this.lit) {
     const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
+    if (card?.classList.contains('dm-bubble')) return true;
     if (card?.closest('.message-window') && card.dataset.folded === 'true') return true;
     if (!section || card.closest('.only-new')) return false;
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
@@ -878,6 +881,7 @@ export class MessageMenu {
       } else thumb?.remove();
     }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
+    if (card.classList.contains('dm-bubble')) return;
     const feedPill = this.host.contains(card) && !unframed && !item.withheld && !item.removal && !item.withdrawal;
     let line = card.querySelector(':scope > .message-reactions');
     if (!line && feedPill) {
@@ -912,6 +916,7 @@ export class MessageMenu {
     button.removeAttribute('title');
   }
   cardToolState(card, item) {
+    if (card.classList.contains('dm-bubble')) return { full:false, pop:false };
     const waiting = card.dataset.endRead && card.dataset.endRead !== 'failed';
     const full = !waiting && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
