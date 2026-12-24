@@ -1568,18 +1568,19 @@ class Conversation:
         return self._open_dossier_page(db, actor, topic, args)
 
     def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
-        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots
+        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, notice_read_counts, open_list_items, page_roots, sleeping_rows
 
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         before = cursor_key(args.get("cursor"))
+        sleeping = [] if before is None else None
         notice_summary = [] if before is None and args.get("include_notices") and not args.get("one_dossier") else None
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, before,
                                      include_kept=True, context=context, tag=tag, binding=self.binding,
-                                     collect_open=notice_summary)
+                                     collect_open=notice_summary, collect_snoozed=sleeping)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots else None
         question_counts = {} if args.get("one_dossier") else None
-        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots else ({}, {})
+        waits, wakes = self._dossier_list_waits(db, actor, topic, question_counts) if roots or sleeping else ({}, {})
         items = open_list_items(db, actor, topic, roots[:limit], waits, wakes,
                                 include_placement=True, include_notices=args.get("include_notices", False),
                                 newest_unread=question_counts is not None, stars=stars)
@@ -1594,6 +1595,8 @@ class Conversation:
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                   "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
+        if sleeping and not topic["archived"] and topic["replaced_by"] is None and self._closed(db, topic["workspace_id"]) is None:
+            result["snoozed"] = sleeping_rows(db, actor, topic, sleeping)
         if notice_summary is not None:
             if len(roots) > limit:
                 result.update(notice_read_counts(db, actor, topic, notice_summary, waits, wakes,

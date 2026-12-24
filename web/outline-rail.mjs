@@ -1538,6 +1538,7 @@ export class OutlineRail {
   // holds it in its outcome. The row keeps the focus; a screen reader hears
   // where it went.
   reorder(row, delta) {
+    if (this.folderSelection?.moves?.attention(row.el)) return;
     if (row.el.parentElement?.dataset?.topicGroup === 'done') {
       this.tree.say('Done topics are sorted by completion time.');
       return;
@@ -1915,6 +1916,7 @@ export class OutlineRail {
             outcome.folders.dispose();
           }
         }
+        this.folderSelection?.moves?.paint(outcome.id, level?.rail);
         if (this.folderSelection?.outcome === outcome) this.folderSelection.paint();
         this.topicRename?.position();
         this.tree.soon();
