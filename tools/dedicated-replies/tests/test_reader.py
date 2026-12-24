@@ -294,7 +294,9 @@ class Intake(unittest.TestCase):
             wait_for(lambda: second in self.records())
             self.assertEqual(set(self.records()), {first, second})
             self.configure(enabled=False)
-            wait_for(lambda: not json.loads(public.read_bytes())["enabled"] and not self.records())
+            # The reader can unlink entries between listing and opening them.
+            wait_for(lambda: not json.loads(public.read_bytes())["enabled"] and
+                     not any(p.stem != "status" for p in self.queue.glob("*.json")))
         finally:
             if service.poll() is None:
                 service.terminate()
