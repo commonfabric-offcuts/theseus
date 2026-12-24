@@ -124,7 +124,7 @@ enum PlainRun {
         }
 
         mutating func scalar(_ type: String) throws {
-            guard ["c", "i", "q", "f", "d"].contains(type), try symbol() == type else { throw Fault.invalidRecord }
+            guard ["c", "i", "q", "Q", "f", "d"].contains(type), try symbol() == type else { throw Fault.invalidRecord }
             let tag = try byte()
             let size: Int
             switch tag {
@@ -132,7 +132,7 @@ enum PlainRun {
             case 0x82: size = 4
             case 0x83 where type == "d": size = 8
             case 0x83 where type == "f": size = 4
-            case 0x87 where type == "q": size = 8 // Foundation's wide signed integer
+            case 0x87 where type == "q" || type == "Q": size = 8 // Foundation's wide integer
             case 0...127, 0x92...0xff: size = 0
             default: throw Fault.invalidRecord
             }

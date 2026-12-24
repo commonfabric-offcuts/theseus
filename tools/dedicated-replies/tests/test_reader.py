@@ -570,6 +570,14 @@ class Intake(unittest.TestCase):
         self.assertEqual({k: v["text"] for k, v in self.records().items()},
                          {k: "Meet tomorrow" for k in keys})
 
+    def test_unsigned_integer_attributes(self):
+        self.activate()
+        keys = {self.append(None, attributedBody=s) for s in STREAMS[25:27]}
+        self.assertEqual(len(keys), 2)
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()},
+                         {k: "Meet tomorrow" for k in keys})
+
     def test_invalid_wide_integer_framing(self):
         self.activate()
         original = STREAMS[17]

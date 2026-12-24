@@ -57,5 +57,10 @@ int main(void) {
                 }
             }
         }
+        for (NSNumber *number in @[@(1ULL << 63), @(UINT64_MAX)]) {
+            id s = [[NSAttributedString alloc] initWithString:@"Meet tomorrow" attributes:@{@"Big": number}];
+            NSData *data = [NSArchiver archivedDataWithRootObject:s];
+            puts([data base64EncodedStringWithOptions:0].UTF8String);
+        }
     }
 }
