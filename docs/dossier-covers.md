@@ -494,9 +494,12 @@ flags `can_run`, `can_skip` and `can_pause`. The `target` gives the action's
 `root_id`, `action_id` and `cover_revision`, the Wiki's `wiki_id`, or the
 snooze's `message_id`, `snooze_kind` and `until_ms` for a guarded wake.
 
-Each `workspace_topics` row includes a `coming_up` list with the first three
-entries from now until just before 24 hours from now. These entries carry
-only `what`, `next_ms`, `waiting` and the waiting Ask's ID when present.
+On `workspace_topics` pages and incremental `changes` rows, `coming_up` lists
+the first three entries from now until just before 24 hours from now.
+Each entry carries `kind`, `what`, `next_ms` and `waiting`. A waiting action
+also carries its confirmation’s `ask_id`. Only a `snooze` entry includes
+`snooze_kind` (`ask` or `preview`), copied from the target without exposing
+the rest of the target.
 
 ### Running a cover action
 

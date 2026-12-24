@@ -240,6 +240,9 @@ def attach(store, db, actor, rows, timers):
     for item in _items(store, db, actor, timers, now, topics={row["id"] for row in rows}, end=now + DAY):
         clock = clocks[item["topic_id"]]
         if len(clock) < 3:
-            clock.append({key: item[key] for key in ("what", "next_ms", "waiting", "ask_id") if key in item})
+            entry = {key: item[key] for key in ("kind", "what", "next_ms", "waiting", "ask_id") if key in item}
+            if item["kind"] == "snooze":
+                entry["snooze_kind"] = item["target"]["snooze_kind"]
+            clock.append(entry)
     for row in rows:
         row["coming_up"] = clocks[row["id"]]
