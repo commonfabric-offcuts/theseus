@@ -1,4 +1,4 @@
-import { unreached, unanswered, answeredAfter, refreshedAfter, attemptOf, heard, isBusy, readMessage } from './api.mjs';
+import { unreached, unanswered, answeredAfter, refreshedAfter, attemptOf, heard, isBusy, isReadCancellation, readMessage } from './api.mjs';
 import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
@@ -36,9 +36,9 @@ export const lineText = what => [...new Set(parts(what).filter(words).map(part =
 const connection = new Map();
 const connectionRows = new WeakMap();
 
-// Only the registered rail lines can hand a failed refresh to Connection.
+// Registered rail lines and composer notices can hand a failed refresh to Connection.
 // Commands, access refusals and notices with actions stay with their owner.
-function failedRefresh(error) {
+export function failedRefresh(error) {
   const at = attemptOf(error);
   return Boolean(at?.view) && at.status !== 401 && at.status !== 403 &&
     (at.status >= 500 || at.details?.error?.code === 'REQUEST_UNCONFIRMED' || isBusy(at));
@@ -83,12 +83,46 @@ const settle = (element, { given, at, refresh }) => {
 };
 heard(() => { for (const [element, line] of connection) settle(element, line); });
 
+// Reader, inline and cloned reply composers share a single refresh warning.
+// Key it by document so a late answer never retains a detached composer or
+// clears an independent send refusal. Leave actions and real refusals local.
+function composerFeedback(doc, given) {
+  let latest;
+  const local = given.filter(part => {
+    if (!failure(part)) return true;
+    const attempt = attemptOf(part);
+    if (attempt?.cancelled || isReadCancellation(part)) return false;
+    const read = attempt?.view || attempt?.timedOut;
+    if (!read || !unreached(part) && !failedRefresh(part)) return true;
+    if (!latest || latest.at < attempt.at) latest = attempt;
+    return false;
+  });
+  if (latest && !refreshedAfter(latest.at) && latest.at >= (connection.get(doc)?.at ?? 0)) {
+    const line = { at: latest.at, refresh: readMessage(latest.view) };
+    connection.set(doc, line);
+    settle(doc, line);
+  }
+  return local;
+}
+
 export function showLine(element, what, { inline, tone, owner } = {}) {
   let given = parts(what);
   if (given.length && element.parentElement?.id === 'page-notices') {
+    given = given.filter(part => !attemptOf(part)?.cancelled);
     given = given.filter(part => !attemptOf(part)?.checking && !reportScriptFault(part));
     // A background script fault should leave any current notice alone.
     if (!given.length) return;
+  }
+  const doc = element.ownerDocument;
+  if (given.some(failure) && connectionRows.has(doc) && element.matches?.('.composer > .notice')) {
+    given = composerFeedback(doc, given);
+    if (!given.some(failure) && given.every(words)) return;
+    // The remaining failures belong to the action. A live feed cannot
+    // confirm a write or upload, so it must not hide its local explanation.
+    connection.delete(element);
+    delete element.dataset.unreached;
+    paint(element, given);
+    return;
   }
   const failures = given.filter(failure);
   const refreshes = connectionRows.has(element) ? failures.filter(failedRefresh) : [];

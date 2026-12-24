@@ -123,14 +123,27 @@ def _has_prior_return(db, actor, topic, root, through, seq, roots):
         "WHERE o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=:root "
         "AND m.topic_id=:topic AND m.seq<:seq AND " + VISIBLE + " AND " + ARCHIVE_RETURN,
         keys).fetchone()
-    if row is not None:
-        try:
-            if roots.root(row["id"]) == root:
-                return True
-        except Refusal as error:
-            if error.code != "STACK_CHANGED":
-                raise
-            # An old rank can point into an unrelated, irregular dossier.
+    try:
+        if row is not None and roots.root(row["id"]) == root:
+            return True
+        # When the archive is recent, avoid walking its entire history.
+        # Apply the limit to raw topic rows so even hidden traffic is bounded.
+        limit = 64
+        recent = db.execute(
+            "SELECT CASE WHEN " + ARCHIVE_RETURN + " AND " + VISIBLE + " THEN m.id END "
+            "FROM messages m INDEXED BY topic_messages "
+            "WHERE m.topic_id=:topic AND m.seq>:through AND m.seq<:seq ORDER BY m.seq DESC LIMIT :limit",
+            dict(keys, limit=limit)).fetchall()
+        candidates = [row[0] for row in recent if row[0] is not None]
+        roots.prefetch(candidates)
+        if any(roots.root(mid) == root for mid in candidates):
+            return True
+        if len(recent) < limit:
+            return False
+    except Refusal as error:
+        if error.code != "STACK_CHANGED":
+            raise
+        # A rank or recent reply can point into an unrelated, irregular dossier.
     # A reset or split can leave no usable rank witness. Seek only members of
     # this dossier and stop as soon as a qualifying earlier reply is found.
     return db.execute(
@@ -138,10 +151,10 @@ def _has_prior_return(db, actor, topic, root, through, seq, roots):
         "WHERE m.seq<:seq AND " + ARCHIVE_RETURN + " LIMIT 1", keys).fetchone() is not None
 
 
-def published(db, readers, message):
-    """Only this publication's roots/readers are touched, inside its publication transaction."""
-    from .dossier_feed import _archived
+def published(db, readers, message, recipients):
+    """Position this publication and return the people whose deliveries stay quiet in Archive."""
     from .stacks import StackRoots, MEMBERS
+    quiet = set()
     topic, seq = message['topic_id'], message['seq']
     addressees, answers = message['addressees'], message['answers']
     for actor in readers:
@@ -158,9 +171,8 @@ def published(db, readers, message):
             " (SELECT json_extract(value,'$.enabled') FROM metadata WHERE key=?)",
             (root, actor, _STEADY_KEY + actor)).fetchone()
         if not trashed:
-            if steady:
-                if actor not in addressees and actor != answers:
-                    continue
+            directed = actor in addressees or actor == answers
+            if steady and directed:
                 prior = db.execute(
                     "SELECT json_extract(value,'$.through') FROM message_acts "
                     "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
@@ -170,16 +182,26 @@ def published(db, readers, message):
                 if not _has_prior_return(db, actor, topic, root, prior[0], seq, roots):
                     raise_to_top(db, actor, topic, root, seq)
                 continue
-            if actor not in addressees and actor != answers:
+            if not directed:
+                # Steady order never moves for a general reply. Only an
+                # actual broadcast delivery can still need settling here.
+                if steady and (addressees or actor not in recipients):
+                    continue
                 below = db.execute(
                     "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
                     "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1) "
                     "FROM actors WHERE id=? AND kind='human'", (root, actor, actor)).fetchone()
                 if below and below[0] is not None:
-                    # A general reply only moves a dossier if an earlier
-                    # directed reply has already returned it.
-                    if addressees or _archived(db, actor, topic, root, below[0], {"roots": roots, "human_reader": True}):
+                    if addressees:  # Between others, already settled by the caller.
                         continue
+                    # A saved aside survives a return. Only suppress New
+                    # while the canonical dossier is still hidden.
+                    if not _has_prior_return(db, actor, topic, root, below[0], seq, roots):
+                        if actor in recipients:
+                            quiet.add(actor)
+                        continue
+                if steady:
+                    continue
             raise_to_top(db, actor, topic, root, seq)
             continue
         # Trash keeps its previous archival and Undo semantics.
@@ -194,6 +216,7 @@ def published(db, readers, message):
                 {"root": root, "actor": actor, "through": aside[0], "seq": seq}).fetchone()
             if not earlier:
                 returning(db, actor, topic, root)
+    return quiet
 
 
 def placed(db, actor, message, value):
