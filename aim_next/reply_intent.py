@@ -152,10 +152,18 @@ def _authored_parts(body):
         yield _without_emphasis(WORD_SPACE.sub(" ", "\n".join(paragraph)).strip(" "))
 
 
-def reply_intent(body, attachments=()):
-    """Return Tell, Ask, or None when the words leave intent unclear."""
+def reply_words(body):
+    """Use the same authored words for an answer and for an ordinary reply."""
     words = " ".join(_authored_parts(body))
-    words = MENTIONS.sub("", WORD_SPACE.sub(" ", words.lower()).strip(" "))
+    return MENTIONS.sub("", WORD_SPACE.sub(" ", words.lower()).strip(" "))
+
+
+def reply_intent(body, attachments=()):
+    return words_intent(reply_words(body), attachments)
+
+
+def words_intent(words, attachments):
+    """Return Tell, Ask, or None when the words leave intent unclear."""
     if ASK_WORDS.search(words):
         return "ask"
     if not attachments and ACK_WORDS.fullmatch(words):

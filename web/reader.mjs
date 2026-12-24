@@ -1367,7 +1367,8 @@ export class Reader {
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
   answering() {
-    return replyChoiceContext(this.source, this.sessions?.reply?.context?.topicId);
+    const topicId = this.sessions?.reply?.context?.topicId;
+    return replyChoiceContext(this.source, topicId, this.callbacks.directTopic?.(topicId));
   }
   // Where the reply is posted when that is not the message's own topic, or
   // null: { name: "the conversation", note: what going there means }. The who
