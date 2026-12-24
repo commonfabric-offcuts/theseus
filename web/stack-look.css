@@ -2875,6 +2875,12 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   letter-spacing: .1em;
   text-transform: uppercase;
 }
+.for-you-list > .for-you-group-show {
+  display: block;
+  margin: .2rem .35rem;
+  color: var(--muted);
+  font-size: .8rem;
+}
 .for-you-scope[hidden], .for-you-list-row[hidden] { display: none; }
 .for-you-scope-link {
   padding: .3rem .35rem;
