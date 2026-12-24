@@ -1035,6 +1035,13 @@ to other outcomes. Release notices are available in the sheet and the
 desktop window. The outline's waiting light and outcome counts still show
 work elsewhere.
 
+The `for_you` view accepts `workspace_ids` to select 1–64 distinct outcomes.
+Use this list on its own, without `workspace_id` or `exclude_workspace_id`.
+Only list requests return `counts`, the number of visible waits in each
+selected outcome before pagination, including zeros. `count` totals the
+selected waits and `elsewhere` counts waits outside the list. Checking,
+snoozes, answers and notices follow the selection and stay out of wait totals.
+
 For other clients, `exclude_workspace_id` filters out an outcome before
 paging and `release_only: true` narrows a release-aware read to notices.
 An `outcome_light` read with `oldest_wait: true` still returns the outcome's

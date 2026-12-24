@@ -373,8 +373,9 @@ ORDER BY (k.topic_id=:topic) DESC,k.id,f.id LIMIT 1
 
 # Every candidate starts at the reader's pending group indexes. Only direct
 # replies to the reader's questions can contribute to For you.
+_ANSWER_INCLUDED = "t.workspace_id IN (SELECT value FROM json_each(:workspaces))"
 _ANSWER_WORKSPACE = (
-    " AND (:workspace IS NULL OR t.workspace_id=:workspace)"
+    " AND (:workspaces IS NULL OR " + _ANSWER_INCLUDED + ")"
     " AND (:excluded_workspace IS NULL OR t.workspace_id<>:excluded_workspace)"
 )
 _ANSWER_TOPICS = """
@@ -455,7 +456,10 @@ _ANSWER_PAGE = (
     " SELECT total.answer_count,page.* FROM (SELECT count(*) AS answer_count FROM answers) total"
     " LEFT JOIN page ON 1 ORDER BY page.seq DESC"
 )
-_SCOPED_ANSWER_TOPICS = "SELECT :topic UNION SELECT id FROM (" + _WIKI_TOPICS + ")"
+_SCOPED_ANSWER_TOPICS = (
+    "SELECT scope.id FROM (SELECT :topic AS id UNION SELECT id FROM (" + _WIKI_TOPICS + ")) scope"
+    " WHERE :workspaces IS NULL OR EXISTS (SELECT 1 FROM topics t WHERE t.id=scope.id AND " + _ANSWER_INCLUDED + ")"
+)
 _ANSWER_QUERIES = {scoped: _answer_tags(topics) + _ANSWER_ROWS
                    for scoped, topics in ((False, _ANSWER_TOPICS), (True, _SCOPED_ANSWER_TOPICS))}
 
@@ -480,9 +484,10 @@ def answer_dismissals(args):
     return dismissed
 
 
-def discussion_answers(db, actor, *, workspace=None, excluded_workspace=None, topic=None,
+def discussion_answers(db, actor, *, workspaces_json=None, excluded_workspace=None, topic=None,
                        dismissed=None, before=None, window=False, quiet=()):
-    params = dict(actor=actor, quiet=json.dumps(sorted(quiet)), held_after=_held_after(), workspace=workspace, excluded_workspace=excluded_workspace,
+    params = dict(actor=actor, quiet=json.dumps(sorted(quiet)), held_after=_held_after(),
+                  workspaces=workspaces_json, excluded_workspace=excluded_workspace,
                   topic=topic, dismissed=json.dumps(dismissed or {}), before=before, limit=21)
     # Most readers have no pending discussion replies.
     if not db.execute("SELECT 1 FROM delivery_groups INDEXED BY eligible_groups"

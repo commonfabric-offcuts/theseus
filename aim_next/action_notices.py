@@ -168,7 +168,7 @@ def completed(db, root, action, active, result):
                (key, _json(notice)))
 
 
-def pending(db, actor, workspace, excluded_workspace, excluded_root, *, quiet=()):
+def pending(db, actor, workspaces_json, excluded_workspace, excluded_root, *, quiet=()):
     # Seek this reader's pending keys, then check the exact reply, sighting
     # and current topic access. Never walk the topic or its cover history.
     prefix = _prefix(actor)
@@ -184,14 +184,15 @@ def pending(db, actor, workspace, excluded_workspace, excluded_root, *, quiet=()
         "CROSS JOIN operations op ON op.actor_id=run.author_id AND op.id=run.operation_id AND op.kind='action.run' "
         "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
         "WHERE n.key>=:prefix AND n.key<:upper AND t.replaced_by IS NULL AND m.private_to IS NULL "
-        "AND run.reply_to IS NOT :excluded_root AND (:workspace IS NULL OR w.id=:workspace) "
-        "AND w.id IS NOT :excluded AND " + ("w.id NOT IN (SELECT value FROM json_each(:quiet)) AND " if quiet else "") +
+        "AND run.reply_to IS NOT :excluded_root AND w.id IS NOT :excluded AND " +
+        ("w.id IN (SELECT value FROM json_each(:workspaces)) AND " if workspaces_json is not None else "") +
+        ("w.id NOT IN (SELECT value FROM json_each(:quiet)) AND " if quiet else "") +
         READABLE +
         " AND " + ACTIVE + " AND EXISTS (SELECT 1 FROM metadata s WHERE s.key="
         "'action-unseen:'||hex(m.topic_id)||':'||hex(:actor)||':'||printf('%019d',m.seq) "
         "AND s.value=m.id) "
         "ORDER BY json_extract(n.value,'$.at_ms') DESC,n.key LIMIT 20",
-        dict(prefix=prefix, upper=upper, actor=actor, workspace=workspace, excluded=excluded_workspace,
+        dict(prefix=prefix, upper=upper, actor=actor, workspaces=workspaces_json, excluded=excluded_workspace,
              excluded_root=excluded_root, quiet=_json(list(quiet))))
     items = []
     for value, topic, outcome, author, root, action, launched in rows:
