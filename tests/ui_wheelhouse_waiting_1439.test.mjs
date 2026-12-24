@@ -5,7 +5,13 @@ import { installDocument } from './targets-dom.mjs';
 
 function render(t) {
   const { document, Node } = installDocument(t);
-  Object.defineProperty(Node.prototype, 'ownerDocument', { value: document });
+  Object.defineProperties(Node.prototype, {
+    ownerDocument: { value: document },
+    classList: { get() { return {
+      add: name => { this.className += ' ' + name; },
+      contains: name => this.matches('.' + name),
+    }; } },
+  });
   return (prompt, ask = {}) => waitingQuestion(document, { message_id: 'a1', ...ask }, prompt, 1);
 }
 
@@ -14,6 +20,7 @@ test('waiting questions use the visible words for emphasis, code and named links
   assert.equal(question.textContent, 'Open the draft at the lake?');
   for (const [tag, label] of [['strong', 'Open'], ['em', 'the'], ['code', 'draft'], ['a', 'the lake']])
     assert.equal(question.querySelector(tag).textContent, label);
+  assert.ok(question.querySelector('code').querySelector('.inline-code-copy'));
   const link = question.querySelector('a');
   assert.equal(link.href, 'https://example.test/map');
   assert.equal(link.target, '_blank');

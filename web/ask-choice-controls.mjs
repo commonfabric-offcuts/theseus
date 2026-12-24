@@ -779,7 +779,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
     if (showQuestion) {
       const question = doc.createElement('p');
       question.className = 'ask-choice-question';
-      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { inlineCode: true });
+      literalWords(question, withoutInlineEmphasis(row.text), row.revision, { copyCode: true });
       panel.append(question);
     }
     if (review?.line && review.position === 'before') panel.append(review.line);
