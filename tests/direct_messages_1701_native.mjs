@@ -1,0 +1,265 @@
+// Run from either checkout. The fixture and driver belong to the candidate,
+// but the server serves the modules and Core of the working directory.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
+const before = process.argv.includes('--before');
+const preview = process.argv.includes('--preview');
+const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
+const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
+const build = pencilBuild(['person-pages.css', 'inline-composer.mjs', ...before ? [] : ['direct-messages.mjs']]);
+await mkdir(out, {recursive:true});
+const browser = await launcher.launch(engine === 'chromium' ? {executablePath:process.env.AIM_CHROME} : {});
+const failures = [];
+async function check(width, look) {
+  const label = engine + '-' + width + '-' + look;
+  if (!new RegExp(filter).test(label)) return;
+  const phone = width === 390;
+  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : []]);
+  const fixture = fixtureControl(child);
+  const page = await browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
+    isMobile:phone, colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
+  const report = {label, before, browser:browser.version(), errors:[], mentions:[], reads:[]};
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', error => report.errors.push(error.stack || error.message));
+  page.on('response', async r => {
+    if (r.url().endsWith('/api/media/upload') && !r.ok()) console.log(label,r.status(),(await r.text()).slice(0,200));
+  });
+  page.on('request', r => {
+    if (new URL(r.url()).pathname === '/api/view') {
+      const {name,args} = r.postDataJSON();
+      if (name === 'topic_messages') report.reads.push([args.direction,args.cursor,args.limit]);
+    }
+  });
+  await page.addInitScript(value => localStorage.setItem('theseus-look',value), look);
+  const shot = name => page.screenshot({path:join(out,label + '-' + name + '.png')});
+  const press = el => phone ? el.tap() : el.click();
+  const bubbles = page.locator('#messages > .dm-bubble');
+  const find = text => bubbles.filter({hasText:text});
+  const field = page.locator('#inline-writing-body');
+  const send = async (input, words, click = false) => {
+    await input.fill(words);
+    const committed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/command' &&
+      r.request().postDataJSON().kind === 'message.send');
+    if (click === 'reply') await press(page.locator('.card-reply-composer button[id$="-send"]:enabled'));
+    else if (click) await press(page.locator('#inline-send:enabled'));
+    else await input.press('Enter');
+    const receipt = await (await committed).json();
+    assert.equal(receipt.status,'committed',JSON.stringify(receipt.error));
+    const id = receipt.result.message_id;
+    const notice = await fixture.control({method:'mention',message:id});
+    assert.equal(notice?.recipient,'other-reader');
+    assert.equal(notice.message_id,id);
+    report.mentions.push(id);
+    await page.locator('.dm-bubble[data-id="' + id + '"]').waitFor();
+  };
+  try {
+    const data = await fixture.control({method:'ready'});
+    await page.goto(data.origin + '/?topic=' + data.dm);
+    await page.locator('body[data-ready=true] .person-message:enabled').waitFor();
+    report.assets = await verifyPencilBuild(page,build);
+    if (before) {
+      await page.locator('#messages .reply-stack').first().waitFor();
+      assert.equal(await bubbles.count(),0);
+      await shot('original');
+    } else {
+      await field.waitFor();
+      await find('receipts tonight').waitFor();
+      await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, preview ? 10 : 30);
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      await shot('open');
+      assert.equal(await page.locator('#messages .reply-stack,#messages .dossier-cover,#messages .message-author').count(),0);
+      assert.equal(await field.getAttribute('placeholder'),'Message Maya');
+      assert.equal(await page.locator('.person-tells:visible,.open-dossiers-count:visible').count(),0);
+      assert.ok(report.reads.some(([direction,cursor]) => direction === 'before' && cursor == null));
+      report.layout = await page.evaluate(() => {
+        const list = document.querySelector('#messages'), all = [...list.querySelectorAll('.dm-bubble')];
+        const pill = document.querySelector('#inline-composer').getBoundingClientRect();
+        const send = document.querySelector('#inline-send').getBoundingClientRect();
+        const rows = all.map(el => {
+          const rect = el.getBoundingClientRect(), css = getComputedStyle(el);
+          return {seq:+el.dataset.seq, mine:el.classList.contains('own-message'), title:el.title,
+            group:el.dataset.group, radius:[css.borderTopLeftRadius,css.borderTopRightRadius,css.borderBottomRightRadius,css.borderBottomLeftRadius].map(parseFloat),
+            x:rect.x, right:rect.right, width:rect.width, top:rect.top, bottom:rect.bottom, fill:css.backgroundColor,
+            overflow:el.querySelector(".message-preview").scrollWidth - el.querySelector(".message-preview").clientWidth};
+        });
+        return {rows, pageWidth:document.scrollingElement.scrollWidth, column:list.clientWidth,
+          times:[...list.querySelectorAll('.dm-time')].map(el => el.textContent), unread:list.querySelector('.dm-unread')?.nextElementSibling?.textContent,
+          pill:pill.toJSON(), send:send.toJSON(), hit:document.elementFromPoint(send.x+send.width/2,send.y-3)?.id};
+      });
+      const {rows, times, column, pill, send:arrow, unread, pageWidth, hit} = report.layout;
+      assert.ok(column <= 760 && pageWidth <= width);
+      assert.ok(times.some(t => t.startsWith('Today')) && times.some(t => t.startsWith('Yesterday')));
+      assert.match(unread ?? '', /bulb planting/);
+      assert.equal(arrow.width,phone ? 36 : 34);
+      if (phone) assert.equal(hit,'inline-send');
+      assert.ok(rows.at(-1).bottom <= pill.y && rows.at(-1).bottom > pill.y - 55);
+      for (const [n,row] of rows.entries()) {
+        assert.ok(!n || row.seq > rows[n-1].seq);
+        assert.ok(row.title && row.overflow <= 1 && row.width <= column * (phone ? .8 : .68) + 1, JSON.stringify(row));
+        assert.equal(row.fill,row.mine ? 'rgb(43, 111, 227)' : look === 'paper' ? 'rgb(233, 233, 235)' : 'rgb(38, 38, 40)');
+      }
+      assert.ok(rows.at(-2).right > rows.at(-1).right);
+      assert.ok(rows.at(-2).radius[1] < rows.at(-2).radius[2] && rows.at(-3).radius[2] < rows.at(-3).radius[1]);
+      assert.ok(Math.abs(rows.at(-2).top - rows.at(-3).bottom - 2) < 1);
+      if (preview) {
+        assert.deepEqual(report.errors,[]);
+        report.passed = true;
+        console.log(label,'preview PASS');
+        return;
+      }
+      // Hold the server response while measuring the first visible row.
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/view', async route => {
+        const {name,args} = route.request().postDataJSON();
+        if (name === 'topic_messages' && args.direction === 'before' && args.cursor) await held;
+        await route.continue();
+      });
+      const more = page.waitForRequest(r => new URL(r.url()).pathname === '/api/view' &&
+        r.postDataJSON().name === 'topic_messages' && r.postDataJSON().args.direction === 'before' && r.postDataJSON().args.cursor);
+      await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
+      await more;
+      const anchor = await bubbles.first().getAttribute('data-id');
+      const anchorTop = async () => (await page.locator('.dm-bubble[data-id="' + anchor + '"]').boundingBox()).y;
+      const top = await anchorTop();
+      release();
+      await find('An early message').waitFor();
+      await page.unroute('**/api/view');
+      report.scrollShift = await anchorTop() - top;
+      assert.ok(Math.abs(report.scrollShift) < 2, 'scroll shift ' + report.scrollShift);
+      await press(page.locator('.dm-parent').first());
+      await page.locator('.dm-bubble:focus').filter({hasText:'An early message'}).waitFor();
+      await page.evaluate(() => window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:'instant'}));
+      const ownId = await find('Great. Send').getAttribute('data-id');
+      const own = page.locator('.dm-bubble[data-id="' + ownId + '"]');
+      if (phone) { await own.tap(); await own.tap(); }
+      else await own.dblclick();
+      await own.locator('.message-edit-in-card').waitFor();
+      await own.locator('.message-edit-in-card .message-edit-field').fill('Great. Send a picture tomorrow?');
+      await press(own.locator('[data-act=save]'));
+      await own.locator('.message-edit-in-card').waitFor({state:'hidden'});
+      await own.locator('.message-preview').filter({hasText:'picture tomorrow'}).waitFor();
+      const incoming = find('receipts tonight');
+      if (phone) {
+        await incoming.scrollIntoViewIfNeeded();
+        // The edit shrinks the page. A scroll during a hold must cancel it.
+        await page.evaluate(() => new Promise(resolve => {
+          let settled;
+          const reset = () => {
+            clearTimeout(settled);
+            settled = setTimeout(() => {
+              document.removeEventListener('scroll',reset,true);
+              resolve();
+            },200);
+          };
+          document.addEventListener('scroll',reset,true);
+          reset();
+        }));
+        const box = await incoming.boundingBox();
+        const x = box.x+20, y = box.y+12;
+        if (engine === 'chromium') {
+          const touch = await page.context().newCDPSession(page);
+          await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+          await page.waitForTimeout(610);
+          await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+          await touch.detach();
+        } else {
+          // Playwright WebKit has tap but no held touch API.
+          await incoming.evaluate(async (bubble, {x,y}) => {
+            const pointer = kind => bubble.dispatchEvent(new PointerEvent(kind, {
+              bubbles:true, cancelable:true, pointerId:3, pointerType:'touch', isPrimary:true, clientX:x, clientY:y,
+            }));
+            pointer('pointerdown');
+            await new Promise(resolve => setTimeout(resolve,610));
+            pointer('pointerup');
+            bubble.dispatchEvent(new Event('touchend',{bubbles:true,cancelable:true}));
+          }, {x,y});
+          report.simulatedHold = true;
+        }
+        await page.locator('.message-menu-list .menu-heading').waitFor();
+        await shot('hold');
+        await press(page.locator('.message-menu-list').getByText('React',{exact:true}));
+      } else {
+        await incoming.hover();
+        await shot('hover');
+        assert.ok((await incoming.locator('.dm-reply').boundingBox()).x >= (await incoming.boundingBox()).x + (await incoming.boundingBox()).width);
+        await incoming.locator('.emoji-add').click();
+      }
+      await press(page.locator('.emoji-picker-browse button:visible').first());
+      await incoming.locator('.emoji-chip, [data-thumb-chip].mine').first().waitFor();
+      await shot('react');
+      if (!phone) {
+        await own.hover();
+        await own.locator('.dm-reply').click();
+        const reply = own.locator('.card-reply-composer textarea[id$="-writing-body"]');
+        await reply.waitFor();
+        await own.locator('.who-chip').filter({hasText:'To Maya Chen · private'}).waitFor();
+        await shot('reply');
+        await send(reply, 'Following up on my own message', 'reply');
+        await page.locator('.dm-parent').filter({hasText:'picture tomorrow'}).waitFor();
+      }
+      const baseTop = (await field.boundingBox()).y;
+      await field.fill('Draft line\n'.repeat(8));
+      assert.ok((await field.boundingBox()).y < baseTop - 50);
+      await field.fill('');
+      await send(field,'One private message');
+      await send(field,'And another message',true);
+      await field.evaluate(field => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 360;
+        canvas.height = 180;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#62aebe';
+        ctx.fillRect(0,0,360,180);
+        const png = canvas.toDataURL().split(',')[1];
+        const data = new DataTransfer();
+        data.items.add(new File([Uint8Array.from(atob(png),c => c.charCodeAt(0))],'pasted.png',{type:'image/png'}));
+        const paste = new Event('paste',{bubbles:true,cancelable:true});
+        Object.defineProperty(paste,'clipboardData',{value:data});
+        field.dispatchEvent(paste);
+      });
+      await page.locator('#inline-attachments img').first().waitFor();
+      await press(page.locator('#inline-plus-button'));
+      const pick = page.waitForEvent('filechooser');
+      await press(page.locator('#inline-choose-image'));
+      await (await pick).setFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('Private notes')});
+      await page.locator('#inline-attachments').getByText('notes.txt',{exact:false}).first().waitFor();
+      await page.locator('#inline-attachments .image-open').filter({hasText:'pasted.png · Ready'}).waitFor();
+      await page.locator('#inline-attachments .image-open[aria-label*="notes.txt · Ready"]').waitFor();
+      await send(field,'Both attachments');
+      await find('Both attachments').locator('.card-document').waitFor();
+      await find('Both attachments').locator('img').waitFor();
+      await shot('sent');
+    }
+    await page.locator('body[data-ready=true]').waitFor();
+    await press(page.locator('#person-shared'));
+    await press(page.locator('.person-topics .person-shared-row').filter({hasText:'Signage'}).first());
+    await page.locator('#messages .reply-stack').first().waitFor();
+    assert.equal(await bubbles.count(),0);
+    assert.deepEqual(report.errors,[]);
+    report.passed = true;
+    console.log(label,'PASS');
+  } catch (error) {
+    await shot('failure').catch(()=>{});
+    report.error = String(error.stack || error);
+    failures.push(label);
+    console.error(label,report.error,report.errors);
+  } finally {
+    await page.close();
+    child.stdin.end();
+    await fixture.exit;
+    await writeFile(join(out,label+'.json'),JSON.stringify(report,null,2));
+  }
+}
+try {
+  for (const width of [1440,390]) for (const look of ['black','paper']) await check(width,look);
+} finally { await browser.close(); }
+assert.deepEqual(failures,[]);

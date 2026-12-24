@@ -176,6 +176,7 @@ body[data-person-page] #messages > .wh-topic .wh-first { display:none }
   overflow-anchor: none;
 }
 :root[data-look=paper] #messages[data-direct] { --dm-peer: #e9e9eb; --dm-text: #111 }
+body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-person],.open-dossiers-count),
 body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
 body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-pins, .feed-filters, #agent-coordination-show),
 #messages[data-direct] #new-message-sheet:not([open]), #messages[data-direct][hidden] { display:none }
@@ -216,7 +217,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   display:block; max-height:none; min-width:0; overflow:visible; padding:0; margin:0;
   font:inherit; color:inherit; overflow-wrap:anywhere; white-space:pre-wrap; mask:none;
 }
-#messages[data-direct] .dm-bubble .message-preview :is(p,.md-paragraph) { margin:0; font:inherit; color:inherit }
+#messages[data-direct] .dm-bubble .message-preview :is(p,.md-p) { margin:0; font:inherit; color:inherit }
 #messages[data-direct] .dm-bubble .message-preview pre { max-width:100%; overflow:auto; white-space:pre-wrap }
 #messages[data-direct] .dm-bubble .message-preview a { color:inherit; text-decoration:underline; white-space:normal }
 #messages[data-direct] .dm-bubble.own-message .message-preview :is(code,.inline-code) {
@@ -266,7 +267,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 }
 #messages[data-direct] #inline-composer :is(.compose-head,.compose-actions) { display:contents }
 #messages[data-direct] #inline-composer :is(.sheet-close,.pencil-destination,.who-chip,.taller-field,.to-note,
-  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has([data-sign=saved])) { display:none }
+  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has([data-save=saved])) { display:none }
 #messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
   grid-column:1/-1; min-width:0;
 }
@@ -285,7 +286,11 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {
   #messages[data-direct] { --dm-width:80% }
-  #messages[data-direct] #inline-send { width:36px; height:36px }
+  /* The shared mobile rule requires a 44px target. The transparent
+     extension below supplies it outside the 36px painted circle. */
+  #messages[data-direct] #inline-composer :is(#inline-plus-button,#inline-send) {
+    min-width:36px!important; min-height:36px!important; width:36px; height:36px;
+  }
   #messages[data-direct] .dm-bubble:not(:focus-visible) :is(.dm-actions,.emoji-add) { visibility:hidden }
 }
 @media(pointer:coarse) {

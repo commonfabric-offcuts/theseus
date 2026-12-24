@@ -1,7 +1,9 @@
 """Serve synthetic shared work and private writing from the checkout under test."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
+from unittest.mock import patch
 from pathlib import Path
 import sys
 from threading import Thread
@@ -9,6 +11,7 @@ from threading import Thread
 ROOT = Path.cwd()
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+from aim_next import owner_signal
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from test_people_1624 import PeopleCase
@@ -33,8 +36,44 @@ def main():
                 "body": body, "intent": intent, "addressees": to,
             }, {"topic_id": topic}, actor=actor))["message_id"]
 
-        tell = post(dm, "The school gate opens late on Saturdays.")
-        incoming = post(dm, "Can we move the bulb planting to 10 AM?", "ask")
+        bubbles = "--bubbles" in sys.argv
+        if bubbles:
+            # Synthetic Signal destination, no transport or runner. Assert the
+            # actual queued mention for every browser send below.
+            settings = patch.object(owner_signal, "configured_senders", side_effect=lambda path, instance, ids=None:
+                             {"other-reader": True} if ids is None or "other-reader" in ids else {})
+            settings.start()
+            case.addCleanup(settings.stop)
+            yesterday = datetime.now().replace(hour=14, minute=58, second=0, microsecond=0) - timedelta(days=1)
+            today = yesterday + timedelta(days=1)
+
+            def at(when, body, actor="owner", parent=None):
+                args = {"body": body, "intent": "tell",
+                        "addressees": ["other-reader" if actor == "owner" else "owner"]}
+                if parent:
+                    args["reply_to"] = parent
+                with patch("aim_next.conversation._now_ms", return_value=int(when.timestamp() * 1000)):
+                    return case.committed(case.command("message.post", args, {"topic_id": dm}, actor=actor))["message_id"]
+
+            if "--preview" not in sys.argv:
+                parent = at(yesterday - timedelta(days=2), "An early message about the garden")
+                for n in range(36):
+                    at(yesterday - timedelta(hours=8, minutes=36 - n), f"Earlier message {n}")
+                at(yesterday - timedelta(hours=4), "Long message " + "g" * 300)
+                at(yesterday - timedelta(hours=3), "https://example.org/" + "a" * 300)
+                at(yesterday - timedelta(hours=2), "A reply across pages", parent=parent)
+            at(yesterday, "Can we move the bulb planting to 10 AM on Saturday?", "other-reader")
+            at(yesterday + timedelta(minutes=2), "Yes, 10 works. I’ll bring the trowels and the kneeling pads.")
+            at(yesterday + timedelta(minutes=4), "Perfect. The school gate opens late on Saturdays.", "other-reader")
+            at(yesterday + timedelta(minutes=5), "Good to know, thanks.")
+            at(today, "Are we still on for Saturday?")
+            at(today + timedelta(minutes=2), "Yes! I'll bring coffee for everyone.", "other-reader")
+            at(today + timedelta(minutes=3), "Also, the bulbs arrived. 120 tulips and 60 daffodils.", "other-reader")
+            at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
+            at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
+            at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+        tell = None if bubbles else post(dm, "The school gate opens late on Saturdays.")
+        incoming = None if bubbles else post(dm, "Can we move the bulb planting to 10 AM?", "ask")
         outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
         activity = post("t1", "The sign shop needs the artwork by Thursday.")
         shared = post("t1", "Can we use blue for the signs at 10 AM?", "ask")
@@ -73,6 +112,10 @@ def main():
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")
                     answer = case.view("owner", "workspaces")
+                elif request["method"] == "mention":
+                    key = owner_signal.NOTICE + "mention:" + request["message"] + ":other-reader"
+                    result = case.sql("SELECT value FROM metadata WHERE key=?", (key,))
+                    answer = json.loads(result[0][0]) if result else None
                 elif request["method"] == "people":
                     answer = case.people()
                 else:

@@ -2529,6 +2529,8 @@ function clearScrolledRoom() {
   anchorWatch?.interaction.rebase();
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null, pictureStrip = null, holdHeader = false, openingActs = null, centerFold = null } = {}) {
+  // The transcript keeps its own top row or follows the bottom.
+  if (directMessages) return paint();
   // A refresh can paint after the port moved but before its scroll event.
   if (!anchorDepth) {
     writingPlaceScrolled();
@@ -3797,8 +3799,8 @@ function createBubble(item) {
 
 const messageCards = {
   paintBody(card, item, { adoption, pinCurrent }) {
-    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent ? true : 'feed',
-      editableCode: !pinCurrent && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+    const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent || directMessages ? true : 'feed',
+      editableCode: !pinCurrent && !directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
       displayRules: displayRules() }));
     // The same design can be visible in the feed, a dossier pin and a message pin.
     if (pinCurrent && item.design) words.id = 'pin-words-' + crypto.randomUUID();
@@ -7650,7 +7652,7 @@ function openMessageMore(item, more, anchor = more, at = null) {
   const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
   const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
   const bubble = directMessages && messageEntries.get(item.id);
-  if (bubble?.querySelector('.emoji-add')) choices.unshift({ label:'React', glyph:'thumb',
+  if (bubble?.querySelector('.emoji-add')) choices.unshift({ label:'React', glyph:'add',
     act: () => bubble.querySelector('.emoji-add')?.click() });
   const keep = menu?.keepChoice?.(item);
   if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
@@ -9047,8 +9049,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const preview = card.querySelector(':scope > .message-preview');
     const keepingWhole = reader?.card === card && item.preview;
     if (preview && !keepingWhole) {
-      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: 'feed',
-        editableCode: mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+      formatWords(preview, item.body, cardWordOptions(item, { revision: revisionOf(item), copyFences: directMessages ? true : 'feed',
+        editableCode: !directMessages && mayEdit(item, editRights()), showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true,
         displayRules: displayRules() }));
       preview.classList.remove('scroll-in-place');
       const cue = card.querySelector(':scope > .message-preview-cue');
@@ -12557,10 +12559,12 @@ async function initialize() {
     },
     say: (words, id) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === id) { reader.notice(words); reader.paintOrigin(registry.current.source); } },
     recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
-  mountFeedFences($('messages'));
-  keepLineRoom($('main'), $('messages'));
   watchReadingIntent(document);
-  watchListAnchor();
+  if (!partner) {
+    mountFeedFences($('messages'));
+    keepLineRoom($('main'), $('messages'));
+    watchListAnchor();
+  }
   const layer = $('message-windows');
   if (layer && dossierPaging) {
     const windowTopic = topic.id, windowViews = views;
@@ -12853,11 +12857,12 @@ async function initialize() {
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
+    if (partner && target.closest('button,video,summary,.message-edit-in-card')) return null;
     if (target.closest('[data-thumb-chip], [data-attachment-menu], a, input, textarea, select, [contenteditable]')) return null;
     const section = target.closest('.reply-stack');
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
-  }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false });
+  }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false, guardSheetRelease: Boolean(partner) });
   $('messages').addEventListener('contextmenu', messageContextMenu);
   window.addEventListener('pagehide', cancelDossierHold);
   $('start-from-message').setAttribute('aria-expanded', 'false');
@@ -13205,7 +13210,7 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
+  if (!directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
       !registry.disposed && topic?.id === readerTopic && listAccessEpoch === pinEpoch;

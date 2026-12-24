@@ -56,17 +56,27 @@ export class DirectMessages {
     this.lines = new Map();
     this.scroll = () => {
       if (!this.visible()) return;
+      // The scroll event from latest() can arrive after the header grows.
+      // Only a change of position can release that bottom anchor.
+      if (win.scrollY !== this.lastY)
+        this.pinned = doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32;
       const near = this.before.getBoundingClientRect().bottom;
       if (near > 0 && win.scrollY < this.lastY) this.load();
       this.lastY = win.scrollY;
     };
     win.addEventListener('scroll', this.scroll, { passive:true });
+    // The person header, images and a growing draft can change the bottom
+    // after the opening paint. Follow only while reading the newest row.
+    this.resize = new win.ResizeObserver(() => {
+      if (this.pinned && this.visible()) this.latest();
+    });
+    this.resize.observe(doc.body);
+    this.resize.observe(list);
   }
   visible() { return this.current() && this.doc.body.dataset.personTab === 'messages' && this.list.isConnected; }
   dispose() {
     this.win.removeEventListener('scroll', this.scroll);
-    clearTimeout(this.hold);
-    this.resize?.disconnect();
+    this.resize.disconnect();
   }
   async load() {
     if (this.fetching || this.before.hidden || !this.visible()) return;
@@ -81,6 +91,7 @@ export class DirectMessages {
   }
   latest() {
     if (!this.visible()) return;
+    this.pinned = true;
     this.win.scrollTo({ top:this.doc.scrollingElement.scrollHeight, behavior:'instant' });
     this.lastY = this.win.scrollY;
   }
@@ -117,17 +128,12 @@ export class DirectMessages {
     more.onclick = () => this.more(item.id, more);
     actions.append(reply, more);
     card.append(actions);
-    const cancel = () => { clearTimeout(this.hold); this.press = null; };
+    const cancel = () => { this.press = null; };
     card.addEventListener('pointerdown', event => {
       cancel();
       if (event.pointerType !== 'touch' || !event.isPrimary ||
           event.target.closest('button,a,input,textarea,video,summary,[contenteditable],.message-edit-in-card')) return;
-      this.press = { x:event.clientX, y:event.clientY };
-      this.hold = setTimeout(() => {
-        cancel();
-        this.tap = null;
-        if (this.visible() && card.isConnected) this.more(item.id, card);
-      }, 500);
+      this.press = { x:event.clientX, y:event.clientY, at:event.timeStamp };
     });
     card.addEventListener('pointermove', event => {
       if (this.press && Math.hypot(event.clientX-this.press.x, event.clientY-this.press.y) > 8) cancel();
@@ -135,7 +141,9 @@ export class DirectMessages {
     card.addEventListener('pointercancel', cancel);
     card.addEventListener('pointerup', event => {
       if (!this.press || event.pointerType !== 'touch') return;
+      const held = event.timeStamp - this.press.at >= 400;
       cancel();
+      if (held) { this.tap = null; return; }
       const first = this.tap;
       this.tap = {card, at:event.timeStamp, x:event.clientX, y:event.clientY};
       if (item.author_id === this.viewer && first?.card === card && event.timeStamp-first.at < 400 &&
@@ -148,7 +156,8 @@ export class DirectMessages {
   paint(messages, unread, hasEarlier) {
     const { list, doc, entries, win } = this;
     const visible = this.visible();
-    const follow = visible && this.first && doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32;
+    const follow = visible && this.first && ((this.pinned && win.scrollY === this.lastY) ||
+      doc.scrollingElement.scrollHeight - win.scrollY - win.innerHeight < 32);
     const anchor = visible && !follow && [...list.querySelectorAll('.dm-bubble')].find(card => card.getBoundingClientRect().bottom > 0);
     const top = anchor && anchor.getBoundingClientRect().top;
     this.before.hidden = !hasEarlier;
