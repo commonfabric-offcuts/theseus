@@ -15,8 +15,8 @@ import sys
 
 DIRECTORY = ".theseus-sqlite"
 FILENAME = "_sqlite3.cpython-39-darwin.so"
-SHA256 = "3d5d295019f1c9286c07136fccf3115a655ca976a65aa255a897892230de14a2"
-SOURCE_ID = "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+SHA256 = "589126ab944efcc7501ec9f112c5d86c0870f327c548d76a5c70f7582756e7b3"
+SOURCE_ID = "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985"
 
 
 def check_owned(path, kind):
@@ -44,10 +44,14 @@ def installed(parent):
     return binary
 
 
+def check_abi():
+    if sys.implementation.name != "cpython" or sys.version_info[:3] != (3, 9, 6) or sys.platform != "darwin":
+        raise RuntimeError("The guarded SQLite binding requires macOS CPython 3.9.6")
+
+
 def load(binary):
     if binary is not None:
-        if sys.implementation.name != "cpython" or sys.version_info[:3] != (3, 9, 6) or sys.platform != "darwin":
-            raise RuntimeError("The guarded SQLite binding requires macOS CPython 3.9.6")
+        check_abi()
         if "_sqlite3" in sys.modules or "sqlite3" in sys.modules:
             raise RuntimeError("SQLite was imported before the guarded runtime")
         spec = importlib.util.spec_from_file_location("_sqlite3", binary)

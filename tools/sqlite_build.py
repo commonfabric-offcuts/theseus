@@ -22,12 +22,12 @@ if __package__ in (None, ""):
 from aim_next import sqlite_runtime as runtime
 
 PYTHON = "Python-3.9.6.tar.xz"
-SQLITE = "sqlite-amalgamation-3530400.zip"
+SQLITE = "sqlite-amalgamation-3550000.zip"
 ARCHIVES = {
     PYTHON: "397920af33efc5b97f2e0b57e91923512ef89fc5b3c1d21dbfc8c4828ce0108a",
-    SQLITE: "1e71ddf93849c6a6ecf58b827c0692073d2dd7ee40196158068f7b29f422e87d",
+    SQLITE: "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
 }
-AMALGAMATION = "67f423e9ebbbdc473cbc4772c872ee6b89f31fde4ed0279a5c25d5f65c043a16"
+AMALGAMATION = "0ec0baba5c3f7d2a1b50193495f90d4336bf218d7d10ee29af0c7dedf16d3156"
 
 
 def archive(sources, name):
@@ -38,8 +38,9 @@ def archive(sources, name):
 
 
 def compile_binding(sources, work):
+    runtime.check_abi()
     wrapper = Path("Python-3.9.6/Modules/_sqlite")
-    engine = Path("sqlite-amalgamation-3530400")
+    engine = Path("sqlite-amalgamation-3550000")
     (work / wrapper).mkdir(parents=True)
     (work / engine).mkdir()
     with tarfile.open(fileobj=archive(sources, PYTHON), mode="r:xz") as python:
@@ -68,6 +69,7 @@ def compile_binding(sources, work):
 
 
 def publish(parent, name, *, sources=None, output=None):
+    parent = parent.resolve(strict=True)
     runtime.check_owned(parent, stat.S_ISDIR)
     target = parent / name
     if os.path.lexists(target):
@@ -89,15 +91,20 @@ def publish(parent, name, *, sources=None, output=None):
     return dict(result, directory=str(target), sha256=runtime.SHA256)
 
 
-def verify(root):
+def verify(root, python=sys.executable):
+    root = root.resolve(strict=True)
     # A fresh process must select the binding through the requested source
     # root, even if this tool itself ran from another checkout.
     code = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from aim_next import store
+from aim_next import admin, cli, effects_runner, serve, store
 import _sqlite3
 db = store.sqlite3.connect(':memory:')
+db.execute('create virtual table search using fts5(text)')
+db.execute('create virtual table boxes using rtree(id, lo, hi)')
+if db.execute("select json_valid('{}'), sqlite_compileoption_used('ENABLE_COLUMN_METADATA')").fetchone() != (1, 1):
+    raise RuntimeError('Missing SQLite features')
 print(json.dumps(dict(binary=_sqlite3.__file__, python=sys.executable,
                       version=store.sqlite3.sqlite_version,
                       source_id=db.execute('select sqlite_source_id()').fetchone()[0])))
@@ -106,7 +113,7 @@ db.close()
     binary = runtime.installed(root.parent)
     if binary is None:
         raise ValueError("No guarded installation for this source root")
-    facts = json.loads(subprocess.check_output([sys.executable, "-IB", "-c", code, str(root)], text=True))
+    facts = json.loads(subprocess.check_output([python, "-IB", "-c", code, str(root)], text=True, timeout=30))
     if facts["binary"] != str(binary) or facts["source_id"] != runtime.SOURCE_ID:
         raise ValueError("Source root selected another SQLite runtime")
     return dict(facts, root=str(root), sha256=runtime.SHA256)
@@ -125,13 +132,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "build":
-            output = args.output.absolute()
+            output = args.output
             result = publish(output.parent, output.name, sources=args.sources)
         elif args.action == "install":
-            result = publish(args.parent.absolute(), runtime.DIRECTORY, output=args.output)
+            result = publish(args.parent, runtime.DIRECTORY, output=args.output)
         else:
-            result = verify(args.root.resolve(strict=True))
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+            result = verify(args.root)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         parser.error(str(error))
     print(json.dumps(result, sort_keys=True))
 

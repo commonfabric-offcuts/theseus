@@ -53,7 +53,7 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed, release_speed_seed
+from tools import backup_retention, release_speed, release_speed_seed, sqlite_build
 from tools.landing import backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -190,19 +190,23 @@ def check_people_route(config, sha):
 
 def check_sqlite_runtime(config, candidate, policy):
     """Refuse a partially staged native installation before stopping any process."""
-    parents = {config.live.parent, Path(sqlite_runtime.__file__).resolve().parents[2]}
-    source = policy.get('prepared_source') or policy.get('source')
-    if source:
-        parents.add(Path(source['root']).parent)
     try:
+        guard = Path(sqlite_runtime.__file__).resolve().parents[1]
+        parents = {config.live.resolve().parent, guard.parent}
+        source = policy.get('prepared_source') or policy.get('source')
+        if source:
+            parents.add(Path(source['root']).resolve().parent)
         managed = sqlite_runtime.BINARY is not None
         if any((sqlite_runtime.installed(parent) is not None) != managed for parent in parents):
             raise Refused("deploy, server and runner must use the same SQLite runtime")
         if managed:
-            loader = runner_runtime.git(config.live, 'show', candidate + ':aim_next/sqlite_runtime.py')
-            require(loader == Path(sqlite_runtime.__file__).read_bytes(),
-                    "install the candidate SQLite guard before deploying this build")
-    except (OSError, RuntimeError, runner_runtime.Refused) as error:
+            for name in ('aim_next/sqlite_runtime.py', 'aim_next/__init__.py'):
+                loader = runner_runtime.git(config.live, 'show', candidate + ':' + name)
+                require(loader == (guard / name).read_bytes(),
+                        "install the candidate SQLite guard before deploying this build")
+            for python in dict.fromkeys((PYTHON, config.python)):
+                sqlite_build.verify(config.live, python)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, runner_runtime.Refused) as error:
         raise Refused("the guarded SQLite runtime could not be verified") from error
 
 

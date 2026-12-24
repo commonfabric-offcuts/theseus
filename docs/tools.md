@@ -11,14 +11,14 @@ missing Xcode Python alongside the other tool results.
 ## Guarded SQLite runtime
 
 The Mac serving installation uses one reviewed CPython extension. It contains
-SQLite [3.53.4](https://www.sqlite.org/releaselog/3_53_4.html), which includes
+SQLite [3.55.0](https://www.sqlite.org/releaselog/3_55_0.html), which includes
 the [WAL reset fix](https://www.sqlite.org/wal.html#the_wal_reset_bug). This
 installation does not select WAL. Existing databases stay in DELETE mode.
 The system Python and the CLI, including commands already issued to seats,
 keep their original paths. No system or site package is replaced.
 
 Download the [CPython 3.9.6 source](https://www.python.org/ftp/python/3.9.6/Python-3.9.6.tar.xz)
-and [SQLite amalgamation](https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip)
+and [SQLite amalgamation](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip)
 under their original filenames to a private directory. Run the following in
 the reviewed checkout on the build Mac. The tool checks both archives, the
 published SHA3-256 of sqlite3.c and the final native bytes. A different SDK
@@ -35,19 +35,25 @@ distinct, private parent of a source checkout. These include the parent of
 Live, the instance's `runner-sources` directory, the parent of the verified
 deploy-tool checkout, and the parents of the landing kit and the worktrees
 it rehearses. `ROOT` is an individual checkout or prepared runner snapshot.
-Only its immediate parent selects the binding. Verify each root with both
+Use the physical source root after resolving symlinks. Only its immediate
+parent selects the binding. Verify each root with both
 `/usr/bin/python3 -IB` and the configured service Python. Save the resulting
 binary path, SHA-256 and `sqlite_source_id()` with the build receipt. Require
 the same digest and source ID for every root. Each isolated CLI and recovery
 child selects it afresh. Tools that import Core must do so before importing
-`sqlite3`.
+`sqlite3`. Verification imports the CLI, server, admin and runner modules
+in a fresh process and checks JSON, FTS5, RTree and column metadata.
+Deploy probes both launch interpreters before stopping the old processes.
+Paired speed comparisons copy the same checked binary beside both extracted
+trees. The seed key distinguishes managed and system SQLite.
 
 The installer publishes a private `.theseus-sqlite` directory atomically
 and refuses to replace one. A missing directory means an unmanaged checkout
-using the standard library. Once the directory exists, a missing, writable
-by others, linked or changed binary, a different ABI, or a preloaded SQLite
-binding stops startup. Never place a managed installation beside unrelated
-development checkouts. After an SDK or SQLite upgrade, build and review
+using the standard library. Once the directory exists, the launcher
+refuses missing or altered bytes, symlinks and paths writable by others.
+A different ABI or a preloaded SQLite binding also stops startup. Never place
+a managed installation beside unrelated development checkouts. After an
+SDK or SQLite upgrade, build and review
 the new pin and repeat the isolated rehearsal before replacing anything.
 
 ### Stopped installation and rollback

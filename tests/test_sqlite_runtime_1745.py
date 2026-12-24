@@ -9,10 +9,10 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from aim_next import sqlite_runtime as runtime
-from tools import deploy, sqlite_build
+from tools import deploy, release_speed, sqlite_build
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,7 +83,10 @@ class GuardedSQLite(unittest.TestCase):
     def test_deploy_refuses_a_missing_runner_install_or_changed_candidate(self):
         live = self.parent / "live"
         runners = self.parent / "runner-sources"
-        config = SimpleNamespace(live=live)
+        alias = self.parent / "other-directory" / "alias"
+        alias.parent.mkdir()
+        alias.symlink_to(live, target_is_directory=True)
+        config = SimpleNamespace(live=alias, python="/configured/python")
         policy = {"prepared_source": {"root": str(runners / "revision")}}
         self.binary.write_bytes(b"binding")
         with patch.object(runtime, "BINARY", self.binary), \
@@ -100,7 +103,43 @@ class GuardedSQLite(unittest.TestCase):
             with self.assertRaisesRegex(deploy.Refused, "candidate SQLite guard"):
                 deploy.check_sqlite_runtime(config, "candidate", policy)
             loader.write_bytes(b"candidate")
-            deploy.check_sqlite_runtime(config, "candidate", policy)
+            init = loader.with_name("__init__.py")
+            init.write_bytes(b"missing bootstrap")
+            with self.assertRaisesRegex(deploy.Refused, "candidate SQLite guard"):
+                deploy.check_sqlite_runtime(config, "candidate", policy)
+            init.write_bytes(b"candidate")
+            with patch.object(sqlite_build, "verify") as probe:
+                deploy.check_sqlite_runtime(config, "candidate", policy)
+                self.assertEqual(probe.call_args_list, [call(alias, "/usr/bin/python3"), call(alias, config.python)])
+                probe.side_effect = [None, subprocess.CalledProcessError(1, "other-python")]
+                with self.assertRaisesRegex(deploy.Refused, "could not be verified"):
+                    deploy.check_sqlite_runtime(config, "candidate", policy)
+
+    def test_compilation_rejects_a_different_python_before_reading_sources(self):
+        with patch.object(sys, "version_info", (3, 9, 8)):
+            with self.assertRaisesRegex(RuntimeError, "CPython 3.9.6"):
+                sqlite_build.compile_binding(self.parent, self.parent)
+        self.assertEqual(list(self.parent.iterdir()), [self.directory])
+
+    def test_paired_speed_archives_get_the_same_install_and_a_distinct_seed_key(self):
+        scratch = self.parent / "scratch"
+        scratch.mkdir()
+        self.binary.write_bytes(b"test binding")
+        live, candidate = scratch / "live", scratch / "candidate"
+        with patch.object(runtime, "BINARY", None):
+            system_key = release_speed.seed_recipe()
+            release_speed.stage_sqlite(scratch, live, candidate)
+            self.assertIsNone(runtime.installed(scratch))
+        with patch.object(runtime, "BINARY", self.binary), \
+                patch.object(runtime, "SHA256", hashlib.sha256(self.binary.read_bytes()).hexdigest()), \
+                patch.object(sqlite_build, "verify") as verify:
+            managed = release_speed.seed_recipe()
+            self.assertNotEqual(managed, system_key)
+            release_speed.stage_sqlite(scratch, live, candidate)
+            self.assertEqual(runtime.installed(scratch).read_bytes(), self.binary.read_bytes())
+            self.assertEqual(verify.call_args_list, [call(live, "/usr/bin/python3"), call(candidate, "/usr/bin/python3")])
+            with patch.object(runtime, "SHA256", "another pin"):
+                self.assertNotEqual(managed, release_speed.seed_recipe())
 
     def run_python(self, prefix=""):
         code = """import sys, json
