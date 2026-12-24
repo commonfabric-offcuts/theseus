@@ -313,8 +313,8 @@ class Covers(VisualParts, CoverRuns):
                 counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _settled_wait_payloads(self, db, actor, rows, roots):
-        from .preview_answers import preview_answers
+    def _settled_wait_payloads(self, db, actor, rows, roots, *, timers=False):
+        from .preview_answers import preview_answers, settled_timer_previews
         from .source_item_covers import payload_releases
         deliveries, previews = {}, {}
         for row, value in rows:
@@ -325,7 +325,10 @@ class Covers(VisualParts, CoverRuns):
                 deliveries.setdefault(row["topic_id"], {})[row["message_id"]] = payload
             if pending_preview(payload):
                 previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
-        return payload_releases(db, actor, deliveries, roots).keys() | preview_answers(db, actor, previews).keys()
+        shipped = payload_releases(db, actor, deliveries, roots).keys()
+        if timers:
+            return shipped | settled_timer_previews(db, actor, previews)
+        return shipped | preview_answers(db, actor, previews).keys()
 
     def _snooze_waits(self, db, topic, message, reader):
         return self._snooze_wait_kind(db, topic, message, reader) is not None
@@ -340,20 +343,22 @@ class Covers(VisualParts, CoverRuns):
                 return "preview"
         return None
 
-    def _payload_waits(self, db, reader, messages):
+    def _payload_waits(self, db, reader, messages, *, roots=None):
         """Current deliverables for one timer command or a bounded page of reader timers."""
         # Probe the payload index once per timer, then seek the latest act on
         # the current root. A single delivery may have many old cover revisions.
         sources = [mid for (mid,) in db.execute(
-            "SELECT s.value FROM json_each(?) s WHERE EXISTS ("
+            "SELECT s.value FROM json_each(:sources) s CROSS JOIN messages m ON m.id=s.value "
+            "WHERE " + VISIBLE + " AND " + ACTIVE + " AND EXISTS ("
             "SELECT 1 FROM message_acts a INDEXED BY cover_payloads "
             "WHERE a.kind='cover' AND json_extract(a.value,'$.payload.message_id')=s.value) "
             "AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=s.value)",
-            (json.dumps(list(messages)),))]
+            {"sources": json.dumps(list(messages)), "actor": reader}) if not withheld(mid)]
         if not sources:
             return {}
-        roots = StackRoots(db, reader)
-        roots.prefetch(sources)
+        if roots is None:
+            roots = StackRoots(db, reader)
+        roots.prefetch(sources, minimum=1)
         requested = {mid: roots.root(mid) for mid in sources}
         rows = db.execute(
             "SELECT a.message_id,a.topic_id,a.value,w.owner_id,s.key AS source_id "
@@ -364,9 +369,8 @@ class Covers(VisualParts, CoverRuns):
             " AND json_extract(a.value,'$.payload.message_id')=s.key "
             "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
             "AND json_extract(a.value,'$.payload.done') IS NULL", (json.dumps(requested), reader))
-        current = [(row, stored_value(row["value"])) for row in rows
-                   if self._waiting_source(db, reader, row["source_id"]) is not None]
-        settled = self._settled_wait_payloads(db, reader, current, roots)
+        current = [(row, stored_value(row["value"])) for row in rows]
+        settled = self._settled_wait_payloads(db, reader, current, roots, timers=True)
         return {row["source_id"]: value["payload"] for row, value in current if row["message_id"] not in settled}
 
     def _clear_answered_preview_timer(self, db, reader, ask_id, *, decision_id=None):
