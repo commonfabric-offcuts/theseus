@@ -5846,12 +5846,13 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     }
     if (!mine()) return false;
   }
-  if (question) {
-    // The cover can already show the question. Opening its thread first
-    // would change the Record fold and scroll past the answer controls.
+  // A dossier address can name the very Ask that its cover already
+  // shows. Preserve a direct message or Starred jump to the original card.
+  const covered = dossier && !starRoot && !cardOnly && coveredLanding(messageEntries.get(id));
+  if (question || covered) {
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    let target = dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let target = covered || dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
@@ -9361,6 +9362,11 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
 }
+function coveredLanding(entry) {
+  if (!entry?.hidden) return null;
+  const target = entry.closest('.reply-stack')?.querySelector(`.dossier-cover [data-question-source="${CSS.escape(entry.dataset.id)}"]`);
+  return target?.getClientRects().length ? target : null;
+}
 function dossierSection(root) {
   const state = stackState($('messages'));
   const section = state.sections.get(root) ?? state.sections.get(state.stacks.find(stack => stack.dossier === root)?.id);
@@ -9604,7 +9610,7 @@ async function openSingleDossier(root, { restore = true, focus = true, still = (
   const title = section.querySelector('.stack-head') ?? section;
   const list = $('messages');
   let oldEntry = place?.id && messageEntries.get(place.id);
-  if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length)
+  if (oldEntry && section.contains(oldEntry) && !oldEntry.getClientRects().length && !coveredLanding(oldEntry))
     oldEntry = reveal(oldEntry, { full: true, open: true, landing: true });
   const atCard = Boolean(oldEntry && section.contains(oldEntry) && oldEntry.getClientRects().length && Number.isFinite(place.cardTop));
   if (roomy) { roomy(); roomy = null; }

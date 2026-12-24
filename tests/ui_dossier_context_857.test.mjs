@@ -721,3 +721,93 @@ for (const center of [false, true]) test(`1541 cover owns its Asks once, includi
   assert.equal(drawn(f.list, 'm5'), true);
   assert.equal(section.querySelector('.stack-more-waiting').textContent, '1 more waiting ›');
 });
+
+for (const center of [true, false]) {
+  const view = center ? 'center' : 'feed';
+  const options = { singleDossierRoot: center ? 'm1' : undefined };
+  const wait = ask_id => ({ ask_id, actor_id: 'reader', text: 'Reserve the room?', options: [] });
+  const ask = () => message(1, null, { intent: 'ask', question: waiting('reader'),
+    acts: { cover: { stands: 'Studio booking', waiting: [wait('m1')] } } });
+
+  test(`1723 ${view} opens a singleton Ask on the cover and respects an explicit expansion`, () => {
+    const first = ask(), f = fixture([first], ['m1'], {}, options);
+    f.draw();
+    const section = f.state.sections.get('m1');
+    assert.equal(section.querySelectorAll('[data-question-source="m1"]').length, 1);
+    assert.equal(levelOf(f.state, 'm1'), 'folded');
+    assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(drawn(f.list, 'm1'), false);
+    assert.equal(f.state.levels.size, 0, 'no synthetic fold');
+    const button = section.querySelector('.stack-toggle');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    button.onclick();
+    f.read();
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'open');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(f.cards.get('m1').hidden, false);
+    assert.equal(drawn(f.list, 'm1'), true);
+  });
+
+  test(`1723 ${view} shows each later reply whole until read, then as an openable row`, () => {
+    const first = ask(), fresh = new Set(['m2', 'm3']);
+    const later = message(2, 'm1', { reply_to_author: 'human', acts: { folded: true } });
+    const f = fixture([first, later, message(3, 'm1')], [...fresh], {}, {
+      ...options, headerUnread: item => fresh.has(item.id), arrivals: new Set(['m3']),
+    });
+    f.draw();
+    const section = f.state.sections.get('m1');
+    const check = (id, folded) => {
+      assert.equal(f.cards.get(id).hidden, false);
+      assert.equal(drawn(f.list, id), true);
+      assert.equal(f.cards.get(id).dataset.folded === 'true', folded);
+    };
+    assert.equal(section.dataset.fold, 'folded');
+    assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(section.querySelector('.reply-echo'), null);
+    check('m2', false);
+    check('m3', false);
+    fresh.delete('m2');
+    f.draw();
+    check('m2', true);
+    check('m3', false);
+    fresh.clear();
+    f.draw();
+    check('m2', true);
+    check('m3', true);
+    assert.equal(foldedClick(f.list, f.cards.get('m2'), {}), true);
+    check('m2', false);
+    check('m3', true);
+    assert.equal(later.acts.folded, true);
+    first.question = waiting('other');
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'open', 'an old cover cannot revive a settled Ask');
+    assert.equal(f.cards.get('m1').hidden, false);
+    check('m3', false);
+  });
+
+  test(`1723 ${view} only a matching live wait changes the default, including an Ask in a reply`, () => {
+    const items = sample(), second = items[1];
+    second.question = waiting('reader');
+    const f = fixture(items, [], {}, options);
+    const open = () => {
+      f.draw();
+      assert.equal(levelOf(f.state, 'm1'), 'open');
+      assert.equal(f.cards.get('m2').hidden, false);
+    };
+    open();
+    const cover = items[0].acts.cover = { stands: 'Studio booking' };
+    for (const entry of [{ ...wait('m2'), met: true }, wait('m5'), { ...wait('m2'), actor_id: 'other' }]) {
+      cover.waiting = [entry];
+      open();
+    }
+    cover.waiting = [wait('m2')];
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'folded');
+    assert.equal(f.cards.get('m2').hidden, true);
+    assert.equal(f.cards.get('m3').dataset.folded, 'true');
+    second.question = { state: 'answered', waiting_on: [] };
+    cover.waiting = [];
+    open();
+  });
+}
