@@ -109,8 +109,11 @@ async function check(width, look, attempt) {
         const records = await fixture.control({method:'change_status'});
         const times = await page.evaluate(stamps => stamps.map(ms =>
           new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit'}).format(ms)), records.slice(0,2).map(r => r.removal.at_ms));
+        // Reopen the original latest link once. A reload immediately followed
+        // by another navigation interrupts WebKit's startup reads.
+        const start = report.reads.length;
         for (const phase of ['live','reopen']) {
-          if (phase === 'reopen') await page.reload();
+          if (phase === 'reopen') await page.goto(address + '&at=latest');
           await page.waitForFunction(() => {
             const own = [...document.querySelectorAll('.dm-bubble')].find(el => el.textContent.includes('unlock the front door'));
             return document.querySelectorAll('.dm-bubble[data-dm-unavailable]').length >= 3 &&
@@ -143,21 +146,20 @@ async function check(width, look, attempt) {
           }
         }
         assert.ok(report.cleared, 'clearing the last explicit mark removes the unread line');
-        // Open the same latest link again after its target became hidden.
-        const start = report.reads.length;
-        await page.goto(address + '&at=latest');
         await page.locator('body[data-ready=true] .dm-status').first().waitFor();
-        await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+        await page.evaluate(() => document.fonts.ready);
+        // Wait for the person header to settle, as in the delayed opening checks.
+        await page.waitForTimeout(1000);
+        report.latest = await page.evaluate(() => {
+          const last = [...document.querySelectorAll('#messages > .dm-bubble')].at(-1);
+          return {notice:document.querySelector('#app-status').textContent, last:last.textContent,
+            distance:document.scrollingElement.scrollHeight - scrollY - innerHeight,
+            clearance:document.querySelector('#inline-composer').getBoundingClientRect().top - last.getBoundingClientRect().bottom};
+        });
         await shot('latest');
-        report.latest = await page.evaluate(() => ({
-          notice:document.querySelector('#app-status').textContent,
-          distance:document.scrollingElement.scrollHeight - scrollY - innerHeight,
-          last:[...document.querySelectorAll('#messages > .dm-bubble')].at(-1).textContent,
-        }));
-        assert.equal(await mine.count(),0);
         assert.match(report.latest.last,/keep the aisle clear/);
         assert.doesNotMatch(report.latest.notice,/unavailable/i);
-        assert.ok(Math.abs(report.latest.distance) < 4);
+        assert.ok(Math.abs(report.latest.distance) < 4 && report.latest.clearance >= 0, JSON.stringify(report.latest));
         assert.ok(report.reads.slice(start).every(([,cursor]) => cursor == null), 'no extra page for the hidden ask');
         assert.deepEqual(report.errors,[]);
         report.passed = true;
