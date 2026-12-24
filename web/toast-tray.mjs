@@ -10,9 +10,10 @@ function positionTray(tray, doc, host) {
   const phone = win.matchMedia('(max-width:760px)');
   const sendButton = local ? host.querySelector('.compose-send') : doc.getElementById('inline-send');
   const sheet = doc.getElementById('new-message-sheet');
+  const writing = local && host !== sheet ? host.querySelector('#reader-composer') : sheet;
   const feed = sheet?.parentElement;
   const positionProperties = ['--toast-right', '--toast-bottom', '--toast-width'];
-  let panel, frame, reservation;
+  let panel, frame, reservation, directComposer;
   const schedule = () => { frame ??= win.requestAnimationFrame(place); };
   const sizes = new win.ResizeObserver(schedule);
   const moves = new win.MutationObserver(schedule);
@@ -22,6 +23,7 @@ function positionTray(tray, doc, host) {
   children.observe(tray, { childList: true });
   if (local) sizes.observe(host);
   if (sendButton) sizes.observe(sendButton);
+  if (writing && writing !== host) sizes.observe(writing);
   win.addEventListener('scroll', schedule, true);
   win.addEventListener('resize', schedule);
   win.visualViewport?.addEventListener('resize', schedule);
@@ -62,7 +64,22 @@ function positionTray(tray, doc, host) {
       if (tray.style.getPropertyValue(name) !== pixels) tray.style.setProperty(name, pixels);
     };
     const height = () => Math.max(tray.scrollHeight, tray.offsetHeight);
-    const send = sendButton?.getBoundingClientRect();
+    // A page notice can outlive the action. Keep the whole composer clear,
+    // including its first row above Send, as the feed moves underneath.
+    const pageNotice = tray.querySelector('.page-toast');
+    // A body tray can predate the DM view or outlive its composer.
+    const pill = pageNotice && phone.matches && !local
+      ? doc.querySelector('#messages[data-direct] #inline-composer') : null;
+    if (pill !== directComposer) {
+      if (directComposer) sizes.unobserve(directComposer);
+      directComposer = pill;
+      if (directComposer) sizes.observe(directComposer);
+    }
+    const composer = pageNotice && writing?.getBoundingClientRect();
+    const button = sendButton?.getBoundingClientRect();
+    const send = composer?.width && composer.height &&
+      Math.max(composer.top, win.innerHeight - composer.bottom) >= (button?.height || 0) + gap + inset
+      ? composer : button;
     const avoidsSend = (right, bottom) => {
       if (!send?.width || !send.height) return true;
       const x = win.innerWidth - right, y = win.innerHeight - bottom;
@@ -121,7 +138,7 @@ function positionTray(tray, doc, host) {
       const edge = fitRight(Math.max(inset, win.innerWidth - right + inset));
       const base = Math.max(inset, win.innerHeight - bottom + inset);
       set('--toast-width', Math.max(0, width - inset * 2));
-      if (reload || tray.querySelector('.draft-move-notice')) {
+      if (reload || (pageNotice && host === sheet) || tray.querySelector('.draft-move-notice')) {
         // Keep the writing and actions visible during the Undo window.
         // A full-height Wiki may only have space above its sticky footer.
         if (placeAbove(host.getBoundingClientRect(), edge)) return;
@@ -135,6 +152,10 @@ function positionTray(tray, doc, host) {
       for (const name of positionProperties) tray.style.removeProperty(name);
       if (reload && placeAbove(sheet.getBoundingClientRect(), inset)) return;
       const base = parseFloat(win.getComputedStyle(tray).bottom);
+      // In a direct message the Send circle sits inside the sticky writing pill.
+      const box = directComposer?.getBoundingClientRect();
+      if (box?.height && box.top > inset && box.top < win.innerHeight)
+        return placeAt(inset, Math.max(base, win.innerHeight - box.top + inset / 2));
       placeClearOfSend(inset, reload ? Math.max(base, win.innerHeight - visibleBottom + inset) : base);
       return;
     }

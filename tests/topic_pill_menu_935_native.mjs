@@ -238,7 +238,8 @@ async function check(device) {
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
       ['Ask Lin…', 'Whisper Lin…', 'Copy @name', 'Remove from topic']);
     await row('Copy @name').click();
-    await page.locator('#app-status').filter({ hasText: 'Name copied.' }).waitFor();
+    await page.locator('.toast-tray .page-toast[data-tone=done]').filter({ hasText: 'Name copied.' }).waitFor();
+    assert.equal(await page.locator('#app-status').isVisible(), false);
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '@Lin');
 
     const helper = pill('header-helper-11');

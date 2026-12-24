@@ -37,7 +37,7 @@ import { same } from './cleanup.mjs';
 import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-target.mjs';
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
-import { finishPageNotice } from './page-notices.mjs';
+import { finishPageNotice, PageToasts } from './page-notices.mjs';
 import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
@@ -164,7 +164,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -258,8 +258,22 @@ const node = (tag, text, className) => {
   if (className) element.className = className; return element;
 };
 const button = (label, action) => { const element = node('button', label); element.type = 'button'; element.onclick = () => run(action); return element; };
-// The page's status line (lines.mjs): a failure goes to it as the error itself.
-const status = what => showLine($('app-status'), what);
+// Hand the original error to the connection filter before choosing a toast.
+let pageToasts;
+const status = (what, tone, owner) => {
+  if (!retired) showLine($('app-status'), what, { tone, owner });
+};
+const blockingStatus = what => showLine($('app-status'), what, { inline: true });
+function removalNotice(words, item, phase) {
+  const owner = 'removal:' + item.id;
+  if (reader?.dialog.open && registry?.current?.source?.source_ref?.id === item.id) {
+    if (phase !== 'progress') status('', 'done', owner);
+    return reader.notice(words);
+  }
+  // Retract leaves a visible mark. Unsend and withdrawal remove the card.
+  if (phase === 'progress') return;
+  status(phase === 'retracted' ? '' : words, phase ? 'done' : 'trouble', owner);
+}
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
 let healthLight = null, releaseToasts = null, offeredBuild = null;
@@ -5412,7 +5426,8 @@ function feedOf() {
       return run(() => landOnMessage(id, { dossier: !loaded, exact: true }));
     },
     refreshPositions: () => views.readPositions((name, args) => api.view(name, args)), arranged: stacksRedrawn,
-    hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
+    hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold,
+    status, line: () => pageToasts ? pageToasts.textFor(stackFeed) : $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
@@ -6235,7 +6250,7 @@ function openTopicPillMenu(name, subject = name.pillMenuPerson, returnToFeed = n
       }, { closeMore: true }) });
   }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
-    act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });
+    act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED, copied ? 'done' : 'trouble', 'copy-name'))) });
   if (id !== bootstrap.actor && (visiting ? panel.mayAdd : panel.manage)) {
     const settled = () => {
       const fallback = name.getClientRects().length ? name : bar.more?.getClientRects().length ? bar.more : bar.feedTab;
@@ -7759,7 +7774,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
       items.push({ label: 'Snooze', glyph: 'clock', act: () => openSnooze(anchor, item.id, snoozeOwner()) });
     }
   }
-  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
+  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id)) });
   const filing = !direct && available && !ended && (remote || !topic?.archived) &&
     (messageOnly ? cardFilingChoice(item, anchor) : wikiFilingChoice(item, anchor));
   if (filing) items.push(filing);
@@ -8052,6 +8067,9 @@ function dossierMenuShortcut(event) {
   event.stopPropagation();
   tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
 }
+function copiedWords(done) {
+  status(done ? '' : COPY_REFUSED, done ? 'done' : 'trouble', 'copy-words');
+}
 function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
   const entry = messageEntries.get(item.id);
   const host = cover ?? (presentation ? reader.sourceBody : cardIn(entry)?.querySelector(':scope > .message-preview'));
@@ -8070,7 +8088,7 @@ function messageCopyChoice(item, { say, presentation, cover, selected, notice = 
   const render = body => clipboardWords(body, document, { displayRules: topic?.id === item.topic_id ? displayRules() : [] });
   return copyWordsChoice({ selection, empty: !selection && known !== undefined && !hasClipboardWords(known),
     contents: () => known !== undefined ? render(known) : cardScroll.whole(item.id, 'foreground').then(render),
-    say, current, status: notice });
+    say, current, status: notice, clearRefusal: () => copiedWords(true) });
 }
 
 function readerCopyChoice(p, { say, cover, selected }) {
@@ -8387,14 +8405,27 @@ async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
   await copyLinkOnPage(link);
 }
-function copyLinkOnPage(link) {
+async function copyLinkOnPage(link) {
   const copyStatus = $('app-status');
-  return copyLinkWithNotice(link, { line: copyStatus, notice: status, current: () => !retired && $('app-status') === copyStatus });
+  const copied = await copyLinkWithNotice(link, {
+    line: copyStatus, current: () => !retired && $('app-status') === copyStatus,
+    notice: words => {
+      // Only the current clipboard attempt can retire an earlier confirmation.
+      if (words) status('', 'done', 'copy-link');
+      status(words, 'trouble', link);
+    },
+  });
+  if (copied) {
+    // Only this link's refusal is settled. All links share one confirmation.
+    status('', 'done', link);
+    status('Link copied.', 'done', 'copy-link');
+  }
+  return copied;
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
-async function copyLink(topicId, messageId, say) {
+async function copyLink(topicId, messageId) {
   const link = messageLink(topicId, messageId);
-  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
+  await copyLinkOnPage(link);
 }
 // Mark unread or Mark read from a menu, on a card that may never have been
 // opened. The marks read lists every marked message, so one the page knows
@@ -8432,9 +8463,9 @@ function cardSaid(kind, item, args, shows) { return failure => feedOf().notTaken
 function reading(what) { return stackFeed ? stackFeed.reading(what) : () => {}; }
 // A Notebook page's link (docs/links.md, "A Notebook page's link"): the page as
 // it stands, or with revision, that revision.
-async function copyPageLink(source, revision, say) {
+async function copyPageLink(source, revision) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
-  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
+  await copyLinkOnPage(link);
 }
 // Reader message actions share the feed's descriptors. The Reader supplies
 // its own destinations, selection and layout. Notebook pages keep their menu.
@@ -8582,7 +8613,7 @@ function showReaderMenu(p, at, host, selected, confirmed) {
     const source=p.source;
     const act=key=>run(async()=>{
       if(registry.current!==p||p.sourceUnavailable||reader.source!==source)return;
-      if(key==='copy'||key==='revision')return copyPageLink(source,key==='revision'?ref.revision:null,button);
+      if(key==='copy'||key==='revision')return copyPageLink(source,key==='revision'?ref.revision:null);
       if(key.startsWith('start-'))return notebookStartsOf().show({kind:key.slice(6),source,link:pageLink(source.owner_scope,ref.id),host:$('source-body').parentElement,anchor:button,current:()=>registry.current===p&&!p.sourceUnavailable});
       const opener=p.opener;$('reader-close').click();
       if(await openNotebook(ref.id,{opener})){
@@ -8668,7 +8699,7 @@ function learnMessageRemoval({ message_id, removal }) {
   if (reader.pendingSource?.source.source_ref.id === message_id) {
     registry.cancelOpen();
     reader.finishClose();
-    status('This message was removed.');
+    status('This message was removed.', 'note');
   }
   questionStates?.remove(message_id);
   if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
@@ -8963,7 +8994,7 @@ async function messageEdited(key, version, read, current) {
   if (preview?.source_ref?.id === id && revisionOf(preview) < version) {
     registry.cancelOpen();
     reader.finishClose();
-    status('This message was edited. Open it again for the new words.');
+    status('This message was edited. Open it again for the new words.', 'note');
   }
   if (attention?.last?.latest_addressed?.some(row => row?.message?.id === id)) attention.refresh();
   const p = registry.current;
@@ -10417,7 +10448,7 @@ function openKeptDossierMenu(item, projection, row, at, moveItems) {
     dossierCoverChoice(item, { id, dossier: id, head: item, replies: [] }),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     wikiFilingChoice(item, row, title),
-    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
+    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id)) },
     ...(!item.stack_position.aside_done ? [markDoneMenuItem(() => {
       if (openDossiers !== roster || topicUnavailable || topic?.id !== topic_id) return;
       stackFeed?.markDone({ id, head: item, replies: [], archivedProjection: true }, { dossierTitle: title, focus: false });
@@ -10497,7 +10528,7 @@ function dossierPlace() {
 }
 function listPage(kind, more = false) {
   if (authorityReviewPending()) {
-    status('The runtime changed. Review your saved writing before reloading this page.');
+    blockingStatus('The runtime changed. Review your saved writing before reloading this page.');
     return Promise.resolve();
   }
   if (listLoads.has(kind)) return listLoads.get(kind);
@@ -10677,6 +10708,7 @@ function revisionOffer(presentation) {
   } };
 }
 function clearConnectionRows(ids) {
+  pageToasts?.dispose();
   api?.readNotices?.dispose();
   releaseToasts?.updates('');
   releaseToasts?.warning('opening', null);
@@ -11591,9 +11623,16 @@ async function initialize() {
     return run(reconnect);
   });
   api.readNotices.connect(releaseToasts);
+  pageToasts = new PageToasts(document);
   for (const id of ['app-status', 'topic-navigation-status']) {
     const line = $(id);
-    connectionRow(line, (text, kind) => releaseToasts.transport(line, text, undefined, kind));
+    connectionRow(line, (text, kind) => releaseToasts.transport(line, text, undefined, kind), (text, options) => {
+      if (id === 'topic-navigation-status') {
+        const inReader = text && $('reader').matches(':modal');
+        pageToasts.show(inReader ? '' : text, { owner: line });
+        if (inReader) showLine($('reader-notice'), options.given);
+      } else pageToasts.show(text, options);
+    });
   }
   window.addEventListener('pagehide', event => { if (!event.persisted) releaseToasts.dispose(); });
   if (liveOffered(bootstrap) && !live) {
@@ -12565,7 +12604,7 @@ async function initialize() {
       if (views?.topic && stackFeed?.state) views.paint('acts');
       paintReaderTitle();
     },
-    say: (words, item) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === item.id) reader.notice(words); else status(words); },
+    say: removalNotice,
     recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   removals = new Removals({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
     current: () => shell.page === withdrawalPage, learned: learnMessageRemoval, refresh: item => {
@@ -12575,7 +12614,7 @@ async function initialize() {
         source.removal_action = item.removal_action;
       menu?.paint();
     },
-    say: (words, item) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === item.id) reader.notice(words); else status(words); },
+    say: removalNotice,
     recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   resolutions = new Resolutions({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
     current: () => shell.page === withdrawalPage, learned: result => {
@@ -12736,10 +12775,10 @@ async function initialize() {
   // else to copy.
   const copyMessage = (item, words) => {
     // A passage lit on the card: its words, as Return would quote them.
-    if (words !== undefined) { copyText(words).then(done => { if (!done) status(COPY_REFUSED); }); return; }
+    if (words !== undefined) { copyText(words).then(copiedWords); return; }
     const known = item.preview ? cardScroll.known(item.id) : item.body;
     const copied = known !== undefined ? copyText(known) : cardScroll.whole(item.id, 'foreground').then(body => copyText(body), () => false);
-    copied.then(done => { if (!done) status(COPY_REFUSED); });
+    copied.then(copiedWords);
   };
   const coverQuoteHost = $('reader-cover');
   const agentDayQuoteHost = $('team-page');
@@ -12757,7 +12796,7 @@ async function initialize() {
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
         : !registry.current && (!source || messageEntries.has(source.id));
     },
-    copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
+    copy: words => copyText(words).then(copiedWords),
     quote: (quote, { fromReader, fromAgentDay, fromReturn, chartWords }) => run(async () => {
       if (fromAgentDay) return inline.appendQuote(quote, inline.presentation, chartWords, {
         coverLink: messageLink(topic.id, quote.source.id),
@@ -14194,11 +14233,12 @@ async function openDestination(target, title, from = null, writtenQuery = false,
 // Why the page stayed, said by the topic line: for a move the guard refused,
 // and for one the shell refused once it had read the build (in-place-navigation.mjs, decide).
 function stayedWhy(error, said = () => error) {
+  if (retired) return;
   const notice = $('topic-navigation-status');
   showLine(notice, said());
+  if (pageToasts) return;
   // The open Reader or New message sheet covers the topic line.
   const near = $('reader').open ? 'reader-notice' : $('new-message-sheet').open ? 'inline-notice' : null;
-  if (releaseToasts && unreached(error)) return;
   if (near) showLine($(near), said()); else notice.scrollIntoView({ block: 'nearest' });
 }
 function updatedNotice(reload) {
@@ -14363,7 +14403,7 @@ function initializePersonPage(route) {
   shell.guard(() => registry?.hasUnprotectedWriting);
   const current = () => !retired && !shell.peopleFenced && !api.signedOut;
   configureOutcomeAnswers(current, () => panes.outline?.reload(new Set(['counts'])));
-  withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority, current, say: status });
+  withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority, current, say: removalNotice });
   personPage = buildPersonPage(route.id);
   readyRails(null, { initialRoute: route });
   document.body.dataset.ready = 'true';
@@ -17442,9 +17482,9 @@ async function initializeCreationPage(route) {
   catch(error) {
     // Another tab is starting this form: say so, and open it here once that tab lets go.
     if(!outcomeCreation.waiting)throw error;
-    status(error);run(reload);document.body.dataset.ready='true';
+    blockingStatus(error);run(reload);document.body.dataset.ready='true';
     if(!await outcomeCreation.waiting)return;
-    status('');
+    blockingStatus('');
   }
   topicNavigation=new TopicNavigation({current:route,beforeLeave:(target,title)=>outcomeCreation.leave(target,title),navigateTarget:target=>shell.leave(routeHref(target))});
   const confirmed=async row=>{
@@ -17499,7 +17539,7 @@ function begin(starting = start) {
   guide.offer($('instance-label'));
   return Promise.resolve().then(starting).then(() => true, error => {
     const again = node('button', 'Reload this page'); again.type = 'button'; again.id = 'start-reload'; again.onclick = () => shell.leave();
-    status([error, again]);
+    blockingStatus([error, again]);
     shell.failed(thisRun);
     return false;
   });

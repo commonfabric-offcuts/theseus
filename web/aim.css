@@ -2566,6 +2566,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .toast-tray > .release-toast > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .toast-tray > .release-toast > .dossier-notice-with-title { white-space:pre; }
 .toast-tray:has(> .draft-move-notice) { max-width:min(40rem,var(--toast-width,calc(100vw - 2rem))); }
+.toast-tray > .page-toast > span,
 .toast-tray > .rail-archive-notice > span,
 .toast-tray > .draft-move-notice > span,
 .toast-tray > .wiki-record-notice > span,

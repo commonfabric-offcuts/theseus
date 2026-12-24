@@ -168,7 +168,7 @@ export async function writeClipboardWords(contents, doc, current = () => true, a
   return current() && copyText(plain, nav);
 }
 
-export function copyWordsChoice({ selection, cards = false, empty = false, contents, say, status, current = () => true, doc = globalThis.document }) {
+export function copyWordsChoice({ selection, cards = false, empty = false, contents, say, status, clearRefusal, current = () => true, doc = globalThis.document }) {
   const mac = /Mac|iPhone|iPad/.test(doc?.defaultView?.navigator?.platform ?? '');
   return {
     key: 'Copy text',
@@ -184,10 +184,12 @@ export function copyWordsChoice({ selection, cards = false, empty = false, conte
         copied = await writeClipboardWords(() => selection ?? contents(), doc, current, Boolean(selection));
       } catch { /* A refused source read also leaves the clipboard untouched. */ }
       if (!current()) return;
-      if (!copied) { status(COPY_REFUSED); return; }
+      if (!copied) { status(COPY_REFUSED, 'trouble', 'copy-words'); return; }
       const words = selection ? 'Selection copied' : cards ? 'Cards copied' : 'Text copied';
-      if (say?.getClientRects().length) sayOn(say, words, doc);
-      else status(words + '.');
+      if (say?.getClientRects().length) {
+        clearRefusal?.();
+        sayOn(say, words, doc);
+      } else status(words + '.', 'done', 'copy-words');
     },
   };
 }

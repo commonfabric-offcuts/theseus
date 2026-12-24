@@ -937,7 +937,7 @@ export class StackFeed {
     // Removing one of several notices must not reclaim another writer's line.
     if (!ours && settling) { this.noticeShown = ''; this.noticeText = null; return; }
     if (ours ? this.noticeShown !== words : words) {
-      this.status(words);
+      this.status(words, 'trouble', this);
       const painted = this.line();
       this.noticeText = words ? painted?.firstChild ?? painted : null;
     }
