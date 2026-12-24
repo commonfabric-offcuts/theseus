@@ -355,7 +355,8 @@ export class InlineComposer {
       }
       if (this.images.key(event) || this.destinationPick?.key(event) || this.input.writingKey(event) ||
           this.historyField?.keydown(event) || (!this.cardReply && pencilWritingKey(event, this))) return;
-      if (event.key === 'Enter' && (event.metaKey || this.agentDay && event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === 'Enter' && (event.metaKey || this.agentDay && event.ctrlKey ||
+          this.direct && !event.shiftKey && !event.altKey && !event.defaultPrevented) && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         if (!event.repeat) this.send();
       }
@@ -1014,7 +1015,7 @@ export class InlineComposer {
       select.replaceChildren(...pages.map(page => { const option = document.createElement('option'); option.value = page.id; option.textContent = page.name; return option; }));
       select.value = this.noteTarget;
     }
-    const agentLabel = this.agentDay ? `Message ${this.agentDay.name}` : null;
+    const agentLabel = this.direct ? this.field.placeholder : this.agentDay ? `Message ${this.agentDay.name}` : null;
     this.$('writing-title').textContent = agentLabel ?? (this.cardReply ? 'Reply' : searching ? 'Search this outcome' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message');
     this.field.setAttribute('aria-label', agentLabel ?? (this.cardReply ? this.callbacks.replyLabel ?? 'Reply' :
       note ? 'Note' : 'New message'));
@@ -1228,7 +1229,24 @@ export class InlineComposer {
     keep();
     this.sheetResize.observe(root, { box: 'border-box' });
   }
+  dockDirect(host, name) {
+    this.direct = true;
+    host.append(this.root);
+    this.setDirectName(name);
+    this.bar.expand();
+    this.$('send').setAttribute('aria-label', 'Send message');
+  }
+  setDirectName(name) {
+    if (!this.direct) return;
+    this.field.placeholder = 'Message ' + name;
+    this.field.setAttribute('aria-label', this.field.placeholder);
+  }
   pop(kind, { returnFocus = null, sent = null, wikiMessage = false } = {}) {
+    if (this.direct) {
+      this.bar.expand();
+      this.field.focus();
+      return false;
+    }
     if (this.agentDay && !this.agentDay.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
@@ -1479,6 +1497,7 @@ export class InlineComposer {
       if (this.sheet?.open) this.sheet.close();
     }
     this.presentation = p; this.root.hidden = false;
+    if (this.direct) this.bar.expand();
     this.useLayout(p.editors.reply.context.instanceId);
     // A name typed in To stays with the new message of the topic it was typed in.
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
@@ -2236,7 +2255,7 @@ export class InlineComposer {
     if (day && day === this.agentDay && day.current() && receipt?.message_id) {
       day.receive?.(completion.p.topic, receipt, result.snapshot?.body ?? '');
     }
-    if (completion.leftPending) return;
+    if (completion.leftPending || this.direct) return;
     const { p, editor, opening, version, cycle, noticeVersion } = completion;
     // Confirmation may arrive through reconciliation. The empty successor and
     // this opening must still belong to this send before folding or landing.

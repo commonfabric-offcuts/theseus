@@ -1,3 +1,4 @@
+import { DirectMessages, directAddress } from './direct-messages.mjs';
 import { PersonPage, privatePartner } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
@@ -262,7 +263,7 @@ const status = what => showLine($('app-status'), what);
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
 let healthLight = null, releaseToasts = null, offeredBuild = null;
-let personPage = null;
+let personPage = null, directMessages = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
 let updatesLagging = false;
 let cardReplyRequest = 0;
@@ -3751,6 +3752,7 @@ function loadedAfter(list, before, last) {
 // topic opened, or further back as more became unread (TopicViews.line); faded
 // where it is once nothing holds it (TopicViews.held).
 function placeLine() {
+  if (directMessages) return paintDirectMessages();
   const list = $('messages'), state = stackState(list);
   if (singleDossier?.enabled) {
     state.newLine?.remove();
@@ -3771,6 +3773,28 @@ function placeLineAfresh() {
   stackState($('messages')).replyLineHeld = null;
   views.placeAfresh();
 }
+function paintDirectMessages() {
+  if (!directMessages || topicUnavailable || retired) return;
+  directMessages.paint(views.messages, views.line?.id, views.olderCursor !== null);
+}
+
+function createBubble(item) {
+  const adoption = adoptPendingSend($('messages'), [...registry.sessions.values()].map(session => session.editor), item, {
+    topicId: topic.id, authority: registry.runtime.current,
+    current: () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending(),
+  });
+  const card = adoption?.card ?? node('article');
+  card.querySelector(':scope > .message-author')?.remove();
+  card.querySelector(':scope > .message-reply-to')?.remove();
+  card.className = 'message-card' + (item.author_id === bootstrap.actor ? ' own-message' : '');
+  Object.assign(card.dataset, { id:item.id, seq:String(item.seq) });
+  messageCards.paintBody(card, item, { adoption });
+  paintCardDocuments(card, item);
+  paintCardChoiceRows(card, item);
+  observeReadEntry(card);
+  return card;
+}
+
 const messageCards = {
   paintBody(card, item, { adoption, pinCurrent }) {
     const words = paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item), copyFences: pinCurrent ? true : 'feed',
@@ -4311,12 +4335,22 @@ function paintViews(kind, reactionId = null) {
     return;
   }
   if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
+  if (directMessages && kind === 'messages') {
+    arrivalsForFeed = null;
+    releaseWindowReferences();
+    paintDirectMessages();
+    menu?.paint();
+    syncCardReplies();
+    paintSubmittedWriting();
+    noteRead();
+    return;
+  }
   if (kind === 'answered_in') {
     const item = feedMessages().get(reactionId), entry = messageEntries.get(reactionId);
     if (item && entry) {
       const card = cardIn(entry);
       paintAnswerLinks(card, item);
-      if (item.added_edit_asks?.length) {
+      if (!directMessages && item.added_edit_asks?.length) {
         paintAwaiting(card, item);
         keepListAnchor(() => feedOf().updateReading([reactionId]), null, { openingActs: true });
       }
@@ -4353,7 +4387,7 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => {
       let affected = coverIds;
       const redraw = () => { affected = null; stackMessages(); };
-      if (coverIds) feedOf().updateReading(coverIds, redraw);
+      if (coverIds && !directMessages) feedOf().updateReading(coverIds, redraw);
       else redraw();
       paintMessageUpdates(affected);
       if (affected) paintReaderTitle();
@@ -4872,6 +4906,7 @@ function syncDossierHeads() {
   if (views.windowOptions) releaseWindowReferences();
 }
 function stackMessages() {
+  if (directMessages) return paintDirectMessages();
   syncDossierHeads(); feedOf().arrange(); paintDossierSourceStatus(); paintWindowGaps(); paintDossierGaps(); paintSubmittedWriting();
 }
 function paintStarredStatus() {
@@ -5529,6 +5564,7 @@ function queueReadingPaint(id) {
   batch.ids.add(id);
 }
 function paintReadChanges(ids) {
+  if (directMessages) return;
   const messages = feedMessages();
   ids = [...new Set(ids)].filter(id => messages?.has(id));
   if (!ids.length) return;
@@ -5554,6 +5590,7 @@ const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id
 // Each loaded card's read look, agent talk, reply arrow and the dots on the
 // reader's own message while it waits for a reply, as they now stand.
 function paintCardReading(id = null, messages = views?.messages) {
+  if (directMessages) return;
   if (!views) return;
   const { kindOf } = whisperPeople();
   if (id === null) learnAnswered(messages, bootstrap.actor, kindOf);
@@ -5710,6 +5747,11 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
   waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
+  if (directMessages && !windowOnly && current()) {
+    personPage.show('messages');
+    await directMessages.jump(id);
+    return messageEntries.has(id);
+  }
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const stillLanding = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -6354,6 +6396,7 @@ function paintMessageUpdates(ids = null) {
 // Generated context may quote a parent whose withdrawal arrived after this
 // reply. Authored words stay unchanged; only this line reads the projection.
 function paintReplyContext(card, item, messages = feedMessages()) {
+  if (card.classList.contains('dm-bubble')) return;
   if (Object.hasOwn(card.dataset, 'exchangePlaceholder')) return;
   const context = { parent: messages.get(item.reply_to), viewer: bootstrap.actor, nameOf: displayActor };
   let line = card.querySelector(':scope > .message-reply-to');
@@ -7606,6 +7649,9 @@ function openMessageMore(item, more, anchor = more, at = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: anchor === more ? more : null });
   const choices = sharedMessageMenuItems(item, { say: more, anchor, messageOnly: true });
+  const bubble = directMessages && messageEntries.get(item.id);
+  if (bubble?.querySelector('.emoji-add')) choices.unshift({ label:'React', glyph:'thumb',
+    act: () => bubble.querySelector('.emoji-add')?.click() });
   const keep = menu?.keepChoice?.(item);
   if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
@@ -7628,7 +7674,8 @@ function openMessageMore(item, more, anchor = more, at = null) {
     return stackFeed.markDone(current.stack, { focusId: item.id });
   }));
   if (copy) choices.push(copy);
-  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message', sheet: true, fit: true });
+  return openMessageMenu({ anchor, at, items: cardMenuActs(item, choices, anchor), card: true, label: 'This message',
+    heading: bubble?.title, sheet: true, fit: true });
 }
 function openWindowMenu(item, anchor, at = null) {
   const root = stackFeed?.stackFor(item.id)?.dossier ?? item.stack_position?.root_id ?? item.id;
@@ -7668,6 +7715,7 @@ async function openDossierReply(item, anchor, presentation = null) {
     if (!registry.isSourceCurrent(presentation)) return;
     return reader.reply({ kind: 'message', id: item.id });
   }
+  if (directMessages && item.topic_id === topic?.id) return replyInCard(item.id, messageEntries.get(item.id));
   if (!coverWritingAvailable(item.topic_id)) return;
   const id = item.id;
   // A dossier on a shelf can be read and answered there without changing
@@ -8570,7 +8618,7 @@ function learnQuestionState({ message_id, question }) {
     paintCardChoiceRows(card, item);
     paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
-  if (waitingChanged) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
+  if (waitingChanged && !directMessages) keepListAnchor(() => feedOf().updateReading([message_id]), null, { openingActs: true });
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
@@ -11823,12 +11871,15 @@ async function initialize() {
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   const partner = privatePartner(topic, result.participants, bootstrap.actor);
-  if (partner) personPage = buildPersonPage(partner, topic.id);
+  if (partner) {
+    dossierHeads = null;
+    personPage = buildPersonPage(partner, topic.id);
+  }
   railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, outcomesKey: live?.outcomes ?? bootstrap.outline_version,
     title: partner ? 'People' : topic.outcome_title ?? topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   document.body.toggleAttribute('data-outcome-conversation', here.conversation);
-  const dossierPaging = views.dossierPaging = ['topic', 'conversation'].includes(topic.kind) ? {
+  const dossierPaging = views.dossierPaging = !partner && ['topic', 'conversation'].includes(topic.kind) ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
   } : null;
   if (dossierPaging) {
@@ -11969,7 +12020,9 @@ async function initialize() {
   let messageAnswer, memoryAnswer, workspace;
   try {
     if (opening) {
-      messageAnswer = opening.feed;
+      // The atomic opening carries dossier previews, not a contiguous sequence.
+      messageAnswer = partner ? checkedView(await displayView(api, 'topic_messages',
+        { topic_id:topicId, audience:'all', direction:'before', limit:30 }), bootstrap.instance_id) : opening.feed;
       openTiming?.burstAnswered();
     } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? displayView(api, 'topic_dossiers', { topic_id: topicId, ...answerDismissalArgs(bootstrap, shell.forYouDismissals) }) :
@@ -12233,6 +12286,7 @@ async function initialize() {
     ...topicWritingCallbacks(),
     captureCenterPost,
     pending: (_p, _editor, item) => {
+      if (directMessages && _p === registry.inline) { directMessages.show(); return false; }
       const single = stackFeed?.singleDossierWorkflow?.view;
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic' && single?.enabled) {
@@ -12303,6 +12357,7 @@ async function initialize() {
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, options) => {
       const presentation = reader.presentation;
+      addressPrivateWriting(editor);
       const sending = registry.send(editor, { ...options, presentation, timing: beginTiming('send') });
       const onAnswer = presentation?.onCoverWaitAnswer;
       const item = onAnswer && editor.submissions.find(entry => entry.status === 'preparing' && !entry.detached);
@@ -12936,7 +12991,22 @@ async function initialize() {
     await freshness?.request({ refresh: true, retry: true });
   });
   wakeOnPress($('messages'));
-  olderFeed = new OlderFeed({ feed: $('messages'),
+  if (partner) {
+    directMessages = new DirectMessages({
+      list:$('messages'), viewer:bootstrap.actor, entries:messageEntries, create:createBubble,
+      remove: card => { dropCardDocuments(card); dropCardImages(card); forgetReadEntry(card); card.remove(); },
+      current: () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending(),
+      older: () => listPage('messages', true),
+      reply: (id, card, opener) => run(() => replyInCard(id, card, undefined, opener)),
+      edit: id => run(() => editMessageInCard(id)),
+      more: (id, anchor) => {
+        const item = views.messages.get(id);
+        if (item) openMessageMore(item, anchor);
+      }, failed,
+    });
+    olderFeed = directMessages;
+    inline.dockDirect(directMessages.bottom, personPage.name ?? topic.title.split(' ')[0]);
+  } else olderFeed = new OlderFeed({ feed: $('messages'),
     end: dossierPaging ? () => windowGapHost?.querySelector('[data-window-gap="dossiers"]') : null,
     ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
     document.visibilityState === 'visible' && !authorityReviewPending() &&
@@ -12982,6 +13052,7 @@ async function initialize() {
   // card the page has already counted.
   const initialLanding = async () => {
     singleDossierStarted = true;
+    if (directMessages && !anchored && !pageAnchor && !atUnread) directMessages.show();
     if (singleDossier?.enabled) {
       const serial = landingSerial, access = listAccessEpoch;
       const still = () => singleDossier.enabled && canReadOpenDossiers() && serial === landingSerial && access === listAccessEpoch;
@@ -14155,15 +14226,24 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     // The home's "Archived (N)" rows: their owner brings one back from its row (item 404).
     reader:bootstrap.actor,bringBack:homeRows?item=>sendEnd(pipelineSend,item.id,'open',item.version):null});
 }
+// Apply the destination to the actual editor just before capture, including
+// restored drafts, empty successors and replies to the viewer's own message.
+function addressPrivateWriting(editor) {
+  if (personPage?.dm && editor.context.topicId === personPage.dm)
+    editor.edit(directAddress(personPage.id, editor.draft));
+}
 function topicWritingCallbacks() {
   return {
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory) => registry.send(editor, {
-      presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory, timing: beginTiming('send'),
-    }),
+    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory) => {
+      addressPrivateWriting(editor);
+      return registry.send(editor, {
+        presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, sendHistory, timing: beginTiming('send'),
+      });
+    },
   };
 }
 
@@ -14204,6 +14284,8 @@ function buildPersonPage(id, dm = null) {
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
     send: pipelineSend, open: openDestination, refresh: () => panes.outline?.reload(new Set(['counts'])),
     withdraw: message => withdrawals.withdraw({ id: message }),
+    messagesShown: () => directMessages?.show(),
+    nameChanged: name => inline?.setDirectName(name),
     counts: () => {
       const { unread, wait_counts, needs_you } = topic ? topicWithWaitCounts(topic) : {};
       return { unread, wait_counts, needs_you };

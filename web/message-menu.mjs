@@ -729,6 +729,7 @@ export class MessageMenu {
   // its light and keyboard actions. Only new shows messages outside the folder.
   barless(entry = this.lit) {
     const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
+    if (card?.classList.contains('dm-bubble')) return true;
     if (card?.closest('.message-window') && card.dataset.folded === 'true') return true;
     if (!section || card.closest('.only-new')) return false;
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
@@ -878,6 +879,7 @@ export class MessageMenu {
       } else thumb?.remove();
     }
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
+    if (card.classList.contains('dm-bubble')) return;
     const feedPill = this.host.contains(card) && !unframed && !item.withheld && !item.removal && !item.withdrawal;
     let line = card.querySelector(':scope > .message-reactions');
     if (!line && feedPill) {
