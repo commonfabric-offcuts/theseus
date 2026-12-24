@@ -440,7 +440,13 @@ test('1247 acts refresh seeks retained runs and an old held source without walki
   views.messagesPage(page(29971, 30000, 29971), { initial: true }); views.showAlone('m1', 1);
   const reads = [];
   assert.equal(await views.readActs(9, async (name, args) => {
-    assert.equal(name, 'message_acts'); reads.push(args);
+    assert.equal(name, 'message_acts');
+    if (args.message_ids) {
+      assert.equal(args.message_ids.length, 31);
+      assert.ok(args.message_ids.includes('m1'));
+      return { error: { code: 'INVALID_ARGUMENT' } }; // Exercise the older server's paged path.
+    }
+    reads.push(args);
     const newest = Math.min(30000, (args.cursor ?? 30001) - 1), oldest = Math.max(1, newest - args.limit + 1);
     const items = Array.from({ length: newest - oldest + 1 }, (_, n) => ({ message_id: 'm' + (newest - n), seq: newest - n,
       acts: { star_revision: 9, starred: true } }));
