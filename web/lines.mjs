@@ -102,14 +102,15 @@ export function showLine(element, what, { inline, tone, owner } = {}) {
     connection.set(element, line);
     settle(element, line);
   } else {
-    connection.delete(element);
     const row = connectionRows.get(element);
-    row?.write('');
-    const local = row?.local;
-    if (local && !inline && given.every(words)) {
-      local(lineText(given), { tone, owner, given });
+    // A toast and its dismissal say nothing about whether a read recovered.
+    // Leave this row with Connection until it hears back from Theseus.
+    if (row?.local && !inline && given.every(words)) {
+      row.local(lineText(given), { tone, owner, given });
       return;
     }
+    connection.delete(element);
+    row?.write('');
     paint(element, given);
     delete element.dataset.unreached;
   }

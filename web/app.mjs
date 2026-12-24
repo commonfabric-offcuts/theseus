@@ -264,10 +264,14 @@ const status = (what, tone, owner) => {
 };
 const blockingStatus = what => showLine($('app-status'), what, { inline: true });
 function removalNotice(words, item, phase) {
-  if (reader?.dialog.open && registry?.current?.source?.source_ref?.id === item.id) return reader.notice(words);
+  const owner = 'removal:' + item.id;
+  if (reader?.dialog.open && registry?.current?.source?.source_ref?.id === item.id) {
+    if (phase !== 'progress') status('', 'done', owner);
+    return reader.notice(words);
+  }
   // Retract leaves a visible mark. Unsend and withdrawal remove the card.
   if (phase === 'progress') return;
-  status(phase === 'retracted' ? '' : words, phase ? 'done' : 'trouble', 'removal:' + item.id);
+  status(phase === 'retracted' ? '' : words, phase ? 'done' : 'trouble', owner);
 }
 const failed = error => { status(error); return null; };
 const run = action => { try { return Promise.resolve(action()).catch(failed); } catch (error) { return Promise.resolve(failed(error)); } };
@@ -8001,6 +8005,9 @@ function dossierMenuShortcut(event) {
   event.stopPropagation();
   tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
 }
+function copiedWords(done) {
+  status(done ? '' : COPY_REFUSED, done ? 'done' : 'trouble', 'copy-words');
+}
 function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
   const entry = messageEntries.get(item.id);
   const host = cover ?? (presentation ? reader.sourceBody : cardIn(entry)?.querySelector(':scope > .message-preview'));
@@ -8019,7 +8026,7 @@ function messageCopyChoice(item, { say, presentation, cover, selected, notice = 
   const render = body => clipboardWords(body, document, { displayRules: topic?.id === item.topic_id ? displayRules() : [] });
   return copyWordsChoice({ selection, empty: !selection && known !== undefined && !hasClipboardWords(known),
     contents: () => known !== undefined ? render(known) : cardScroll.whole(item.id, 'foreground').then(render),
-    say, current, status: notice });
+    say, current, status: notice, clearRefusal: () => copiedWords(true) });
 }
 
 function readerCopyChoice(p, { say, cover, selected }) {
@@ -8340,7 +8347,11 @@ async function copyLinkOnPage(link) {
   const copyStatus = $('app-status');
   const copied = await copyLinkWithNotice(link, { line: copyStatus, notice: words => status(words, 'trouble', link),
     current: () => !retired && $('app-status') === copyStatus });
-  if (copied) status('Link copied.', 'done', link);
+  if (copied) {
+    // Only this link's refusal is settled. All links share one confirmation.
+    status('', 'done', link);
+    status('Link copied.', 'done', 'copy-link');
+  }
   return copied;
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
@@ -11541,8 +11552,9 @@ async function initialize() {
     const line = $(id);
     connectionRow(line, (text, kind) => releaseToasts.transport(line, text, undefined, kind), (text, options) => {
       if (id === 'topic-navigation-status') {
-        if (text && $('reader').open) return showLine($('reader-notice'), options.given);
-        pageToasts.show(text, { owner: line });
+        const inReader = text && $('reader').matches(':modal');
+        pageToasts.show(inReader ? '' : text, { owner: line });
+        if (inReader) showLine($('reader-notice'), options.given);
       } else pageToasts.show(text, options);
     });
   }
@@ -12677,10 +12689,10 @@ async function initialize() {
   // else to copy.
   const copyMessage = (item, words) => {
     // A passage lit on the card: its words, as Return would quote them.
-    if (words !== undefined) { copyText(words).then(done => { if (!done) status(COPY_REFUSED); }); return; }
+    if (words !== undefined) { copyText(words).then(copiedWords); return; }
     const known = item.preview ? cardScroll.known(item.id) : item.body;
     const copied = known !== undefined ? copyText(known) : cardScroll.whole(item.id, 'foreground').then(body => copyText(body), () => false);
-    copied.then(done => { if (!done) status(COPY_REFUSED); });
+    copied.then(copiedWords);
   };
   const coverQuoteHost = $('reader-cover');
   const agentDayQuoteHost = $('team-page');
@@ -12698,7 +12710,7 @@ async function initialize() {
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
         : !registry.current && (!source || messageEntries.has(source.id));
     },
-    copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
+    copy: words => copyText(words).then(copiedWords),
     quote: (quote, { fromReader, fromAgentDay, fromReturn, chartWords }) => run(async () => {
       if (fromAgentDay) return inline.appendQuote(quote, inline.presentation, chartWords, {
         coverLink: messageLink(topic.id, quote.source.id),

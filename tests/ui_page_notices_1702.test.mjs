@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { copyWordsChoice } from '../web/copy-words.mjs';
 import { Removals } from '../web/message-removal.mjs';
 import { Withdrawals } from '../web/question-withdrawal.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -106,8 +107,82 @@ test('1702 an unknown outcome persists until retry, while the current Reader kee
     assert.equal(rows()[0].dataset.tone, 'done');
     showLine(line, '', { owner: 'removal:' + id });
   }
+  say('Try withdrawing again.', { id: 'question' });
+  assert.equal(rows().length, 1);
   reader.dialog.open = true;
   say('Question withdrawn.', { id: 'question' }, 'withdrawn');
   assert.deepEqual(inline, ['Question withdrawn.']);
+  assert.equal(rows().length, 0);
+});
+
+test('1702 a toast or its settlement cannot acknowledge an outstanding refresh or transport failure', async t => {
+  const { line, reports } = fixture(t);
+  const api = new Api('test', () => new Response('{}', { status: 503 }), async () => {});
+  await api.view('topic').catch(error => showLine(line, error));
+  const refresh = reports.at(-1);
+  assert.equal(refresh[1], 'refresh');
+  showLine(line, 'Link copied.', { owner: 'link', tone: 'done' });
+  showLine(line, '', { owner: 'removal:root' });
+  assert.equal(reports.at(-1), refresh);
+  await new Api('test', () => new Response('{}'), async () => {}).view('topic');
+  assert.equal(reports.at(-1)[0], '');
+  follow({ state: 'down', listen() {} });
+  t.after(() => follow(null));
+  showLine(line, new AttemptError('Not connected.'));
+  showLine(line, '');
+  showLine(line, Error('Cannot do that.'));
+  assert.equal(reports.at(-1)[0], 'Not connected.');
+});
+
+test('1702 copying words replaces the clipboard refusal, including a retry on a visible menu button', async t => {
+  const { doc, line, rows } = fixture(t);
+  const status = (text, tone, owner) => showLine(line, text, { tone, owner });
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const keyboard = source.match(/^function copiedWords\([\s\S]*?^\}/m)[0];
+  const copied = vm.runInNewContext('(' + keyboard + ')', { status, COPY_REFUSED: 'Clipboard denied' });
+  const say = doc.createElement('button');
+  doc.addEventListener = () => {};
+  let refused = true, visible = false;
+  say.getClientRects = () => visible ? [{}] : [];
+  doc.defaultView = { navigator: { clipboard: { writeText() { if (refused) throw Error('Denied'); } } } };
+  const choice = copyWordsChoice({ doc, say, status, contents: () => ({ plain: 'Garden' }),
+    clearRefusal: () => copied(true) });
+  await choice.act();
+  assert.deepEqual(rows().map(row => row.dataset.tone), ['trouble']);
+  refused = false;
+  await choice.act();
+  assert.deepEqual(rows().map(row => row.text), ['Text copied.']);
+  refused = true;
+  await choice.act();
+  visible = true;
+  refused = false;
+  await choice.act();
+  assert.equal(say.textContent, 'Text copied');
+  assert.equal(rows().length, 0);
+  refused = true;
+  await choice.act();
+  assert.equal(rows().length, 1);
+  copied(true);
+  assert.equal(rows().length, 0);
+  copied(false);
+  assert.deepEqual(rows().map(row => row.text), ['Clipboard denied×']);
+});
+
+test('1702 only a modal Reader takes navigation feedback and retires the previous page warning', t => {
+  const { doc, line, page, rows } = fixture(t);
+  const nav = doc.byId('topic-navigation-status'), notice = doc.byId('reader-notice');
+  let modal = false;
+  const reader = { open: true, matches: query => modal && query === ':modal' };
+  const $ = id => ({ 'app-status': line, 'topic-navigation-status': nav, reader, 'reader-notice': notice })[id];
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('pageToasts = new PageToasts(document)');
+  const code = source.slice(source.indexOf('  for (const id of', start), source.indexOf("  window.addEventListener('pagehide'", start));
+  vm.runInNewContext(code, { $, connectionRow, showLine, pageToasts: page, releaseToasts: { transport() {} } });
+  t.after(() => connectionRow(nav, null));
+  showLine(nav, 'Open the dossier again.');
+  assert.deepEqual(rows().map(row => row.text), ['Open the dossier again.×']);
+  modal = true;
+  showLine(nav, 'The dossier has moved.');
+  assert.equal(notice.textContent, 'The dossier has moved.');
   assert.equal(rows().length, 0);
 });
