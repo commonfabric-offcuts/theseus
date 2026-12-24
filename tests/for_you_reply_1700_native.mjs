@@ -77,7 +77,7 @@ try {
     if (listFailure && wide(data)) return listFailure(route);
     return route.continue();
   });
-  const open = async () => {
+  const open = async (reached = false) => {
     // Reloading over outstanding reads makes WebKit report cancelled fetches as
     // page errors. Use a fresh page in the same signed-in context for each case.
     await page?.close();
@@ -89,7 +89,12 @@ try {
     composer = row.locator('.card-reply-composer:not([hidden])');
     retry = sheet.getByRole('button', { name: 'Retry', exact: true });
     elsewhere = sheet.getByText('Elsewhere · 1', { exact: true });
+    const light = reached && page.waitForResponse(response => {
+      const { name, args } = view(response.request());
+      return name === 'outcome_light' && args.workspace_id === 'fixture';
+    });
     await page.goto(origin + '/?topic=' + topic);
+    if (light) assert.equal((await (await light).json()).lead.kind, 'reached');
     await page.locator('body[data-ready=true]').waitFor();
     if (!report.build) {
       report.build = await verifyPencilBuild(page, build);
@@ -226,21 +231,23 @@ try {
     record('Destination refused', 'visible feedback and a second tap succeeded');
   }
 
-  await open();
-  const stop = hold(changes, refuse);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await stop.seen;
-  stop.release();
-  const updates = page.locator('#updates-retry');
-  await updates.waitFor();
-  if (before) {
-    await reply.tap();
-    assert.equal(await composer.count(), 0);
-    assert.equal(await row.locator('.cover-answer-status').textContent(), '');
-    await shot('stopped');
-  } else {
+  async function stoppedUpdates(reached) {
+    await open(reached);
+    const stop = hold(changes, refuse);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await stop.seen;
+    stop.release();
+    const updates = page.locator('#updates-retry');
+    await updates.waitFor();
+    if (before) {
+      await reply.tap();
+      assert.equal(await composer.count(), 0);
+      assert.equal(await row.locator('.cover-answer-status').textContent(), '');
+      await shot('stopped');
+      return;
+    }
     await sheet.waitFor({ state: 'hidden' });
-    await shot('stopped');
+    if (!reached) await shot('stopped');
     await updates.tap();
     await updates.waitFor({ state: 'hidden' });
     await page.locator('#rail-open').tap();
@@ -248,12 +255,20 @@ try {
     await finished();
     await reply.tap();
     await checkWriting();
+    if (reached) await shot('reached');
   }
+  await stoppedUpdates(false);
   record('Stopped updates', before ? 'modal blocked recovery and ignored Reply' : 'Retry updates exposed, recovered and replied');
+  if (!before) {
+    await page.close();
+    await receive({ operation: 'reach_fixture' });
+    await stoppedUpdates(true);
+    record('Reached outcome', 'first drawer tap after Retry updates reopened Elsewhere and focused Reply');
+  }
   assert.deepEqual(errors, []);
   await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2) + '\n');
 } catch (error) {
-  if (page) console.error((await page.locator('body').innerText()).slice(-1300));
+  if (page && !page.isClosed()) console.error((await page.locator('body').innerText()).slice(-1300));
   throw error;
 } finally {
   await browser?.close();

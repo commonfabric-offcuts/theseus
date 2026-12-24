@@ -16128,7 +16128,7 @@ async function openRailForYou(opener) {
   const panel = await openForYouWindow({ rail: true });
   // Retry updates can finish just before the window's recovery read runs.
   // Join that read instead of dropping the first tap back in the drawer.
-  if (current() && panel?.phone.matches && panel.fenced) await panel.refreshNow();
+  if (current() && panel?.phone.matches && panel.fenced) await panel.refreshNow({ openingRail: current });
   if (current() && freshness?.stopped) return shell.drawer.close();
   if (!current() || !panel?.phone.matches || panel.fenced) return;
   const top = $('rail').scrollTop;
@@ -16166,8 +16166,8 @@ function syncForYouDossier(root = openDossiers?.current ?? null) {
 async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   const pageCurrent = () => imageWindowsCurrent() && !freshness?.stopped && shell.page === thisRun;
   // A kept outcome has no local window, but the drawer still leads to waits elsewhere.
-  const current = ({ leavingRail = false } = {}) => pageCurrent() &&
-    (!outcomeReached || leavingRail || Boolean(forYouWindow?.resumeRail));
+  const current = ({ railAction = false } = {}) => pageCurrent() &&
+    (!outcomeReached || railAction || Boolean(forYouWindow?.resumeRail));
   const canStart = () => pageCurrent() && (rail || !outcomeReached);
   const team = teamWorkspace && shell.route()?.kind === 'team' && shell.route().id === teamWorkspace;
   if (bootstrap.actor_kind !== 'human' || !(team || rail || forYouViewport()?.matches) || !canStart()) return;

@@ -168,7 +168,7 @@ test('a deadline can leave a kept outcome through the drawer without reactivatin
       fy.phone.matches = true;
       fy.desktop.matches = false;
       let samePage = true;
-      fy.current = ({ leavingRail = false } = {}) => samePage && (leavingRail || Boolean(fy.resumeRail));
+      fy.current = ({ railAction = false } = {}) => samePage && (railAction || Boolean(fy.resumeRail));
       fy.sheet = fy.makeSheet();
       fy.sheet.showModal = () => { fy.sheet.open = true; };
       fy.sheet.close = () => { fy.sheet.open = false; if (stale) samePage = false; };
@@ -209,6 +209,41 @@ async function railSheet(t) {
   assert.equal(fy.loaded, false);
   return { ...env, item, row: fy.rows.get('r1') };
 }
+
+test('a reached outcome allows foreground recovery only while its drawer is open', async t => {
+  const { fy, doc, item, setRead } = await railSheet(t);
+  let open = true;
+  const openingRail = () => open;
+  fy.current = ({ railAction = false } = {}) => railAction || Boolean(fy.resumeRail);
+  fy.fence();
+  assert.equal(fy.sheet.open, false);
+  assert.equal(fy.available(), false);
+  const gate = Promise.withResolvers();
+  let reads = 0;
+  const answer = { count: 1, items: [item] };
+  setRead((_args, _signal, foreground) => {
+    assert.equal(foreground, true);
+    return ++reads === 1 ? gate.promise : answer;
+  });
+  const closing = fy.refreshNow({ openingRail });
+  assert.equal(reads, 1);
+  assert.equal(fy.available(), false);
+  open = false;
+  gate.resolve(answer);
+  await closing;
+  assert.equal(fy.fenced, true, 'a reply after the drawer closes must be ignored');
+  await fy.refreshNow({ openingRail });
+  assert.equal(reads, 1);
+  open = true;
+  await fy.refreshNow({ openingRail });
+  assert.equal(fy.fenced, false);
+  assert.equal(fy.openRail(doc.createElement('button'), () => {}), true);
+  await fy.closeSheet();
+  await fy.refreshNow();
+  await fy.load();
+  assert.equal(fy.available(), false);
+  assert.equal(reads, 2);
+});
 
 test('a phone Reply survives a metadata refresh and repeat taps share the pending open', async t => {
   const { fy, row, item, setAnswer } = await railSheet(t);

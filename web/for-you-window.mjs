@@ -298,10 +298,15 @@ export class ForYouWindow {
     }
   }
 
-  refreshNow() {
+  refreshNow({ openingRail } = {}) {
     this.win.clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
-    if (!this.available()) return;
+    if (!this.available()) {
+      // Fencing a reached outcome cleared resumeRail. Only the current
+      // drawer can request a foreground read before openRail takes over.
+      if (openingRail && this.fenced) return this.load(null, true, openingRail);
+      return;
+    }
     this.refreshPending = true;
     return this.reload();
   }
@@ -324,18 +329,18 @@ export class ForYouWindow {
     }
   }
 
-  available({ leavingRail = false } = {}) {
+  available({ railAction = false } = {}) {
     return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
-      this.current({ leavingRail }) && this.doc.visibilityState === 'visible';
+      this.current({ railAction }) && this.doc.visibilityState === 'visible';
   }
 
   async followLink(target, title, opener, currentRow) {
     if (!this.available() || this.fenced || !currentRow()) return;
     // Closing clears resumeRail. On a kept outcome only this navigation
     // can outlive that sheet. Background reads must stay stopped.
-    const leavingRail = Boolean(this.resumeRail);
+    const railAction = Boolean(this.resumeRail);
     if (this.sheet?.open && !await this.closeSheet()) return;
-    if (this.available({ leavingRail }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
+    if (this.available({ railAction }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
   }
 
   answerTopic() {
@@ -617,14 +622,15 @@ export class ForYouWindow {
     this.updateEmptyTimer();
   }
 
-  async load(cursor = null, foreground = false) {
-    if (!this.available()) return;
+  async load(cursor = null, foreground = false, openingRail = null) {
+    const available = () => (!openingRail || openingRail()) && this.available({ railAction: Boolean(openingRail) });
+    if (!available()) return;
     const serial = ++this.serial, startedEpoch = this.actionEpoch;
     const workspace = this.readWorkspace(), answerTopic = this.answerTopic();
     const items = [], refreshing = cursor === null;
     let answer, checking, after = cursor, pages = 0;
     // A committed thumb can change the total while earlier pages still contain the answered wait.
-    const same = () => serial === this.serial && this.available() &&
+    const same = () => serial === this.serial && available() &&
       workspace === this.readWorkspace() && answerTopic === this.answerTopic() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
     const listFailure = (error, retry) => {

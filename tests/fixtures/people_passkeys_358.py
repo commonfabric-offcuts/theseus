@@ -204,6 +204,13 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
             return commit(f'outline-page-revise-{revision}', 'memory.revise', {'item_id': 'outline-first-page'},
                           {'title': request['title'], 'body': 'A note in the first outline row.',
                            'attachments': [], 'references': []}, item_revision=revision)
+        if return_check and operation == 'reach_fixture':
+            revision = store.view('owner', 'workspace', {'workspace_id': 'fixture'})['workspace']['version']
+            changed = commit('set-reachable', 'outcome.kind_set', {'workspace_id': 'fixture'},
+                             {'kind': 'reach'}, workspace_revision=revision)
+            return commit('reach-fixture', 'outcome.reach', {'workspace_id': 'fixture'},
+                          {'words': 'The local work is done.', 'unmet_confirmed': True},
+                          workspace_revision=changed['workspace_revision'])
         if return_check and operation == 'elsewhere_ask':
             other = 't-' + '3' * 32
             commit('maps', 'workspace.create', {}, {'id': 'maps', 'title': 'Trail maps', 'team': ['alice']})
