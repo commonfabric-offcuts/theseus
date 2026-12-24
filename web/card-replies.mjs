@@ -117,7 +117,7 @@ export class CardReplies {
       let load = this.loads.get(id);
       if (!load) {
         load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
-          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
+          if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load || !canOpen()) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }

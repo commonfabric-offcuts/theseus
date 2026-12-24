@@ -218,6 +218,9 @@ test('a phone Reply survives a metadata refresh and repeat taps share the pendin
     calls++;
     await gate.promise;
     assert.ok(host.isConnected && canOpen());
+    const composer = fy.doc.createElement('div');
+    composer.className = 'card-reply-composer';
+    host.append(composer);
     return true;
   };
   const pending = row.replyButton.onclick();
@@ -230,6 +233,7 @@ test('a phone Reply survives a metadata refresh and repeat taps share the pendin
   gate.resolve();
   await pending;
   assert.equal(row.status.textContent, '');
+  row.element.querySelector('.card-reply-composer').remove();
   await fy.load();
   assert.equal(fy.rows.get('r1').item.topic_title, 'New topic name');
 });

@@ -11,7 +11,7 @@ const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING, AIM_PEOPLE_FIXTURE } = process.env;
 const playwright = await import(pathToFileURL(resolve(AIM_PLAYWRIGHT_CORE, 'index.mjs')));
-const build = pencilBuild(['for-you-window.mjs', 'freshness.mjs', 'card-replies.mjs', 'stack-look.css']);
+const build = pencilBuild(['for-you-window.mjs', 'read-notices.mjs', 'freshness.mjs', 'card-replies.mjs', 'stack-look.css']);
 await mkdir(out, { recursive: true });
 const server = spawn('/usr/bin/python3', ['-B', AIM_PEOPLE_FIXTURE || 'tests/fixtures/people_passkeys_358.py', '--return-check'], {
   env: { ...process.env, PYTHONPATH: process.cwd() }, stdio: ['pipe', 'pipe', 'inherit'],
@@ -48,10 +48,10 @@ try {
   const elsewhere = sheet.getByText('Elsewhere · 1', { exact: true });
   const finished = async () => {
     await elsewhere.waitFor();
-    await sheet.getByText('Fixture topic · 0', { exact: true }).waitFor();
+    await sheet.locator('.for-you-group').filter({ hasText: /^Fixture topic · 0$/ }).waitFor();
     await row.locator('.for-you-done').waitFor();
   };
-  const shot = name => page.screenshot({ path: join(out, engine + '-' + name + '.png') });
+  const shot = name => page.screenshot({ animations: 'disabled', path: join(out, engine + '-' + name + '.png') });
   const view = request => request.url().endsWith('/api/view') ? request.postDataJSON() : {};
   const wide = ({ name, args }) => name === 'for_you' && args.window && !args.workspace_id;
   const narrow = ({ name, args }) => name === 'for_you' && args.window && args.workspace_id === 'fixture';
@@ -61,15 +61,28 @@ try {
   const gates = [];
   function hold(matches, answer = route => route.continue()) {
     const gate = Promise.withResolvers();
-    const seen = page.waitForRequest(request => matches(view(request)));
-    const entry = { matches, handle: async route => { await gate.promise; await answer(route); } };
+    const arrived = Promise.withResolvers();
+    const entry = { matches, handle: async route => {
+      arrived.resolve();
+      await gate.promise;
+      await answer(route);
+    } };
     gates.push(entry);
-    return { seen, release() { gates.splice(gates.indexOf(entry), 1); gate.resolve(); } };
+    return {
+      get seen() {
+        const timer = setTimeout(() => arrived.reject(Error('Missing ' + matches.name + ' read')), 10000);
+        return arrived.promise.finally(() => clearTimeout(timer));
+      },
+      release() { gates.splice(gates.indexOf(entry), 1); gate.resolve(); },
+    };
   }
+  let listFailure;
   await page.route('**/api/view', route => {
     const data = view(route.request());
     const gate = gates.find(entry => entry.matches(data));
-    return gate ? gate.handle(route) : route.continue();
+    if (gate) return gate.handle(route);
+    if (listFailure && wide(data)) return listFailure(route);
+    return route.continue();
   });
   const open = async () => {
     await page.goto(origin + '/?topic=' + topic);
@@ -77,6 +90,12 @@ try {
     if (!report.build) {
       report.build = await verifyPencilBuild(page, build);
       assert.equal(await page.evaluate(() => innerWidth), 390);
+      const token = await page.locator('meta[name="aim-next-session"]').getAttribute('content');
+      const bootstrap = await page.request.get(origin + '/api/bootstrap', { headers: { Authorization: 'Bearer ' + token } });
+      const account = await bootstrap.json();
+      assert.equal(account.actor, 'alice');
+      assert.equal(account.person.name, 'Fixture Alice');
+      report.viewer = account.actor;
     }
     await page.locator('#rail-open').tap();
     const loaded = page.waitForResponse(response => wide(view(response.request())) && response.ok());
@@ -91,6 +110,7 @@ try {
     await composer.waitFor();
     await page.waitForFunction(id => document.activeElement?.id.startsWith('reply-' + id + '-'), other.ask);
     assert.equal(await composer.count(), 1);
+    if (!before) assert.equal(await composer.locator('.reply-target strong').innerText(), 'East pier');
     assert.equal(new URL(page.url()).searchParams.get('topic'), topic);
   };
   const record = (check, result) => {
@@ -150,6 +170,8 @@ try {
   record('Same Ask during reload', retained ? 'retained and focused' : 'lost the tapped row');
 
   await open();
+  // Keep the fault active until the screenshot, even if live schedules a second read.
+  listFailure = refuse;
   const rejected = await reopen(refuse);
   const refused = page.waitForResponse(response => wide(view(response.request())) && response.status() === 400);
   rejected.release();
@@ -162,21 +184,25 @@ try {
   } else {
     await retry.waitFor();
     await shot('read-failed');
+    listFailure = null;
     await retry.tap();
     await finished();
     await retry.waitFor({ state: 'hidden' });
     await reply.tap();
     await checkWriting();
   }
+  listFailure = null;
   record('Refused list', before ? 'stale counts without retry' : 'retried, resolved counts, Done and Reply');
 
   if (!before) {
     // A transport failure parks the list in the page's display-read retry queue.
     // The sheet can still resume that exact turn rather than waiting behind it.
     await open();
-    const outage = await reopen(route => route.fulfill({ status: 503, body: 'Offline' }));
+    listFailure = route => route.fulfill({ status: 503, body: 'Offline' });
+    const outage = await reopen(listFailure);
     outage.release();
     await retry.waitFor();
+    listFailure = null;
     await retry.tap();
     await finished();
     await retry.waitFor({ state: 'hidden' });
@@ -228,5 +254,6 @@ try {
 } finally {
   await browser?.close();
   server.stdin.end();
-  await stopped;
+  const [code, signal] = await stopped;
+  assert.equal(code, 0, signal || 'People fixture failed');
 }

@@ -298,15 +298,19 @@ export class ForYouWindow {
     }
   }
 
+  refreshNow() {
+    this.win.clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+    if (!this.available()) return;
+    this.refreshPending = true;
+    return this.reload();
+  }
+
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
     this.cancelEmptyTimer();
     this.win.clearTimeout(this.refreshTimer);
-    this.refreshTimer = this.win.setTimeout(() => {
-      this.refreshTimer = null;
-      this.refreshPending = true;
-      this.reload().catch(() => {});
-    }, delay);
+    this.refreshTimer = this.win.setTimeout(() => this.refreshNow()?.catch(() => {}), delay);
   }
 
   refreshAtDeadline(delay) {
@@ -624,7 +628,7 @@ export class ForYouWindow {
       workspace === this.readWorkspace() && answerTopic === this.answerTopic() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
     const failed = retry => {
-      if (!same() || !refreshing) return;
+      if (!same() || !refreshing || (retry && !this.sheet?.open)) return;
       this.retryRead = retry;
       this.readFailed = true;
       if (this.phone.matches) this.phoneAvailabilityChanged?.();
@@ -1511,6 +1515,7 @@ export class ForYouWindow {
     this.sheetScopeButton.hidden = !footer;
     this.paintChecking(this.sheetFooter, this.sheetTitle);
     const problem = this.readFailed ? 'Couldn’t refresh For you.' : this.sheetSession.replyError;
+    if (!this.readFailed && this.doc.activeElement === this.sheetRetry) this.sheetTitle.focus({ preventScroll: true });
     this.sheetFeedback.hidden = !problem;
     if (this.sheetError.textContent !== (problem || '')) this.sheetError.textContent = problem || '';
     this.sheetRetry.hidden = !this.readFailed;
@@ -2157,17 +2162,20 @@ export class ForYouWindow {
       if (session?.replyError) { session.replyError = ''; this.paint(); }
       const canOpen = () => this.sheetSession === session && entry.openingReply === attempt &&
         context.current() && !element.hidden;
-      status.textContent = 'Opening reply…';
+      const opening = 'Opening reply…';
+      const tryAgain = 'Couldn’t open the reply. Tap Reply to try again.';
+      status.textContent = opening;
       let failure = '';
       try {
-        if (await this.reply(item, host, opener, session ? canOpen : undefined) === false)
-          failure = 'Couldn’t open the reply. Tap Reply to try again.';
+        const opened = await this.reply(item, host, opener, session ? canOpen : undefined);
+        if (opened === false || (session && session === this.sheetSession && !host.querySelector('.card-reply-composer:not([hidden])')))
+          failure = tryAgain;
       } catch (error) {
-        failure = error.message || 'Couldn’t open the reply. Tap Reply to try again.';
+        failure = error.message || tryAgain;
       } finally {
         if (entry.openingReply === attempt) {
           entry.openingReply = null;
-          if (status.textContent === 'Opening reply…') status.textContent = failure;
+          if (status.textContent === opening) status.textContent = session === this.sheetSession ? failure : '';
           if (session && session === this.sheetSession && (!currentRow() || (attempt.redraw && failure))) {
             session.replyError = currentRow() ? failure : 'This request changed. Check For you before replying.';
             this.paint();

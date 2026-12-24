@@ -1874,7 +1874,7 @@ function currentReplyTarget(presentation, ref, destination) {
 function paintComposerTarget(host, editor, presentation) {
   const topicId = editor?.context.topicId;
   const destination = topic?.id === topicId ? topic : presentation?.replyDestination ??
-    (personPage && presentation?.topic?.id === topicId ? presentation.topic
+    ((personPage || presentation?.surface === 'card') && presentation?.topic?.id === topicId ? presentation.topic
       : { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) });
   const target = currentReplyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
   paintReplyTarget(host, target, target?.dossier);
@@ -11377,10 +11377,11 @@ async function initialize() {
     } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
-    identity = guardPeopleIdentity(document, { api, renewal, pause: () => {
-      shell.pausePeopleMoves();
-      if (forYouWindow?.sheet?.open) fenceForYou();
-    },
+    identity = guardPeopleIdentity(document, { api, renewal,
+      pause: () => {
+        shell.pausePeopleMoves();
+        if (forYouWindow?.sheet?.open) fenceForYou();
+      },
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
@@ -16125,6 +16126,9 @@ async function openRailForYou(opener) {
   if (!current()) return;
   if (freshness?.stopped) return shell.drawer.close();
   const panel = await openForYouWindow({ rail: true });
+  // Retry updates can finish just before the window's recovery read runs.
+  // Join that read instead of dropping the first tap back in the drawer.
+  if (current() && panel?.phone.matches && panel.fenced) await panel.refreshNow();
   if (current() && freshness?.stopped) return shell.drawer.close();
   if (!current() || !panel?.phone.matches || panel.fenced) return;
   const top = $('rail').scrollTop;
