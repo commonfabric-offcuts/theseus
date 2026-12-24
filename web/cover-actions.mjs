@@ -291,7 +291,7 @@ function createRow(doc) {
         if (action.id !== choice) return false;
         if (act === 'schedule') {
           anchor = [...row.querySelectorAll('[data-schedule-action]')].find(chip =>
-            chip.dataset.scheduleAction === choice && chip.getClientRects().length) ?? row;
+            chip.dataset.scheduleAction === choice && !chip.disabled && chip.getClientRects().length) ?? row;
         }
         if (act === 'cover-confirm' && action.risky && writable() && !busy &&
             runPhase(current(), clock.now()) !== 'running') {

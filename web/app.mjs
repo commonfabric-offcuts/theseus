@@ -8321,7 +8321,10 @@ function runDossierMenuChoice(id, key, label, anchor) {
 function openDossierMenuRoute(id, route) {
   if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) {
     if (retired || topicUnavailable || topic?.id !== route.id) return;
-    if (focusCoverAction(dossierSection(id), id, route)) return;
+    // The same sheet moves out of the feed when its cover is popped out.
+    // Raise a window only if it is already open for this exact root.
+    const floating = messageWindows?.hasDossierWindow(id) && messageWindows.openDossierWindow(id)?.cover;
+    if (focusCoverAction(floating?.sheet ?? dossierSection(id), id, route)) return;
     if (route.act === 'cover-failure') return openDestination(topicTarget(route.id, route.choice));
     return status('That action is no longer on the cover.');
   }

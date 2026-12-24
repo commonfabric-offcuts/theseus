@@ -50,7 +50,8 @@ async function exercise(browser, key, width, look) {
     const heading = fold.locator('h3 button');
     await heading.filter({ hasText: mode === 'control' ? 'Snoozed · 1' : 'Coming up · 9' }).waitFor();
     const tally = panel.locator('.for-you-arrival-count');
-    assert.equal(await tally.textContent(), ' · 2');
+    // The scoped count can briefly show 2+ during the first page refresh.
+    await tally.filter({ hasText: /^ · 2$/ }).waitFor({ state: 'attached' });
     await place(heading, 'start');
     await shot('fold');
     if (mode === 'control') {
@@ -187,6 +188,18 @@ async function exercise(browser, key, width, look) {
     await press(row('Update the forecast').locator('.upcoming-place'));
     await page.locator('.cover-action:focus, [data-schedule-action]:focus').first().waitFor();
     await shot('action');
+    if (!phone) {
+      const sheet = page.locator('#messages [data-cover-window-source="' + ids.run + '"]');
+      await sheet.getByRole('button', { name: 'Pop out cover' }).press('Enter');
+      const floating = page.locator('.message-window[data-window-cover="' + ids.run + '"]');
+      await floating.waitFor();
+      await reopen();
+      await press(row('Update the forecast').locator('.upcoming-place'));
+      await floating.locator('[data-schedule-action="check"]:focus').waitFor();
+      await shot('floating');
+      await page.locator('[data-cover-window-reference="' + ids.run + '"] .message-window-return').press('Enter');
+      await floating.waitFor({ state: 'detached' });
+    }
     await reopen();
     await press(row('Send the forecast').locator('.upcoming-run'));
     await page.locator('.cover-action[data-phase="confirm"]:visible').filter({ hasText: 'This emails the crews.' }).first().waitFor();
