@@ -31,8 +31,12 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   if (!rail || !control() || !backdrop || !main()) throw Error('The phone rail needs its rail, its control, its backdrop and the page.');
   const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)');
   const isOpen = () => rail.classList.contains('open');
+  // The rail keeps its controls across openings. Async actions need to know
+  // whether the same drawer opening still owns the gesture.
+  let opening = isOpen() ? {} : null;
   const set = (open, restore = false, pointer = false, resume = null) => {
     if (open === isOpen()) return;
+    opening = open ? {} : null;
     const inside = rail.contains(doc.activeElement);
     rail.classList.toggle('open', open);
     backdrop.hidden = !open;
@@ -70,5 +74,6 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   listen(phone, 'change', () => { if (!phone.matches) set(false); });
   return { open: (pointer = false) => { if (phone.matches) set(true, false, pointer); },
     close: () => set(false), isOpen,
+    get opening() { return opening; },
     resume: (row, top) => { if (phone.matches && rail.contains(row)) set(true, false, false, { row, top }); } };
 }

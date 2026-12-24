@@ -1,4 +1,4 @@
-import { isPictureAttachment } from './api.mjs';
+import { isPictureAttachment, readMessage } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, isOption, watchAnswerFeedback } from './answer-feedback.mjs';
@@ -298,15 +298,24 @@ export class ForYouWindow {
     }
   }
 
+  refreshNow({ openingRail } = {}) {
+    this.win.clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+    if (!this.available()) {
+      // Fencing a reached outcome cleared resumeRail. Only the current
+      // drawer can request a foreground read before openRail takes over.
+      if (openingRail && this.fenced) return this.load(null, true, openingRail);
+      return;
+    }
+    this.refreshPending = true;
+    return this.reload();
+  }
+
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
     this.cancelEmptyTimer();
     this.win.clearTimeout(this.refreshTimer);
-    this.refreshTimer = this.win.setTimeout(() => {
-      this.refreshTimer = null;
-      this.refreshPending = true;
-      this.reload().catch(() => {});
-    }, delay);
+    this.refreshTimer = this.win.setTimeout(() => this.refreshNow()?.catch(() => {}), delay);
   }
 
   refreshAtDeadline(delay) {
@@ -320,18 +329,18 @@ export class ForYouWindow {
     }
   }
 
-  available({ leavingRail = false } = {}) {
+  available({ railAction = false } = {}) {
     return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
-      this.current({ leavingRail }) && this.doc.visibilityState === 'visible';
+      this.current({ railAction }) && this.doc.visibilityState === 'visible';
   }
 
   async followLink(target, title, opener, currentRow) {
     if (!this.available() || this.fenced || !currentRow()) return;
     // Closing clears resumeRail. On a kept outcome only this navigation
     // can outlive that sheet. Background reads must stay stopped.
-    const leavingRail = Boolean(this.resumeRail);
+    const railAction = Boolean(this.resumeRail);
     if (this.sheet?.open && !await this.closeSheet()) return;
-    if (this.available({ leavingRail }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
+    if (this.available({ railAction }) && !this.fenced && currentRow()) this.navigate(target, title, opener);
   }
 
   answerTopic() {
@@ -358,6 +367,8 @@ export class ForYouWindow {
 
   resetPages() {
     ++this.serial;
+    this.retryRead = null;
+    this.readFailed = false;
     this.pages = 1;
     this.cursor = this.openedThrough = null;
     this.allPagesOpen = this.wantsMore = false;
@@ -471,7 +482,6 @@ export class ForYouWindow {
     else this.outcomeOpener = opener;
     this.everywhere = true;
     this.closed = null;
-    this.readFailed = false;
     this.resetEmpty();
     this.resetPages();
     opener.setAttribute('aria-expanded', 'true');
@@ -613,32 +623,40 @@ export class ForYouWindow {
     this.updateEmptyTimer();
   }
 
-  async load(cursor = null, foreground = false) {
-    if (!this.available()) return;
+  async load(cursor = null, foreground = false, openingRail = null) {
+    const available = () => (!openingRail || openingRail()) && this.available({ railAction: Boolean(openingRail) });
+    if (!available()) return;
     const serial = ++this.serial, startedEpoch = this.actionEpoch;
     const workspace = this.readWorkspace(), answerTopic = this.answerTopic();
     const items = [], refreshing = cursor === null;
     let answer, checking, after = cursor, pages = 0;
     // A committed thumb can change the total while earlier pages still contain the answered wait.
-    const same = () => serial === this.serial && this.available() &&
+    const same = () => serial === this.serial && available() &&
       workspace === this.readWorkspace() && answerTopic === this.answerTopic() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
+    const listFailure = (error, retry) => {
+      if (!same()) return;
+      if (error && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) return this.fence();
+      if (!refreshing || (retry && !this.sheet?.open)) return;
+      this.retryRead = retry;
+      this.readFailed = true;
+      if (this.phone.matches) this.phoneAvailabilityChanged?.();
+      if (this.sheet?.open || this.outcomeOpener || this.resumeRail) this.paint();
+    };
     do {
       if (!same()) return;
-      try { answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same); }
-      catch (error) {
-        if (same() && refreshing) {
-          this.readFailed = true;
-          if (this.phone.matches) this.phoneAvailabilityChanged?.();
-          if (this.outcomeOpener || this.resumeRail) this.paint();
-        }
-        if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
-        return;
+      try {
+        answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same,
+          retry => listFailure(null, retry));
+      } catch (error) {
+        return listFailure(error);
       }
-      if (!same() || !Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
+      if (!same()) return;
+      this.retryRead = null;
+      if (!Number.isSafeInteger(answer?.count) || answer.count < 0 || !Array.isArray(answer.items)) return listFailure();
       if (!pages && refreshing) checking = answer;
       items.push(...answer.items);
-      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return;
+      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return listFailure();
       after = answer.next_cursor;
       pages++;
       // A new row at the top can displace an opened row to the next page.
@@ -720,6 +738,14 @@ export class ForYouWindow {
       const tier = askCheckTier(item, now);
       const itemSame = old && JSON.stringify(old.item) === JSON.stringify(item);
       const unchanged = itemSame && old.checkTier === tier;
+      // The destination and its team can still be loading. Keep that host
+      // only for the same wait, never for a replacement in the same dossier.
+      if (!unchanged && old?.openingReply && sameWaitTarget(old.item, item) &&
+          old.item.topic_id === item.topic_id && old.item.workspace_id === item.workspace_id) {
+        old.openingReply.redraw = true;
+        next.set(id, old);
+        continue;
+      }
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(old, !itemSame);
         next.set(id, old);
@@ -1175,7 +1201,7 @@ export class ForYouWindow {
     const now = (this.now ?? Date.now)();
     let held = null, restoredFocus = null;
     for (const [id, row] of this.rows) {
-      if (row.result || row.checking || row.superseded || this.tear?.entry === row ||
+      if (row.result || row.checking || row.superseded || row.openingReply || this.tear?.entry === row ||
           row.item.release || !row.item.wait?.ask_id || this.showingAnswer(row.item)) continue;
       if (row.element.querySelector('.card-reply-composer:not([hidden])')) continue;
       const tier = askCheckTier(row.item, now);
@@ -1392,7 +1418,17 @@ export class ForYouWindow {
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
     this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you');
     this.sheetScopeButton = node(this.doc, 'button', 'for-you-scope-link');
-    this.sheetFooter.append(this.sheetEmptyLead, this.sheetScopeButton);
+    this.sheetFeedback = node(this.doc, 'div', 'for-you-sheet-feedback');
+    this.sheetFeedback.setAttribute('role', 'status');
+    this.sheetError = node(this.doc, 'span', '');
+    this.sheetRetry = node(this.doc, 'button', '', 'Retry');
+    this.sheetRetry.onclick = () => {
+      if (!this.available()) return this.fence();
+      if (this.retryRead) return this.retryRead();
+      this.refresh(0);
+    };
+    this.sheetFeedback.append(this.sheetError, this.sheetRetry);
+    this.sheetFooter.append(this.sheetFeedback, this.sheetEmptyLead, this.sheetScopeButton);
     sheet.append(header, this.sheetBody, this.sheetFooter);
     this.doc.body.append(sheet);
     return sheet;
@@ -1403,6 +1439,7 @@ export class ForYouWindow {
     if (this.sheet?.open) return true;
     this.sheet ??= this.makeSheet();
     this.mountRows(this.sheetBody);
+    this.sheetSession = {};
     this.sheet.showModal();
     this.chip.setAttribute('aria-controls', this.sheet.id);
     this.chip.setAttribute('aria-expanded', 'true');
@@ -1450,6 +1487,7 @@ export class ForYouWindow {
     this.resetEmpty();
     this.sheetResize?.reset();
     this.sheet.close();
+    this.sheetSession = null;
     this.resumeRail = null;
     this.releaseRailStep?.();
     this.releaseRailStep = null;
@@ -1485,7 +1523,12 @@ export class ForYouWindow {
     if (!footer && this.doc.activeElement === this.sheetScopeButton) this.sheetTitle.focus({ preventScroll: true });
     this.sheetScopeButton.hidden = !footer;
     this.paintChecking(this.sheetFooter, this.sheetTitle);
-    this.sheetFooter.hidden = !footer && !this.hasChecking;
+    const problem = this.readFailed ? readMessage('for_you') : this.sheetSession.replyError;
+    if (!this.readFailed && this.doc.activeElement === this.sheetRetry) this.sheetTitle.focus({ preventScroll: true });
+    this.sheetFeedback.hidden = !problem;
+    if (this.sheetError.textContent !== (problem || '')) this.sheetError.textContent = problem || '';
+    this.sheetRetry.hidden = !this.readFailed;
+    this.sheetFooter.hidden = !footer && !this.hasChecking && !problem;
     this.paintRows(first, visible, shownCount);
     this.playTitleArrival(tally, count);
     const compactEmpty = emptyHere && Boolean(footer || this.hasChecking) && !this.empty.hidden;
@@ -1790,9 +1833,9 @@ export class ForYouWindow {
       else this.emptySince ??= this.now();
     }
     const sheetStarting = (this.outcomeOpener || this.resumeRail) && !this.loaded;
-    this.empty.hidden = sheetStarting ? !sheetOpen
+    this.empty.hidden = sheetStarting ? !sheetOpen || this.readFailed || Boolean(first)
       : Boolean(first || answersShown || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
-    const emptyWords = sheetStarting && sheetOpen ? (this.readFailed ? 'Could not read For you' : 'Loading…')
+    const emptyWords = sheetStarting && sheetOpen ? 'Loading…'
       : desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
     if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
     if (this.outcomeScopeButton) {
@@ -2116,9 +2159,38 @@ export class ForYouWindow {
     }
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
-    const openReply = opener => {
-      if (context.current()) {
-        this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
+    const openReply = async opener => {
+      if (!context.current()) {
+        if (this.sheet?.open && !this.current()) this.fence();
+        else status.textContent = 'Couldn’t open the reply. Reopen For you and try again.';
+        return;
+      }
+      const session = this.sheetSession;
+      if (session && entry.openingReply?.session === session) return;
+      const attempt = entry.openingReply = { session };
+      if (session?.replyError) { session.replyError = ''; this.paint(); }
+      const canOpen = () => this.sheetSession === session && entry.openingReply === attempt &&
+        context.current() && !element.hidden;
+      const opening = 'Opening reply…';
+      const tryAgain = 'Couldn’t open the reply. Tap Reply to try again.';
+      status.textContent = opening;
+      let failure = '';
+      try {
+        const opened = await this.reply(item, host, opener, session ? canOpen : undefined);
+        if (opened === false || (session && session === this.sheetSession && !host.querySelector('.card-reply-composer:not([hidden])')))
+          failure = tryAgain;
+      } catch (error) {
+        failure = error.message || tryAgain;
+      } finally {
+        if (entry.openingReply === attempt) {
+          entry.openingReply = null;
+          if (status.textContent === opening) status.textContent = session === this.sheetSession ? failure : '';
+          if (session && session === this.sheetSession && (!currentRow() || (attempt.redraw && failure))) {
+            session.replyError = currentRow() ? failure : 'This request changed. Check For you before replying.';
+            this.paint();
+          }
+          if (attempt.redraw) this.refresh(0);
+        }
       }
     };
     const actions = node(doc, 'div', 'agent-card-wait-actions');
