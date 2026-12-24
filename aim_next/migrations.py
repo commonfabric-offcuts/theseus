@@ -393,6 +393,11 @@ def migrate(db_path, instance_id, binding, target=None, *, journal_mode=None):
     one cannot keep; the commit sequence still advances, never rewinds."""
     from .store import SCHEMA_VERSION, Store, _connect, commit_identity_intact
     _identifier(instance_id, "instance_id")
+    # The deploy command can finish an upgrade and select WAL in one
+    # stopped interval. Explicit changes never upgrade or downgrade schema.
+    automatic = target is None and journal_mode is None
+    if automatic:
+        journal_mode = 'wal' if journal.preferred() == 'wal' else None
     if journal_mode is not None:
         if target is not None or journal_mode not in ('wal', 'delete'):
             raise MigrationError("INVALID_REQUEST", "Select a journal separately from a schema change")
@@ -431,22 +436,33 @@ def migrate(db_path, instance_id, binding, target=None, *, journal_mode=None):
             raise MigrationError("AUTHORITY_CHANGED", "Binding changed: activate a recovery copy at a new path")
         result = {"instance_id": instance_id, "from_version": stored, "schema_version": target}
         finish = unfinished(db, stored)
-        if journal_mode is not None:
-            if stored != target or finish:
-                raise MigrationError("SCHEMA_UNSUPPORTED", "Finish the schema upgrade before changing journal mode")
-            # SQLite cannot change the persistent journal in a transaction.
-            # The exclusive authority and runner locks span both operations.
-            db.rollback()
+
+        def finished(changed):
+            if journal_mode is None:
+                return dict(result, migrated=changed)
+            # A persistent mode change must be outside the schema transaction.
+            # The same exclusive authority and runner guards still cover it.
+            if db.in_transaction:
+                db.rollback()
             guard.verify()
             if runtime["journal_mode"] != journal_mode:
                 try:
                     journal.select(db, journal_mode)
+                except AuthorityError:
+                    raise
                 except (sqlite3.Error, StoreError) as error:
-                    raise AuthorityError("JOURNAL_UNCONFIRMED", "Journal change unconfirmed. Keep services stopped and repeat the selection") from error
-            return dict(result, migrated=False, journal_mode=journal_mode)
-        broken_before = set(db.execute("PRAGMA foreign_key_check").fetchall())
+                    raise AuthorityError("JOURNAL_UNCONFIRMED",
+                                         "Schema checked. Journal change unconfirmed. Keep services stopped and retry",
+                                         retryable=_busy(error)) from error
+            if automatic:
+                return dict(result, migrated=changed)
+            return dict(result, migrated=changed, journal_mode=journal_mode)
+
+        if journal_mode and not automatic and (stored != target or finish):
+            raise MigrationError("SCHEMA_UNSUPPORTED", "Finish the schema upgrade before changing journal mode")
         if stored == target and not finish:
-            return dict(result, migrated=False)
+            return finished(False)
+        broken_before = set(db.execute("PRAGMA foreign_key_check").fetchall())
         for statements, occupied in [(finish, None)] + (_plan(stored, target) if stored != target else []):
             if occupied is not None and db.execute(occupied).fetchone()[0]:
                 raise MigrationError("RECORDS_WOULD_BE_LOST", "The older version cannot hold records that exist; nothing was changed")
@@ -467,7 +483,7 @@ def migrate(db_path, instance_id, binding, target=None, *, journal_mode=None):
         # non-busy error leaves the outcome unconfirmed, never "nothing changed".
         committing = True
         db.commit()
-        return dict(result, migrated=True)
+        return finished(True)
     except AuthorityError:
         raise
     except (sqlite3.Error, StoreError) as error:

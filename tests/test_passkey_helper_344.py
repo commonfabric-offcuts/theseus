@@ -121,6 +121,7 @@ class PasskeyHelperCase(unittest.TestCase):
 
         def probe(db_path):
             with sqlite3.connect(db_path, timeout=0) as writer:
+                writer.execute("PRAGMA locking_mode=EXCLUSIVE")
                 writer.execute("BEGIN EXCLUSIVE")
             return {"status": "missing"}
 

@@ -205,9 +205,8 @@ class Authority:
 
 
 class AuthorityFence:
-    def __init__(self, authority, *, exclusive=False):
+    def __init__(self, authority):
         self.authority = authority
-        self._exclusive = exclusive
         self._fd = None
         self.record = None
 
@@ -217,7 +216,7 @@ class AuthorityFence:
         try:
             self._fd = _open_private(Path(str(self.authority.path) + ".lock"), os.O_RDWR)
             try:
-                fcntl.flock(self._fd, (fcntl.LOCK_EX if self._exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                fcntl.flock(self._fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise AuthorityError("AUTHORITY_BUSY", "Authority is being changed; reconcile this attempt later", retryable=True)
             self.record = self.authority._validate(self._fd)
@@ -252,7 +251,8 @@ class AuthorityFence:
 
 class RunnerGuard(AuthorityFence):
     def __init__(self, authority, runner_id, *, exclusive=False):
-        super().__init__(authority, exclusive=exclusive)
+        super().__init__(authority)
+        self._exclusive = exclusive
         self.runner_id = _identifier(runner_id, "runner_id")
         self._runner_fd = None
         self._generation = None
@@ -266,6 +266,15 @@ class RunnerGuard(AuthorityFence):
             except BlockingIOError:
                 raise GuardBusy()
             self.authority._verify_lock(self._runner_fd, ".runner.lock", "runner_lock", self.record)
+            if self._exclusive:
+                # Take the runner guard first so a running host still gets
+                # its specific refusal. flock upgrades can drop the shared
+                # lock briefly, so validate both locks again before SQLite.
+                try:
+                    fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise AuthorityError("AUTHORITY_BUSY", "Stop readers before changing journal mode", retryable=True)
+                self.verify()
             self._generation = "g-" + uuid.uuid4().hex
             return self
         except OSError as error:

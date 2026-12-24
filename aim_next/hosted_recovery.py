@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import assessments, builder_wake, delivery, queue_wake, route_pins
+from . import assessments, builder_wake, delivery, journal, queue_wake, route_pins
 from .contract import Refusal, _identifier, _json, _revision
 
 
@@ -260,7 +260,7 @@ class HostedRecovery:
                     seq += 1
                     put(db, ACTIVITY + actor, dict(v=1, binding=self._recovery_binding(actor), seq=seq))
                     fence.verify()
-                    db.commit()
+                    journal.commit(db, self.path)
                 return dict(v=1, seq=seq)
             except sqlite3.Error as error:
                 from .store import StoreOpenError

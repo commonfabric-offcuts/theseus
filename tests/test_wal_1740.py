@@ -82,16 +82,44 @@ class JournalTests(unittest.TestCase):
             Store(self.path, self.instance, expected_binding=self.binding)
         self.assertEqual(self.facts(), ('delete', original[1]))
         for _ in range(2):
-            self.assertFalse(run([])['migrated'])
+            with patch.object(Authority, 'runner_guard', autospec=True, side_effect=Authority.runner_guard) as guard:
+                result = run([])
+            self.assertEqual(guard.call_count, 1)
+            self.assertFalse(result['migrated'])
+            self.assertEqual(result['journal_mode'], 'wal')
             self.assertEqual(self.facts(), original)
             Store(self.path, self.instance, expected_binding=self.binding)
 
     @fixed
+    def test_cli_migration_keeps_typed_retryable_refusals_and_one_guard(self):
+        profile = self.home / 'private.json'
+        write_profile(profile, str(self.path), self.instance, 'person', binding=self.binding)
+        self.change('delete')
+        args = ['migrate', '--db', str(self.path), '--instance', self.instance, '--binding', str(profile)]
+        before = self.facts()
+        out = StringIO()
+        def blocked(db, mode):
+            self.assertFalse(db.in_transaction)
+            with self.assertRaises(AuthorityError) as held:
+                with Authority(self.path, self.instance, self.binding).shared():
+                    self.fail('ordinary access admitted before the journal switch')
+            self.assertEqual(held.exception.code, 'AUTHORITY_BUSY')
+            raise sqlite3.OperationalError('database is locked')
+        with patch.object(journal, 'select', side_effect=blocked):
+            self.assertEqual(admin.main(args, stdout=out, stderr=StringIO()), 75, out.getvalue())
+        error = json.loads(out.getvalue())['error']
+        self.assertEqual(error['code'], 'JOURNAL_UNCONFIRMED')
+        self.assertTrue(error['retryable'])
+        self.assertEqual(self.facts(), before)
+
+    @fixed
     def test_candidate_rejects_a_checkpoint_blocked_by_another_reader(self):
         reader = None
+        statements = []
         try:
             with self.assertRaises(io.RecoveryError) as refused:
                 with io.connection(self.path, write=True) as writer:
+                    writer.set_trace_callback(statements.append)
                     reader = sqlite3.connect(self.path, isolation_level=None)
                     reader.execute('BEGIN')
                     reader.execute('SELECT * FROM metadata').fetchall()
@@ -99,6 +127,7 @@ class JournalTests(unittest.TestCase):
                     writer.execute("INSERT INTO actors VALUES ('unmerged','agent','Unmerged',1)")
                     self.assertGreater(Path(str(self.path) + '-wal').stat().st_size, 0)
             self.assertEqual(refused.exception.code, 'CANDIDATE_INVALID')
+            self.assertIn('PRAGMA wal_checkpoint(TRUNCATE)', statements)
         finally:
             if reader is not None:
                 reader.close()

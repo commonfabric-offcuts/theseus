@@ -457,7 +457,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 if changed:
                     # Every commit keeps what is red with it (health.py).
                     self._health_commit(db, _delivery._now_ms())
-                db.commit()
+                journal.commit(db, self.path)
                 return changed
             except sqlite3.Error as error:
                 if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error).lower() or "busy" in str(error).lower()):
@@ -689,7 +689,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 # Only trial bookkeeping survives. The reply remains unrecorded
                 # and keeps the writer's saved operation available to reconcile.
                 cover_check_stopped(db, exc, stored_op)
-                db.commit()
+                journal.commit(db, self.path)
                 hold.released()
                 return self._refusal(envelope, exc)
             except Refusal as exc:
@@ -722,7 +722,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             # Team follows even commits that leave the feed's content version alone.
             self._health_commit(db, now, always=not completion_sample,
                                 content_unchanged=opening_sample or completion_sample, read_through=reading)
-            db.commit()
+            journal.commit(db, self.path)
             hold.released()
             return receipt
         except Refusal as exc:
@@ -914,7 +914,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
         self._health_commit(db, now, content_unchanged=True)
-        db.commit()
+        journal.commit(db, self.path)
         hold.released()
         hold.publish(self.path, 'read_exposure')
         return answer

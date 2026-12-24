@@ -121,17 +121,9 @@ def _run(options):
         profile = read_binding(options.binding)
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
-        args = profile.db_path, options.instance, profile.binding
-        if options.journal_mode:
-            return migrate(*args, journal_mode=options.journal_mode)
-        result = migrate(*args, options.to)
-        if options.to is None and journal.preferred() == 'wal':
-            # The schema transaction has already finished. Keep a refusal of
-            # the subsequent journal selection distinct from a schema failure.
-            try:
-                migrate(*args, journal_mode='wal')
-            except StoreError as error:
-                raise StoreError("Schema checked. WAL selection unconfirmed. Keep services stopped and retry migrate") from error
+        result = migrate(profile.db_path, options.instance, profile.binding, options.to, journal_mode=options.journal_mode)
+        if options.to is None and not options.journal_mode:
+            result['journal_mode'] = journal.preferred()
         return result
     profile = load_profile(options.profile)
     if options.verb == "passkey-setup-link":

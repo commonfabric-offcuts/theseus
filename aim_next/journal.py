@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """SQLite journal policy. Only a new file or a stopped operator may change modes."""
 
+import os
 import sqlite3
 
 from .contract import StoreError
@@ -21,3 +22,23 @@ def select(db, mode):
         raise StoreError('SQLite does not support the selected journal safely')
     if db.execute('PRAGMA journal_mode=' + mode).fetchone()[0] != mode:
         raise StoreError('SQLite journal selection could not be confirmed')
+
+
+def commit(db, path):
+    """Give native observers a second hint after SQLite publishes its WAL index.
+
+    A vnode write can precede commit visibility by the entire disk flush.
+    Readers can still see the old snapshot then. Touch only the transient
+    WAL and never open/close another handle on a SQLite lock file. A missed
+    advisory hint cannot change a transaction's result.
+    """
+    try:
+        db.commit()
+    finally:
+        if preferred() == 'wal':
+            try:
+                os.utime(str(path) + '-wal', follow_symlinks=False)
+            except OSError:
+                # The WAL may already have been checkpointed and removed.
+                # Its deletion and main-file writes are also native hints.
+                pass

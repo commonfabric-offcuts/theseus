@@ -868,7 +868,7 @@ recovery.activate(request)
             other = 'delete' if journal.preferred() == 'wal' else 'wal'
             writer.execute('PRAGMA journal_mode=' + other)
             writer.execute('SELECT value FROM metadata').fetchall()
-            self.assertEqual(self.io().read_metadata(path,require_runtime=False)['authority_epoch'],
+            self.assertEqual(self.io().read_metadata(path,policy='original')['authority_epoch'],
                              'e-r-'+uuid.UUID(request['activation_id']).hex)
             self.assertEqual(self.api().activation_readback(request)['status'],'unconfirmed')
         finally:
@@ -1015,7 +1015,7 @@ recovery.activate(request)
             # Keep the WAL coordination files present. Without these Apple's
             # read-only SQLite refuses to open the DB; that is unconfirmed,
             # not the readable-original condition this control claims.
-            self.assertEqual(self.io().read_metadata(self.path,require_runtime=False)['commit_seq'],'2')
+            self.assertEqual(self.io().read_metadata(self.path,policy='original')['commit_seq'],'2')
             self.refused(lambda: self.api().activate(request),'ORIGINAL_AVAILABLE')
         finally:
             writer.close()

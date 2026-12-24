@@ -9,7 +9,7 @@ import uuid
 from . import action_schedules, codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, pulse_cadence, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from . import request_trace
+from . import journal, request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
@@ -207,7 +207,7 @@ class Runner:
                 self._health_commit(db, now, content_unchanged=content_unchanged)
                 guard.verify()
                 commit_started = True
-                db.commit()
+                journal.commit(db, self.path)
                 hold.released()
             return dict(result, instance_id=self.instance_id)
         except sqlite3.Error as error:
@@ -913,7 +913,7 @@ class Runner:
                                (reason, now, now))
                     self._health_commit(db, now)
                     try:
-                        db.commit()
+                        journal.commit(db, self.path)
                     except sqlite3.Error as error:
                         if not db.in_transaction:
                             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit commit could not be confirmed") from error
@@ -979,7 +979,7 @@ class Runner:
                                 and self._health_commit(db, now, always=advanced_notice or consumed,
                                                         content_unchanged=consumed and not wiki_posted,
                                                         notice_posted=posted_notice or wiki_posted)):
-                            db.commit()
+                            journal.commit(db, self.path)
                             hold.released()
                             status = "settled"
                         else:

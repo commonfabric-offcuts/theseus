@@ -270,6 +270,10 @@ binding as the server and is never exposed over HTTP.
   [WAL reset fix](https://sqlite.org/wal.html#the_wal_reset_bug). Unqualified
   installations can still use DELETE databases and must never serve WAL.
   Stop the server and runner and verify a recovery backup before switching.
+  The default migration holds the same authority and runner guards through
+  the schema transaction and the subsequent journal selection. The admin
+  command reports the confirmed journal mode. If selection is unconfirmed,
+  keep the services stopped and retry. The schema may already be current.
   Use `migrate ... --journal-mode wal` to select WAL explicitly, or
   `migrate ... --journal-mode delete` on that same qualified runtime before
   rolling the executable back. These journal-only operations require the

@@ -246,12 +246,12 @@ META = ('instance_id', 'schema_version', 'authority_id', 'authority_path', 'auth
 
 
 @contextmanager
-def connection(path, *, write=False, code='CANDIDATE_INVALID', require_runtime=True, policy='immutable'):
-    require(policy in ('immutable', 'live', 'original') and (not write or (policy == 'immutable' and require_runtime)))
+def connection(path, *, write=False, code='CANDIDATE_INVALID', policy='immutable'):
+    require(policy in ('immutable', 'live', 'original') and (not write or policy == 'immutable'))
     # A bundle and an unpublished candidate are single-file snapshots. A
     # normal read-only WAL open may create sidecars or fail on read-only
     # media. Never use immutable for a live source or original observation.
-    sealed = policy == 'immutable' and require_runtime
+    sealed = policy == 'immutable'
     immutable = sealed and not write
 
     def observe():
@@ -276,7 +276,7 @@ def connection(path, *, write=False, code='CANDIDATE_INVALID', require_runtime=T
         # SQLite reports DELETE for an immutable snapshot even when its
         # header is WAL. A copied database can also be from a legacy bundle.
         mode = db.execute('PRAGMA journal_mode').fetchone()[0]
-        if require_runtime:
+        if policy != 'original':
             expected = 'delete' if immutable else journal.preferred()
             require(mode == expected or (write and mode == 'delete'), refusal)
         after = checked(path, code=code) if write else observe()
@@ -327,8 +327,8 @@ def metadata(db, code='CANDIDATE_INVALID'):
     return result
 
 
-def read_metadata(path, code='CANDIDATE_INVALID', *, require_runtime=True, policy='immutable'):
-    with connection(path, code=code, require_runtime=require_runtime, policy=policy) as db:
+def read_metadata(path, code='CANDIDATE_INVALID', *, policy='immutable'):
+    with connection(path, code=code, policy=policy) as db:
         db.execute('BEGIN')
         return metadata(db, code)
 
