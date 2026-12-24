@@ -2400,9 +2400,11 @@ export class OutlineRail {
     if (this.single || this.listRead) this.monogramStart = null;
     // The outcome that holds the focus stays where it is, and the others move around it, so the focus stays.
     const focused = [...this.list.children].find(li => li.contains(this.doc.activeElement)) ?? null;
+    const expanded = [];
     items.forEach(item => {
       const outcome = this.outcome(item), open = this.isOpen(item.id);
       const visible = this.single ? open : shownUnder(this.filter, item, this.following);
+      if (item.id === this.here || (open && visible)) expanded.push({ id: item.id, title: item.title });
       const unfollowed = this.following?.has(item.id);
       const showActivity = !this.following || unfollowed === false;
       this.paintStandIn(outcome);
@@ -2473,6 +2475,8 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.(Boolean(this.single));
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); this.imageStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.followedItems(), this.failed || null, () => this.reload());
+    this.forYouOutcomes = expanded;
+    this.handles.forYouOutcomes?.(expanded);
     this.publishTopics();
     this.dimming.paintRows();
     for (const outcome of this.outcomes.values()) outcome.fold.soon();

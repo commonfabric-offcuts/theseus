@@ -13580,6 +13580,7 @@ function composeFromTopic(target, opener) {
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, personPage, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
+    forYouOutcomes: items => forYouWindow?.setOutcomes(items),
     forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
@@ -16615,6 +16616,7 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   });
   stopForYouActivation?.();
   stopForYouActivation = null;
+  forYouWindow.setOutcomes(shell.outline?.forYouOutcomes ?? []);
   if (topic) forYouWindow.setTopic(topic.id, topicDisplayTitle(topic), phoneTopicWaits, topicAnswerCount);
   syncForYouDossier();
   if (!team) forYouWindow.refresh(0);

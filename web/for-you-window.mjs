@@ -28,6 +28,7 @@ import { timeNode } from './times.mjs';
 const desktop = '(min-width: 761px) and (pointer: fine)';
 const phone = '(max-width: 760px), (pointer: coarse)';
 const refreshDelay = 180;
+const maxOutcomeIds = 64; // for_you.workspace_ids
 const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 600;
@@ -349,7 +350,8 @@ export class ForYouWindow {
 
   readArgs(cursor, { workspace = this.readWorkspace(), releases = true } = {}) {
     const answerTopic = this.answerTopic();
-    return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
+    const filter = Array.isArray(workspace) ? { workspace_ids: workspace } : workspace ? { workspace_id: workspace } : {};
+    return { window: true, releases, ...filter,
       ...(releases ? { wiki_deadlines: true, deadline_time_zone: deadlineTimeZone } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}),
       ...(answerTopic ? { answer_topic_id: answerTopic } : {}),
@@ -361,24 +363,56 @@ export class ForYouWindow {
     return Boolean(this.workspace && this.desktop.matches && !this.phone.matches);
   }
 
-  readWorkspace() {
-    return !this.everywhere ? this.workspace ?? null : null;
+  setOutcomes(items) {
+    if (!this.workspace) return;
+    // Display order belongs to the rail. Keep the sorted request array stable
+    // across reorders and renames: in-flight pages use it as their scope key.
+    const outcomes = new Map([[this.workspace, 'This outcome']]);
+    for (const { id, title } of items) outcomes.set(id, title);
+    const before = this.readWorkspace();
+    const prior = this.outcomes;
+    if (prior?.size === outcomes.size && [...prior.keys()].every(id => outcomes.has(id))) {
+      const order = [...outcomes.keys()];
+      if (order.every((id, i) => this.outcomeOrder[i] === id && prior.get(id) === outcomes.get(id))) return;
+      this.outcomeOrder = order;
+      this.outcomes = outcomes;
+      if (Array.isArray(before) && this.loadedWorkspace === before) {
+        const restore = this.holdReadingRow();
+        this.paint();
+        restore?.();
+      }
+      return;
+    }
+    this.outcomes = outcomes;
+    this.outcomeOrder = [...outcomes.keys()];
+    this.workspaceIds = outcomes.size > 1 && outcomes.size <= maxOutcomeIds ? this.outcomeOrder.slice().sort() : null;
+    if (outcomes.size > maxOutcomeIds && (prior?.size ?? 0) <= maxOutcomeIds && this.onDesktopOutcome() && !this.everywhere) {
+      this.notice?.(`For you is showing this outcome. Fold outcomes until ${maxOutcomeIds} or fewer are open to see them together.`);
+    }
+    if (before !== this.readWorkspace()) this.resetPages({ keepPosition: true });
   }
 
-  resetPages() {
+  readWorkspace() {
+    if (this.everywhere) return null;
+    return this.workspaceIds && this.onDesktopOutcome() ? this.workspaceIds : this.workspace ?? null;
+  }
+
+  resetPages({ keepPosition = false } = {}) {
     ++this.serial;
     this.retryRead = null;
     this.readFailed = false;
     this.pages = 1;
     this.cursor = this.openedThrough = null;
+    this.answerCursor = this.checkingCursor = null;
+    this.refreshPending = this.wantsCheckingMore = false;
     this.allPagesOpen = this.wantsMore = false;
     this.checkingPages = 1;
     this.answerPages = 1;
     this.elsewhere = this.elsewhereReleases = this.elsewhereDeadlines = this.deadlineCount = 0;
     this.refreshAtDeadline();
     this.loaded = false;
-    if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
-    this.refresh(0);
+    if (!keepPosition && this.list?.parentElement) this.list.parentElement.scrollTop = 0;
+    this.refresh(keepPosition ? refreshDelay : 0);
   }
 
   noteThumb(result, messageRevision = null) {
@@ -467,7 +501,7 @@ export class ForYouWindow {
       this.hideWindow();
     }
     this.topic = { id, title, count, answers };
-    if (this.scope) this.paint();
+    if (this.scope || Array.isArray(this.readWorkspace())) this.paint();
   }
 
   // Topic grouping and the workspace filter are independent. The drawer
@@ -713,7 +747,9 @@ export class ForYouWindow {
       this.applyAnswers({ ...checking, answers: rows, next_answer_cursor: cursor }, workspace, answerTopic);
     }
     const now = (this.now ?? Date.now)();
-    const held = refreshing ? this.holdReadingRow() : null;
+    const held = refreshing || Array.isArray(workspace) ? this.holdReadingRow() : null;
+    const focused = this.doc?.activeElement;
+    const hadRowFocus = focused && this.list?.contains(focused);
     const next = refreshing ? new Map() : new Map(this.rows);
     const readRows = refreshing ? new Map() : new Map(this.readRows);
     let restoredFocus = null;
@@ -784,6 +820,7 @@ export class ForYouWindow {
     // pages until the queued refresh replaces both the rows and the total.
     if (refreshing || this.readEpoch === this.actionEpoch) {
       this.count = answer.count;
+      this.outcomeCounts = answer.counts;
       this.elsewhere = answer.elsewhere ?? 0;
       this.elsewhereReleases = answer.elsewhere_releases ?? 0;
       this.elsewhereDeadlines = answer.elsewhere_deadlines ?? 0;
@@ -824,6 +861,9 @@ export class ForYouWindow {
     if (hadSnoozed !== this.hasSnoozed) this.snoozedChanged?.();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
+    if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
+      this.frame?.title.focus({ preventScroll: true });
+    }
     this.scheduleAgeRefresh();
     held?.();
     return true;
@@ -1665,9 +1705,11 @@ export class ForYouWindow {
     const emptyOutcome = elsewhere && this.loaded && this.cursor == null &&
       shownCount === 0 && !visible.length && !answers;
     const titleCount = first || this.scope || elsewhere || checking ? count : more ? shownCount : 0;
-    frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
+    frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome && !Array.isArray(workspace));
     if (outcomeStarting) {
       frame.byline.textContent = this.readFailed ? ' — Could not read For you' : ' — Loading…';
+    } else if (Array.isArray(workspace)) {
+      frame.byline.textContent = this.elsewhere ? ` · ${this.elsewhere} elsewhere` : '';
     } else if (folded && emptyOutcome) {
       const parts = this.elsewhereCounts().map(({ count, question, short }) =>
         ` ${count} ${question ? 'elsewhere' : short}`);
@@ -1776,7 +1818,7 @@ export class ForYouWindow {
   }
 
   inWorkspace(row, workspace) {
-    return !workspace || row.listWorkspace === workspace;
+    return !workspace || row.listWorkspace === workspace || (Array.isArray(workspace) && this.outcomes.has(row.listWorkspace));
   }
 
   showsRow(row) {
@@ -1785,6 +1827,42 @@ export class ForYouWindow {
       row.element.querySelector('.card-reply-composer:not([hidden])');
     return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
       (row.result || row.collapsing || row.donePosition != null || keepsDraft || !this.answeredRow(row.item));
+  }
+
+  groupOutcomes(rows, visible, shownCount) {
+    const topic = [], notices = [], groups = new Map(), ordered = [];
+    for (const id of this.outcomes.keys()) groups.set(id, []);
+    for (const row of rows) {
+      // A release's source outcome can differ from the one that shipped it.
+      // Notices are outside the question totals and need no outcome heading.
+      if (isNotice(row.item)) notices.push(row.element);
+      else if (this.topic && this.inTopic(row)) topic.push(row.element);
+      else (groups.get(row.listWorkspace) ?? notices).push(row.element);
+    }
+    // The current topic can be entirely on a later page. Its header already
+    // has the full tally, while the window knows only the loaded portion.
+    const topicCount = this.cursor != null && this.outcomeCounts?.[this.workspace] > 0 ? this.topic?.count : 0;
+    if (topic.length || topicCount) {
+      const here = topicCount || this.scopeCounts(visible, shownCount).here;
+      const title = `${this.topic.title} · ${here}`;
+      if (this.topicHeading.textContent !== title) this.topicHeading.textContent = title;
+      ordered.push(this.topicHeading, ...topic);
+    }
+    ordered.push(...notices);
+    const headings = new Map();
+    for (const [id, elements] of groups) {
+      const count = this.outcomeCounts?.[id];
+      if (count > 0) {
+        const heading = this.outcomeHeadings?.get(id) ?? node(this.doc, 'h3', 'for-you-group');
+        const title = `${this.outcomes.get(id)} · ${count}`;
+        if (heading.textContent !== title) heading.textContent = title;
+        headings.set(id, heading);
+        ordered.push(heading);
+      }
+      ordered.push(...elements);
+    }
+    this.outcomeHeadings = headings;
+    return ordered;
   }
 
   paintRows(first, visible, shownCount) {
@@ -1797,11 +1875,13 @@ export class ForYouWindow {
       rows.splice(rows.indexOf(row), 1);
       rows.splice(row.donePosition, 0, row);
     }
-    const elements = rows.map(row => row.element);
-    let ordered = elements;
+    let ordered = rows.map(row => row.element);
     const desktopOutcome = this.onDesktopOutcome();
     this.scopeBar.hidden = !scope || desktopOutcome || Boolean(this.sheet?.open);
-    if (scope) {
+    const workspace = this.readWorkspace();
+    if (Array.isArray(workspace) && workspace === this.loadedWorkspace && (!scope || scope.everywhere)) {
+      ordered = this.groupOutcomes(rows, visible, shownCount);
+    } else if (scope) {
       const { here: count, elsewhere } = this.scopeCounts(visible, shownCount);
       const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
         [this.everywhereButton, `Everywhere · ${shownCount}`],
@@ -2024,6 +2104,7 @@ export class ForYouWindow {
 
   outcomeScope(visible, shownCount, { skipTopic = false, empty = false } = {}) {
     if (!skipTopic && this.scope && !this.scope.everywhere) {
+      if (Array.isArray(this.readWorkspace())) return { label: 'Show open outcomes ›' };
       const { elsewhere } = this.scopeCounts(visible, shownCount);
       return { label: elsewhere === '0' || (this.sheet?.open && elsewhere === '0+')
         ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›` };
