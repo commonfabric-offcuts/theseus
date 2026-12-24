@@ -81,9 +81,9 @@ def main():
             post(dm, "I checked the seating too.", actor="owner")
             theirs = post(dm, "The permit covers the courtyard.")
             post(dm, "The gate closes at six.")
-            mine_ask = post(dm, "Can you unlock the front door?", "ask", "owner")
             their_ask = post(dm, "Will the chairs fit inside?", "ask")
             marked = post(dm, "Please keep the aisle clear.")
+            mine_ask = post(dm, "Can you unlock the front door?", "ask", "owner")
             # Both participants have seen the words. Keep a single deliberate
             # mark that reading the bottom of the page cannot clear by sight.
             for actor in ("owner", "other-reader"):

@@ -39,6 +39,8 @@ page in ascending sequence, initially at the bottom. Prepend earlier pages
 without moving the visible message. The conversation uses the ordinary topic
 read marks and delivery receipts. Its New messages divider marks the first
 unread message. Links to a particular message load its sequence directly.
+If the latest message is the reader’s own withdrawn question, a link to the
+latest message opens at the bottom without revealing that question.
 The normal 300-record budget still applies. When a range has left memory,
 More messages loads the missing records in the direction of travel.
 

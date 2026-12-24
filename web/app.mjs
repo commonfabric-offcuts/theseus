@@ -13379,7 +13379,11 @@ async function initialize() {
       const gesture = readingGesture;
       const current = () => still() && gesture === readingGesture;
       run(() => firstReading.then(() => {
-        if (current()) return landOnMessage(result.summary.latest_message_id, { serial: arrivalNavigation, current });
+        if (!current()) return;
+        const id = result.summary.latest_message_id;
+        // Keep the transcript's initial bottom landing if the newest ask has no bubble.
+        if (views.directMessages && ownWithdrawnQuestion(views.messages.get(id), bootstrap.actor)) return;
+        return landOnMessage(id, { serial: arrivalNavigation, current });
       }).finally(finishDossierArrival));
     }
     if (anchored && anchoredLand) {

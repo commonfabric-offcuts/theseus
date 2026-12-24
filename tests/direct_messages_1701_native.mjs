@@ -84,7 +84,8 @@ async function check(width, look, attempt) {
       } finally { await tab.close(); }
     };
     if (history) await openUnread('bulb planting');
-    await page.goto(data.origin + '/?topic=' + data.dm);
+    const address = data.origin + '/?topic=' + data.dm;
+    await page.goto(status ? address + '&at=latest' : address);
     await page.locator('body[data-ready=true] .person-message:enabled').waitFor();
     report.assets = await verifyPencilBuild(page,build);
     if (before) {
@@ -96,10 +97,11 @@ async function check(width, look, attempt) {
       await find('receipts tonight').waitFor();
       await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
-      await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (!status) await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
       if (status) {
         const mine = find('unlock the front door');
-        await mine.waitFor();
+        await mine.and(page.locator(':focus')).waitFor();
+        report.focusedLatest = await mine.getAttribute('data-id');
         await page.locator('.dm-unread + .dm-bubble').filter({hasText:'keep the aisle clear'}).waitFor();
         await fixture.control({method:'clear_mark'});
         const divider = page.locator('.dm-unread');
@@ -141,6 +143,22 @@ async function check(width, look, attempt) {
           }
         }
         assert.ok(report.cleared, 'clearing the last explicit mark removes the unread line');
+        // Open the same latest link again after its target became hidden.
+        const start = report.reads.length;
+        await page.goto(address + '&at=latest');
+        await page.locator('body[data-ready=true] .dm-status').first().waitFor();
+        await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+        await shot('latest');
+        report.latest = await page.evaluate(() => ({
+          notice:document.querySelector('#app-status').textContent,
+          distance:document.scrollingElement.scrollHeight - scrollY - innerHeight,
+          last:[...document.querySelectorAll('#messages > .dm-bubble')].at(-1).textContent,
+        }));
+        assert.equal(await mine.count(),0);
+        assert.match(report.latest.last,/keep the aisle clear/);
+        assert.doesNotMatch(report.latest.notice,/unavailable/i);
+        assert.ok(Math.abs(report.latest.distance) < 4);
+        assert.ok(report.reads.slice(start).every(([,cursor]) => cursor == null), 'no extra page for the hidden ask');
         assert.deepEqual(report.errors,[]);
         report.passed = true;
         console.log(label,'status PASS');
