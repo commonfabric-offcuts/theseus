@@ -49,7 +49,7 @@ export function cardPaletteParts(items, { reader = false } = {}) {
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   const opening = byKey.get('pin-message')?.openingPin;
   return {
-    leading: pick(['reply']),
+    leading: pick(['reply', 'React']),
     retract: byKey.get('retract-message'),
     marks: pick(['star', 'Mark unread', 'Mark read', 'Ask for update', 'Edit', 'Copy Link', 'Copy text']),
     sections: reader ? [

@@ -352,6 +352,7 @@ export class PersonPage {
     const changed = this.person?.name !== person.name;
     this.person = person;
     this.name = first(person.name);
+    if (changed && this.dm) this.nameChanged?.(this.name);
     this.chip.disabled = false;
     this.chip.lastChild.textContent = 'Message ' + this.name;
     this.chip.setAttribute('aria-label', 'Message ' + person.name);
@@ -427,6 +428,7 @@ export class PersonPage {
   show(tab, land = false) {
     if (tab === 'messages' && !this.dm && this.person?.dm_topic_id)
       return this.open(personTarget(this.person), this.person.name);
+    if (this.dm && tab === 'messages' && this.tab !== tab) this.messagesShown?.();
     this.tab = tab;
     this.doc.body.dataset.personTab = tab;
     for (const el of this.tabs.children) {
