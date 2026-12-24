@@ -121,7 +121,7 @@ export class FolderMoveRecovery {
   attention(row) {
     if (!row?.hasAttribute?.('data-move-pending')) return false;
     this.selection.outline.tree.say('Waiting for this move to finish.');
-    row.animate?.([{ opacity: 1, backgroundColor: 'var(--row-hover)' }, { opacity: .55 }], 650);
+    row.animate?.([{ opacity: 1, backgroundColor: 'var(--row-hover)' }, {}], 650);
     return true;
   }
 
@@ -152,7 +152,7 @@ export class FolderMoveRecovery {
     if (entry.toast) return;
     const { doc } = this.selection;
     const destination = shortNoticeTitle(entry.action.name || 'top level');
-    const notice = dossierUndoNotice(doc, "Move to " + destination + " didn't go through ·", () => this.run(entry, true), 'Try again');
+    const notice = dossierUndoNotice(doc, "Move to " + destination + " didn't go through", () => this.run(entry, true), 'Try again');
     notice.classList.add('folder-move-retry');
     entry.button = notice.querySelector('button');
     entry.button.disabled = Boolean(entry.running);

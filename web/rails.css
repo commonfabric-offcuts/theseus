@@ -1241,7 +1241,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
 
-#outline [data-move-pending] { opacity:.55 }
+#outline [data-move-pending] { opacity:.75 }
 #outline :is(a,button)[data-move-pending], #outline [data-move-pending] * { cursor:not-allowed }
 #outline [data-move-pending] > .ol-move-clock { flex:none; width:.875rem; height:.875rem }
 #outline .ol-folder-name[data-move-pending] ~ .ol-folder-actions { display:none }

@@ -63,6 +63,9 @@ try {
     if (!bytes.has(id)) bytes.set(id, request.postData());
     assert.equal(request.postData(), bytes.get(id));
     if (id === 'brief' && trace.length === 1) return route.abort('failed');
+    // The control's transport can replay without checking. Keep that blind
+    // replay inconclusive too, so the old confirmation UI remains visible.
+    if (id === 'brief' && !trace.includes('receipt')) return route.fulfill(unconfirmed);
     if (id === 'draft') saved(await (await route.fetch()).json());
     if (trace.length === 1 || id === 'exhibit' && !manual) return route.fulfill(unconfirmed);
     await route.continue();
@@ -162,7 +165,7 @@ try {
     await silent();
     await pick('exhibit');
     await toast.waitFor();
-    assert.equal(await toast.locator('[role=status]').textContent(), "Move to Library didn't go through ·");
+    assert.equal(await toast.locator('[role=status]').textContent(), "Move to Library didn't go through");
     assert.deepEqual(report.traces.exhibit, ['write', 'receipt', 'write']);
     assert.equal(await bar.isVisible(), false);
     const above = async () => page.waitForFunction(() => {
@@ -183,6 +186,11 @@ try {
     await source.locator('.ol-move-clock').waitFor();
     assert.equal(await source.evaluate(el => getComputedStyle(el).cursor), 'not-allowed');
     assert.equal(await page.locator('#outline [data-move-pending]').count(), 2);
+    report.names = await page.locator('#outline [data-move-pending] > :is(.topic-rail-title,.ol-folder-title)').evaluateAll(names =>
+      names.map(name => {
+        const { x, y, width, height } = name.getBoundingClientRect();
+        return { title: name.textContent, opacity: getComputedStyle(name.parentElement).opacity, x, y, width, height };
+      }));
     await shot('parallel');
     await box(dest).locator('.ol-folder[data-folder-id="' + archive + '"]').waitFor({ state: 'attached' });
     assert.deepEqual(report.traces.archive, ['write', 'receipt', 'write']);
