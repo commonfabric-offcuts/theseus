@@ -39,11 +39,27 @@ function labelPill(link) {
   link.append(label);
 }
 
-export function forYouWords(doc, text, { partial = false } = {}) {
+export function forYouWords(doc, text, { partial = false, partialFences = partial } = {}) {
   const content = doc.createElement('span');
-  content.append(...askNodes(text, { doc, partial, renderLink: pillLink, linkLabelRanges: true }));
+  content.append(...askNodes(text, { doc, partial, partialFences, renderLink: pillLink, linkLabelRanges: true }));
   for (const link of content.querySelectorAll('.for-you-link')) labelPill(link);
   return [...content.childNodes];
+}
+
+// Only merge matching words and destinations after accounting for what
+// the reader can copy. A plain caption can borrow the marked opening.
+// Keep both versions when they offer different code or a different link.
+export function mergeQuestionCode(heading, opening, { wire = false } = {}) {
+  if (opening.querySelector('.md-fence')) return false;
+  const codes = el => [...el.querySelectorAll('.md-code')].map(code => code.textContent);
+  const incoming = codes(opening);
+  if (!incoming.length) return true;
+  const existing = codes(heading);
+  if (existing.length) return JSON.stringify(existing) === JSON.stringify(incoming);
+  if (heading.querySelector('.md-fence') || heading.querySelector('a')) return false;
+  heading.replaceChildren(...opening.childNodes);
+  if (wire) wireCodeWords(heading);
+  return true;
 }
 
 export function forYouPayloadLink(doc, url) {

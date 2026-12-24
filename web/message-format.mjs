@@ -830,7 +830,7 @@ export function askNodes(text, options) {
   if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return inlineNodes(text, options);
   const words = Mapped.of(text), nodes = [];
   let at = 0;
-  for (const block of parseBlocks(words.text, { partial: options.partial })) {
+  for (const block of parseBlocks(words.text, { partial: options.partialFences ?? options.partial })) {
     // A projected question can be just the opener of the full message.
     if (!block.fenced || !block.words.text) continue;
     let end = block.start;

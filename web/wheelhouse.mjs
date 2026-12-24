@@ -247,12 +247,12 @@ function firstSummaryWords(data, lightScope) {
 
 export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
   const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
-  // Pulse excerpts can end mid-address. Treat the For You preview boundary
-  // as a possible cut too, counting Unicode characters as Core does.
+  // A bare address at the preview boundary still has no reliable end.
+  // A choice or original cover prompt is complete, even at 280+ characters.
   const partial = !prompt || [...words].length >= 280;
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial });
+  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
   question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.

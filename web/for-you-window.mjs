@@ -12,7 +12,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
-import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
+import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords, mergeQuestionCode } from './for-you-row.mjs';
 import { resizeForYouSheet } from './for-you-sheet.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
@@ -179,12 +179,17 @@ function forYouContext(doc, wait, heading, title) {
     element.textContent.replace(/\s+/gu, ' ').trim(),
     [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
   ]);
-  const repeated = [signature(heading), signature(node(doc, 'span', '', title))];
+  const caption = signature(heading), dossier = signature(node(doc, 'span', '', title));
+  const repeated = part => {
+    const key = signature(part);
+    if (key === caption) return mergeQuestionCode(heading, part);
+    return key === dossier && !part.querySelector('.md-code') && !part.querySelector('.md-fence');
+  };
   const firstBreak = body.indexOf('\n');
-  const unique = firstBreak >= 0 && !fenceOpen(body.slice(0, firstBreak)) && repeated.includes(signature(render(body.slice(0, firstBreak))))
+  const unique = firstBreak >= 0 && !fenceOpen(body.slice(0, firstBreak)) && repeated(render(body.slice(0, firstBreak)))
     ? body.slice(firstBreak + 1).trimStart() : body;
   const summary = render(unique, context.truncated);
-  return !summary.querySelector('.md-fence') && repeated.includes(signature(summary)) ? null : summary;
+  return repeated(summary) ? null : summary;
 }
 
 export class ForYouWindow {

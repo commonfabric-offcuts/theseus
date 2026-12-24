@@ -4,6 +4,8 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { paintChoiceRows } from '../web/ask-choice-controls.mjs';
 import { drawChoiceMessage } from '../web/choice-message.mjs';
 import { coverSheet } from '../web/dossier-cover.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+import { ForYouWindow } from '../web/for-you-window.mjs';
 import { forYouRow } from '../web/for-you-row.mjs';
 import { waitingQuestion } from '../web/wheelhouse.mjs';
 import { PersonPage } from '../web/person-pages.mjs';
@@ -11,15 +13,15 @@ import { drawnText, sourcePosition } from '../web/message-format.mjs';
 
 // Copy uses the displayed text and visits DOM children after the card lays
 // them out. Keep the mini document's selectors and supply those DOM getters.
-function documentForCopy() {
-  const doc = miniDocument(), create = doc.createElement;
+function documentForCopy(doc = miniDocument()) {
+  const create = doc.createElement;
   doc.createElement = tag => {
     const node = create(tag);
     let own = '';
     return Object.defineProperties(node, {
       ownerDocument: { value: doc }, nodeType: { value: 1 },
       childNodes: { get: () => node.children }, firstChild: { get: () => node.children[0] },
-      text: { get: () => own + node.children.map(child => child.text ?? child).join('') },
+      text: { get: () => own + node.children.map(child => child.text ?? child.textContent ?? child).join('') },
       textContent: { get: () => node.text, set(text) { own = text; node.replaceChildren(); } },
     });
   };
@@ -110,4 +112,36 @@ test('1726 person Waiting preserves the original excerpt and uses the full sourc
   controls(closed.querySelector('.wh-question'), ['trail? west'], 0);
   const marked = { ...plain, question: { choice_rows: [{ ...wait, text: title, can_choose: false }] } };
   controls(page.waiting('waiting_on_me', { total: 1, items: [marked] }).querySelector('.wh-question'), ['trail? west'], 0);
+});
+
+test('1726 a complete long choice can copy a final fence while an excerpt cannot', () => {
+  const doc = documentForCopy(), suffix = '\n~~~sh\npaint --blue\n~~~';
+  for (const length of [280, 281]) {
+    const prompt = '🌲'.repeat(length - suffix.length) + suffix;
+    const full = waitingQuestion(doc, wait, prompt, 1);
+    controls(full, [], 1);
+    assert.equal(full.querySelector('.md-pre').text, 'paint --blue');
+    const excerpt = waitingQuestion(doc, { excerpt: prompt }, null, 1);
+    controls(excerpt, [], 0);
+    assert.ok(excerpt.querySelector('.fence-copy-unavailable'));
+  }
+});
+
+test('1726 For you keeps code when the context repeats a plain question or title', () => {
+  const doc = documentForCopy(escapeDocument());
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    doc, reader: 'me', nameOf: () => 'Lee', colorOf: () => null, available: () => true,
+    rows: new Map(), readRows: new Map(), listeners: new AbortController(), now: Date.now,
+  });
+  const draw = (text, body, title = 'Signs') => panel.drawRow({
+    root_id: 'root', topic_id: 'trail', title, topic_title: 'Workshop',
+    wait: { kind: 'ask', message_id: 'ask', ask_id: 'ask', author_id: 'lee',
+      actor_id: 'me', text, ask_context: { revision: 1, body } },
+  }).element;
+  for (const tail of ['', '\n\nCheck `west`.']) {
+    const card = draw('Use blue?', 'Use `blue`?' + tail);
+    controls(card.querySelector('.agent-card-wait-source'), ['blue'], 0);
+    assert.equal(card.querySelector('.for-you-context')?.textContent ?? '', tail ? 'Check west.' : '');
+  }
+  controls(draw('Decide?', 'Use `blue`?', 'Use blue?'), ['blue'], 0);
 });

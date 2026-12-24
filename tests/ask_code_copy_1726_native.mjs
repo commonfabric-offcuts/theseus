@@ -1,4 +1,5 @@
-// Run in the checkout being served. Arguments: output, chromium|webkit, optional "before".
+// Run in the checkout being served. Arguments: output, chromium|webkit,
+// before|after, optional width+look (e.g. 390paper), optional plain|long.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -6,14 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine, before, only] = process.argv.slice(2);
+const [output, engine, before, only, scenario] = process.argv.slice(2);
 const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const results = [], topic = 'trails';
 const question = 'Use `west-trail` for the survey?';
 const code = 'route --west\n  check "café"';
-const body = question + '\n\nTry `ridge` at the junction.\n\n~~~sh\n' + code + '\n~~~\n\nStart at the bridge.';
+const ending = '\n~~~sh\n' + code + '\n~~~';
+const caption = scenario === 'plain' ? 'Use blue?' : scenario === 'long'
+  ? (question + ' ' + 'Survey notes. '.repeat(20)).slice(0, 281 - ending.length) + ending : question;
+const body = scenario === 'plain' ? 'Use `blue`?' : scenario === 'long' ? caption : question + '\n\nTry `ridge` at the junction.\n\n~~~sh\n' + code + '\n~~~\n\nStart at the bridge.';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 const people = spawn('/usr/bin/python3', ['-IB', fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url)), '--ask-code']);
@@ -36,7 +40,7 @@ async function seed({ actor, agent }) {
   const options = ['West', 'South'];
   const { message_id: id } = await post(agent, body, { join: true, whole_topic: true, post_args: {
     ...reply, intent: 'ask', addressees: [actor], go_ahead: false, ask_wait: { root_id: root, cover_revision: revision,
-      questions: [{ actor_id: actor, text: question, options, default: options[1], reason: null }] },
+      questions: [{ actor_id: actor, text: caption, options, default: options[1], reason: null }] },
   } });
   return { root, id };
 }
@@ -75,7 +79,7 @@ async function run(origin, { root, id }, person, width, look) {
   };
   async function check(surface, host, inline, block, toggle) {
     const chip = host.locator('code.md-code').filter({ hasText: inline }).first();
-    if (before === 'before' && surface === 'person') {
+    if (before === 'before' && (surface === 'person' || scenario)) {
       await host.waitFor();
       await host.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await shot(surface);
@@ -118,8 +122,32 @@ async function run(origin, { root, id }, person, width, look) {
     assert.equal(await page.locator('#reader[open]').count(), surface === 'choice' ? 1 : 0);
     assert.deepEqual(commands, []);
   }
+  async function openForYou() {
+    await visit('?workspace=w1');
+    if (phone) {
+      await press(page.locator('#rail-open'));
+      await press(page.locator('#rail .ol-for-you'));
+    } else await press(page.locator('.for-you-window .floating-window-title'));
+    return page.locator('.for-you-list-row[data-dossier="' + root + '"]');
+  }
   try {
     await visit('?topic=' + topic);
+    if (scenario) {
+      const entry = page.locator('.wh-wait[data-ask="' + id + '"]');
+      if (scenario === 'long') {
+        await check('long-choice', entry.locator('.wh-question'), 'west-trail', code);
+      } else {
+        await press(entry.locator('.wh-disclosure'));
+        await entry.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
+        await check('plain-wheelhouse', entry.locator('.wh-question'), 'blue');
+        if (before !== 'before') assert.equal(await entry.locator('.wh-explanation').count(), 0);
+        const row = await openForYou();
+        await check('plain-for-you', row.locator('.agent-card-wait-source'), 'blue');
+        if (before !== 'before') assert.equal(await row.locator('.for-you-context').count(), 0);
+      }
+      assert.deepEqual(faults, []);
+      return;
+    }
     const stack = page.locator('#messages .reply-stack[data-stack="' + root + '"]');
     const toggle = stack.locator(':scope > .stack-toggle');
     const wait = stack.locator('.dossier-cover .cover-wait').filter({ hasText: 'survey' }).first();
@@ -135,12 +163,7 @@ async function run(origin, { root, id }, person, width, look) {
     await wh.locator('.wh-explanation').waitFor();
     await check('wheelhouse', wh, 'west-trail', code);
     await check('explanation', wh.locator('.wh-explanation'), 'ridge', code);
-    await visit('?workspace=w1');
-    if (phone) {
-      await press(page.locator('#rail-open'));
-      await press(page.locator('#rail .ol-for-you'));
-    } else await press(page.locator('.for-you-window .floating-window-title'));
-    const row = page.locator('.for-you-list-row[data-dossier="' + root + '"]');
+    const row = await openForYou();
     await check('for-you', row, 'west-trail', code);
     await visit('?topic=' + topic + '&message=' + id);
     const choice = page.locator('#reader[open] #reader-ask-choices');
