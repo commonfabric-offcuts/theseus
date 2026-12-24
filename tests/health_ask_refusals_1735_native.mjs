@@ -32,16 +32,16 @@ try {
   } else {
     // The shared fixture reports a rejected command as an assertion containing
     // the real receipt. The Health view reads the counters from that same Store.
-    const refusal = async (send, code) => {
+    const refusal = async (send, operation, code) => {
       const message = await send().then(value => assert.fail(JSON.stringify(value)), error => error.message);
       assert.match(message, /'status': 'rejected'/);
       assert.match(message, /'recorded': True/);
+      assert.ok(message.includes(`'operation_id': '${operation}'`), message);
       assert.ok(message.includes(`'code': '${code}'`), message);
-      return message;
     };
-    const first = await refusal(tell, 'QUESTION_IN_TELL');
-    assert.equal(await refusal(tell, 'QUESTION_IN_TELL'), first);
-    await refusal(ask, 'CHOICES_NEEDED');
+    await refusal(tell, 'ask-policy-tell', 'QUESTION_IN_TELL');
+    await refusal(tell, 'ask-policy-tell', 'QUESTION_IN_TELL');
+    await refusal(ask, 'ask-policy-ask', 'CHOICES_NEEDED');
   }
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({ viewport: { width, height: 840 }, hasTouch: width < 500 });
