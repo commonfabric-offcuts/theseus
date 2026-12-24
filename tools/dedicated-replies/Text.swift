@@ -125,6 +125,11 @@ enum PlainRun {
 
         mutating func scalar(_ type: String) throws {
             guard ["c", "i", "q", "Q", "f", "d"].contains(type), try symbol() == type else { throw Fault.invalidRecord }
+            // A character is one raw byte, even when its value matches a numeric tag.
+            if type == "c" {
+                _ = try byte()
+                return
+            }
             let tag = try byte()
             let size: Int
             switch tag {

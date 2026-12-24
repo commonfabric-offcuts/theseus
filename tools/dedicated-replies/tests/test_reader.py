@@ -561,6 +561,31 @@ class Intake(unittest.TestCase):
         self.assertEqual({k: v["text"] for k, v in self.records().items()},
                          {k: "Meet tomorrow" for k in keys})
 
+    def character_field(self):
+        # Locate Flag's c encoding and skip the shared type reference.
+        stream = STREAMS[14]
+        offset = stream.index(b"\x84\x01c") + 4
+        self.assertEqual(stream[offset:offset + 2], b"\x01\x86")
+        return stream[:offset], stream[offset + 1:]
+
+    def test_character_is_one_raw_byte(self):
+        self.activate()
+        prefix, suffix = self.character_field()
+        expected = {}
+        for byte in (0, 1, 0x81, 0x82, 0x83, 0x86, 0x87, 0xff):
+            key = self.append(None, attributedBody=prefix + bytes([byte]) + suffix)
+            expected[key] = "Meet tomorrow"
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()}, expected)
+
+    def test_extra_character_bytes(self):
+        self.activate()
+        prefix, suffix = self.character_field()
+        for payload in (b"", b"\x81\x00\x00", b"\x82\x00\x00\x00\x00"):
+            self.append(None, attributedBody=prefix + payload + suffix)
+        self.tick("ready")
+        self.assertFalse(self.records())
+
     def test_wide_integer_attributes(self):
         self.activate()
         # Both signs, mutable and immutable, covering the entire text or only the second run.
