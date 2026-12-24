@@ -18,7 +18,16 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
     childElementCount: { get() { return this.children.filter(child => child.nodeType === 1).length; } },
     isConnected: { get() { return page.contains(this); } },
     dataset: { get() { return this.data ??= {}; } },
-    classList: { get() { return { add: name => { this.className += ' ' + name; } }; } },
+    classList: { get() {
+      const toggle = (name, force) => {
+        const classes = new Set(this.className.split(' ').filter(Boolean));
+        if (force ?? !classes.has(name)) classes.add(name);
+        else classes.delete(name);
+        this.className = [...classes].join(' ');
+        return classes.has(name);
+      };
+      return { add: name => toggle(name, true), toggle };
+    } },
   });
   Node.prototype.prepend = function (...items) { this.replaceChildren(...items, ...this.childNodes); };
   const matches = Node.prototype.matches;
