@@ -1,5 +1,5 @@
 import { attemptOf, notTaken } from './api.mjs';
-import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { dossierNoticeWords, showDossierUndo } from './dossier-undo-notice.mjs';
 import { checkedView } from './freshness.mjs';
 import { dossierPreview } from './message-preview.mjs';
 
@@ -30,52 +30,79 @@ export async function restoreDone({ write, read, revision, root, done, current }
   }
 }
 
-// The Reader, For You and popped-out covers can show an Ask whose feed
-// isn't drawn. Capture the Core position there, even without a card to fly.
-export async function prepareDetachedDone({ api, instanceId, authority, current, refresh, row, group, doneFiling }) {
-  const read = (name, args) => api.view(name, args, { readClass: 'foreground' });
-  let source, before;
-  try {
-    source = checkedView(await read('source', { source_ref: { kind: 'message', id: row.ask_id } }), instanceId);
-    if (!current() || source.source_ref?.id !== row.ask_id || !source.topic_id) return null;
-    before = await readDonePosition(read, instanceId, source.topic_id, row.ask_id);
-  } catch {
-    // An unavailable placement doesn't prevent recording the requested answer.
-    return null;
-  }
-  if (!current() || !before || before.below || before.trashed) return null;
-  const doc = group?.ownerDocument, root = before.root_id, topicId = source.topic_id;
-  const latestPosition = () => readDonePosition(read, instanceId, topicId, root);
-  return async ({ archived, choice, topic_id: topic, wiki_offer: wikiOffer }) => {
-    if (!doc || !current() || topic !== topicId || archived.root_id !== root ||
-        !Number.isSafeInteger(archived.aside_revision) || archived.aside_revision <= before.aside_revision) return;
-    const done = { ask_id: row.ask_id, reply_id: choice.reply_id };
-    let latest;
-    try { latest = await latestPosition(); } catch { return; }
-    if (!current() || !matchesDone(latest, done)) return;
-    const title = before.name?.text || (source.dossier?.first && dossierPreview(source.dossier.first)) ||
-      dossierPreview(source) || 'Dossier';
-    const onNotice = wikiOffer && doneFiling ? notice => doneFiling({ notice, root, title, wikiOffer, current }) : undefined;
-    showDossierUndo(doc, `Marked done “${title}”`, async () => {
-      const write = async revision => {
-        const { authority_id, authority_epoch } = authority();
-        const receipt = await api.command({ v: 1, instance_id: instanceId, operation_id: crypto.randomUUID(),
-          kind: 'stack.aside', target: { message_id: root },
-          expected: { aside_revision: revision, authority: { authority_id, authority_epoch } },
-          args: { through: null, key: before.order_key } });
-        if (receipt.status !== 'committed') throw Object.assign(Error(receipt.error?.message), { receipt });
-        return receipt.result;
-      };
-      try {
-        const result = await restoreDone({ write, read: latestPosition, revision: latest.aside_revision, root, done, current });
-        if (current() && result) refresh(row.ask_id);
-      } catch (error) {
-        if (current()) {
-          showDossierUndo(doc, error.message || 'The dossier could not be put back.',
-            null, undefined, undefined, { tone: 'trouble' });
-          refresh(row.ask_id);
-        }
-      }
-    }, title, undefined, { onNotice });
+// Give the press an Undo immediately. Only its exact receipt can supply
+// the action. A press while the write is in flight queues a single Undo.
+export function choiceUndo(doc, current, archive) {
+  let notice, dismiss, action, focus, pressed = false;
+  const take = () => {
+    if (pressed || !current()) return false;
+    pressed = true;
+    focus = doc?.activeElement;
+    dismiss?.();
+    if (action) void action(focus);
+    return false;
   };
+  const undo = archive?.remember?.(take) ?? take;
+  const title = archive?.title;
+  dismiss = showDossierUndo(doc, title ? 'Marked done “' + title + '”' : 'Marked done',
+    undo, title, archive?.remember ? 'Undo ⌘Z' : 'Undo', {
+      onNotice: node => { notice = node; },
+    });
+  return {
+    cancel() { undo.discard?.(); dismiss?.(); },
+    confirm(run) {
+      if (!current()) return;
+      action = run;
+      if (pressed) void action(focus);
+    },
+    label(words, title) {
+      if (notice && !pressed && current()) dossierNoticeWords(notice.querySelector('[role=status]'), words, title);
+    },
+    get pressed() { return pressed; },
+    get notice() { return pressed ? null : notice; },
+  };
+}
+
+// Use Core's pre-archive position even if a loaded feed has since moved,
+// or the original Reader, For you row or feed no longer exists.
+export function confirmDone({ api, instanceId, authority, current, refresh, row, doc, doneFiling, archive, toast }, result) {
+  const { archived, choice, topic_id: topicId, wiki_offer: wikiOffer } = result;
+  const before = archived.before, root = archived.root_id;
+  if (before?.below !== false || !Number.isFinite(before.order_key) || !root || !topicId ||
+      !Number.isSafeInteger(archived.aside_revision)) return toast.cancel();
+  const read = (name, args) => api.view(name, args, { readClass: 'foreground' });
+  const done = { ask_id: row.ask_id, reply_id: choice.reply_id };
+  toast.confirm(async focus => {
+    const write = async revision => {
+      const receipt = await api.command({ v: 1, instance_id: instanceId, operation_id: crypto.randomUUID(),
+        kind: 'stack.aside', target: { message_id: root }, expected: { aside_revision: revision, authority },
+        args: { through: null, key: before.order_key } });
+      if (receipt.status !== 'committed') throw Object.assign(Error(receipt.error?.message), { receipt });
+      return receipt.result;
+    };
+    try {
+      const restored = await restoreDone({ write, read: () => readDonePosition(read, instanceId, topicId, root),
+        revision: archived.aside_revision, root, done, current });
+      if (current() && restored?.through === null) archive?.restored?.(root, before.order_key, restored, focus);
+    } catch (error) {
+      if (current()) showDossierUndo(doc, error.message || 'The dossier could not be put back.',
+        null, undefined, undefined, { tone: 'trouble' });
+    } finally {
+      if (current()) refresh(row.ask_id);
+    }
+  });
+  const label = title => {
+    if (!current() || !toast.notice) return;
+    toast.label('Marked done “' + title + '”', title);
+    if (wikiOffer) doneFiling?.({ notice: toast.notice, root, title, wikiOffer, current });
+  };
+  if (archive?.title && archive.root === root) label(archive.title);
+  else if (toast.notice) {
+    void read('source', { source_ref: { kind: 'message', id: root } }).then(page => {
+      const source = checkedView(page, instanceId);
+      if (source.topic_id !== topicId || source.source_ref?.id !== root) return;
+      label(source.stack_position?.name?.text || (source.dossier?.first && dossierPreview(source.dossier.first)) ||
+        dossierPreview(source) || 'Dossier');
+    }).catch(() => label('Dossier'));
+  }
 }

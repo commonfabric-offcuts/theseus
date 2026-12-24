@@ -6457,6 +6457,7 @@ async function editClick890(options = {}) {
   const overlay = f.get('reader'); overlay.tagName = 'DIALOG';
   const closest = function(selector) {
     for (let at = this; at; at = at.parent) for (const part of selector.split(',').map(s => s.trim())) {
+      if (part === '[data-designed-words]' && at.hasAttribute('data-designed-words')) return at;
       if (part.startsWith('#') ? at.id === part.slice(1) : part.startsWith('.') ? at.classList.contains(part.slice(1)) : part === '[role="button"]' ? at.getAttribute('role') === 'button' : part === '[contenteditable]' ? at.hasAttribute('contenteditable') : at.tagName?.toLowerCase() === part) return at;
     }
     return null;
@@ -9161,6 +9162,116 @@ test('909 controls, Reader whitespace, outside text and modified clicks keep the
   for (const props of [{ button: 1 }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])
     assert.equal(r.emit('click', r.words, props).defaultPrevented, undefined);
   await settle(); assert.equal(x.edits.length, 0);
+});
+
+test('1693 desktop Edit uses the displayed designed prose and its gaps, excluding controls and decoration', async () => {
+  const x = await editClick890();
+  const frame = x.control('section', x.card);
+  frame.className = 'designed-card';
+  const words = x.control('div', frame);
+  words.setAttribute('data-designed-words', '');
+  const prose = x.control('p', words);
+  const link = x.control('a', frame);
+  link.setAttribute('data-designed-words', '');
+  const twice = { pointerType: 'mouse', detail: 2 };
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  for (const target of [x.control('header', frame), x.control('button', words), x.control('span', link), x.control('a', prose)])
+    x.click(target, twice);
+  x.click(prose, { pointerType: 'mouse' });
+  x.click(prose, { pointerType: 'touch' });
+  await settle();
+  assert.equal(x.cardEdits.length, 0);
+  x.click(words, twice);
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
+  x.f.runObservation('host => { messageEditPoint = node => node === host ? { text: "My exact words", offset: 5 } : null; }')(words);
+  x.click(prose, { pointerType: 'mouse' });
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id, x.item.id]);
+  x.item.withdrawal = { withdrawn: true };
+  x.click(prose, twice);
+  await settle();
+  assert.equal(x.cardEdits.length, 2);
+});
+
+test('1693 a desktop double-click beside the words, on padding or on the waiting line uses the card Edit action', async () => {
+  const x = await editClick890();
+  x.item.awaiting_reply = true;
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  const wait = x.control('span', x.card);
+  wait.className = 'item-tags reply-wait';
+  const group = x.control('span', wait);
+  const mouse = { pointerType: 'mouse' };
+  for (const target of [x.words, x.card, wait, group]) {
+    const before = x.cardEdits.length;
+    x.click(target, mouse);
+    await settle();
+    assert.equal(x.cardEdits.length, before);
+    const second = x.click(target, { ...mouse, detail: 2 });
+    await settle();
+    assert.equal(second.immediate, true);
+    assert.deepEqual(Array.from(x.cardEdits.slice(before)), [x.item.id]);
+  }
+  assert.equal(x.opened(), 0);
+  assert.equal(x.inlineOpens(), 0);
+});
+
+test('1693 cards leave controls, other presses and ineligible padding alone', async () => {
+  const x = await editClick890();
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  const twice = { pointerType: 'mouse', detail: 2 };
+  const wait = x.control('span', x.card);
+  wait.className = 'reply-wait';
+  for (const tag of ['button', 'a', 'input', 'textarea', 'select', 'img', 'svg']) {
+    x.click(x.control('span', x.control(tag)), twice);
+  }
+  x.click(x.control('span', x.control('button', wait)), twice);
+  for (const name of ['chip', 'message-reactions', 'message-author', 'stack-head', 'fold-line', 'card-image', 'attachments']) {
+    const node = x.control('span', x.words);
+    node.className = name;
+    x.click(x.control('span', node), twice);
+  }
+  for (const extra of [{ pointerType: 'touch' }, { metaKey: true }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { button: 1 }])
+    x.click(x.card, { ...twice, ...extra });
+  x.emit('pointerdown', x.card, twice);
+  x.emit('pointerup', x.card, { ...twice, clientX: 50 });
+  x.emit('click', x.card, twice);
+  for (const change of [{ author_id: 'someone-else' }, { withdrawal: {} }, { removal: {} }, { withheld: true }]) {
+    const saved = { ...x.item };
+    Object.assign(x.item, change);
+    x.click(x.card, twice);
+    await settle();
+    delete x.item[Object.keys(change)[0]];
+    Object.assign(x.item, saved);
+  }
+  assert.equal(x.cardEdits.length, 0);
+});
+
+test('1693 Reader accepts a double-click on source whitespace only while Edit is available', async () => {
+  const x = await editClick890();
+  await openReader909(x);
+  const r = readerText909(x);
+  x.f.runObservation('messageEditPoint = () => null;');
+  const pane = x.control('section', x.overlay);
+  pane.className = 'reading-pane';
+  pane.append(r.body);
+  const twice = { detail: 2 };
+  for (const target of [r.body, r.words, pane]) {
+    const count = x.edits.length;
+    r.emit('click', target);
+    assert.equal(x.edits.length, count);
+    r.emit('click', target, twice);
+    await settle();
+    assert.equal(x.edits.length, count + 1);
+    assert.equal(x.edits.at(-1)[0], x.item.id);
+    assert.equal(x.edits.at(-1)[1], x.f.get('reader-menu'));
+  }
+  for (const target of [x.overlay, x.control('button', r.words), x.control('a', r.words), x.control('span', pane)])
+    r.emit('click', target, twice);
+  x.f.registry.current.sourceUnavailable = true;
+  r.emit('click', r.body, twice);
+  await settle();
+  assert.equal(x.edits.length, 3);
 });
 
 test('744 an interrupted Reader click keeps its confirmed edit draft', async () => {

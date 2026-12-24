@@ -701,9 +701,24 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 /* Use the reading surface's own ink and accent, including tinted cards. */
 :root :is(.notebook-rendered, .deck-opening, .deck-words, .page-here-body,
   .message-preview, :where(#source-body:not([data-designed]:not([data-designed-plain]))),
-  .cover-stands, .cover-section-body, .wiki-prose-paragraph) {
+  .cover-stands, .cover-section-body, .wiki-prose-paragraph,
+  .cover-wait-question, .cover-wait-lead, .cover-payload-text,
+  :where(.cover-wait:not([data-wait-met=true]), .cover-payload) .cover-words,
+  :where(.agent-card-wait-row:not([data-release-item] *, .for-you-deadline *)) :is(.agent-card-wait-source, .for-you-context),
+  .agent-card-ask-words, .for-you-answer-body, .for-you-answer-words, .for-you-answer-question,
+  :where(.wheelhouse .wh-wait) :is(.wh-question, .wh-explanation)) {
   --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
-  line-height: 1.7;
+  --reading-leading: 1.7;
+  line-height: var(--reading-leading);
+
+  /* Keep Ask titles compact. The answer excerpt is strong body text. */
+  &:is(.cover-wait-question, .cover-payload-text, .agent-card-wait-source,
+    .agent-card-ask-words, .for-you-answer-question, .wh-question, .for-you-answer-words) {
+    --terminal-weight: 600;
+    font-weight: 600;
+
+    &:not(.for-you-answer-words) { --reading-leading: 1.45; }
+  }
 
   &:not(.deck-opening) { color: color-mix(in srgb, var(--ink) 90%, transparent); }
 
@@ -749,13 +764,15 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
      spacing and relative code size without changing its compact controls. */
   :root[data-type=terminal] & {
     &,
+    /* Team wraps the question itself in an Open button. */
+    &.agent-card-wait-source .md-code,
     :where(.md-p, .md-quote, .md-list, .md-list-passage, .md-item, .md-item-words,
       .sentence-paragraph, .wiki-prose-sentence, p, blockquote, ul, ol, li, h1, h2, h3, h4,
       strong, b, em, i, s, del, a, .md-code):not(:where(.md-fence *, .md-pre *, .md-box *,
         .md-table *, button:not(.message-card) *, a[role=button], [role=menu] *)) {
-      line-height: 1.7 !important;
+      line-height: var(--reading-leading) !important;
     }
 
-    .md-code { font-size: .88em !important; }
+    .md-code { --reading-leading: 1.7; font-size: .88em !important; }
   }
 }
