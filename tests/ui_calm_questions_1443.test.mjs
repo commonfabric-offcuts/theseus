@@ -26,7 +26,7 @@ async function setup(t, source = () => full, { readOnly = false } = {}) {
         this.className = [...classes].join(' ');
         return classes.has(name);
       };
-      return { add: name => toggle(name, true), toggle };
+      return { add: name => toggle(name, true), contains: name => this.matches('.' + name), toggle };
     } },
   });
   Node.prototype.prepend = function (...items) { this.replaceChildren(...items, ...this.childNodes); };
@@ -184,4 +184,25 @@ test('summary reads batch only this reader’s named questions as unrelated acti
     assert.deepEqual(batches.flat(), ids);
     assert.equal(summary.asks.length, ids.length);
   }
+});
+
+test('1726 More keeps a matching marked opening through a refresh before and after the read', async t => {
+  let resolve;
+  const { find, view, pulse, calls } = await setup(t, () => new Promise(done => { resolve = done; }));
+  pulse.asks[0].excerpt = 'Use blue?';
+  view.refresh();
+  await turn();
+  find('.wh-disclosure').click();
+  view.refresh();
+  await turn();
+  resolve({ ...full, body: 'Use `blue`?' });
+  await turn();
+  for (let i = 0; i < 2; i++) {
+    assert.equal(find('.wh-question').textContent, 'Use blue?');
+    assert.equal(find('.wh-question').querySelectorAll('.inline-code-copy').length, 1);
+    assert.equal(find('.wh-explanation'), null);
+    view.refresh();
+    await turn();
+  }
+  assert.equal(calls.filter(([name]) => name === 'source').length, 1);
 });

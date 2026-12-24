@@ -378,6 +378,7 @@ export class OutlineMenus {
   async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
     if (!handles || row.isConnected === false || handles.readable?.() === false) return;
+    if (outline.folderSelection?.moves?.attention(row)) return;
     this.dismissRestored?.();
     this.dismissRestored = null;
     this.menu?.close(false); this.menu = null; this.pending = row;

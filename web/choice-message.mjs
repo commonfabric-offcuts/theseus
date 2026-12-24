@@ -1,6 +1,6 @@
 import { linkNode } from './links.mjs';
 import { fenceCopyButton } from './fence-copy.mjs';
-import { formatNodes, markSourceDecoration, parseBlocks, sliceFormattedText, sourcePosition } from './message-format.mjs';
+import { formatNodes, markSourceDecoration, parseBlocks, sliceFormattedText, sourcePosition, wireCodeWords } from './message-format.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag);
@@ -55,13 +55,17 @@ function choiceMessageNodes(doc, text, fences) {
   return nodes;
 }
 
-export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId, { cover = false, payloadTitle } = {}) {
-  const { fences, draft } = cover ? choiceFences(body, truncated) : {};
+export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId, { cover = false, ask = false, payloadTitle } = {}) {
+  const { fences, draft } = cover || ask ? choiceFences(body, truncated) : {};
   // A matching title can stand in for prose, but has no block Copy control.
   if (payloadTitle && !truncated && !fences?.size && body.trim() === payloadTitle) return;
   const words = element(doc, 'div', 'cover-words cover-choice-message');
-  if (draft) {
-    words.append(...choiceMessageNodes(doc, body, fences));
+  const paint = text => {
+    words.replaceChildren(...choiceMessageNodes(doc, text, fences));
+    if (cover || ask) wireCodeWords(words, { doc });
+  };
+  if (cover && draft) {
+    paint(body);
     const copy = fenceCopyButton(doc, draft);
     copy.classList.add('cover-copy-message');
     copy.setAttribute('aria-label', 'Copy message');
@@ -79,8 +83,8 @@ export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messag
         block.head.start < boundary && block.head.end === boundary)) visible -= 1;
   }
   const more = lines.length - visible;
-  const preview = () => choiceMessageNodes(doc, lines.slice(0, visible).join('\n'), fences);
-  words.append(...preview());
+  const preview = lines.slice(0, visible).join('\n');
+  paint(preview);
   row.append(words);
   if (!more && !truncated) return;
 
@@ -95,7 +99,7 @@ export function drawChoiceMessage(doc, row, { body, truncated }, topicId, messag
   button.onclick = event => {
     event.stopPropagation();
     expanded = !expanded;
-    words.replaceChildren(...(expanded ? choiceMessageNodes(doc, body, fences) : preview()));
+    paint(expanded ? body : preview);
     if (expanded && truncated) {
       words.append(linkNode(doc, 'Open the whole message', {
         route: { kind: 'topic', id: topicId, message: messageId }, written: true,
