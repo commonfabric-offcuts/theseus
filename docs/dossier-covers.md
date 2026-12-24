@@ -462,7 +462,13 @@ or activity-triggered schedule has no definite displayed next time.
 ### Coming up
 
 The `coming_up` view accepts `scope` (default `reader`, or a topic or
-outcome ID) and `limit` (default 50). It returns `items` in time order and
+outcome ID) and `limit` (default 50). To select an exact scope, use
+`{"kind":"topic","id":"…"}` or `{"kind":"workspace","id":"…"}`.
+The short string `reader` selects all readable work. Other strings try a
+readable topic first and then a readable outcome. Explicit scopes never
+fall back to the other kind, even when IDs coincide.
+
+It returns `items` in time order and
 `total` before the limit. Only the reader's own snoozed Asks and deliverables
 appear alongside readable scheduled actions, Wikis and Research Wikis.
 Paused plans, skipped slots, activity polls and risky actions without
@@ -476,7 +482,9 @@ records exposure only for the words that reach the reader.
 Direct message titles name the other person for this reader. Snoozes
 respect the reader's archive and trash placements. A dossier with a
 wake time keeps its clock. A preview belongs only
-to the current outcome owner and leaves the list when settled.
+to the current outcome owner and leaves the list when settled. If the
+same message is also an Ask, only that Ask's own open wait can cross
+Unfollow or remain on the clock after the deliverable changes hands.
 Inaccessible and unknown scopes return
 the same refusal. Delegation grants no Skip or Pause schedule controls.
 

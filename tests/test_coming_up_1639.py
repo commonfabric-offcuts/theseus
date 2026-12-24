@@ -70,7 +70,8 @@ class ComingUpCase(ScheduleCase):
         for total in (0, 1):
             if total:
                 self.committed(self.config(HOURLY, now=int(time.time() * 1000)))
-            for scope in (None, "reader", "t1", "w1"):
+            for scope in (None, "reader", "t1", "w1", {"kind": "topic", "id": "t1"},
+                          {"kind": "workspace", "id": "w1"}):
                 args = {"scope": scope} if scope else {}
                 with self.subTest(total=total, scope=scope):
                     direct = self.store.view("owner", "coming_up", args)
@@ -220,6 +221,116 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(seen().intersection(ids), {ids[0]})
         self.assertEqual(self.rail()[1]["what"], "other-reader: Ask 1")
         self.assertEqual(seen().intersection(ids), set(ids))
+
+    def test_explicit_scope_selects_colliding_topic_workspace_and_reader_names(self):
+        self.committed(self.config(HOURLY))
+        for key in ("t1", "reader"):
+            self.committed(self.command("workspace.create", {"id": key, "title": "Empty", "team": []}))
+        for scope in ("reader", "t1", "w1", {"kind": "topic", "id": "t1"}, {"kind": "workspace", "id": "w1"}):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.upcoming(scope=scope), self.upcoming())
+        for key in ("t1", "reader"):
+            with self.subTest(workspace=key):
+                self.assertEqual(self.upcoming(scope={"kind": "workspace", "id": key})["total"], 0)
+
+    def test_explicit_scope_never_falls_back_to_the_other_namespace(self):
+        self.committed(self.config(HOURLY))
+        self.committed(self.command("workspace.create", {"id": "t1", "title": "Private", "team": []}))
+        self.participation("other-reader", True)
+        self.assertEqual(self.upcoming("other-reader", scope="t1")["total"], 1)
+        errors = []
+        for kind, key in (("workspace", "t1"), ("workspace", "w1"), ("topic", "w1"), ("topic", "missing")):
+            page = self.store.view("other-reader", "coming_up", {"scope": {"kind": kind, "id": key}})
+            self.rejected(page, "FORBIDDEN")
+            errors.append(page["error"])
+        self.assertEqual(errors, [errors[0]] * len(errors))
+
+    def answered_delivery(self, *, thumb=False):
+        self.participation("other-reader", True)
+        question = self.post("Already answered?", actor="other-reader", intent="ask", addressees=["owner"])
+        if thumb:
+            self.committed(self.thumb(question))
+        else:
+            self.post("Yes", reply_to=question, intent="tell", addressees=["other-reader"])
+        self.post("Still open?", actor="other-reader", intent="ask", addressees=["owner"])
+        self.committed(self.cover(question, {"payload": dict(kind="answer", message_id=question, text="Read this")}))
+        self.snooze(question, NOW + HOUR)
+        self.assertEqual(self.upcoming(scope="t1")["items"][0]["target"]["snooze_kind"], "preview")
+        return question
+
+    def test_answered_delivery_cannot_bypass_unfollow_on_another_question(self):
+        self.answered_delivery()
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        with self.clock(NOW):
+            self.assertEqual(self.store.view("owner", "for_you", {})["snoozed"]["count"], 0)
+        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.upcoming(scope="w1")["total"], 1)
+        self.assertEqual(len(self.rail()), 1)
+
+    def test_answered_delivery_cannot_become_an_ask_after_transfer(self):
+        self.member("other-reader", True)
+        self.answered_delivery()
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.owner_set", {"owner_id": "other-reader"}, {"workspace_id": "w1"},
+                                    {"workspace_revision": version}))
+        for scope in ("reader", "t1", "w1"):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.upcoming(scope=scope)["items"], [])
+        self.assertEqual(self.rail(), [])
+
+    def test_thumbed_delivery_cannot_bypass_unfollow_on_another_question(self):
+        self.answered_delivery(thumb=True)
+        self.committed(self.command("outcome.unfollow_set", {"unfollowed": True},
+                                    {"workspace_id": "w1"}, {"unfollow_revision": 0}))
+        self.assertEqual(self.upcoming()["items"], [])
+        self.assertEqual(len(self.rail()), 1)
+
+    def test_timers_check_each_reply_in_one_batch(self):
+        self.participation("other-reader", True)
+        expected = []
+        def pair():
+            for answer in (True, False):
+                mid = self.post("A question?", actor="other-reader", intent="ask", addressees=["owner"])
+                self.snooze(mid, NOW + HOUR + len(expected))
+                if answer:
+                    key = snoozes.record_key("owner", mid)
+                    value, = self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0]
+                    self.post("Done", reply_to=mid, intent="tell", addressees=["other-reader"])
+                    self.sql("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, value))
+                else:
+                    expected.append(mid)
+            self.post("Latest message")
+        def measured():
+            page, statements = self.traced_read(self.upcoming)
+            self.assertEqual([r["target"]["message_id"] for r in page["items"]], expected)
+            return len(statements)
+        pair()
+        one = measured()
+        for _ in range(4):
+            pair()
+        self.assertEqual(measured(), one)
+        self.assertEqual(len(self.rail()), 3)
+
+    def test_an_open_record_ask_keeps_its_timer_until_settlement(self):
+        outcome = {"workspace_id": "w1"}
+        def version():
+            checks = self.store.view("owner", "outcome_checks", outcome)
+            return {"target_revision": checks["relevant_versions"]["checks"]}
+        self.committed(self.command("target.propose", {"text": "Initial words"}, outcome, version(), actor="agent-a"))
+        mid = questions.QuestionResolution932.ask(self, go_ahead=True)
+        proposal = self.committed(self.command("target.propose", {"text": "New words", "ask_message_id": mid},
+                                               outcome, version(), actor="agent-a"))
+        self.snooze(mid, NOW + HOUR)
+        self.assertEqual([r["target"]["message_id"] for r in self.upcoming()["items"]], [mid])
+        key = snoozes.record_key("owner", mid)
+        value, = self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0]
+        self.committed(self.command("target.settle", {"revision": proposal["revision"], "outcome": "accepted"},
+                                    outcome, version()))
+        questions.QuestionResolution932.ask(self)
+        self.sql("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, value))
+        self.assertEqual(self.upcoming()["items"], [])
+        self.assertEqual(self.rail(), [])
 
     def test_reader_snoozes_follow_unfollow_but_local_clocks_keep_previews(self):
         self.preview_timer()
@@ -477,7 +588,9 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(errors, [errors[0]] * 3)
 
     def test_invalid_arguments(self):
-        for args in (dict(actor="other-reader"), dict(scope=[]), dict(scope=""), dict(limit=True), dict(limit=0)):
+        for args in (dict(actor="other-reader"), dict(scope=[]), dict(scope=""), dict(limit=True), dict(limit=0),
+                     dict(scope={"kind": "actor", "id": "other-reader"}), dict(scope={"kind": "topic"}),
+                     dict(scope={"kind": "workspace", "id": "w1", "extra": 1}), dict(scope={"kind": "topic", "id": 1})):
             self.rejected(self.store.view("owner", "coming_up", args), "INVALID_ARGUMENT")
 
     def test_rail_exposure_looks_up_the_page_instead_of_author_history(self):

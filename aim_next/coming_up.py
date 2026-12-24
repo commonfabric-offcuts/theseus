@@ -7,7 +7,7 @@ import json
 
 from . import action_schedules, delegation, delivery, message_edit, snoozes, wiki_cadence
 from .action_confirmations import CONFIRM, expired
-from .blocking import first_line
+from .blocking import first_line, waiting_timer_asks
 from .contract import READABLE, Refusal, _identifier, _json, _page_size, manages_topic
 from .cover_values import action_definition
 from .covers import _CURRENT_COVER_ACT
@@ -16,7 +16,6 @@ from .outcome_end import ENDED
 from .people import PEOPLE_WORKSPACE
 from .removal import ACTIVE
 from .stacks import VISIBLE_STACK_PARENT
-from .stale_asks import closure_key
 from .topic_state import TOPIC_WRITER
 from .unfollow import Routes
 
@@ -98,31 +97,6 @@ def _wikis(db, now, end, page):
                        next_ms=row["due"], what=first_line(row["name"]), target=dict(wiki_id=row["id"]), waiting=False)
 
 
-def _unfollowed_timers(db, actor, routes, shown, payloads):
-    """Only an uncovered Ask for this reader can cross an Unfollow."""
-    quiet = {mid: row for mid, row in shown.items() if row["workspace_id"] in routes.quiet}
-    asks = {mid: row["workspace_id"] for mid, row in quiet.items()
-            if row["intent"] == "ask" and actor in json.loads(row["addressees"]) and row["author_id"] != actor}
-    # A preview can outlive its question. Active ordinary Ask timers are
-    # cleared on settlement. Resolve the ambiguous sources together.
-    mixed = {mid: closure_key(mid, actor) for mid in asks if mid in payloads}
-    if mixed:
-        open_asks = {mid for (mid,) in db.execute(
-            "SELECT m.id FROM json_each(:mixed) s CROSS JOIN messages m ON m.id=s.key "
-            "CROSS JOIN topics t ON t.id=m.topic_id "
-            "JOIN topic_waiting tw ON tw.topic_id=t.id AND tw.actor_id=:actor AND tw.archived=0 "
-            "AND tw.ask_message_id IS NOT NULL "
-            "WHERE NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id) "
-            "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=s.value) "
-            "AND NOT EXISTS (SELECT 1 FROM ask_cover_links l WHERE l.ask_id=m.id AND l.actor_id=:actor AND l.active=0) "
-            "AND (t.kind<>'conversation' OR EXISTS "
-            "(SELECT 1 FROM conversation_waits v WHERE v.ask_id=m.id AND v.actor_id=:actor))",
-            dict(mixed=_json(mixed), actor=actor))}
-        for mid in mixed.keys() - open_asks:
-            del asks[mid]
-    return (quiet.keys() - asks.keys()) | routes.covered_asks(asks)
-
-
 def _snoozed(store, db, actor, active, end, page, visibility, *, reader_scope):
     timers = {mid: until for mid, until in active.items()
               if (end is None or until < end) and not message_edit.withheld(mid)}
@@ -142,15 +116,16 @@ def _snoozed(store, db, actor, active, end, page, visibility, *, reader_scope):
     # of 50 timers or repeated lookups for each dossier on the page.
     shown = {r["id"]: r for r in rows if visibility.includes(r["topic_id"], r["id"])}
     payloads = store._payload_waits(db, actor, shown, roots=visibility.roots) if shown else {}
+    open_asks = waiting_timer_asks(db, actor, shown)
     routes = Routes(db, actor) if reader_scope else None
-    hidden = _unfollowed_timers(db, actor, routes, shown, payloads) if routes and routes.quiet else set()
+    quiet = {mid: row["workspace_id"] for mid, row in shown.items() if routes and row["workspace_id"] in routes.quiet}
+    exceptions = {mid: outcome for mid, outcome in quiet.items() if mid in open_asks}
+    covered = routes.covered_asks(exceptions) if exceptions else set()
     for mid, row in shown.items():
-        if mid in hidden:
+        if mid in quiet and (mid not in exceptions or mid in covered):
             continue
         payload = payloads.get(mid)
-        # A preview can point to a question for someone else. Losing the
-        # preview must not turn it into a question for the former owner.
-        if not payload and (row["intent"] != "ask" or actor not in json.loads(row["addressees"])):
+        if not payload and mid not in open_asks:
             continue
         target = dict(message_id=mid, until_ms=row["until_ms"], snooze_kind="preview" if payload else "ask")
         line = payload["text"] if payload else row["line"]
@@ -223,22 +198,34 @@ def _now():
     return current.now if current is not None else delivery._now_ms()
 
 
-def read(store, db, actor, args):
-    limit = _page_size(args)
-    scope = _identifier(args.get("scope", "reader"), "scope")
-    topics = workspace = None
-    if scope != "reader":
+def _scope(store, db, actor, scope):
+    kind = None
+    if isinstance(scope, dict):
+        if set(scope) != {"kind", "id"} or scope["kind"] not in ("topic", "workspace"):
+            raise Refusal("INVALID_ARGUMENT", "Name a topic or workspace scope with kind and id")
+        kind, key = scope["kind"], _identifier(scope["id"], "scope id")
+    else:
+        key = _identifier(scope, "scope")
+        if key == "reader":
+            return None, None
+    # Preserve topic-first resolution for short names. Explicit IDs never
+    # cross namespaces, including on an access refusal.
+    for name, lookup in (("topic", store._topic), ("workspace", store._workspace)):
+        if kind is not None and kind != name:
+            continue
         try:
-            topics = {store._topic(db, actor, scope)["id"]}
+            selected = lookup(db, actor, key)["id"]
         except Refusal as error:
             if error.code != "FORBIDDEN":
                 raise
-            try:
-                workspace = store._workspace(db, actor, scope)["id"]
-            except Refusal as error:
-                if error.code != "FORBIDDEN":
-                    raise
-                raise Refusal("FORBIDDEN", "No permission for this scope") from None
+        else:
+            return ({selected}, None) if name == "topic" else (None, selected)
+    raise Refusal("FORBIDDEN", "No permission for this scope")
+
+
+def read(store, db, actor, args):
+    limit = _page_size(args)
+    topics, workspace = _scope(store, db, actor, args.get("scope", "reader"))
     now = _now()
     timers = snoozes.read(db, actor, now=now)
     items = _items(store, db, actor, timers, now, topics=topics, workspace=workspace)
