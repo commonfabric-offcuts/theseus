@@ -61,6 +61,8 @@ try {
     assert.equal(reads.length, start + 1);
     assert.deepEqual(reads.at(-1).workspace_ids, build);
     assert.deepEqual(await headingTexts(), pair);
+    const show = panel.locator('.for-you-group-show');
+    assert.deepEqual(await show.allTextContents(), ['Show 2 ›', 'Show 2 ›']);
     const n = await rows.count();
     assert.ok(n > 0 && n < 78);
     assert.deepEqual(await waitNames(), buildRows(n));
@@ -161,7 +163,24 @@ try {
     assert.equal(reads.length, global);
     assert.equal(await headings.count(), 0);
     await capture('everywhere');
-    console.log('Passed paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding and Everywhere');
+    await scopeLink.getByText('Show open outcomes ›').click();
+    await show.nth(1).waitFor();
+    const beforeShow = reads.length;
+    const firstBuildPage = await waitNames();
+    await panel.getByRole('button', { name: 'Show 2 in Topic' }).click();
+    await show.first().waitFor({ state: 'detached' });
+    assert.equal(reads.length, beforeShow + 1);
+    assert.equal(reads.at(-1).workspace_id, 'w1');
+    assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...firstBuildPage]);
+    await capture('show-topic');
+    // A targeted read must not replace the combined cursor or duplicate
+    // the same rows when an ordinary More page eventually catches up.
+    while (await more.isVisible()) {
+      await more.click();
+      await page.waitForFunction(() => !document.querySelector('.for-you-list + .for-you-more')?.disabled);
+    }
+    assert.deepEqual(await waitNames(), ['Wait 2', 'Wait 1', 'Wait 4', 'Wait 3', ...buildRows(78)]);
+    console.log('Passed paging, totals, topic order, zero waits, stale selection, burst, focus, scroll, folding, Everywhere and direct Show');
   } else {
     assert.equal(await rows.count(), 4);
     assert.equal(reads.length, start);

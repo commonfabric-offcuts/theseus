@@ -120,3 +120,55 @@ test('empty groups stay hidden while independent notices, receipts and later row
   assert.equal(panel.outcomeHeadings.get('z'), heading);
   assert.equal(panel.inWorkspace(cells[3], panel.readWorkspace()), true);
 });
+
+test('an empty first-page group offers one targeted read, without spending the global cursor or changing totals', async () => {
+  const { panel } = setup();
+  panel.setOutcomes(rail('z', 'w'));
+  const args = [];
+  const item = { root_id: 'root', topic_id: 'other', workspace_id: 'w', wait: { kind: 'question' } };
+  Object.assign(panel, {
+    doc: { createElement: () => ({ setAttribute() {}, removeAttribute() {}, isConnected: true }) },
+    outcomeCounts: { w: 1, z: 9 }, count: 10, cursor: [30, 0, 5],
+    loadedWorkspace: panel.readWorkspace(), rows: new Map(), readRows: new Map(),
+    drawRow: value => ({ element: 'one', item: value }),
+    read: async request => { args.push(request); return { items: [item], count: 1, next_cursor: null }; },
+    scheduleAgeRefresh() {},
+  });
+  const entries = panel.groupOutcomes([{ listWorkspace: 'z', element: 'last', item: {} }], [], 10);
+  assert.deepEqual(entries.map(e => e.textContent ?? e), ['W · 1', 'Show 1 ›', 'Z · 9', 'last']);
+  assert.equal(args.length, 0);
+  await entries[1].onclick();
+  assert.equal(args.length, 1);
+  assert.equal(args[0].workspace_id, 'w');
+  assert.deepEqual(panel.cursor, [30, 0, 5]);
+  assert.equal(panel.count, 10);
+  assert.equal(panel.rows.get('root').element, 'one');
+  assert.equal(panel.readRows.get('root'), 'other');
+});
+
+test('a release notice keeps its shipping selection until the refreshed page takes over', () => {
+  const { panel } = setup();
+  panel.setOutcomes(rail('a'));
+  panel.loadedWorkspace = panel.readWorkspace();
+  const notice = { item: { release: { item: 54 }, workspace_id: 'outside' }, listWorkspace: panel.loadedWorkspace };
+  panel.setOutcomes(rail('b'));
+  assert.equal(panel.inWorkspace(notice, panel.readWorkspace()), true);
+  panel.loadedWorkspace = panel.readWorkspace();
+  assert.equal(panel.inWorkspace(notice, panel.readWorkspace()), false);
+});
+
+test('a Show response cannot insert waits into a changed selection or consume its cursor', async () => {
+  const { panel } = setup();
+  panel.setOutcomes(rail('a'));
+  panel.loadedWorkspace = panel.readWorkspace();
+  panel.rows = new Map();
+  let release;
+  panel.read = () => new Promise(resolve => { release = resolve; });
+  const button = { isConnected: true, setAttribute() {}, removeAttribute() {} };
+  const request = panel.showGroup('a', {}, button);
+  panel.setOutcomes(rail('b'));
+  release({ items: [{ workspace_id: 'a', root_id: 'old' }], next_cursor: [12, 0, 4] });
+  await request;
+  assert.equal(panel.rows.size, 0);
+  assert.equal(panel.groupCursors?.has('a') ?? false, false);
+});

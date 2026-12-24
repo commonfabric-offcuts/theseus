@@ -1015,8 +1015,10 @@ The window reads separately after topic opening and refreshes on live changes.
 On desktop it includes the current outcome and the outcomes expanded in
 the sidebar. With multiple outcomes open, the window groups waits by current
 topic, then by outcome in sidebar order with the current outcome first.
-Outcome headings show full totals even when more pages remain. The byline
-counts waits outside the selection. If the selection exceeds 64 outcomes,
+Outcome headings show full totals even when more pages remain. Use Show
+under a heading to read that outcome’s next page of waits directly. Show
+more continues through the whole selection without repeating those rows.
+The byline counts waits outside the selection. If it exceeds 64 outcomes,
 the window shows the current outcome alone.
 
 The topic header still opens the topic's waits. The line below the list

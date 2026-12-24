@@ -1199,3 +1199,43 @@ test('1634 For you offers Snooze after Reply for a preview and never for an OK n
     }
   }
 });
+
+test('expanded outcomes keep empty copy and the folded breakdown of waits, releases and deadlines', async () => {
+  const { fy, setAnswer } = makeEnv(sampleItems());
+  fy.workspace = 'w1';
+  fy.setOutcomes([{ id: 'w1', title: 'First' }, { id: 'w2', title: 'Second' }]);
+  try {
+    await fy.load();
+    const { byline, state } = fy.frame;
+    const empty = { count: 0, counts: { w1: 0, w2: 0 }, items: [], next_cursor: null };
+    setAnswer(empty);
+    await fy.load();
+    assert.equal(state.folded, true);
+    assert.equal(byline.textContent, ' — Nothing here needs you');
+    setAnswer({ ...empty, elsewhere: 5, elsewhere_releases: 2, elsewhere_deadlines: 1 });
+    await fy.load();
+    assert.deepEqual(byline.children.map(part => part.textContent),
+      [' — Nothing here ·', ' 5 elsewhere ·', ' 2 releases ·', ' 1 deadline']);
+    setAnswer({ ...empty, elsewhere_deadlines: 2 });
+    await fy.load();
+    assert.deepEqual(byline.children.map(part => part.textContent), [' — Nothing here ·', ' 2 deadlines']);
+  } finally { fy.dispose(); }
+});
+
+test('when the current topic accounts for its whole outcome, only the topic has a heading', async () => {
+  const { fy, setAnswer } = makeEnv([]);
+  fy.workspace = 'w1';
+  fy.setTopic('t1', 'Here', 1);
+  fy.setOutcomes([{ id: 'w1', title: 'First' }, { id: 'w2', title: 'Second' }]);
+  const [one, two] = sampleItems();
+  try {
+    for (const next_cursor of [[90, 0, 1], null]) {
+      setAnswer({ count: 2, counts: { w1: 1, w2: 1 }, items: [one, { ...two, workspace_id: 'w2' }], next_cursor });
+      await fy.load();
+      assert.deepEqual(fy.list.children.filter(el => el.classList.contains('for-you-group')).map(el => el.textContent),
+        ['Here · 1', 'Second · 1']);
+    }
+    fy.everywhere = true;
+    assert.equal(fy.outcomeScope([], 0).label, 'Show open outcomes ›');
+  } finally { fy.dispose(); }
+});
