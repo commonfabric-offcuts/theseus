@@ -419,8 +419,9 @@ export function setLevel(state, stack, level, { save = false } = {}) {
 // put aside or not, and hidden agent coordination stays hidden (aim.css,
 // stack-look.css).
 const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) === true;
-const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) &&
-  !positionOf(stack)?.aside_done?.ask_id && (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
+const keptInOpenDossiers = (state, stack) => state.below.has(stack.id) &&
+  (positionOf(stack)?.aside_until_ms || state.keepArchivedStarred && !positionOf(stack)?.aside_done?.ask_id &&
+    (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack)));
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
 const shownNotice = (state, stack) => state.noticeRoots.has(stack.id) && stack.dossier === stack.id &&
   !stack.replies.length && !state.below.has(stack.id) && !stack.head.removal && !stack.head.withheld;

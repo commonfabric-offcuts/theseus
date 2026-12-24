@@ -88,7 +88,7 @@ function learned(kind, result, viewer, now) {
   // A reader's Mark done receipt can retain the original archive request for
   // Undo. Only the restored archive inherits that credit. Agent Done arrives
   // through the reader's acts or positions, never as a stack.aside command.
-  if (kind === 'stack.aside') return { aside: result.through, ...(result.keep && { aside_keep: true }),
+  if (kind === 'stack.aside') return { aside: result.through, ...(result.until_ms && { aside_until_ms: result.until_ms }), ...(result.keep && { aside_keep: true }),
     ...(result.done && { aside_done: result.done }), ...(result.request && !result.done && { archived_by: result.request.agent_id }), ...revision };
   if (kind === 'stack.trash') return { trashed: result.trashed, ...revision };
   if (kind === 'message.star') return { starred: result.starred, ...revision };
@@ -171,7 +171,7 @@ const AGAIN = { 'message.thumb': 'Press again: Core keeps one of each.', 'messag
 function shownAct(kind, args, viewer, now) {
   if (kind === 'stack.level') return { level: args.level };
   if (kind === 'stack.trash') return { trashed: args.trashed };
-  if (kind === 'stack.aside') return { aside: args.through, archived_by: undefined, aside_keep: args.keep === true, aside_done: args.done ? { manual: true } : null,
+  if (kind === 'stack.aside') return { aside: args.through, aside_until_ms: undefined, archived_by: undefined, aside_keep: args.keep === true, aside_done: args.done ? { manual: true } : null,
     ...(typeof args.key === 'number' ? { order_key: args.key } : {}) };
   if (kind === 'message.star') return { starred: args.starred };
   if (kind === 'message.deal') return { dealt: args.dealt };
@@ -336,11 +336,11 @@ export class StackFeed {
       // positions failed. Don't offer Bring back again on the reopened card.
       if (known?.acts?.aside === null && known.acts.aside_revision > stack_position?.aside_revision) {
         stack_position = { ...stack_position, below: false, through: null, aside_revision: known.acts.aside_revision,
-          aside_keep: false, aside_done: undefined, archived_by: undefined };
+          aside_keep: false, aside_until_ms: undefined, aside_done: undefined, archived_by: undefined };
       }
       for (const pending of this.pending.get(root) ?? []) {
         if ('level' in pending) stack_position = { ...stack_position, level: pending.level };
-        if ('aside' in pending) stack_position = { ...stack_position, through: pending.aside, below: pending.aside !== null, aside_keep: pending.aside_keep,
+        if ('aside' in pending) stack_position = { ...stack_position, through: pending.aside, below: pending.aside !== null, aside_keep: pending.aside_keep, aside_until_ms: pending.aside_until_ms,
           archived_by: undefined, aside_done: pending.aside_done, ...('order_key' in stack_position && pending.aside === null ? { order_key: pending.order_key ?? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 } : {}) };
         if ('name' in pending) stack_position = { ...stack_position, name: pending.name };
         if ('placed' in pending) stack_position = { ...stack_position, placed: pending.placed,
@@ -532,7 +532,7 @@ export class StackFeed {
       archived: list => {
         if (!this.list.isConnected) return;
         const shelf = this.archiveShelf(), was = Boolean(this.state.shelved);
-        const suppress = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id) ||
+        const suppress = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id) || positionOf(stack)?.aside_until_ms ||
           (this.keepArchivedStarred && !positionOf(stack)?.aside_done?.ask_id &&
            (positionOf(stack)?.aside_keep || this.state.starred.has(dossierOf(stack))))).map(dossierOf));
         for (const { stack } of list) suppress.delete(dossierOf(stack));
@@ -1283,7 +1283,7 @@ export class StackFeed {
     const local = this.railPlacements?.get(position?.root_id);
     if (!local || position.aside_revision >= local.aside_revision ||
         local.aside_done && position.at.messages > local.through) return position;
-    return { ...position, through: local.through, aside_keep: local.aside_keep, aside_done: local.aside_done, archived_by: undefined,
+    return { ...position, through: local.through, aside_until_ms: local.aside_until_ms, aside_keep: local.aside_keep, aside_done: local.aside_done, archived_by: undefined,
       aside_revision: local.aside_revision,
       below: local.through !== null && position.at.messages <= local.through,
       order_key: local.order_key ?? position.order_key };
@@ -2097,7 +2097,7 @@ export class StackFeed {
     const item = this.messages().get(root) ?? this.standIns.get(root);
     // A stand-in also holds the revisions its join and place are fenced on (item 550): a dossier's first message is
     // joined and placed by it.
-    item.acts = laterActs(item.acts, { aside: position.through, aside_keep: position.aside_keep,
+    item.acts = laterActs(item.acts, { aside: position.through, aside_keep: position.aside_keep, aside_until_ms: position.aside_until_ms,
       aside_revision: position.aside_revision, archived_by: position.archived_by, aside_done: position.aside_done,
       ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision } : {}),
       ...('name_revision' in position ? { name: position.name, name_revision: position.name_revision } : {}),
