@@ -1,3 +1,4 @@
+import { drawnText, literalWords, withoutInlineEmphasis } from './message-format.mjs';
 import { railLink } from './rail-links.mjs';
 import { readFailure } from './freshness.mjs';
 import { goAheadFor } from './wheelhouse.mjs';
@@ -615,7 +616,18 @@ export class PersonPage {
       const actions = node(doc,'div','wh-actions');
       const replyHost = kept?.querySelector('.person-reply') ?? node(doc,'div','person-reply');
       const prompt = node(doc,'div','wh-question');
-      prompt.textContent = row.excerpt;
+      const choice = row.question?.choice_rows?.find(c => c.actor_id === (incoming ? viewer : this.id) && c.ask_id === row.message_id);
+      // Person excerpts normally omit Markdown. Restore code only when the
+      // projected choice or the existing More read matches the visible line.
+      const showPrompt = marked => {
+        if (marked?.includes('`')) {
+          const line = withoutInlineEmphasis(marked.split(/\r?\n/, 1)[0]);
+          literalWords(prompt, line, row.revision, { doc, copyCode: true });
+          if (prompt.textContent === row.excerpt) return;
+        }
+        literalWords(prompt, row.excerpt, row.revision, { doc, copyCode: true, partial: true });
+      };
+      showPrompt(choice?.text);
       if (incoming) {
         // The composer can outlive a set of controls, including a pending
         // source or permission read. Each read belongs to its own controls.
@@ -626,7 +638,6 @@ export class PersonPage {
           try { await this.reply(row,replyHost,opener,ownsReply); }
           finally { delete replyHost.dataset.opening; }
         };
-        const choice = row.question?.choice_rows?.find(c => c.actor_id === viewer && c.ask_id === row.message_id);
         const context = { viewer, current, topicId:row.topic_id, showReason:false, otherReply:(_, opener) => reply(opener),
           committing: () => () => this.refresh(), answering: () => () => this.refresh() };
         const controls = choice?.can_choose ? choiceControls(doc, { ...choice, can_close_stale:false }, context) : null;
@@ -667,11 +678,16 @@ export class PersonPage {
             if (!live()) return;
             if (source.topic_id !== row.topic_id || source.source_ref?.id !== row.message_id ||
                 source.removal || source.withdrawal || source.withheld) throw Error();
-            if (extra.querySelector('.wh-explanation')?.textContent !== source.body)
-              extra.replaceChildren(node(doc,'div','wh-explanation',source.body),button(doc,'person-link',link,'Open question ›'));
+            if (drawnText(extra.querySelector('.wh-explanation')) !== source.body) {
+              showPrompt(source.body);
+              const explanation = node(doc,'div','wh-explanation');
+              literalWords(explanation, source.body, source.revision, { doc, copyCode: true });
+              extra.replaceChildren(explanation,button(doc,'person-link',link,'Open question ›'));
+            }
             show(true);
           } catch {
             if (!live()) return;
+            showPrompt(choice?.text);
             show(false);
             this.say('Could not open that question.');
           } finally { if (live()) more.disabled = false; }

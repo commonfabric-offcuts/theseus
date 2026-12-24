@@ -260,6 +260,8 @@ dialog.agent-calendar-dialog {
   text-align: start;
   cursor: pointer;
 }
+.agent-card-wait-label { min-inline-size: 0; }
+.agent-card-wait-label :is(.md-code, .md-fence) { position: relative; z-index: 1; }
 .agent-card-wait-open::before { content: ''; position: absolute; inset: 0; }
 .agent-card-wait-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-card-wait-source {

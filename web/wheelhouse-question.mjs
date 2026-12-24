@@ -1,5 +1,5 @@
 import { forYouWords } from './for-you-row.mjs';
-import { splitInlineSentence } from './message-format.mjs';
+import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { replyWords } from './reply-basis.mjs';
 
 // A cover caption may differ from the Ask. Only trim the opening sentence
@@ -17,6 +17,7 @@ function explanation(doc, source, question) {
   if (!same) detail.append(...first);
   else if (rest[0]?.nodeType === 3) rest[0].data = rest[0].data.trimStart();
   detail.append(...rest);
+  wireCodeWords(detail, { doc });
   return detail;
 }
 

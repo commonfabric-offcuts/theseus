@@ -815,6 +815,30 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// Compact questions keep their inline presentation (including For you link
+// pills). Only fences use the block renderer. Parse normalized offsets so
+// the surrounding prose can be sliced without losing the original CRLF map.
+export function askNodes(text, options) {
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return inlineNodes(text, options);
+  const words = Mapped.of(text), nodes = [];
+  let at = 0;
+  for (const block of parseBlocks(words.text, { partial: options.partial })) {
+    // A projected question can be just the opener of the full message.
+    if (!block.fenced || !block.words.text) continue;
+    let end = block.start;
+    // The block already supplies line breaks. Keep one before it for
+    // sentence splitting, without doubling the vertical space in previews.
+    while (end > at + 1 && words.text.slice(end - 2, end) === '\n\n') end--;
+    if (at < end) nodes.push(...inlineNodes(words.slice(at, end), { ...options, partial: false }));
+    nodes.push(blockNode({ ...block, start: words.at(block.start), end: words.at(block.end),
+      words: words.slice(block.words.left, block.words.end()) }, options.doc, false, undefined, true));
+    at = block.end;
+    while (words.text[at] === '\n') at++;
+  }
+  if (at < words.text.length) nodes.push(...inlineNodes(words.slice(at), options));
+  return nodes;
+}
+
 // Draw only the distinct navigable links a compact list can show. Parsing
 // the full body finds links after an excerpt without ever drawing its prose.
 export function inlineLinkNodes(input, { limit, ...options }) {
@@ -834,7 +858,16 @@ export function inlineLinkNodes(input, { limit, ...options }) {
 // Leave other markup, including the literal contents of code spans, intact.
 export function withoutInlineEmphasis(text) {
   if (!/[*_]/u.test(text)) return text;
-  return stripInlineMarks(Mapped.of(text), true);
+  const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true);
+  // Tilde fences may contain literal emphasis delimiters. Leave the entire
+  // fenced region intact so the title and its Copy control agree.
+  let at = 0, result = '';
+  for (const block of parseBlocks(source.text)) if (block.fenced) {
+    result += stripInlineMarks(source.slice(at, block.start), true) + source.text.slice(block.start, block.end);
+    at = block.end;
+  }
+  return result + stripInlineMarks(source.slice(at), true);
 }
 
 // Drop paired delimiters, never the literal marks inside code or bare URLs.
@@ -877,7 +910,9 @@ export function splitInlineAt(doc, nodes, boundary, options = {}) {
     const link = splitLinks && span?.splitLink;
     if (boundary <= 0) after.push(node);
     else if (boundary >= length) before.push(node);
-    else if (!link && (node.tagName === 'A' || keepLinkInTail && span?.link))
+    // A sentence boundary within code must not split its clipboard payload.
+    else if (node.tagName === 'CODE' || node.classList?.contains?.('md-fence') ||
+        !link && (node.tagName === 'A' || keepLinkInTail && span?.link))
       (keepLinkInTail ? after : before).push(node);
     else if (node.nodeType === 3) {
       const slice = (start, end) => sliceFormattedText(doc, node, start, end) ??
@@ -1368,7 +1403,7 @@ export function wireCodeWords(host, { doc = host.ownerDocument, editable = false
     for (const child of [...(node.childNodes ?? [])]) {
       if (child.nodeType !== 1) continue;
       const span = SOURCE.get(child);
-      if ((span || linked) && child.classList.contains('md-code')) {
+      if ((span || linked) && child.tagName === 'CODE' && child.classList.contains('md-code')) {
         const button = wireInlineCode(doc, child, { editable, external, linked: Boolean(linked) });
         if (button && linked) linked.push({ code: child, button });
         else if (button) child.append(placed(button, { start: span.end, end: span.end }));
@@ -1529,12 +1564,14 @@ export function literalTextAt(doc, text, offset) {
 
 // Literal labels keep their marks and links. Compact Ask titles can show
 // inline code. Notebook display titles can also show a complete fence.
-export function literalWords(host, text, revision, { fences = false, inlineCode = false } = {}) {
-  const source = String(text), words = Mapped.of(source), doc = host.ownerDocument ?? globalThis.document;
+export function literalWords(host, text, revision, {
+  doc = host.ownerDocument ?? globalThis.document, fences = false, copyCode = false, inlineCode = copyCode, partial = false,
+} = {}) {
+  const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  if(fences || (inlineCode && words.text.includes('`'))) {
-    const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text) : [];
+  if (fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'))) {
+    const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text, { partial }) : [];
     if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
@@ -1553,6 +1590,14 @@ export function literalWords(host, text, revision, { fences = false, inlineCode 
       let from = 0;
       if (!fences) for (const block of blocks) if (block.fenced) {
         drawCode(from, block.start);
+        if (copyCode && block.words.text) {
+          if (at < block.start) nodes.push(literal(at, block.start));
+          // Titles show the original delimiters, but copy only the payload.
+          const shown = words.slice(block.start, block.end);
+          nodes.push(blockNode({ ...block, words: shown, start: shown.left, end: shown.end() },
+            doc, false, undefined, () => block));
+          at = block.end;
+        }
         from = block.end;
       }
       drawCode(from, words.text.length);
@@ -1561,6 +1606,7 @@ export function literalWords(host, text, revision, { fences = false, inlineCode 
     if(fences) host.classList.add('formatted');
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
+  if (copyCode) wireCodeWords(host, { doc });
   // Child offsets refer to the original input, even when CRLF displays as LF.
   SOURCE.set(host, { start: 0, end: source.length });
   DRAWN.set(host, { text: source, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);

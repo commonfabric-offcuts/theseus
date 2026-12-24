@@ -2938,7 +2938,9 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   color:var(--muted);margin:0;white-space:pre-line}
 .for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
   font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
-:is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
+:is(.agent-card-wait-source,.for-you-context):has(.for-you-link,.md-fence){display:block}
+:is(.agent-card-wait-source,.for-you-context,.wh-question,.wh-explanation) .md-fence{margin-block:.35rem}
+:is(.agent-card-wait-source,.for-you-context) .md-pre{max-block-size:10rem;overflow:auto}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;
   margin:.12rem 0;vertical-align:middle;color:var(--ink);text-decoration:none;

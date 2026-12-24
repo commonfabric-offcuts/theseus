@@ -6,7 +6,7 @@ import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-contro
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence } from './message-format.mjs';
+import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -254,6 +254,7 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false)
   question.className = 'wh-question';
   const formatted = forYouWords(doc, words, { partial });
   question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
     link.dataset.whFocus = JSON.stringify([ask.message_id, revision, 'link', index, link.href]);
