@@ -13,13 +13,14 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
-import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
+import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords, mergeQuestionCode } from './for-you-row.mjs';
 import { resizeForYouSheet } from './for-you-sheet.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
-import { withoutInlineEmphasis } from './message-format.mjs';
+import { fenceOpen } from './fences.mjs';
+import { wireCodeWords, withoutInlineEmphasis } from './message-format.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { replyWords } from './reply-basis.mjs';
@@ -152,7 +153,12 @@ function projectedLinks(doc, wait, heading, summary) {
   if (payload) links.push(payload);
   for (const part of [heading, summary]) {
     for (const link of part?.querySelectorAll('.for-you-link') ?? []) {
-      link.replaceWith(link.textContent);
+      const label = link.firstChild;
+      if (label?.querySelector('.md-code')) {
+        const text = label.textContent;
+        link.replaceWith(...label.childNodes);
+        label.textContent = text;
+      } else link.replaceWith(link.textContent);
       // An edited Ask's heading can contain the stored quote prefix. Only
       // the projected context and the full, unquoted source are linkable.
       if (part === heading && wait.ask_id && wait.edited_ms != null) continue;
@@ -175,12 +181,17 @@ function forYouContext(doc, wait, heading, title) {
     element.textContent.replace(/\s+/gu, ' ').trim(),
     [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
   ]);
-  const repeated = [signature(heading), signature(node(doc, 'span', '', title))];
+  const caption = signature(heading), dossier = signature(node(doc, 'span', '', title));
+  const repeated = part => {
+    const key = signature(part);
+    if (key === caption) return mergeQuestionCode(heading, part);
+    return key === dossier && !part.querySelector('.md-code') && !part.querySelector('.md-fence');
+  };
   const firstBreak = body.indexOf('\n');
-  const unique = firstBreak >= 0 && repeated.includes(signature(render(body.slice(0, firstBreak))))
+  const unique = firstBreak >= 0 && !fenceOpen(body.slice(0, firstBreak)) && repeated(render(body.slice(0, firstBreak)))
     ? body.slice(firstBreak + 1).trimStart() : body;
   const summary = render(unique, context.truncated);
-  return repeated.includes(signature(summary)) ? null : summary;
+  return repeated(summary) ? null : summary;
 }
 
 export class ForYouWindow {
@@ -1182,6 +1193,7 @@ export class ForYouWindow {
         const mark = outsideMark(this.doc, item);
         const author = mark ? [this.nameOf(item.author_id), mark, ' · '] : [];
         row.words.replaceChildren(...author, ...forYouWords(this.doc, item.text, { partial: true }));
+        wireCodeWords(row.words, { doc: this.doc });
         if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
       }
       row.item = item;
@@ -2463,6 +2475,8 @@ export class ForYouWindow {
       this.paintResources(entry, links);
       card.append(strip);
     }
+    wireCodeWords(heading, { doc });
+    if (summary) wireCodeWords(summary, { doc });
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = async opener => {

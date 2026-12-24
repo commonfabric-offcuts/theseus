@@ -169,7 +169,7 @@
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head,
-.reply-stack:is([data-center-dossier],[data-prepared-dossier]):has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
+.reply-stack:has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
 .stack-frame-head .stack-name:focus-visible,
 .stack-frame-head .stack-name[data-dossier-focus=keyboard]:focus{outline:2px solid var(--focus);outline-offset:1px}
 #messages .reply-stack:not(.only-new *) :is(.stack-head,.stack-frame-head .stack-name):focus{outline:none}
@@ -2938,7 +2938,9 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   color:var(--muted);margin:0;white-space:pre-line}
 .for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
   font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
-:is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
+:is(.agent-card-wait-source,.for-you-context):has(.for-you-link,.md-fence){display:block}
+:is(.agent-card-wait-source,.for-you-context,.wh-question,.wh-explanation) .md-fence{margin-block:.35rem}
+:is(.agent-card-wait-source,.for-you-context) .md-pre{max-block-size:10rem;overflow:auto}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;
   margin:.12rem 0;vertical-align:middle;color:var(--ink);text-decoration:none;

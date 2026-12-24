@@ -63,10 +63,15 @@ function node(doc, tag, classes, words) {
 
 // The request key keeps retries identical. Core compares the deadline in the
 // same transaction that clears the timer, even before a tab sees a replacement.
-export function sendTimer(owner, id, until, wake = false) {
+export function sendTimer(owner, id, until, wake = false, asideRevision = null) {
   const kind = wake ? 'ask.unsnooze' : 'ask.snooze';
   const args = wake ? { if_until_ms: until } : { until_ms: until };
-  return owner.review(JSON.stringify([kind, id, until]), kind, { message_id: id }, args,
+  const key = [kind, id, until];
+  if (wake && asideRevision !== null) {
+    args.if_aside_revision = asideRevision;
+    key.push(asideRevision);
+  }
+  return owner.review(JSON.stringify(key), kind, { message_id: id }, args,
     undefined, receipt => receipt.recorded === true && receipt.kind === kind && receipt.result?.message_id === id &&
       (wake || receipt.result.until_ms === until));
 }

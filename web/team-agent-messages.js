@@ -209,7 +209,7 @@ export class TeamCardMessages {
         meta.append('in ', where, ' · ', shownTime(item.sent_ms));
         const words = element(doc, 'p', 'agent-card-ask-words');
         const title = hasChoiceOptions(wait) ? withoutInlineEmphasis(wait.text) : wait.text;
-        literalWords(words, title, wait.revision, { inlineCode: true });
+        literalWords(words, title, wait.revision, { copyCode: true });
         const actions = element(doc, 'div', 'agent-card-ask-actions');
         // An overflow count or new Latest message does not invalidate
         // actions on a still-mounted question.
