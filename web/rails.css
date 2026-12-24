@@ -1242,6 +1242,8 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 }
 
 /* New topic keeps the source paint until the destination has its first view. */
+html[data-topic-switch-pending] .compose-send{pointer-events:none;opacity:.6}
+
 html[data-topic-creation-paint]::view-transition-group(root),
 html[data-topic-creation-paint]::view-transition-old(root),
 html[data-topic-creation-paint]::view-transition-new(root){animation:none}

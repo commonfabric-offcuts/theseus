@@ -382,6 +382,59 @@ test('449 source reads resume when an authored opening has to wait for the build
 
 
 
+test('1752 a newer ordinary switch starts before its superseded opening answers', { timeout: 5000 }, async t => {
+  const oldRead = held(), first = held(), second = held();
+  const skipped = 't-' + 'b'.repeat(32), latest = 't-' + 'c'.repeat(32);
+  const bootstrap = {
+    build: 'A', instance_id: 'instance', actor: 'reader',
+    authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+    transport: { read_admission: {
+      version: 1, header: 'X-AIM-Read-Class',
+      foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+      background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+    } },
+  };
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/bootstrap') return Response.json(bootstrap);
+    const { name, args } = JSON.parse(options.body);
+    assert.equal(name, 'topic_opening');
+    reads.push(args.topic_id);
+    if (args.topic_id === skipped) {
+      first.resolve();
+      await oldRead.promise;
+    } else {
+      assert.equal(args.topic_id, latest);
+      second.resolve();
+    }
+    return Response.json({ instance_id: bootstrap.instance_id, error: { code: 'UNKNOWN_VIEW' } });
+  });
+  const f = fixture({ served: async () => 'A' });
+  f.doc.body.dataset.ready = 'yes';
+  Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+  const route = id => ({ kind: 'topic', id });
+  const ready = held();
+  f.shell.follow({ ready: handles => { if (handles.route.id === latest) ready.resolve(); } });
+  try {
+    assert.equal(await f.shell.open(route(skipped), 'Skipped'), true);
+    await first.promise;
+    await turn();
+    assert.equal(f.shell.route().id, 't1');
+    assert.equal(f.doc.getElementById('main'), f.main);
+    assert.equal(f.doc.body.dataset.ready, 'yes');
+    const choosing = f.shell.open(route(latest), 'Latest');
+    await second.promise;
+    await choosing;
+    oldRead.resolve();
+    await ready.promise;
+    assert.deepEqual(reads, [skipped, latest]);
+    assert.deepEqual(f.win.history.entries, [routeHref(route(latest))]);
+    assert.equal(f.retired.length, 1);
+  } finally {
+    oldRead.resolve();
+  }
+});
+
 test('689 a newer authored press starts opening before the source refreshes queued by the first', { timeout: 5000 }, async t => {
   const build = held(), first = held(), second = held();
   const calls = [], notices = [];

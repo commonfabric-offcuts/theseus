@@ -26,7 +26,7 @@ import { linkHref, railLinkGestures } from './rail-links.mjs';
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { Api, Deadline, repeatBusyRead, waitForRead, depart, stay } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, sessionRefused, waitForRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
@@ -344,6 +344,18 @@ export class Shell {
     if (owed?.pop) this.leave();
     else if (owed) { this.leave(routeHref(owed.go ?? owed.open)); owed.resolve?.(false); }
   }
+  // A newer rail choice reached the shell after admission but before the
+  // topic run became ready. No new writing can exist on the skipped run.
+  skipSupersededTopic(page, route) {
+    const next = this.owed, target = next?.open ?? next?.go;
+    if (page !== this.page || this.handles || !this.inPlaceRun || !this.cachedRun ||
+        route?.act || !openingTopic(route) || (!target && !next?.pop)) return false;
+    this.owed = null;
+    if (next.pop) this.leave();
+    else this.leave(routeHref(target), { replace: this.arrivalWasPushed });
+    next.resolve?.(false);
+    return true;
+  }
   // The run's page is up. handles: what the shell keeps (the outline, the
   // right rail) reads and opens through, for as long as this run is the page.
   // A read the run asked for that reaches its turn once a newer run is the
@@ -490,6 +502,7 @@ export class Shell {
   // The page's New message, as its button opens it; the drawer over the page
   // put away first. Answers whether its box is open.
   compose() {
+    if (this.openingNotice) return false;
     const doc = this.doc, button = doc?.getElementById('new-message');
     if (!button) return false;
     this.drawer?.close();
@@ -607,6 +620,25 @@ export class Shell {
   // While a move or a history correction is under way, choices wait on the
   // current run, as they do while a new run is starting.
   get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || this.deferredNavigation || (!this.handles && Boolean(this.page))); }
+  showOpening(way) {
+    const line = this.doc.getElementById('topic-switch-status');
+    if (!line) return () => {};
+    const title = way.title && way.title !== way.target.id && way.title !== way.target.kind ? way.title : null;
+    line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
+    line.hidden = false;
+    this.openingNotice = line;
+    // Typing can still change the departure guard's decision. Only suspend
+    // sending while the selected destination and displayed editor differ.
+    this.doc.documentElement.setAttribute('data-topic-switch-pending', '');
+    return () => {
+      line.hidden = true;
+      line.textContent = '';
+      if (this.openingNotice === line) {
+        this.doc.documentElement.removeAttribute('data-topic-switch-pending');
+        this.openingNotice = null;
+      }
+    };
+  }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
@@ -629,6 +661,8 @@ export class Shell {
     for (const listener of this.listeners) listener.leaving?.(began);
     const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null);
     const way = { target, popped, still, title, timing, noteOpening, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const openingTopicId = openingTopic(target);
+    way.keepSource = Boolean(openingTopicId && !target.act && !way.writing && !noteOpening?.confirm);
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -644,7 +678,7 @@ export class Shell {
     this.drawer?.close();
     const body = this.doc?.body;
     way.ready = body?.dataset.ready;
-    if (body) delete body.dataset.ready;
+    if (body && !way.keepSource) delete body.dataset.ready;
     this.checkMove(way);
     return true;
   }
@@ -653,9 +687,9 @@ export class Shell {
     this.checkingBuild = true;
     const confirm = way.noteOpening?.confirm;
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
-    const controller = this.confirming = confirm ? new AbortController() : null;
+    const controller = this.confirming = confirm || way.keepSource ? new AbortController() : null;
     const page = this.page;
-    let build, allowed, failure, sourceReads, sourceReadTimer;
+    let build, allowed, failure, sourceReads, sourceReadTimer, finishOpening;
     let waitingForBuild = true;
     const releaseSource = () => {
       clearTimeout(sourceReadTimer);
@@ -677,17 +711,18 @@ export class Shell {
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
         const snapshot = this.prepareOpening(way);
         const opening = this.opening;
+        if (way.keepSource && opening) finishOpening = this.showOpening(way);
         let retried = false;
         const buildCheck = this.waitForBuild(() => {
           retried = true;
-          if (!confirm) this.dropOpening();
+          if (!confirm && !way.keepSource) this.dropOpening();
           releaseSource();
           this.reconnectingTo(this.owed ?? way);
         }, way.timing, () => waitingForBuild);
         // An access refusal can settle a click without a build. Keep the read
         // alive through retries, but require the usual fences for success.
         let refusal;
-        if (buildWait) snapshot?.catch(error => {
+        if (confirm) snapshot?.catch(error => {
           if (waitingForBuild && !buildWait.signal.aborted && unavailableTopicLink(error) &&
               error.details?.instance_id === opening.binding.instance_id) {
             refusal = error;
@@ -701,7 +736,16 @@ export class Shell {
           this.reconnecting(false);
         }
         waitingForBuild = false;
-        if (retried) this.dropOpening();
+        if (retried && !way.keepSource) this.dropOpening();
+        if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
+          // Admit the topic before replacing the displayed run. The same
+          // cancellation also stops a wait for a response that never arrives.
+          const [fresh] = await waitForRead(Promise.all([opening.bootstrap, snapshot]), controller.signal);
+          if (fresh && !Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) {
+            page?.sessionRefused?.();
+            allowed = false;
+          }
+        }
         if (confirm && !controller.signal.aborted && current()) {
           const prepared = snapshot && opening === this.opening;
           let confirmed = false;
@@ -736,9 +780,13 @@ export class Shell {
       if (this.owed) this.stay({ ready: way.ready });
       else if (!current() || !allowed || failure) {
         this.stay(way);
-        if (failure && current()) this.page?.refused?.(failure);
+        if (failure && current()) {
+          if (way.keepSource && sessionRefused(failure)) page?.sessionRefused?.();
+          else this.page?.refused?.(failure);
+        }
       } else this.decide(way, build);
     } finally {
+      finishOpening?.();
       if (this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
       // stay() schedules the queued choice. Give it a turn to hold its
       // source reads before this opening lets them go.
@@ -790,7 +838,7 @@ export class Shell {
       snapshot: async fresh => {
         if (!matches(fresh)) return undefined;
         const answer = await opening.snapshot;
-        return current() && (answer || opening.authored) ? answer : undefined;
+        return current() ? answer : undefined;
       },
     };
   }
@@ -880,6 +928,7 @@ export class Shell {
     const newTopic = wayIsTopicCreation(popped, target);
     const enter = () => {
       this.enteringTiming = timing;
+      this.arrivalWasPushed = !popped;
       if (!popped) this.places.push(routeHref(target));
       this.landing = newTopic ? null : landing;
       this.writing = writing;

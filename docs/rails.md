@@ -718,8 +718,14 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    the served build first, below), the guard's last look is asked again just
    before it is made. The shell's existing registered writing guards also hold
    this move, including Notebook device writes on pages without an editor registry.
-2. The address changes with `pushState`. Each entry the page makes carries
-   its place in the page's history (`aimPlace`).
+2. On a matching build, an ordinary topic switch checks its combined opening
+   before replacing the current page. The current page stays readable with an
+   Opening notice. Sending is paused until the selected topic owns its editor.
+   A newer choice cancels the older opening and takes its own guard. An
+   unavailable combined view takes the separate-read path for the current
+   choice. An access refusal stays on the authorized page.
+   The address changes with `pushState` when the move is admitted. Each entry
+   the page makes carries its place in the page's history (`aimPlace`).
    A build read that cannot reach the server keeps the current page visible
    and names the destination in the Reconnecting notice when its title is
    available. The read retries with a growing delay. The move goes through
