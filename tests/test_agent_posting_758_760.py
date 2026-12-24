@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from aim_next import cli, hosted_notice
+from aim_next import cli, hosted_notice, invite
 from aim_next.profile import write_profile
 from aim_next.store import Store
 from reader_fixture import ReaderCase
@@ -161,7 +161,7 @@ class AgentPostingCarryCase(ReaderCase):
             self.assertEqual(json.loads(output.splitlines()[-1])["result"]["message_id"], message)
         self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
 
-    def test_first_ask_refuses_before_upload_or_write_and_the_example_sends_once(self):
+    def test_first_ask_records_the_refusal_without_an_upload_and_the_example_sends_once(self):
         body = "What should we send first?"
         root = self.root()
         before = self.public()
@@ -174,16 +174,17 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertEqual((code, output), (2, ""))
         upload.assert_not_called()
         self.assertEqual(self.public(), before)
-        self.assertEqual(self.sql("SELECT * FROM operations"), operations)
-        self.assertIn("CHOICES_NEEDED: Not sent. Give owner something to press.", advice)
+        self.assertEqual(len(self.sql("SELECT * FROM operations")), len(operations) + 1)
+        self.assertIn("CHOICES_NEEDED", advice)
+        self.assertIn("Give owner something to press.", advice)
         lines = advice.splitlines()
         example = next(line for line in lines if line.startswith("aim-next reply "))
         self.assertEqual(shlex.split(example), [
             "aim-next", "reply", root, "--quote", "PASSAGE", "--asks", "owner",
             "--option", "", "--option", "", "--default", "I'll wait.", "-",
         ])
-        self.assertLess(lines.index(example), next(i for i, line in enumerate(lines) if "Other…" in line))
-        self.assertLess(advice.index("Other…"), advice.index('--open-answer "REASON"'))
+        self.assertLess(lines.index(example), lines.index("The person can always press Other… and write their own answer."))
+        self.assertLess(advice.index("Other…"), advice.index("--go-ahead for permission"))
         self.assertIn("Leave the choice to the person.", advice)
         self.assertIn('If you\'ll wait, say "I\'ll wait."', advice)
         self.assertIn("Send each as its own reply with its own --exchange label.", advice)
@@ -234,41 +235,41 @@ class AgentPostingCarryCase(ReaderCase):
                 self.assertIn("3 questions or numbered items", stderr)
                 self.assertEqual(json.loads(stdout.splitlines()[-1])["status"], "committed")
 
-    def test_open_answer_records_the_reason_and_replays_the_exact_wait(self):
+    def test_open_answer_records_and_replays_the_refusal(self):
         root = self.root()
         command = ("reply", root, "--asks", "owner", "--quote", "Opening", "--operation", "open-answer")
         reason = "Only you know the project name."
         body = "What is the project name?"
-        code, stdout, stderr = self.run_cli(*command, "--open-answer", reason, body)
-        self.assertEqual(code, 0, stderr)
-        message = stdout.split()[1]
-        cover = self.store.view("owner", "dossier_cover", {"message_id": root})
-        stored = cover["cover"]["waiting"][-1]
-        self.assertEqual((stored["options"], stored["default"], stored["reason"]), ([], None, reason))
-        code, stdout, stderr = self.run_cli("--json", *command, "--open-answer", reason, body)
-        self.assertEqual((code, stderr), (0, ""))
-        self.assertEqual(json.loads(stdout.splitlines()[-1])["result"]["message_id"], message)
+        before = self.public()
+        receipts = []
+        for _ in range(2):
+            code, stdout, _ = self.run_cli("--json", *command, "--open-answer", reason, body)
+            self.assertEqual(code, 2, stdout)
+            receipt = json.loads(stdout.splitlines()[-1])
+            self.rejected(receipt, "CHOICES_NEEDED")
+            self.assertTrue(receipt["recorded"])
+            receipts.append(receipt)
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertEqual(self.public(), before)
         code, _, stderr = self.run_cli(*command, "--open-answer", "A different reason.", body)
         self.assertEqual(code, 2)
         self.assertIn("OPERATION_PAYLOAD_MISMATCH", stderr)
 
-    def test_go_ahead_and_open_answer_refuse_multiple_authored_questions(self):
-        command = ("reply", self.root(), "--asks", "owner", "--quote", "Opening")
+    def test_go_ahead_refuses_multiple_authored_questions(self):
+        command = ("reply", self.root(), "--asks", "owner", "--quote", "Opening", "--go-ahead")
         before = self.public(), self.sql("SELECT * FROM operations")
         attachment = Path(self.temp.name) / "review.txt"
         attachment.write_text("A review to share.")
-        for mode in (("--go-ahead",), ("--open-answer", "Only you know this.")):
-            for body in ("Which week?\nWhich colour?", "1. Confirm the week\n2. Confirm the colour"):
-                with self.subTest(mode=mode, body=body), mock.patch.object(Store, "publish_media") as upload:
-                    code, _, advice = self.run_cli(*command, *mode, "--attach", str(attachment), body)
-                    self.assertEqual(code, 2)
-                    self.assertIn("CHOICES_NEEDED", advice)
-                    self.assertIn("2 questions or numbered items", advice)
-                    upload.assert_not_called()
+        for body in ("Which week?\nWhich colour?", "1. Confirm the week\n2. Confirm the colour"):
+            with self.subTest(body=body), mock.patch.object(Store, "publish_media") as upload:
+                code, _, advice = self.run_cli(*command, "--attach", str(attachment), body)
+                self.assertEqual(code, 2)
+                self.assertIn("CHOICES_NEEDED", advice)
+                self.assertIn("2 questions or numbered items", advice)
+                upload.assert_not_called()
         self.assertEqual((self.public(), self.sql("SELECT * FROM operations")), before)
-        for mode in (("--go-ahead",), ("--open-answer", "Only you know this.")):
-            code, _, stderr = self.run_cli(*command, *mode, "Which week?\n\n> Quoted question?\n\n~~~\nCode?\n~~~")
-            self.assertEqual(code, 0, stderr)
+        code, _, stderr = self.run_cli(*command, "Which week?\n\n> Quoted question?\n\n~~~\nCode?\n~~~")
+        self.assertEqual(code, 0, stderr)
 
     def test_unknown_ask_recipients_are_explained_before_a_mode_is_required(self):
         before = self.public(), self.sql("SELECT * FROM operations")
@@ -328,7 +329,7 @@ class AgentPostingCarryCase(ReaderCase):
         self.assertEqual(code, 0, stderr)
         self.assertNotIn("Replaced unanswered Ask", stdout)
 
-    def test_raw_open_answers_need_a_reason_and_recorded_legacy_waits_still_replay(self):
+    def test_raw_open_answers_are_refused_and_recorded_legacy_waits_still_replay(self):
         root = self.root()
         body = "What is the project code?"
         command = ("reply", root, "--asks", "owner", "--quote", "Opening")
@@ -345,7 +346,7 @@ class AgentPostingCarryCase(ReaderCase):
                 question.update(default=default, reason=reason)
                 receipt = self.post("agent-a", raw)
                 self.rejected(receipt, "CHOICES_NEEDED")
-                self.assertFalse(receipt["recorded"])
+                self.assertTrue(receipt["recorded"])
         question.update(default=None, reason=automatic_reason)
         code, _, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
         self.assertEqual(code, 2)
@@ -365,8 +366,7 @@ class AgentPostingCarryCase(ReaderCase):
 
         legacy = (*command, "--no-go-ahead", "--operation", "old-ask")
         # Record the same request a pre-upgrade CLI produced.
-        with (mock.patch("aim_next.cli.open_answer_reason", return_value=True),
-              mock.patch("aim_next.ask_cover.open_answer_reason", return_value=True)):
+        with mock.patch.object(Store, "_check_ask_wait", return_value=(root, [dict(question)])):
             code, stdout, stderr = self.run_cli(*legacy, "--ask-wait", json.dumps(wait), body)
         self.assertEqual(code, 0, stderr)
         old_message = stdout.split()[1]
@@ -378,14 +378,10 @@ class AgentPostingCarryCase(ReaderCase):
         wait["cover_revision"] = cover["cover_revision"]
         question["reason"] = "The project code is only in your records."
         actual = (*command, "--ask-wait", json.dumps(wait), "--operation", "explicit-raw", body)
-        code, stdout, stderr = self.run_cli(*actual)
-        self.assertEqual(code, 0, stderr)
-        message = stdout.split()[1]
-        code, stdout, stderr = self.run_cli(*actual)
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(stdout.split()[1], message)
-        stored = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"][-1]
-        self.assertEqual(stored["reason"], question["reason"])
+        for _ in range(2):
+            code, stdout, stderr = self.run_cli(*actual)
+            self.assertEqual(code, 2, stdout)
+            self.assertIn("CHOICES_NEEDED", stderr)
 
     def test_option_flags_publish_root_and_reply_with_the_current_cover(self):
         options = ("--asks", "owner", "--option", "Ship this build", "--option", "Wait 🪴", "--default", "Wait 🪴")
@@ -501,13 +497,13 @@ class AgentPostingCarryCase(ReaderCase):
         attachment.write_text("A review to share.")
         publish = Store.publish_media
         for flags, options, default in [
-            (("--open-answer", "The ship time is in your records."), [], None),
+            (("--go-ahead",), [], None),
             (("--option", "Ship", "--option", "Wait", "--default", "Wait"), ["Ship", "Wait"], "Wait"),
         ]:
             with self.subTest(options=options):
                 cover = self.store.view("owner", "dossier_cover", {"message_id": root})
                 updated = []
-                stands = "Changed during upload for a button Ask." if options else "Changed during upload for a free-text Ask."
+                stands = "Changed during upload for a button Ask." if options else "Changed during upload for a permission Ask."
 
                 def publish_after_cover_edit(store, actor, envelope, stream):
                     updated.append(self.committed(self.command("stack.cover", {"nature": "Tracking", "stands": stands},
@@ -516,7 +512,7 @@ class AgentPostingCarryCase(ReaderCase):
 
                 with mock.patch.object(Store, "publish_media", publish_after_cover_edit):
                     code, output, _ = self.run_cli("reply", root, "--quote", "Opening", "--asks", "owner",
-                        "--attach", str(attachment), *flags, "When should we ship?", transcript=io.StringIO())
+                        "--attach", str(attachment), *flags, "May I ship this?", transcript=io.StringIO())
                 self.assertEqual(len(updated), 1)
                 self.assertGreater(updated[0]["cover_revision"], cover["cover_revision"])
                 self.assertEqual(code, 0, output)
@@ -534,12 +530,13 @@ class AgentPostingCarryCase(ReaderCase):
                                       ("owner", "--asks", "agent-a"), ("agent-a", "--asks", "agent-b")]:
             with self.subTest(actor=actor, flag=flag, receiver=receiver):
                 decision = ("--no-go-ahead",) if flag == "--asks" else ()
+                body = "The release is ready." if flag == "--tells" else "Ship or wait?"
                 code, stdout, stderr = self.run_cli("post", "t1", flag, receiver, *decision,
-                    "--divergence-reason", "Separate fixture question", "Ship or wait?", actor=actor)
+                    "--divergence-reason", "Separate fixture question", body, actor=actor)
                 self.assertEqual(code, 0, stderr)
                 self.assertNotIn("CHOICES_NEEDED", stdout + stderr)
 
-    def test_target_ask_in_advises_only_plain_qualifying_published_asks(self):
+    def test_target_ask_in_requires_choices_before_publication(self):
         code, _, stderr = self.run_cli("target", "w1", "Initial target.")
         self.assertEqual(code, 0, stderr)
         body = "Ship or wait?"
@@ -560,24 +557,30 @@ class AgentPostingCarryCase(ReaderCase):
                 code, stdout, stderr = self.run_cli(
                     *(("--json",) if as_json else ()),
                     "target", "w1", "--ask-in", topic_id, "--ask-wait", json.dumps(wait), body)
+                if not choices:
+                    self.assertEqual(code, 2, stderr)
+                    self.assertIn("CHOICES_NEEDED", stdout if as_json else stderr)
+                    self.assertEqual(self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'",
+                                              (topic_id,)), [])
+                    continue
                 self.assertEqual(code, 0, stderr)
-                self.assertEqual("--ask-wait with options and a default" in stderr, name == "plain")
-                self.assertNotIn("--ask-wait", stdout)
-                if as_json:
-                    receipt = next(row for row in map(json.loads, stdout.splitlines()) if row.get("status") == "committed")
-                    ask = receipt["result"]["ask_message_id"]
-                else:
-                    self.assertIn("waits on the owner", stdout)
-                    ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
+                self.assertIn("waits on the owner", stdout)
+                ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
                 cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
                 stored = cover["waiting"][0]
                 self.assertEqual({key: stored[key] for key in wait["questions"][0]}, wait["questions"][0])
 
-    def test_shared_seat_instructions_name_choices_defaults_and_tells(self):
-        instructions = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
-        self.assertIn("Decisions: ask with options and a default; FYIs are tells.", instructions)
-        self.assertIn("When you need an answer from a person, ask one question and give two to four choices "
-                      "and a default. They can always press Other… and write their own.", instructions)
+    def test_invitation_and_hosted_instructions_explain_questions_and_choices(self):
+        agent = {"id": "agent-a", "name": "Fixture agent"}
+        invitations = [invite.prompt({"agent": agent, "harness": harness, "title": "Fixture"},
+                                     "/fixture/profile", "/fixture/record")
+                       for harness in ("codex", "claude-code", "carbon")]
+        hosted = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
+        for instructions in [*invitations, hosted]:
+            with self.subTest(instructions=instructions[:70]):
+                self.assertIn("A Tell to a person cannot ask a question.", instructions)
+                self.assertIn("A new Ask needs choices or Go ahead.", instructions)
+                self.assertIn("They can always press Other… and write their own.", instructions)
 
     def test_hosted_and_cli_bound_agents_are_told_to_describe_item_numbers(self):
         rule = ("When writing to a person, give every pipeline item number a short description. "

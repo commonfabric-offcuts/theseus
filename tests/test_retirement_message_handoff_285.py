@@ -70,8 +70,8 @@ class RetirementMessageCase(unittest.TestCase):
         self.committed(self.command('message.refresh', target={'message_id': authored}, expected={'message_revision': 1}))
         asked = self.post('Ready for review?', actor=agent, intent='ask', addressees=['owner'], ask_wait={
             'root_id': None, 'cover_revision': 0,
-            'questions': [{'actor_id': 'owner', 'text': 'Ready for review?', 'options': [], 'default': None,
-                           'reason': 'This fixture needs a factual answer'}]})
+            'questions': [{'actor_id': 'owner', 'text': 'Ready for review?', 'options': ['Proceed', 'Wait'], 'default': 'Wait',
+                           'reason': None}]})
         self.committed(self.command('message.thumb', {'thumbed': True}, {'message_id': asked}, {'thumb_revision': 0}))
 
         self.store.register_actor('outside-owner', 'human', 'Outside owner')

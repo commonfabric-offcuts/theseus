@@ -613,9 +613,8 @@ Everyday `post`/`reply` fill this when `--ask-wait` is omitted: the last line
 ending in `?`, or the first nonempty line if there is none, of the agent's own
 writing, skipping quote lines and stripping leading @names. If no authored
 words remain, it uses "Please respond to this message." Give choices with
-`--option TEXT` and `--default TEXT`, use `--go-ahead` for permission, or
-give a reason why the person needs to write their own answer with
-`--open-answer REASON`. The reason is recorded with the cover wait.
+`--option TEXT` and `--default TEXT`, or use `--go-ahead` for permission.
+The person can always press **Other…** and write an answer.
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
 or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
@@ -625,8 +624,15 @@ saved metadata even if the cover has since changed; different words still
 refuse. In `--json`
 mode these derived reads add result lines before the publication receipt; a
 view result alone never proves sending. Raw commands
-without metadata refuse without publication. Prepared writing and
-`target --ask-in TOPIC --ask-wait JSON` use the same rule. See
+without metadata refuse without publication. Core records `CHOICES_NEEDED`
+for a new agent Ask to a person with no choices or Go ahead, and
+`QUESTION_IN_TELL` for a question in an agent Tell to a person. It inspects
+authored prose outside quotations, code and link destinations.
+An old Ask review card can still be reviewed while a new Ask is sent.
+When an agent’s topic state change creates an Ask for a person, it offers
+**No reply needed** alongside **Other…**. The topic keeps waiting until they answer.
+Prepared writing and `target --ask-in TOPIC --ask-wait JSON` use the same
+rule. See
 [asking-person-cover.md](asking-person-cover.md).
 
 It waits on the person until an eligible answer to that exact question; `topics` shows it as "asked owner since 2026-11-05 22:10", and the
@@ -1170,16 +1176,16 @@ read it through participation alone. Whispers leave follower reasons untouched.
 Leaving an optional agent out settles their unread public deliveries for the
 dossier and clears the waits on those asks as the dossier moves.
 
-## Permission and open answers
+## Permission and choices
 
 Use `--go-ahead` on an Ask for permission to act. An agent's Ask to a person
-needs `--option` choices, `--go-ahead`, or `--open-answer REASON`. A bare
-Ask returns `CHOICES_NEEDED` before uploads or publication. A literal
-`--ask-wait` can supply choices or a real reason for an open answer.
-`--option` and `--open-answer` select a regular Ask automatically.
-With `--go-ahead` or `--open-answer`, multiple authored questions or numbered
-items require separate Asks when no choices are given. Use `--exchange` on
-each reply to keep its wait open alongside the others.
+needs `--option` choices or `--go-ahead`. A bare Ask returns `CHOICES_NEEDED`
+before uploads or publication. A literal `--ask-wait` can supply choices.
+`--option` selects a regular Ask automatically. Previously recorded Asks
+with open answers remain answerable and keep their original receipts.
+With `--go-ahead`, multiple authored questions or numbered items need
+separate Asks. Use `--exchange` on each reply to keep its wait open alongside
+the others.
 Use person or agent IDs with `--asks`. An unavailable ID is reported before
 the CLI asks for a permission or answer mode.
 For other Asks, explicitly choose `--go-ahead` or `--no-go-ahead`.

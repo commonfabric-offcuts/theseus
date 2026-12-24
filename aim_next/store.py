@@ -22,7 +22,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import agent_prose, initialization, request_trace, runner_faults
+from . import agent_prose, ask_guidance, initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, operation_fingerprint, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -690,8 +690,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     raise
                 receipt = self._refusal(envelope, exc, recorded=True)
             db.execute("RELEASE effect")
-            # Any recorded act is a sign of life: the actor's wakes are answered.
+            # Count each refused publication once, alongside its saved receipt.
             now = _delivery._now_ms()
+            refusal_code = (receipt.get("error") or {}).get("code")
+            if refusal_code in ask_guidance.COUNTED_REFUSALS:
+                agent_prose.record_count(db, ask_guidance.REFUSAL_PREFIX + refusal_code + ":" + (writer or actor), now)
+            # Any recorded act is a sign of life: the actor's wakes are answered.
             self._sign_of_life(db, writer or actor, now)
             self._health_acted(db, writer or actor, now)
             record_operation(db, actor, stored_op, fingerprint, kind, receipt, now, writer=writer)

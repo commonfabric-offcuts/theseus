@@ -134,7 +134,7 @@ class CurrentRuleCase(PipelineCase):
     def test_published_message_passage_is_exact_and_withdrawal_cannot_supply_policy(self):
         message = self.post("Current rule — exact Unicode 🧭 passage", actor="agent-a", intent="ask", addressees=["owner"],
                             ask_wait={"root_id": None, "cover_revision": 0, "questions": [{"actor_id": "owner",
-                                "text": "Current rule?", "options": [], "default": None, "reason": "Isolated source question has no default"}]})
+                                "text": "Current rule?", "options": ["Proceed", "Wait"], "default": "Wait", "reason": None}]})
         source = {"kind": "message", "id": message, "revision": 1, "start": 0, "end": 12}
         self.rules[0]["source"] = source
         self.committed(self.install())
