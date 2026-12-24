@@ -11,7 +11,7 @@ const [out, engine] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const { AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING, AIM_PEOPLE_FIXTURE } = process.env;
 const playwright = await import(pathToFileURL(resolve(AIM_PLAYWRIGHT_CORE, 'index.mjs')));
-const build = pencilBuild(['for-you-window.mjs', 'read-notices.mjs', 'freshness.mjs', 'card-replies.mjs', 'stack-look.css']);
+const build = pencilBuild(['rail-drawer.mjs', 'for-you-window.mjs', 'read-notices.mjs', 'freshness.mjs', 'card-replies.mjs', 'stack-look.css']);
 await mkdir(out, { recursive: true });
 const server = spawn('/usr/bin/python3', ['-B', AIM_PEOPLE_FIXTURE || 'tests/fixtures/people_passkeys_358.py', '--return-check'], {
   env: { ...process.env, PYTHONPATH: process.cwd() }, stdio: ['pipe', 'pipe', 'inherit'],
@@ -231,7 +231,7 @@ try {
     record('Destination refused', 'visible feedback and a second tap succeeded');
   }
 
-  async function stoppedUpdates(reached) {
+  async function stoppedUpdates(reached, reopenDrawer = false) {
     await open(reached);
     const stop = hold(changes, refuse);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -251,7 +251,29 @@ try {
     await updates.tap();
     await updates.waitFor({ state: 'hidden' });
     await page.locator('#rail-open').tap();
-    await page.locator('.ol-for-you').tap();
+    const button = page.locator('.ol-for-you');
+    if (reopenDrawer) {
+      const pending = hold(wide);
+      const original = await button.elementHandle();
+      await button.tap();
+      await pending.seen;
+      await page.locator('#rail-close').tap();
+      await page.locator('#rail-open').tap();
+      assert.ok(await original.evaluate(el => el === document.querySelector('.ol-for-you')));
+      const late = page.waitForResponse(response => wide(view(response.request())) && response.ok());
+      pending.release();
+      await (await late).finished();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.equal(await sheet.count(), 0, 'the old tap cannot open a sheet over the reopened drawer');
+      await page.locator('#rail.open').waitFor();
+      await shot('reopened-drawer');
+      // The old response must not even clear the fence for a future tap.
+      const next = hold(wide);
+      await button.tap();
+      await next.seen;
+      assert.equal(await sheet.count(), 0, 'the new drawer must wait for its own recovery read');
+      next.release();
+    } else await button.tap();
     await finished();
     await reply.tap();
     await checkWriting();
@@ -264,6 +286,8 @@ try {
     await receive({ operation: 'reach_fixture' });
     await stoppedUpdates(true);
     record('Reached outcome', 'first drawer tap after Retry updates reopened Elsewhere and focused Reply');
+    await stoppedUpdates(true, true);
+    record('Reopened drawer', 'ignored the old response, waited for a new tap and read, then focused Reply');
   }
   assert.deepEqual(errors, []);
   await writeFile(join(out, engine + '.json'), JSON.stringify(report, null, 2) + '\n');

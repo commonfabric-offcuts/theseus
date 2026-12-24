@@ -16122,7 +16122,9 @@ function paintPhoneForYou() {
 }
 
 async function openRailForYou(opener) {
-  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.isOpen();
+  const opening = shell.drawer?.opening;
+  if (!opening) return;
+  const current = () => imageWindowsCurrent() && opener.isConnected && shell.drawer?.opening === opening;
   if (!current()) return;
   if (freshness?.stopped) return shell.drawer.close();
   const panel = await openForYouWindow({ rail: true });
