@@ -15,61 +15,6 @@ private func members() throws -> (gid_t, uid_t) {
     return (group.gr_gid, host)
 }
 
-private final class Service {
-    let reader: Reader
-    let timer = DispatchSource.makeTimerSource(queue: .main)
-    var watches: [DispatchSourceFileSystemObject] = []
-    var scheduled = false
-
-    init(_ paths: Locations) {
-        reader = Reader(paths, clock: { Int64(Date().timeIntervalSince1970 * 1000) }) {
-            let (group, host) = try members()
-            try require(group == paths.group && host == paths.host)
-        }
-    }
-
-    private func watch(_ path: String) {
-        let fd = open(path, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, .delete, .rename, .attrib, .revoke], queue: .main)
-        source.setCancelHandler { close(fd) }
-        source.setEventHandler { [weak self] in
-            guard let self, !self.scheduled else { return }
-            self.scheduled = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1)) {
-                self.scheduled = false
-                self.refresh()
-            }
-        }
-        watches.append(source)
-        source.resume()
-    }
-
-    func refresh(retry: Bool = true) {
-        let result = reader.tick()
-        if retry && (result == .busy || result == .early) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) {
-                self.refresh(retry: false)
-            }
-        }
-        for source in watches { source.cancel() }
-        watches.removeAll()
-        watch(reader.paths.privatePath + "/policy.json")
-        if reader.watching {
-            watch(reader.paths.dbPath + "-wal")
-            watch(reader.paths.home + "/Library/Messages")
-        }
-    }
-
-    func run() -> Never {
-        timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(1))
-        timer.setEventHandler { self.refresh() }
-        timer.resume()
-        dispatchMain()
-    }
-}
-
 private let executable = "/Applications/Theseus Replies.app/Contents/MacOS/TheseusReplies"
 guard CommandLine.arguments == [executable, "--serve"], Bundle.main.executablePath == executable,
       Bundle.main.bundleIdentifier == "local.theseus.replies", getppid() == 1,
@@ -83,5 +28,10 @@ guard let (group, host) = try? members() else {
     }
     exit(EX_CONFIG)
 }
-Service(Locations(home: home, spool: "/Users/Shared/TheseusMessages", admin: 0, host: host, group: group)).run()
+private let paths = Locations(home: home, spool: "/Users/Shared/TheseusMessages", admin: 0, host: host, group: group)
+private let reader = Reader(paths, clock: { Int64(Date().timeIntervalSince1970 * 1000) }) {
+    let (group, host) = try members()
+    try require(group == paths.group && host == paths.host)
+}
+Service(reader).run()
 #endif

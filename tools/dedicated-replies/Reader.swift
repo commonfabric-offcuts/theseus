@@ -178,3 +178,64 @@ final class Reader {
         }
     }
 }
+
+final class Service {
+    let reader: Reader
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    private var watches: [String: (identity: String, source: DispatchSourceFileSystemObject)] = [:]
+    var scheduled = false
+
+    init(_ reader: Reader) { self.reader = reader }
+
+    private func watch(_ path: String) {
+        let fd = open(path, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        var info = stat()
+        guard fd >= 0, fstat(fd, &info) == 0 else {
+            if fd >= 0 { close(fd) }
+            watches.removeValue(forKey: path)?.source.cancel()
+            return
+        }
+        // Cancelling the same watch after each snapshot loses events already
+        // queued on the main thread while that snapshot was being processed.
+        let identity = fileIdentity(info)
+        if watches[path]?.identity == identity {
+            close(fd)
+            return
+        }
+        watches.removeValue(forKey: path)?.source.cancel()
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .delete, .rename, .attrib, .revoke], queue: .main)
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self] in
+            guard let self, !self.scheduled else { return }
+            self.scheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1)) {
+                self.scheduled = false
+                self.refresh()
+            }
+        }
+        watches[path] = (identity, source)
+        source.resume()
+    }
+
+    func refresh(retry: Bool = true) {
+        let result = reader.tick()
+        if retry && (result == .busy || result == .early) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) {
+                self.refresh(retry: false)
+            }
+        }
+        watch(reader.paths.privatePath + "/policy.json")
+        for path in [reader.paths.dbPath + "-wal", reader.paths.home + "/Library/Messages"] {
+            if reader.watching { watch(path) }
+            else { watches.removeValue(forKey: path)?.source.cancel() }
+        }
+    }
+
+    func run() -> Never {
+        timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(1))
+        timer.setEventHandler { self.refresh() }
+        timer.resume()
+        dispatchMain()
+    }
+}

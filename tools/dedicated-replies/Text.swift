@@ -29,6 +29,58 @@ enum PlainRun {
         return (128...recordLimit).contains(n) ? n : nil
     }
 
+    // A new run can introduce a dictionary or refer to one already written.
+    // Foundation assigns different type references for mutable class chains.
+    // Attribute values stay opaque. Only consume the dictionary envelope.
+    private static func dictionary(_ tail: inout ArraySlice<UInt8>, first: Bool,
+                                   mutable: Bool, runType: UInt8) -> Bool {
+        var header: [UInt8] = [0x92, 0x84]
+        if first {
+            header += [0x84, 0x84, 12] + "NSDictionary".utf8
+            header += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69]
+        } else {
+            header += [runType + 1, runType + 2]
+        }
+        guard tail.starts(with: header) else { return false }
+        tail = tail.dropFirst(header.count)
+        guard let count = tail.popFirst(), count <= 127 else { return false }
+        if count == 0 { return tail.popFirst() == 0x86 }
+        guard tail.first == 0x92 else { return false }
+        // A dictionary ends immediately before another run or the outer
+        // terminator. Its last value ends an object or references an earlier one.
+        for end in tail.indices where tail[end] == 0x86 {
+            let next = end + 1
+            guard next < tail.endIndex,
+                  tail[next] == runType || (next == tail.endIndex - 1 && tail[next] == 0x86) else { continue }
+            guard end - tail.startIndex >= Int(count) * 4,
+                  tail[end - 1] == 0x86 || tail[end - 1] >= 0x92 else { return false }
+            tail = tail[next...]
+            return true
+        }
+        return false
+    }
+
+    private static func completeRuns(_ attributes: ArraySlice<UInt8>, mutable: Bool, length: Int) -> Bool {
+        let start: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49]
+        let runType: UInt8 = mutable ? 0x99 : 0x97
+        guard attributes.starts(with: start),
+              Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return false }
+        var tail = attributes.dropFirst(start.count)
+        var remaining = length
+        var dictionaries = 0
+        while remaining > 0 {
+            guard let id = readSize(&tail), id > 0, id <= dictionaries + 1,
+                  let units = readSize(&tail), units > 0, units <= remaining else { return false }
+            if id > dictionaries {
+                guard dictionary(&tail, first: dictionaries == 0, mutable: mutable, runType: runType) else { return false }
+                dictionaries += 1
+            }
+            remaining -= units
+            if remaining > 0 && tail.popFirst() != runType { return false }
+        }
+        return tail.elementsEqual([0x86])
+    }
+
     static func decode(_ archive: Data) -> String? {
         guard archive.count <= recordLimit else { return nil }
         let bytes = Array(archive)
@@ -38,25 +90,7 @@ enum PlainRun {
             var rest = bytes.dropFirst(header.count)
             guard let size = readSize(&rest), rest.count >= size,
                   let value = String(bytes: rest.prefix(size), encoding: .utf8) else { return nil }
-            // Verify run framing, treating links and detector metadata as
-            // opaque bytes. Nothing from the attribute dictionary is emitted.
-            let attributes = rest.dropFirst(size)
-            let run: [UInt8] = [0x86, 0x84, 2, 0x69, 0x49, 1]
-            guard attributes.starts(with: run),
-                  Data(attributes).range(of: Data("__kIMFileTransferGUIDAttributeName".utf8)) == nil else { return nil }
-            var tail = attributes.dropFirst(run.count)
-            // This decoder supports one complete run, never a truncated
-            // sequence of runs that covers only a prefix of the string.
-            guard let units = readSize(&tail), units > 0, units == value.utf16.count else { return nil }
-            var dict: [UInt8] = [0x92, 0x84, 0x84, 0x84, 12] + "NSDictionary".utf8
-            dict += [0, mutable ? 0x95 : 0x94, 0x84, 1, 0x69]
-            guard tail.starts(with: dict), let count = tail.dropFirst(dict.count).first, count <= 127 else { return nil }
-            let payload = tail.dropFirst(dict.count + 1)
-            if count == 0 {
-                return payload.elementsEqual([0x86, 0x86]) ? value : nil
-            }
-            guard payload.count >= Int(count) * 6, payload.starts(with: [0x92, 0x84]),
-                  payload.suffix(3).elementsEqual([0x86, 0x86, 0x86]) else { return nil }
+            guard completeRuns(rest.dropFirst(size), mutable: mutable, length: value.utf16.count) else { return nil }
             return value
         }
         return nil

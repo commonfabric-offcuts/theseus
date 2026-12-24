@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 
@@ -251,6 +252,53 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.records())
         self.tick("ready")
         self.assertEqual(set(self.records()), {key, later})
+
+    def test_partial_link_and_detector_attributes(self):
+        self.activate()
+        expected = {}
+        for stream, text in zip(STREAMS[7:11], ["Check https://example.invalid soon"] * 2 +
+                                ["Remind me tomorrow at 5pm"] * 2):
+            expected[self.append(None, attributedBody=stream)] = text
+        self.assertEqual(len(expected), 4)
+        for stream in STREAMS[11:13]:
+            self.append(None, attributedBody=stream)  # File transfer in the second run.
+        for stream in STREAMS[7:9]:
+            self.assertEqual(stream[-3:], b"\x01\x05\x86")
+            for tail in [b"\x01\x04\x86", b"\x01\x06\x86", b"\x03\x05\x86", b"\x01\x00\x86", b""]:
+                self.append(None, attributedBody=stream[:-3] + tail)
+        self.tick("ready")
+        self.assertEqual({k: v["text"] for k, v in self.records().items()}, expected)
+
+    def test_wal_write_during_publication(self):
+        self.assertEqual(self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        self.append()
+        first = guid()
+        service = subprocess.Popen([OUT / "fixture", first], cwd=self.root, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def wait_for(predicate):
+            deadline = time.monotonic() + 6
+            while not predicate():
+                self.assertIsNone(service.poll())
+                self.assertLess(time.monotonic(), deadline, "missed file event")
+                time.sleep(0.02)
+
+        try:
+            public = self.queue / "status.json"
+            wait_for(lambda: public.exists() and json.loads(public.read_bytes())["enabled"])
+            self.append(guid=first, date=apple(int(time.time() * 1000)))
+            wait_for(lambda: first in self.records())
+            second = self.append(date=apple(int(time.time() * 1000)))
+            service.stdin.write(b"resume\n")
+            service.stdin.flush()
+            wait_for(lambda: second in self.records())
+            self.assertEqual(set(self.records()), {first, second})
+            self.configure(enabled=False)
+            wait_for(lambda: not json.loads(public.read_bytes())["enabled"] and not self.records())
+        finally:
+            if service.poll() is None:
+                service.terminate()
+            self.assertEqual(service.communicate(timeout=5), (b"", b""))
 
     def test_transient_busy_keeps_original_expiry(self):
         self.activate()

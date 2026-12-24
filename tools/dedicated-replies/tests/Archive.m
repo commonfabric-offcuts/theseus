@@ -21,5 +21,18 @@ int main(void) {
             NSData *data = [NSArchiver archivedDataWithRootObject:string];
             puts([data base64EncodedStringWithOptions:0].UTF8String);
         }
+        for (NSString *key in @[@"NSLink", @"Detector", @"__kIMFileTransferGUIDAttributeName"]) {
+            BOOL link = [key isEqualToString:@"NSLink"];
+            NSString *text = link ? @"Check https://example.invalid soon" : @"Remind me tomorrow at 5pm";
+            NSString *span = link ? @"https://example.invalid" : @"tomorrow at 5pm";
+            id value = link ? (id)[NSURL URLWithString:span] : @"marker";
+            NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:text
+                attributes:@{@"__kIMMessagePartAttributeName": @0}];
+            [s addAttribute:key value:value range:[text rangeOfString:span]];
+            for (id string in @[s, [s copy]]) {
+                NSData *data = [NSArchiver archivedDataWithRootObject:string];
+                puts([data base64EncodedStringWithOptions:0].UTF8String);
+            }
+        }
     }
 }
