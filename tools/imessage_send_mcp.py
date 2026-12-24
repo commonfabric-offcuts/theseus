@@ -36,7 +36,7 @@ TOOL = {
     'annotations': {'readOnlyHint': False, 'destructiveHint': True, 'idempotentHint': True, 'openWorldHint': True},
 }
 OUTCOMES = {
-    'sent': 'sent — Messages accepted the send.',
+    'sent': 'sent — Messages accepted the commands. Attachment transfer and device delivery are unverified. Do not resend.',
     'refused': 'refused — Check the ID, recipients, text, private approval list and image files.',
     'failed': 'failed — Delivery may be partial or unconfirmed. Check Messages before any further action.',
     'no receipt': 'no receipt — Delivery is unknown. Do not resend. Check the helper and Messages.',

@@ -24,10 +24,16 @@ export function answerFeedback(doc, id, actor, revision) {
   return record?.revision === revision ? record : null;
 }
 
+// Numeric selections are message.choose. Go-aheads and row tables have
+// their own confirmation timing and unknown-outcome presentation.
+export const isOption = record => Number.isSafeInteger(record?.selection);
+const countsAsAnswered = record => record && record.phase !== 'refused' &&
+  !(isOption(record) && record.phase === 'uncertain');
+
 export function waitingAnswered(doc, row) {
   const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
   if (row.revision != null && record?.revision !== row.revision) return false;
-  return Boolean(record && record.phase !== 'refused');
+  return Boolean(countsAsAnswered(record));
 }
 
 export function recordAnswerForWaitCount(record, replyId, commit) {
@@ -99,6 +105,10 @@ export function startAnswerFeedback(doc, id, actor, revision, selection, changed
   const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
   if (origin) record.origin = new WeakRef(origin);
   entries.set(key, record);
+  if (isOption(record)) {
+    paintCopies(doc);
+    return record;
+  }
   record.timer = setTimeout(() => {
     if (entries.get(key) !== record || record.phase !== 'sending') return;
     record.slow = true;
@@ -120,7 +130,7 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
   record.words = words;
   record.phase = phase;
   if (phase === 'clear') entries.delete(key);
-  if (phase === 'saved' && doc.defaultView?.setTimeout) {
+  if (phase === 'saved' && !isOption(record) && doc.defaultView?.setTimeout) {
     record.showingSaved = true;
     record.shown = new Promise(resolve => {
       const timer = doc.defaultView.setTimeout(() => {
@@ -180,7 +190,7 @@ function projectCountedWaits(doc, reader, topic, revisionOfAsk) {
     const feedback = active?.get(key), receipt = receipts?.get(key);
     const sameRevision = record => record && (knownRevision == null || record.revision === knownRevision);
     if (sameRevision(receipt)) return true;
-    return sameRevision(feedback) && feedback.phase !== 'refused' && (feedback.countCommit ?? Infinity) > at;
+    return sameRevision(feedback) && countsAsAnswered(feedback) && (feedback.countCommit ?? Infinity) > at;
   };
   const counts = { ...topic.wait_counts };
   topic.waiting_roots = roots.filter(root => {
@@ -222,7 +232,7 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
   if (remaining) topic.waiting_roots = [...remaining.values()];
 }
 
-export function answerRefusal(error, kind, writing = null) {
+export function answerRefusal(error, kind, writing = null, option = false) {
   const { code, current_versions } = error ?? {};
   if (writing) {
     if (code === 'BODY_TOO_LARGE') return { words: 'Shorten your note and choose again.', canRetry: false };
@@ -236,7 +246,8 @@ export function answerRefusal(error, kind, writing = null) {
     return { words: 'This proposal changed. Nothing was recorded. Check the Wiki before answering.', canRetry: false };
   if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
       code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
-    return { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false };
+    return { words: option ? 'This question changed. Read it again, then choose.'
+      : 'The question changed while you chose. Read it again, then choose.', canRetry: false };
   if (code === 'QUESTION_NOT_WAITING') {
     // This receipt's existing reason distinguishes a stale close from the
     // other outcomes of QUESTION_NOT_WAITING. Core's Reopen control remains.

@@ -1,7 +1,7 @@
 import { isPictureAttachment } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
-import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, isOption, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { snoozeOwner, choiceControls } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
@@ -406,7 +406,7 @@ export class ForYouWindow {
     const id = waitSource(item);
     const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
     if (this.showingAnswer(item, feedback)) return false;
-    if (feedback?.phase === 'saved') return true;
+    if (feedback?.phase === 'saved' || isOption(feedback) && feedback.phase === 'sending') return true;
     const thumb = this.thumbState(item);
     if (thumb?.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
     // Undo invalidates the cached thumb, while a separate answer still stands.
@@ -418,6 +418,7 @@ export class ForYouWindow {
   showingAnswer(item, feedback) {
     if (isNotice(item) || !item.wait) return false;
     feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
+    if (isOption(feedback)) return false;
     const origin = feedback?.origin?.deref();
     return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
       this.rows.get(rowId(item))?.element.contains(origin));
@@ -1739,7 +1740,7 @@ export class ForYouWindow {
     const keepsDraft = row.superseded && row.item.root_id !== this.root &&
       row.element.querySelector('.card-reply-composer:not([hidden])');
     return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
-      (row.result || row.donePosition != null || keepsDraft || !this.answeredRow(row.item));
+      (row.result || row.collapsing || row.donePosition != null || keepsDraft || !this.answeredRow(row.item));
   }
 
   paintRows(first, visible, shownCount) {
@@ -2282,6 +2283,25 @@ export class ForYouWindow {
     if (wait.ask_id) {
       watchAnswerFeedback(checkControl ?? element, () => {
         const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+        // Keep the row available for rollback. A stale list read may
+        // replace the node, but cannot reintroduce a sending choice.
+        const clearing = isOption(fb) && (fb.phase === 'sending' || fb.phase === 'saved');
+        if (entry.clearing !== clearing && !entry.result) {
+          const initial = entry.clearing === undefined;
+          entry.clearing = clearing;
+          element.classList.toggle('for-you-settled', clearing);
+          element.inert = clearing;
+          if (!initial && currentRow()) {
+            if (clearing && element.contains(doc.activeElement))
+              (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+            if (entry.collapsing) this.win.clearTimeout(entry.collapsing);
+            entry.collapsing = clearing && !this.motion.matches && this.win.setTimeout(() => {
+              entry.collapsing = null;
+              if (currentRow()) this.paint();
+            }, settleTime);
+            this.paint();
+          }
+        }
         if (fb?.phase === 'saved' && this.showingAnswer(item, fb)) entry.savedAt ??= this.now();
         const answering = Boolean(fb && fb.phase !== 'refused');
         if (snooze) snooze.disabled = Boolean(entry.checking || entry.superseded || answering);

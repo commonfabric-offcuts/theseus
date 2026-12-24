@@ -554,12 +554,28 @@ html:has(#messages:hover){overscroll-behavior-x:none}
 
 /* ---- The pipeline page ---- */
 .pipeline-page{max-width:52rem}
+.pl-section-tabs{position:sticky;top:0;z-index:18;margin:0 0 .75rem;background:var(--look-floor,var(--look-bench,var(--paper)));border-bottom:1px solid var(--line)}
+.pl-tab-list{display:flex;align-items:center;gap:.2rem;padding:.25rem;overflow-x:auto;scrollbar-width:none}
+.pl-tab-list::-webkit-scrollbar{display:none}
+.pl-section-tab{display:inline-flex;align-items:center;gap:.35rem;flex:none;min-height:36px;padding:0 .8rem;border:1px solid transparent;border-radius:.55rem;background:transparent;color:var(--muted);font-size:.9rem;font-weight:600;white-space:nowrap}
+.pl-section-tab[aria-selected=true]{background:var(--pl-tab-fill,var(--row-current));border-color:var(--select-edge);color:var(--ink)}
+.pl-section-tab:focus-visible,.pl-tab-list[data-keyboard-focus] .pl-section-tab:focus{outline:2px solid var(--focus);outline-offset:1px}
+.pl-tab-count{color:var(--muted);font-size:.8rem;font-weight:500;font-variant-numeric:tabular-nums}
+:root[data-look=black] .pl-section-tabs{--pl-tab-fill:var(--black-tab-selected-fill)}
+@media(pointer:coarse){.pl-section-tab{min-height:44px}}
+@media(max-width:760px){
+  .pl-tab-list.pl-tab-fade{mask-image:linear-gradient(to right,#000 82%,transparent)}
+}
 .pl-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.6rem;margin:0 0 1.6rem}
 .pl-fact-box{padding:.7rem .9rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel);min-width:0}
 .pl-fact-box .label{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:.15rem}
 .pl-fact-box .value{display:block;font-weight:600;overflow-wrap:anywhere}
 .pl-fact-box .muted{display:block}
 .pl-section{margin:0 0 1.8rem}
+#pl-panel-all[role=tabpanel] .pl-section-empty{display:none}
+@supports (content-visibility:hidden){
+  .pl-section[hidden=until-found]{display:block!important;content-visibility:hidden;contain-intrinsic-size:0 0;margin:0}
+}
 .pl-section>h2,.pl-section>details>summary{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 .3rem}
 .pl-section>details>summary{cursor:pointer;width:max-content;max-width:100%}
 .pl-section>.muted{display:block;margin:0 0 .7rem}

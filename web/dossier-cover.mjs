@@ -1215,7 +1215,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const afterAnswer = waitContext.answering;
-    waitContext.withCoverNote = (opener, send) => askField?.answer ? askField.answer(opener, send) : send();
+    waitContext.withCoverNote = (opener, send, option) => askField?.answer ? askField.answer(opener, send, option) : send();
     waitContext.withCoverReply = (opener, choice, fallback) =>
       askField?.replyToChoice ? askField.replyToChoice(opener, choice, fallback) : fallback();
     if (inBlock) {
