@@ -45,6 +45,10 @@ More messages loads the missing records in the direction of travel.
 The peer's bubbles sit on the left and the reader's on the right. Group
 consecutive messages from the same author within ten minutes on the same
 local day. A reply header, unread divider or missing range breaks the group.
+A retraction keeps the words struck through with the retraction time below.
+An incoming withdrawn question keeps its words and a withdrawal label. Hide
+the reader’s own withdrawn questions. A status label ends a group. Clear the
+unread divider when the topic releases its read marker.
 Show the day and time at day changes and gaps of an hour or more.
 A reply links back to its parent. Message actions and the registered writing
 session remain available. The bottom composer sends to the other person,

@@ -12,6 +12,7 @@ const [out, engine = 'chromium', filter = '.'] = process.argv.slice(2);
 const before = process.argv.includes('--before');
 const preview = process.argv.includes('--preview');
 const history = process.argv.includes('--history');
+const status = process.argv.includes('--status');
 const landing = process.argv.includes('--landing');
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -23,7 +24,7 @@ async function check(width, look, attempt) {
   const label = engine + '-' + width + '-' + look + (landing ? '-' + attempt : '');
   if (!new RegExp(filter).test(label)) return;
   const phone = width === 390;
-  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : []]);
+  const child = spawn('/usr/bin/python3', ['-IB', script, '--bubbles', ...preview ? ['--preview'] : [], ...history ? ['--history'] : [], ...status ? ['--status'] : []]);
   const fixture = fixtureControl(child);
   const visit = () => browser.newPage({viewport:{width,height:phone ? 844 : 900}, hasTouch:phone,
     isMobile:phone, colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
@@ -96,6 +97,55 @@ async function check(width, look, attempt) {
       await page.waitForFunction(n => document.querySelectorAll('#messages > .dm-bubble').length === n, preview ? 10 : 30);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      if (status) {
+        const mine = find('unlock the front door');
+        await mine.waitFor();
+        await page.locator('.dm-unread + .dm-bubble').filter({hasText:'keep the aisle clear'}).waitFor();
+        await fixture.control({method:'clear_mark'});
+        const divider = page.locator('.dm-unread');
+        report.cleared = await divider.waitFor({state:'detached',timeout:8000}).then(() => true, () => false);
+        const records = await fixture.control({method:'change_status'});
+        const times = await page.evaluate(stamps => stamps.map(ms =>
+          new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit'}).format(ms)), records.slice(0,2).map(r => r.removal.at_ms));
+        for (const phase of ['live','reopen']) {
+          if (phase === 'reopen') await page.reload();
+          await page.waitForFunction(() => {
+            const own = [...document.querySelectorAll('.dm-bubble')].find(el => el.textContent.includes('unlock the front door'));
+            return document.querySelectorAll('.dm-bubble[data-dm-unavailable]').length >= 3 &&
+              (!own || own.hasAttribute('data-dm-unavailable'));
+          }, null, {timeout:12000});
+          assert.equal(await page.locator('.dm-bubble[data-dm-unavailable] .dm-actions:visible').count(),0);
+          await shot(phase);
+          report[phase] = { hidden:await mine.count() === 0, divider:await divider.count(), rows:[] };
+          for (const words of ['booked the hall','permit covers','chairs fit inside']) {
+            report[phase].rows.push(await find(words).evaluate(el => {
+              const label = el.nextElementSibling, box = el.getBoundingClientRect();
+              const after = label.getBoundingClientRect(), words = getComputedStyle(el.querySelector('.message-preview'));
+              const own = el.classList.contains('own-message');
+              return {label:label.matches('.dm-status') ? label.textContent : null,
+                struck:words.textDecorationLine.includes('line-through'), opacity:words.opacity,
+                side:Math.abs(own ? box.right-after.right : box.left-after.left), below:after.top-box.bottom,
+                fits:after.width <= box.width + 1, next:label.nextElementSibling?.dataset.group};
+            }));
+          }
+        }
+        for (const state of [report.live,report.reopen]) {
+          assert.ok(state.hidden, 'own withdrawn question is hidden');
+          assert.equal(state.divider,0);
+          for (const [n,row] of state.rows.entries()) {
+            assert.equal(row.label,n === 2 ? 'Question withdrawn' : 'Retracted · ' + times[n]);
+            assert.equal(row.struck,n < 2);
+            assert.equal(row.opacity,n < 2 ? '0.6' : '1');
+            assert.ok(row.side < 1 && row.below >= 0 && row.fits,JSON.stringify(row));
+            assert.ok(['single','first'].includes(row.next), 'a status ends the group');
+          }
+        }
+        assert.ok(report.cleared, 'clearing the last explicit mark removes the unread line');
+        assert.deepEqual(report.errors,[]);
+        report.passed = true;
+        console.log(label,'status PASS');
+        return;
+      }
       if (landing) {
         // Let the header, unread line and fonts settle. One transient frame
         // at the bottom is not enough if WebKit later restores an old offset.
@@ -224,11 +274,8 @@ async function check(width, look, attempt) {
         const ask = find('Should we plant');
         await ask.waitFor();
         await fixture.control({method:'withdraw'});
-        await page.locator('.dm-bubble[data-dm-unavailable]').filter({hasText:'Should we plant'}).waitFor({timeout:12000});
-        assert.equal(await ask.locator('.dm-actions').isVisible(),false);
-        if (phone) { await ask.tap(); await ask.tap(); }
-        else await ask.dblclick();
-        assert.equal(await ask.locator('.message-edit-in-card').count(),0);
+        await ask.waitFor({state:'detached',timeout:12000});
+        assert.equal(await ask.count(),0, 'own withdrawal also disappears from a long history');
         await press(page.locator('.dm-parent').first());
         await page.locator('.dm-bubble:focus').filter({hasText:'An early message'}).waitFor();
         await shot('parent');

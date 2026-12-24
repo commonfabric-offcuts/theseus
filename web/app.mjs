@@ -3777,7 +3777,7 @@ function placeLineAfresh() {
 }
 function paintDirectMessages() {
   if (!views.directMessages || topicUnavailable || retired) return;
-  views.directMessages.paint(views.messages, views.line?.id, views.olderCursor !== null, views.windowGaps);
+  views.directMessages.paint(views.messages, views.held ? views.line?.id : null, views.olderCursor !== null, views.windowGaps);
 }
 
 function createBubble(item) {

@@ -40,3 +40,20 @@ test('unread, parent and missing history lines each break the adjacent corners',
   const rows = bubbleRows(messages, 'me', 'm1', new Date(), new Map([[4, {}]]));
   assert.deepEqual(rows.map(row => row.group), ['single','first','last','single','first','last']);
 });
+
+test('retractions and withdrawals end groups and hidden asks preserve the history boundary', () => {
+  const message = seq => ({id:'m'+seq, seq, sent_ms:1000*seq, author_id:'peer'});
+  const hidden = {...message(4), author_id:'me', intent:'ask', withdrawal:{by:'me'}};
+  const boundary = {before:4};
+  const rows = bubbleRows([
+    {...message(1), removal:{kind:'retracted',at_ms:9000}},
+    {...message(2), intent:'ask', withdrawal:{by:'peer',note:'No longer needed'}},
+    message(3), hidden, message(5), message(6),
+  ],'me',null,new Date(),new Map([[4,boundary]]));
+  assert.deepEqual(rows.map(row => row.item.seq),[1,2,3,5,6]);
+  assert.deepEqual(rows.map(row => row.group),['single','single','single','first','last']);
+  assert.match(rows[0].status,/^Retracted · /);
+  assert.equal(rows[1].status,'No longer needed');
+  assert.equal(rows[3].interval,boundary);
+  assert.equal(bubbleRows([hidden],'peer')[0].status,'Question withdrawn');
+});

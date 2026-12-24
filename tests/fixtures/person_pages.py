@@ -76,6 +76,20 @@ def main():
             at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
             at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
             at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+        if "--status" in sys.argv:
+            mine = post(dm, "I booked the hall for Friday.", actor="owner")
+            post(dm, "I checked the seating too.", actor="owner")
+            theirs = post(dm, "The permit covers the courtyard.")
+            post(dm, "The gate closes at six.")
+            mine_ask = post(dm, "Can you unlock the front door?", "ask", "owner")
+            their_ask = post(dm, "Will the chairs fit inside?", "ask")
+            marked = post(dm, "Please keep the aisle clear.")
+            # Both participants have seen the words. Keep a single deliberate
+            # mark that reading the bottom of the page cannot clear by sight.
+            for actor in ("owner", "other-reader"):
+                case.view(actor, "topic_messages", topic_id=dm)
+                case.committed(case.command("topic.read_through", {"seq": 10**9}, {"topic_id": dm}, actor=actor))
+            case.committed(case.command("message.mark", {"marked": True}, {"message_id": marked}, {"mark_revision": 0}))
         tell = None if bubbles else post(dm, "The school gate opens late on Saturdays.")
         incoming = None if bubbles else post(dm, "Can we move the bulb planting to 10 AM?", "ask")
         outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
@@ -116,6 +130,15 @@ def main():
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")
                     answer = case.view("owner", "workspaces")
+                elif request["method"] == "clear_mark":
+                    answer = case.committed(case.command("message.mark", {"marked": False}, {"message_id": marked},
+                                                        {"mark_revision": 1}))
+                elif request["method"] == "change_status":
+                    answer = []
+                    for kind, message, actor in (("retract", mine, "owner"), ("retract", theirs, "other-reader"),
+                                                 ("withdraw", their_ask, "other-reader"), ("withdraw", mine_ask, "owner")):
+                        answer.append(case.committed(case.command("message." + kind, target={"message_id": message},
+                                                                  actor=actor)))
                 elif request["method"] == "withdraw":
                     answer = case.committed(case.command("message.withdraw", target={"message_id": withdrawal}))
                 elif request["method"] == "mention":

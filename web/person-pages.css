@@ -188,6 +188,10 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 .dm-time, .dm-unread, .dm-before {
   color:var(--muted); align-self:center; font-size:.74rem; margin:1.1rem 0 .45rem;
 }
+#messages[data-direct] > .dm-status {
+  max-width:var(--dm-width); margin:.2rem 0 0; font-size:.74rem; color:var(--muted); overflow-wrap:anywhere;
+}
+#messages[data-direct] > .dm-status.dm-mine { text-align:end }
 .dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
 .dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
 .dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }

@@ -1,5 +1,7 @@
 // The private transcript owns order and paging presentation. TopicViews still
 // owns admission, live revisions, unread state and the bounded working set.
+import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
+
 const minute = 60000;
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 const time = new Intl.DateTimeFormat('en-US', {hour:'numeric', minute:'2-digit'});
@@ -13,18 +15,25 @@ export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   const rows = [];
+  let interval;
   for (const item of [...items].sort((a,b) => a.seq - b.seq)) {
+    // A hidden ask can still be the boundary of a range we need to load.
+    interval = gaps.get(item.seq) ?? interval;
+    if (ownWithdrawnQuestion(item, viewer)) continue;
+    const status = item.removal?.kind === 'retracted' ? 'Retracted · ' + time.format(item.removal.at_ms)
+      : item.withdrawal ? item.withdrawal.note ?? 'Question withdrawn' : null;
     const date = new Date(item.sent_ms);
     const previous = rows.at(-1);
     const gap = previous ? item.sent_ms - previous.item.sent_ms : Infinity;
     const same = previous && sameDay(date, previous.date);
-    const joined = same && item.id !== unread && !showsParent(item) && !gaps.has(item.seq) &&
+    const joined = same && item.id !== unread && !showsParent(item) && !previous.status && !interval &&
       gap >= 0 && gap <= 10 * minute && previous.item.author_id === item.author_id;
     if (joined) previous.group = previous.group === 'last' ? 'middle' : 'first';
     const day = same && gap < 60 * minute ? null : sameDay(date,today) ? 'Today'
       : sameDay(date,yesterday) ? 'Yesterday' : calendar.format(date);
     rows.push({item, date, day, mine: item.author_id === viewer, group: joined ? 'last' : 'single',
-      unread: item.id === unread});
+      unread: item.id === unread, status, interval});
+    interval = null;
   }
   return rows;
 }
@@ -101,7 +110,13 @@ export class DirectMessages {
     });
     // The person header, images and a growing draft can change the bottom
     // after the opening paint. Follow only while reading the newest row.
-    this.resize = new win.ResizeObserver(() => {
+    this.resize = new win.ResizeObserver(changes => {
+      // Keep the status outside the colored bubble but no wider than it.
+      for (const {target, borderBoxSize} of changes) {
+        const label = target.nextElementSibling;
+        if (label?.classList.contains('dm-status'))
+          label.style.maxWidth = (borderBoxSize?.[0]?.inlineSize ?? target.offsetWidth) + 'px';
+      }
       if (this.pinned && this.visible()) this.latest();
     });
     this.resize.observe(doc.body);
@@ -208,12 +223,14 @@ export class DirectMessages {
     const anchor = visible && !follow && [...list.querySelectorAll('.dm-bubble')].find(card => card.getBoundingClientRect().bottom > 0);
     const top = anchor && anchor.getBoundingClientRect().top;
     this.before.hidden = !hasEarlier;
-    for (const [id, card] of entries) if (!messages.has(id)) {
+    const gaps = new Map(intervals.map(gap => [gap.before, gap]));
+    const rows = bubbleRows(messages.values(), this.viewer, unread, new Date(), gaps);
+    const retained = new Set(rows.map(row => row.item.id));
+    for (const [id, card] of entries) if (!retained.has(id)) {
+      this.resize.unobserve(card);
       this.remove(card);
       entries.delete(id);
     }
-    const gaps = new Map(intervals.map(gap => [gap.before, gap]));
-    const rows = bubbleRows(messages.values(), this.viewer, unread, new Date(), gaps);
     this.first = rows[0]?.item.id;
     let cursor = this.before;
     const place = el => {
@@ -230,10 +247,10 @@ export class DirectMessages {
       place(el);
       return el;
     };
-    for (const {item, mine, date, day, group, unread} of rows) {
-      if (gaps.has(item.seq)) {
+    for (const {item, mine, date, day, group, unread, status, interval} of rows) {
+      if (interval) {
         const button = line('gap'+item.id,'button','dm-before dm-gap','More messages');
-        button.gap = gaps.get(item.seq);
+        button.gap = interval;
         button.onclick = () => this.load(button, true);
       }
       if (day) {
@@ -264,6 +281,16 @@ export class DirectMessages {
         cue.replaceWith(open);
       }
       place(card);
+      if (status) {
+        card.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
+        const label = line('status'+item.id, 'div', 'dm-status', status);
+        label.classList.toggle('dm-mine', mine);
+        if (!label.id) {
+          label.id = 'dm-status-' + item.id;
+          card.setAttribute('aria-describedby',label.id);
+          this.resize.observe(card);
+        }
+      }
     }
     for (const el of old.values()) el.remove();
     if (follow) this.latest();
