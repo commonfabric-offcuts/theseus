@@ -190,7 +190,9 @@ try {
     await page.locator('.ol-topic-drag-tag').waitFor();
     const [folderX, folderY] = await center(folderRow);
     await page.mouse.move(folderX, folderY, { steps: 8 });
-    await folderRow.and(page.locator('[data-folder-drop="inside"]')).waitFor();
+    await page.mouse.move(folderX + 1, folderY);
+    // An open empty folder can show an insertion line at its first slot.
+    await folderRow.and(page.locator('[data-folder-drop]')).waitFor();
     const move = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'folder.place');
     const refresh = page.waitForResponse(async response => {
