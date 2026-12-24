@@ -1,6 +1,6 @@
 import { menuDoor } from './menu-door.mjs';
 import { noteAt } from './press-note.mjs';
-import { thumbed } from './reactions.mjs';
+import { dmReactionNumber, thumbed } from './reactions.mjs';
 import { openEmojiPicker, refreshEmojiPicker } from './emoji-picker.mjs';
 
 const initialized = new WeakSet();
@@ -84,9 +84,15 @@ export function paintEmojiChips(line, item, viewer, { current, nameOf, react, su
     if (chip?.tagName !== tag) chip = allowed ? button(doc, '', 'reaction-count emoji-chip') : doc.createElement('span');
     chip.className = 'reaction-count emoji-chip' + (mine ? ' mine' : '');
     chip.dataset.emoji = emoji;
-    const words = direct && names.length === 1 ? emoji :
-      `${emoji} ${direct || names.length > 2 ? names.length : names.join(', ')}`;
-    if (chip.textContent !== words) chip.textContent = words;
+    if (direct && names.length > 1) {
+      if (chip.textContent !== emoji + ' ' + names.length) {
+        chip.textContent = emoji;
+        chip.append(dmReactionNumber(doc, names.length));
+      }
+    } else {
+      const words = direct ? emoji : `${emoji} ${names.length > 2 ? names.length : names.join(', ')}`;
+      if (chip.textContent !== words) chip.textContent = words;
+    }
     const description = `${emoji} ${names.join(', ')}`;
     chip.dataset.emojiNames = description;
     if (direct) chip.title = description;

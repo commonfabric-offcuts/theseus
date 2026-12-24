@@ -68,8 +68,25 @@ test('emoji badges group names and preserve pending state while other surfaces s
   paintEmojiChips(direct,item,'me',{feedback:()=>[{emoji:'🌷',reacted:true,revision:null}]},true);
   assert.equal(direct.children[0],badge);
   assert.equal(badge.text,'🌷 2');
+  assert.equal(badge.querySelector('.dm-reaction-number').text,' 2');
   assert.equal(badge.title,'🌷 Maya, You');
   assert.equal(badge.getAttribute('aria-label'),badge.title);
   assert.equal(badge.getAttribute('aria-busy'),'true');
   assert.ok(badge.classList.contains('mine'));
+});
+
+test('adopting a card into Messages invalidates the cached thumb layout, including counts after an edit', () => {
+  const doc = miniDocument(), card = doc.createElement('article');
+  const item = {author_id:'peer', reactions:{version:1, thumbs:[{actor_id:'me',at_ms:10},{actor_id:'guest',at_ms:10}],
+    thumb_revision:1, answers:[], answer_revision:0}};
+  paintReactions(card,item,'me','human',doc);
+  assert.ok(card.querySelector('.reaction-number'));
+  card.classList.add('dm-bubble');
+  for (const edited_ms of [undefined,11]) {
+    paintReactions(card,{...item,edited_ms},'me','human',doc);
+    const chip = card.querySelector('.reaction-count');
+    assert.equal(chip.text,'👍 2');
+    assert.equal(chip.querySelector('.dm-reaction-number').text,' 2');
+    assert.match(chip.title,/you, guest/);
+  }
 });

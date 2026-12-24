@@ -51,34 +51,49 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   // A DM author cannot react to their own message. Exercise the display
   // contract for both actors without writing any self-reactions to Core.
   if (!control) {
+    const sample = page.locator('[data-test-badges]');
     report.synthetic = await ok.evaluate(async el => {
       const url = document.querySelector('script[type=module][src$="/app.mjs"]').src;
       const {paintMessageEmoji} = await import(new URL('emoji-reactions.mjs',url));
+      const {paintReactions} = await import(new URL('reactions.mjs',url));
       const copy = el.cloneNode(true);
       copy.removeAttribute('data-id');
+      copy.dataset.testBadges = '';
       el.before(copy);
-      try {
-        const emoji = [{actor_id:'me',emoji:'🙌'}, {actor_id:'peer',actor_name:'Maya Chen',emoji:'❤️'}];
-        const item = {author_id:'peer',id:'test',reactions:{emoji}};
-        const paint = () => paintMessageEmoji(copy,item,'me',{nameOf:id=>id});
-        paint();
-        const chips = [...copy.querySelectorAll('.emoji-chip')].map(chip => {
-          const box = chip.getBoundingClientRect();
-          return {words:chip.textContent, title:chip.title, x:box.x, y:box.y, fill:getComputedStyle(chip).backgroundColor};
-        });
-        emoji[1].emoji = '🙌';
-        paint();
-        const counted = copy.querySelector('.emoji-chip');
-        return {chips,count:counted.textContent, title:counted.title};
-      } finally { copy.remove(); }
+      const emoji = [{actor_id:'me',emoji:'🙌'}, {actor_id:'peer',actor_name:'Maya Chen',emoji:'❤️'}];
+      const item = {author_id:'peer',id:'test',reactions:{emoji}};
+      const paint = () => paintMessageEmoji(copy,item,'me',{nameOf:id=>id});
+      paint();
+      const chips = [...copy.querySelectorAll('.emoji-chip')].map(chip => {
+        const box = chip.getBoundingClientRect();
+        return {words:chip.textContent, title:chip.title, x:box.x, y:box.y, fill:getComputedStyle(chip).backgroundColor};
+      });
+      emoji[1].emoji = '🙌';
+      paint();
+      Object.assign(item.reactions,{version:1, thumbs:emoji, thumb_revision:1, answers:[], answer_revision:0});
+      paintReactions(copy,item,'me','human');
+      const counted = copy.querySelector('.emoji-chip');
+      const pills = [...copy.querySelectorAll('.reaction-count:not(.emoji-add)')].map(chip => ({
+        text:chip.textContent, width:chip.offsetWidth, height:chip.offsetHeight, scroll:chip.scrollWidth,
+        client:chip.clientWidth, size:getComputedStyle(chip.querySelector('.dm-reaction-number') ?? chip).fontSize,
+      }));
+      return {chips,count:counted.textContent, title:counted.title,pills};
     });
-    const {chips,count,title} = report.synthetic;
-    assert.equal(chips.length,2);
-    assert.equal(chips[0].y,chips[1].y);
-    assert.ok(chips[1].x-chips[0].x >= (phone ? 43.9 : 30));
-    assert.notEqual(chips[0].fill,chips[1].fill);
-    assert.equal(count,'🙌 2');
-    assert.equal(title,'🙌 You, Maya Chen');
+    try {
+      const {chips,count,title,pills} = report.synthetic;
+      assert.equal(chips.length,2);
+      assert.equal(chips[0].y,chips[1].y);
+      assert.ok(chips[1].x-chips[0].x >= (phone ? 43.9 : 30));
+      assert.notEqual(chips[0].fill,chips[1].fill);
+      assert.equal(count,'🙌 2');
+      assert.equal(title,'🙌 You, Maya Chen');
+      await shot('counts');
+      assert.deepEqual(pills.map(p=>p.text),['👍 2','🙌 2']);
+      for (const pill of pills) {
+        assert.ok(pill.scroll <= pill.client && pill.width > pill.height, JSON.stringify(pill));
+        assert.ok(Math.abs(pill.height-30.4)<1 && Math.abs(parseFloat(pill.size)-12.8)<.1, JSON.stringify(pill));
+      }
+    } finally { await sample.evaluate(el=>el.remove()); }
   }
   const more = async card => {
     if (phone) await hold(card);
@@ -95,6 +110,27 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   await page.keyboard.press('Escape');
   await menu.waitFor({state:'hidden'});
   const hands = ok.locator('.emoji-chip[data-emoji="🙌"]');
+  const badgePaint = chip => {
+    const style = getComputedStyle(chip);
+    return [style.backgroundColor,style.borderColor,style.boxShadow];
+  };
+  if (!control) {
+    for (const chip of [laugh.locator('.emoji-chip'), hands]) {
+      const paint = await chip.evaluate(badgePaint);
+      assert.equal(paint[2],'none');
+      await chip.hover();
+      if (!phone) assert.ok(await chip.evaluate(el=>el.matches(':hover')));
+      assert.deepEqual(await chip.evaluate(badgePaint),paint);
+    }
+    if (!phone) {
+      const paint = await hands.evaluate(badgePaint);
+      await page.keyboard.press('Tab');
+      await hands.focus();
+      assert.ok(await hands.evaluate(el=>el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+      assert.deepEqual(await hands.evaluate(badgePaint),paint);
+      await hands.evaluate(el=>el.blur());
+    }
+  }
   if (!control && !phone) {
     await ok.hover();
     const badge = await hands.boundingBox(), add = await ok.locator('.emoji-add').boundingBox();
