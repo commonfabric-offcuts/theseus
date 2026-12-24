@@ -254,9 +254,9 @@ async function checkDirectComposer() {
       await pill.waitFor();
       const bubble = page.locator('#messages > .dm-bubble').filter({ hasText: 'receipts tonight' });
       const id = await bubble.getAttribute('data-id');
+      // Wait for a stable bubble after the initial jump to the latest message.
       await page.evaluate(() => document.fonts.ready);
-      // The initial jump to the latest message can close a menu on scroll.
-      await page.waitForFunction(() => Math.abs(document.scrollingElement.scrollHeight - scrollY - innerHeight) < 4);
+      await bubble.scrollIntoViewIfNeeded();
       if (phone) await bubble.dispatchEvent('contextmenu', { button: 2 });
       else {
         await bubble.hover();
@@ -266,10 +266,10 @@ async function checkDirectComposer() {
       await menu.waitFor();
       assert.doesNotMatch(await menu.ariaSnapshot(), /new dossier|file to wiki/i);
       await menu.getByRole('menuitem', { name: /^Copy Link$/i }).click();
-      await page.waitForFunction(id => window.copied?.includes(id), id);
       if (!base) await page.locator('.page-toast').filter({ hasText: 'Link copied.' }).waitFor();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const key = width + '-' + look;
+      assert.ok(id && await page.evaluate(id => window.copied?.includes(id), id));
       const boxes = await pill.evaluate(el => ({
         pill: el.getBoundingClientRect().toJSON(),
         tray: document.querySelector('.page-toast')?.parentElement.getBoundingClientRect().toJSON(),
