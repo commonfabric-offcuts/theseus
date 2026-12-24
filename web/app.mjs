@@ -105,6 +105,7 @@ import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
 import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
+import { ChangeRefresh, changeDriven } from './change-refresh.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader, paintWorkspaceName } from './topic-header.mjs';
@@ -7605,13 +7606,27 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current, submis
   }
 }
 
-// Every page of the person's marks in this topic.
+// Each page owns its timer. The recorded change pass can advance to unread
+// and the other projections immediately once this owner has taken the work.
+const markReads = new ChangeRefresh(async (openingTrigger, signal) => {
+  if (authorityReviewPending() || shell.peopleFenced) return false;
+  const landed = reading('marks');
+  const read = await marks.load(topic.id, async args => {
+    const view = options => api.view('marks', args, { ...options, openingTrigger });
+    const answer = signal ? await view({ readClass: 'background', retryBusy: false, signal })
+      : await registry.cleanup.list(view);
+    signal?.throwIfAborted();
+    return checkedView(answer, bootstrap.instance_id);
+  });
+  if (read) landed();
+  return read;
+}, () => !retired && !topicUnavailable && !registry.disposed);
+
 function loadMarks(openingTrigger = 'initial') {
   if (!marks || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
-  const landed = reading('marks');
-  return marks.load(topic.id, async args => checkedView(await registry.cleanup.list(options => api.view('marks', args, { ...options, openingTrigger })), bootstrap.instance_id))
-    .then(read => { if (read) landed(); return read; });
+  const read = markReads.request(openingTrigger);
+  return changeDriven(openingTrigger) ? Promise.resolve(true) : read;
 }
 // The topic's own Notebook pages' read state, as loadMarks: nothing for a
 // denied topic, and owed while the runtime changed.
@@ -11699,7 +11714,8 @@ async function initialize() {
   // Whether the page is connected now is its live feed's state (api.mjs contact).
   follow(live);
   if (!attention) {
-    attention = new Attention({ api: { view: (...args) => displayView(api, ...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
+    attention = new Attention({ api: { view: (name, args, options) => options.readClass === 'background'
+      ? api.view(name, args, options) : displayView(api, name, args, options) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
       doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
     deviceSettings.connect({
       people: bootstrap.people_admin === true ? routeHref({ kind: 'people' }) : null,
@@ -11712,7 +11728,7 @@ async function initialize() {
       },
     });
     live?.listen(event => {
-      if (refreshesContent(event)) attention.refresh('commit');
+      if (refreshesContent(event)) attention.refresh(event.kind === 'commit' ? 'commit' : 'reconnect');
       else if (refreshesReading(event)) attention.refresh('reading');
     });
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
@@ -12588,6 +12604,10 @@ async function initialize() {
       if (commitReload) run(() => commitReload(receipt?.status !== 'committed'));
     } });
   marks.listen(paintMarks);
+  // With a stream, followCommits owns the full return-to-view pass.
+  if (!live) document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') run(() => loadMarks('visibility'));
+  });
   const reactionPage = shell.page, reactionRegistry = registry;
   const refreshReactionViews = () => {
     forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh();
@@ -13898,6 +13918,7 @@ async function refreshDirectory(fresh = false) {
 // out is read after it.
 function followCommits(load, changes = null, before = Promise.resolve(), outline = false, initiallyFull = true) {
   let owed = false, full = initiallyFull, scoped = false, reading = false, trigger = 'initial';
+  let reconnectAt = null;
   const returns = outline && changes.enabled && live && 'seq' in live
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
@@ -13911,6 +13932,7 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     if (outlineReturn) changes.outlineReturn = false;
     const readingOnly = !full && reading && !scoped && !owed && changes?.reading;
     const openingTrigger = trigger;
+    trigger = 'initial';
     reading = scoped = false;
     owed = true;
     let batch = null;
@@ -13935,11 +13957,19 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
       if (returns) returns.read = seq;
     }
   });
-  const reload = (all = true, cause = 'recorded') => { full ||= all; scoped = true; trigger = cause; return pass(); };
+  const reload = (all = true, cause = 'recorded') => {
+    full ||= all;
+    scoped = true;
+    // A commit queued during a return must not demote its foreground read.
+    if (trigger !== 'visibility' && trigger !== 'reconnect') trigger = cause;
+    return pass();
+  };
   if (live) {
     live.listen(event => {
       returns?.observe(event);
       changes?.observe(event);
+      // Live announces a return just before the matching commit, if any.
+      if (event.state === 'live' && !event.initial) reconnectAt = event.seq;
       const content = refreshesContent(event), read = refreshesReading(event);
       if ((content || read) && (event.kind === 'commit' || owed) && document.visibilityState === 'visible') {
         if (read && !content && changes?.reading) {
@@ -13948,8 +13978,8 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
           run(pass);
         } else {
           // Merge a real commit into any already queued reading-only pass.
-          scoped = true;
-          run(() => reload(false, 'commit'));
+          const back = event.state === 'live' || Number.isSafeInteger(event.seq) && event.seq === reconnectAt;
+          run(() => reload(false, back ? 'reconnect' : 'commit'));
         }
       }
     });
