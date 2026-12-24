@@ -105,7 +105,13 @@ async function check(width, look) {
       report.layout = await page.evaluate(() => {
         const list = document.querySelector('#messages'), all = [...list.querySelectorAll('.dm-bubble')];
         const pill = document.querySelector('#inline-composer').getBoundingClientRect();
-        const send = document.querySelector('#inline-send').getBoundingClientRect();
+        const button = document.querySelector('#inline-send'), send = button.getBoundingClientRect();
+        const own = list.querySelector('.own-message .message-preview');
+        const paint = {
+          button:getComputedStyle(button).backgroundColor, arrow:getComputedStyle(button,'::before').color,
+          text:getComputedStyle(own).color, link:getComputedStyle(list.querySelector('.own-message .message-preview a')).color,
+          code:getComputedStyle(list.querySelector('.own-message .message-preview code')).color,
+        };
         const rows = all.map(el => {
           const rect = el.getBoundingClientRect(), css = getComputedStyle(el);
           return {seq:+el.dataset.seq, mine:el.classList.contains('own-message'), title:el.title,
@@ -113,7 +119,7 @@ async function check(width, look) {
             x:rect.x, right:rect.right, width:rect.width, top:rect.top, bottom:rect.bottom, fill:css.backgroundColor,
             overflow:el.querySelector(".message-preview").scrollWidth - el.querySelector(".message-preview").clientWidth};
         });
-        return {rows, pageWidth:document.scrollingElement.scrollWidth, column:list.clientWidth,
+        return {rows, paint, pageWidth:document.scrollingElement.scrollWidth, column:list.clientWidth,
           times:[...list.querySelectorAll('.dm-time')].map(el => el.textContent), unread:list.querySelector('.dm-unread')?.nextElementSibling?.textContent,
           pill:pill.toJSON(), send:send.toJSON(), hit:document.elementFromPoint(send.x+send.width/2,send.y-3)?.id};
       });
@@ -121,18 +127,34 @@ async function check(width, look) {
       assert.ok(column <= 760 && pageWidth <= width);
       assert.ok(times.some(t => t.startsWith('Today')) && times.some(t => t.startsWith('Yesterday')));
       if (!history) assert.match(unread ?? '', /bulb planting/);
+      assert.deepEqual(report.layout.paint, {
+        button:'rgb(61, 122, 98)', arrow:'rgb(255, 255, 255)', text:'rgb(255, 255, 255)', link:'rgb(255, 255, 255)', code:'rgb(255, 255, 255)',
+      });
       assert.equal(arrow.width,phone ? 36 : 34);
       if (phone) assert.equal(hit,'inline-send');
       assert.ok(rows.at(-1).bottom <= pill.y && rows.at(-1).bottom > pill.y - 55);
       for (const [n,row] of rows.entries()) {
         assert.ok(!n || row.seq > rows[n-1].seq);
         assert.ok(row.title && row.overflow <= 1 && row.width <= column * (phone ? .8 : .68) + 1, JSON.stringify(row));
-        assert.equal(row.fill,row.mine ? 'rgb(43, 111, 227)' : look === 'paper' ? 'rgb(233, 233, 235)' : 'rgb(38, 38, 40)');
+        assert.equal(row.fill,row.mine ? 'rgb(61, 122, 98)' : look === 'paper' ? 'rgb(233, 233, 235)' : 'rgb(38, 38, 40)');
       }
       assert.ok(rows.at(-2).right > rows.at(-1).right);
       assert.ok(rows.at(-2).radius[1] < rows.at(-2).radius[2] && rows.at(-3).radius[2] < rows.at(-3).radius[1]);
       assert.ok(Math.abs(rows.at(-2).top - rows.at(-3).bottom - 2) < 1);
       if (preview) {
+        if (!phone) {
+          const target = find('receipts tonight').locator('.message-preview');
+          await target.hover({position:{x:22,y:10}});
+          await page.waitForFunction(() => CSS.highlights?.get('lit-passage')?.size);
+          const passage = await page.evaluate(() => [...CSS.highlights.get('lit-passage')][0].toString());
+          assert.match(passage, /receipts/);
+          await shot('passage');
+          await page.keyboard.press('Enter');
+          await page.locator('#reader[open]').waitFor();
+          await page.waitForFunction(() => document.querySelector('#writing-body').value.length > 0);
+          assert.equal(await page.locator('#writing-body').inputValue(), '> ' + passage + '\n\n');
+          report.quoted = passage;
+        }
         assert.deepEqual(report.errors,[]);
         report.passed = true;
         console.log(label,'preview PASS');
@@ -256,6 +278,14 @@ async function check(width, look) {
       }
       await press(page.locator('.emoji-picker-browse button:visible').first());
       await incoming.locator('.emoji-chip, [data-thumb-chip].mine').first().waitFor();
+      report.reaction = await incoming.evaluate(card => {
+        const rect = card.getBoundingClientRect();
+        const chip = card.querySelector('.emoji-chip, [data-thumb-chip].mine').getBoundingClientRect();
+        return {offset:chip.top + chip.height/2 - rect.bottom, left:chip.left - rect.left,
+          space:document.querySelector('#inline-composer').getBoundingClientRect().top - chip.bottom};
+      });
+      assert.ok(Math.abs(report.reaction.offset) < 1 && report.reaction.left <= 12 && report.reaction.space >= 0,
+        JSON.stringify(report.reaction));
       await shot('react');
       if (!phone) {
         await own.hover();
@@ -267,6 +297,19 @@ async function check(width, look) {
         await send(reply, 'Following up on my own message', 'reply');
         await page.locator('.dm-parent').filter({hasText:'picture tomorrow'}).waitFor();
       }
+      await field.focus();
+      report.focus = await field.evaluate(field => {
+        const pill = document.querySelector('#inline-composer'), style = getComputedStyle(pill);
+        const proxy = document.createElement('span');
+        proxy.style.color='var(--focus)';
+        pill.append(proxy);
+        const focus = getComputedStyle(proxy).color;
+        proxy.remove();
+        return {ring:getComputedStyle(field).outlineStyle, border:style.borderColor, focus};
+      });
+      assert.equal(report.focus.ring,'none');
+      assert.equal(report.focus.border,report.focus.focus);
+      await shot('focus');
       const baseTop = (await field.boundingBox()).y;
       await field.fill('Draft line\n'.repeat(8));
       assert.ok((await field.boundingBox()).y < baseTop - 50);

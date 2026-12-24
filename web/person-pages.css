@@ -162,7 +162,9 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
 /* A private transcript flows forward. Keep the registered composer beside
    the messages so its drafts and uploads survive switches between tabs. */
 #messages[data-direct] {
-  --dm-own: #2b6fe3;
+  --dm-own: #3d7a62;
+  --dm-own-text: white;
+  --dm-chip-height: 1.875rem;
   --dm-peer: #262628;
   --dm-text: var(--ink);
   --dm-width: 68%;
@@ -198,6 +200,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-parent:disabled { cursor:default }
 #messages[data-direct] .dm-mine { align-self:flex-end }
 #messages[data-direct] > .dm-bubble, #messages[data-direct] > .pending-send {
+  --pointer-lit-field:color-mix(in srgb, var(--dm-fg) 14%, var(--dm-bg));
   --dm-bg:var(--dm-peer);
   --dm-fg:var(--dm-text);
   display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch;
@@ -209,7 +212,8 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   box-shadow:none; cursor:text; -webkit-touch-callout:none;
 }
 #messages[data-direct] > :is(.dm-bubble.own-message,.pending-send) {
-  --dm-bg:var(--dm-own); --dm-fg:white; align-self:flex-end; justify-content:flex-end;
+  --pointer-lit-field:color-mix(in srgb, #000 22%, var(--dm-own));
+  --dm-bg:var(--dm-own); --dm-fg:var(--dm-own-text); align-self:flex-end; justify-content:flex-end;
 }
 #messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
 #messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
@@ -218,6 +222,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=first],[data-group=middle]) { border-bottom-left-radius:.35rem }
 #messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=last],[data-group=middle]) { border-top-left-radius:.35rem }
 #messages[data-direct] > .dm-bubble > .message-preview {
+  --passage-ink:var(--dm-fg);
   display:block; max-height:none; min-width:0; overflow:visible; padding:0; margin:0;
   font:inherit; color:inherit; overflow-wrap:anywhere; white-space:pre-wrap; mask:none;
 }
@@ -225,7 +230,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble .message-preview pre { max-width:100%; overflow:auto; white-space:pre-wrap }
 #messages[data-direct] .dm-bubble .message-preview a { color:inherit; text-decoration:underline; white-space:normal }
 #messages[data-direct] .dm-bubble.own-message .message-preview :is(code,.inline-code) {
-  background:rgba(255,255,255,.18); color:white; border:0; padding:0 .14em; border-radius:.2rem;
+  background:rgba(255,255,255,.18); color:var(--dm-own-text); border:0; padding:0 .14em; border-radius:.2rem;
 }
 #messages[data-direct] .dm-bubble .card-image, #messages[data-direct] .dm-bubble .card-image img {
   width:100%; max-width:100%; border-radius:1.15rem; object-fit:contain;
@@ -238,8 +243,17 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble.own-message > .message-reactions { justify-content:flex-end }
 #messages[data-direct] .dm-bubble .message-emoji { display:contents }
 #messages[data-direct] .dm-bubble .reaction-first { display:none }
+/* Let the chip straddle the lower edge. The bubble reserves the
+   protruding half so the next message and sticky composer stay clear. */
+#messages[data-direct] .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) {
+  margin-bottom:calc(var(--dm-chip-height) / 2 + .2rem);
+}
+#messages[data-direct] .dm-bubble > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  order:1; margin:.25rem -.4rem calc(-.5rem - var(--dm-chip-height) / 2);
+}
 #messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add) {
-  margin-top:.25rem; background:var(--paper); color:var(--ink); min-width:0; max-width:100%; overflow:hidden;
+  box-sizing:border-box; height:var(--dm-chip-height); background:var(--paper); color:var(--ink);
+  min-width:0; max-width:100%; overflow:hidden;
 }
 #messages[data-direct] .dm-bubble .dm-actions,
 #messages[data-direct] .dm-bubble .emoji-add {
@@ -274,6 +288,8 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   padding:.45rem .45rem .45rem 1rem; margin:0; background:var(--paper);
   border:1px solid var(--line); border-radius:1.4rem; box-shadow:none;
 }
+#messages[data-direct] #inline-composer:focus-within { border-color:var(--focus) }
+#messages[data-direct] #inline-writing-body:focus { outline:none }
 #messages[data-direct] #inline-composer :is(.compose-head,.compose-actions) { display:contents }
 #messages[data-direct] #inline-composer :is(.sheet-close,.pencil-destination,.who-chip,.taller-field,.to-note,
   .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has([data-save=saved])) { display:none }
@@ -290,7 +306,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   padding:0; margin:0; width:34px; height:34px; min-width:0; min-height:0; border-radius:50%; border:0;
   background:none; color:var(--muted); font-size:1.25rem;
 }
-#messages[data-direct] #inline-send { grid-column:3; background:var(--dm-own); color:white; opacity:1; font-weight:650 }
+#messages[data-direct] #inline-send { grid-column:3; background:var(--dm-own); color:var(--dm-own-text); opacity:1; font-weight:650 }
 #messages[data-direct] #inline-send > span { display:none }
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {
@@ -303,6 +319,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   #messages[data-direct] .dm-bubble:not(:focus-visible) :is(.dm-actions,.emoji-add) { visibility:hidden }
 }
 @media(pointer:coarse) {
+  #messages[data-direct] { --dm-chip-height:max(44px,1.875rem) }
   #messages[data-direct] #inline-send::after, #messages[data-direct] #inline-plus-button::after {
     content:''; position:absolute; width:44px; height:44px; left:50%; top:50%; transform:translate(-50%,-50%);
   }
