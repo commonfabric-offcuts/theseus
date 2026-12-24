@@ -531,8 +531,9 @@ VIEWS = {
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow", "limit"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only",
-                "answer_topic_id", "dismissed_answers", "answer_cursor", "wiki_deadlines", "deadline_time_zone"},
+    "for_you": {"workspace_id", "workspace_ids", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root",
+                "dismissed", "window", "releases", "release_only", "answer_topic_id", "dismissed_answers",
+                "answer_cursor", "wiki_deadlines", "deadline_time_zone"},
     "workspace_team_agent_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
@@ -663,6 +664,14 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "for_you" and "workspace_ids" in args:
+        ids = args["workspace_ids"]
+        if args.keys() & {"workspace_id", "exclude_workspace_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Choose only one outcome filter")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 64:
+            raise Refusal("INVALID_ARGUMENT", "Give a list of 1 to 64 outcomes")
+        if len({_identifier(value, "workspace_id") for value in ids}) != len(ids):
+            raise Refusal("INVALID_ARGUMENT", "Give each outcome only once")
     if name == "id_links":
         # Collapse duplicates before Store opens the read transaction.
         ids = args.get("ids")
