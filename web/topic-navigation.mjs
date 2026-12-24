@@ -776,9 +776,12 @@ export class TopicRail {
   removePlacements(ids) {
     if (!ids.length) return;
     this.invalidate();
+    const previous = this.visitPrevious;
+    if (previous && ids.includes(previous.id)) this.visitPrevious = null;
     for (const id of ids) this.creating.delete(id);
     for (const list of this.lists) for (const id of ids) {
-      if (list.pages.current?.id === id || list.pages.loaded.has(id)) (list.moved ??= new Set()).add(id);
+      const retained = previous?.id === id && list.name === listOf(previous, this.pages.apart);
+      if (retained || list.pages.current?.id === id || list.pages.loaded.has(id)) (list.moved ??= new Set()).add(id);
     }
     this.paint(true);
   }
@@ -1165,7 +1168,13 @@ export class TopicRail {
         if (!current()) return true;
         // Publish all requested lists together, only for the run that read them.
         for (const list of lists) {
-          const fresh = drafts.get(list); takePages(list.pages, fresh);
+          const fresh = drafts.get(list);
+          const previous = this.visitPrevious;
+          // A bounded page can omit the previous row while it still belongs
+          // to this list. Only the end of that list settles its absence.
+          if (previous && fresh.next === null && list.name === listOf(previous, this.pages.apart) &&
+              !fresh.loaded.has(previous.id)) this.visitPrevious = null;
+          takePages(list.pages, fresh);
           list.moved = null;
           if (this.selected === null) list.pages.current = null;
           list.pages.readAt = ++this.serial;

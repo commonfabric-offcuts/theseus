@@ -171,6 +171,49 @@ try {
     assert.ok(report.cases.some(row => row.blankFrames || row.badNewFrames || row.previousFolded || row.grossShift || row.replaced),
       'The Release 1180 control must show the regression.');
   }
+  if (mode !== '--control') {
+    const previous = report.cases.at(-1).previous;
+    const selector = `a[data-topic-id="${previous}"]`;
+    const rootRow = outcome.locator(`.ol-topic-list:not(.ol-folder-list) > ${selector}`);
+    const folderTopic = outcome.locator(`.ol-folder[data-folder-id="${folder.id}"] ${selector}`);
+    const center = async target => {
+      const { x, y, width, height } = await target.boundingBox();
+      return [x + width / 2, y + height / 2];
+    };
+    await folderRow.scrollIntoViewIfNeeded();
+    await rootRow.scrollIntoViewIfNeeded();
+    const [x, y] = await center(rootRow);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 12, y, { steps: 3 });
+    await page.locator('.ol-topic-drag-tag').waitFor();
+    const [folderX, folderY] = await center(folderRow);
+    await page.mouse.move(folderX, folderY, { steps: 8 });
+    await folderRow.and(page.locator('[data-folder-drop="inside"]')).waitFor();
+    const move = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'folder.place');
+    const refresh = page.waitForResponse(async response => {
+      if (!response.url().endsWith('/api/view')) return false;
+      const { name, args } = response.request().postDataJSON();
+      if (name !== 'workspace_topics' || args.workspace_id !== 'w1' || args.scope !== 'root' ||
+          args.cursor || args.done || args.archived) return false;
+      const answer = await response.json().catch(() => null);
+      return answer?.items && !answer.items.some(topic => topic.id === previous);
+    });
+    await page.mouse.up();
+    const receipt = committed(await (await move).json());
+    assert.equal(receipt.changes.find(change => change.topic_id === previous)?.after.home, folder.id);
+    await refresh;
+    await folderTopic.waitFor();
+    await page.mouse.move(700, 200);
+    await pause(300);
+    await page.screenshot({ path: join(out, 'moved-previous.png') });
+    report.move = { previous, folder: folder.id, rootRows: await rootRow.count(),
+      folderRows: await folderTopic.count(), topic: await page.locator('#topic-title').innerText() };
+    assert.equal(report.move.rootRows, 0, JSON.stringify(report.move));
+    assert.equal(report.move.folderRows, 1);
+    assert.equal(report.move.topic, 'Steady creation 2');
+  }
   assert.deepEqual(report.pageErrors, []);
 } finally {
   await writeFile(join(out, 'observations.json'), JSON.stringify(report, null, 2) + '\n');
