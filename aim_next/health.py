@@ -1210,7 +1210,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance, agent_prose, agent_tldr, topic_open_timing
+        from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         quota_homes = {}
@@ -1240,10 +1240,14 @@ class Health:
         agents = []
         rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
                           f"coalesce((SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id "
-                          "ORDER BY version DESC LIMIT 1),0) AS role_mask "
+                          "ORDER BY version DESC LIMIT 1),0) AS role_mask, "
+                          "coalesce(json_extract(tell.value,'$.count'),0) AS question_in_tell, "
+                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
+                          "LEFT JOIN metadata tell ON tell.key=?||a.id LEFT JOIN metadata ask ON ask.key=?||a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
-                          (AGENT_LIMIT,)).fetchall()
+                          (ask_guidance.REFUSAL_PREFIX + ask_guidance.QUESTION_IN_TELL + ":",
+                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":", AGENT_LIMIT)).fetchall()
         for row in rows:
             route = routes.get(row["id"])
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
@@ -1255,6 +1259,8 @@ class Health:
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
+            if row["question_in_tell"] or row["choices_needed"]:
+                item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
             observation = wake_diagnostics.health(db, row['id'], now)
             if observation is not None:
                 item['wake_read'] = observation
@@ -1522,6 +1528,11 @@ def report_lines(answer, at):
         waiting = "%d waiting%s" % (agent["waiting"], when(agent.get("waiting_since_ms"))) if agent.get("waiting") else "nothing waiting"
         reached = " · a wake last got through%s" % when(agent.get("reached_ms"), "at") if isinstance(agent.get("reached_ms"), int) else ""
         lines.append("  %s  %s · %s%s" % (agent["actor_id"].ljust(width), state, waiting, reached))
+        refused = agent.get("ask_refusals")
+        if refused:
+            tells = _count(refused["question_in_tell"], "question in a Tell", "questions in Tells")
+            asks = _count(refused["choices_needed"], "Ask", "Asks")
+            lines.append(f"    Sends refused: {tells}, {asks} without choices or Go ahead.")
         recovery = (agent.get('execution') or {}).get('replacement')
         if recovery:
             lines.append('    Thread replaced%s: %s -> %s; completed turns %s.' % (

@@ -7,6 +7,7 @@ from unittest import mock
 from aim_next.cli import _ask_wait_text
 
 import reader_fixture as fixtures
+from tests.historical_fixture import legacy_open_ask
 
 
 class AskChoiceCase(fixtures.ReaderCase):
@@ -537,7 +538,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.committed(self.choose(ask, revision=2))
 
     def test_ineligible_questions_and_already_written_answer(self):
-        no_choices = self.ask(options=())
+        with legacy_open_ask(self.store):
+            no_choices = self.ask(options=())
         self.rejected(self.choose(no_choices, ordinal=0), "INVALID_ARGUMENT")
         formal = self.ask(go_ahead=True)
         self.rejected(self.choose(formal), "QUESTION_NOT_WAITING")

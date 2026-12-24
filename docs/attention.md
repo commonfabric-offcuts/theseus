@@ -818,6 +818,22 @@ windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
 
+The Web window and phone sheet share a **Coming up** fold. It keeps the
+reader's saved fold preference and shows the first 50 entries from the
+[reader projection](dossier-covers.md#coming-up), with its full count.
+Only the time shows for today. Other days start with the weekday. On a
+temporary read failure, the For you timer page still offers guarded Wake now.
+
+The link opens the Ask or deliverable, cover action or Wiki. Run now checks
+the current cover and opens its confirmation for a risky action. Skip uses
+the displayed occurrence. Pause uses the current schedule or Wiki revision.
+The two choices on a pending confirmation answer that exact Ask. Research
+Wikis can request another Tell from their keeper when the schedule stays
+intact. Records Wikis offer Run now only when Core confirms they can
+request another Tell without moving the next slot. Unread action results
+appear as notices alongside releases. Open a success to read its reply or
+a failure to see the matching run. Neither adds to the waiting count.
+
 Pass `next_cursor` back unchanged. Plain pages normally return an integer
 sequence. When wakes affect ordering they use the same arrival cursor as
 the window, `[-arrival_ms, 0, -sequence]`. This position remains valid if

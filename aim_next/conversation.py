@@ -5,7 +5,7 @@ from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_words, words_intent
 from .outside_agents import (PREFIX as OUTSIDE_PREFIX, card as outside_card, record_for as outside_record,
                              records_for as outside_records, require_admission, local_path_notes)
 from . import delegation, dossier_exchanges, mail_delivery, media_removal, message_design
-from . import agent_prose, agent_tldr, reply_passages
+from . import agent_prose, agent_tldr, ask_guidance, reply_passages
 from . import action_notices, addressing, dossier_wakes, pulse_cadence
 from .dossier_positions import pack_positions
 from .dossier_attachment_titles import AttachmentTitles, IMAGE_TYPES
@@ -847,6 +847,10 @@ class Conversation:
             else:
                 unavailable.append(row["actor_id"])
         addressees = self._recipients(db, snapshot["addressees"])
+        if (intent == "tell" and private is None and not (internal_notice or record_only or mail)
+                and addressees and "?" in authored
+                and (agent_post if writer == actor else self._actor_kind(db, writer) == "agent")):
+            ask_guidance.check_tell_question(self, db, actor, addressees, authored)
         for recipient in addressees:
             if recipient in unavailable:
                 continue
