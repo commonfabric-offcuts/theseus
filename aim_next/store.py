@@ -63,6 +63,7 @@ from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
 from .unfollow import Unfollow
 from .rail_counts import RailCounts
+from . import coming_up
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .topic_pins import TopicPins
 from .image_stars import ImageStars
@@ -1348,6 +1349,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         # respects the usual byte bound when previews are unusually large.
         return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
+    def _view_coming_up(self, db, actor, args):
+        return coming_up.read(self, db, actor, args)
+
     def _view_workspace_topics(self, db, actor, args, *, move_context=None):
         """One page of an outcome's topics in the requested list's order (docs/topic-list.md).
 
@@ -1441,7 +1445,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             displayed = set(building) | {row["id"] for row in page_rows}
             rail = RailCounts(self, db, actor, topics=sorted(open_builds), displayed=displayed)
         else:
-            rail = None
+            rail = RailCounts(self, db, actor, topics=[row["id"] for row in page_rows])
         items = self._topic_items(db, actor, page_rows, builds, roles, rail=rail)
         conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
@@ -1477,6 +1481,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         placed_items = items + answer.get("building", [])
         self._add_topic_placements(db, workspace_id, placed_items)
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
+        if move_context is None:
+            coming_up.attach(self, db, actor, listed_items, rail.timers)
         maximum = LIMITS["topic_list_title_chars"]
         for item in listed_items:
             if len(item["title"]) > maximum:
@@ -1546,7 +1552,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 row['author_history'] = history[row['author_id']]
         topic_ids = [item["id"] for item in items]
         if rail is None:
+            # An incremental changes window is already the complete batch.
+            # workspace_topics shares its rail with additional Build rows
+            # and attaches the clocks after combining the two lists.
             rail = RailCounts(self, db, actor, topics=topic_ids)
+            coming_up.attach(self, db, actor, items, rail.timers)
         waits = self._waits_by_topic(db, topic_ids, reader=actor)
         work = work_by_topic(db, waits, actor)
         cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids, snoozed=rail.timers.active)

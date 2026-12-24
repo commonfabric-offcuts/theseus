@@ -15,12 +15,21 @@ from team_page import TeamPreview, server_for_profile, write_profile
 
 def prepare(case, times):
     ids = seed(case)
+    # Only the target should be exposed as read when a neighbor is opened.
+    case.committed(case.command("dossier_order.set", {"enabled": True}, expected={"order_revision": 0}))
     roots = {"covered": ids["plain"], "bare": ids["short"], "mixed": ids["options"], "closed": ids["go"]}
     for kind, root in roots.items():
         if kind != "bare":
             cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
             case.committed(case.command("stack.cover", {"nature": "Question"}, {"message_id": root},
                                         {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+        # This fixture exercises the in-feed Snoozed stage. A later
+        # unread delivery keeps it in the open list when the Ask sleeps.
+        if kind != "mixed":
+            seq = case.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+            case.committed(case.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))
+            case.post("One more detail from the gallery.", ms=int(time.time() * 1000), actor="artist", reply_to=root,
+                      intent="tell", addressees=["owner"])
         case.committed(case.command("ask.snooze", {"until_ms": times[kind]}, {"message_id": root}))
     mixed = roots["mixed"]
     cover = case.store.view("agent-b", "dossier_cover", {"message_id": mixed})
@@ -30,7 +39,7 @@ def prepare(case, times):
               ask_wait={"root_id": mixed, "cover_revision": cover["cover_revision"], "questions": [
                   {"actor_id": "owner", "text": text, "options": ["Yes", "No"], "default": "Yes", "reason": None}]})
     closed = roots["closed"]
-    seq = case.sql("SELECT seq FROM messages WHERE id=?", (closed,))[0][0]
+    seq = case.sql("SELECT max(seq) FROM messages WHERE reply_to=?", (closed,))[0][0]
     case.committed(case.command("message.star", {"starred": True}, {"message_id": closed}, {"star_revision": 0}))
     case.committed(case.command("stack.aside", {"through": seq}, {"message_id": closed}, {"aside_revision": 0}))
     return roots

@@ -22,7 +22,7 @@ function currentDockRow(row, record) {
   const latest = fromAct ? Math.max(placement.observed_through, position.at?.messages ?? 0)
     : placement.observed_through;
   if (!Number.isSafeInteger(through) || !(through >= latest)) return row;
-  if (!observed.aside_done?.ask_id && (observed.aside_keep || position.starred?.length))
+  if (!observed.aside_until_ms && !observed.aside_done?.ask_id && (observed.aside_keep || position.starred?.length))
     return row.kept ? row : { ...row, kept: true };
   return null;
 }
@@ -96,7 +96,7 @@ export class SingleDossierView {
     const archived = newer ? acts.aside != null && acts.aside >= position.at.messages : position.below;
     if (!archived) return true;
     const placement = newer ? acts : position;
-    return allowKept && !placement.aside_done?.ask_id && Boolean(placement.aside_keep || position.starred?.length);
+    return allowKept && !placement.aside_done?.ask_id && Boolean(placement.aside_until_ms || placement.aside_keep || position.starred?.length);
   }
 
   // The opening is a prefix of the same open roots in the same order as

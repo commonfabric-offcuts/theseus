@@ -774,7 +774,14 @@ It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
-If the reader has snoozed an Ask in the dossier and has no awake wait or
+The first page can also include `snoozed`, a separate list of personal
+dossier reminders in ascending wake order. Each row has `root_id`, title
+fields, `until_ms` and `aside_revision`. The right rail and phone drawer
+show these rows below the open list. Selecting one leaves the timer
+intact. These dossiers stay out of open and archived counts, Moving and
+One dossier advance until they return.
+
+If a dossier stays open after a snooze, with no other awake wait or
 pending check there, the row carries `snoozed_until_ms`, the earliest of
 that reader's active wake times. Its stage is `Snoozed` unless a live
 shipment takes precedence. The compact Moving list and tag views use the
