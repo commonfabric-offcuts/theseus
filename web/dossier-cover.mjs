@@ -28,7 +28,7 @@ import { linkNode, writtenLink } from './links.mjs';
 import { clock, timeNode } from './times.mjs';
 import { askNodes, wireCodeWords, composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence, withoutInlineEmphasis } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
-import { fenceOpen } from './fences.mjs';
+import { askPreview, fitAskOpening } from './ask-preview.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDeepDive, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, revealCoverDetails, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
@@ -340,23 +340,6 @@ export function waitWords(wait, context = {}) {
   details.push(wait.default == null ? 'No default promised' : `${defaultLabel(wait, context)}: ${wait.default}.`);
   if (reason) details.push(reason);
   return details.join(' · ');
-}
-
-const leadingBlankLines = /^(?:[^\S\r\n]*\r?\n)+/;
-const leadingQuotesAndBlanks = /^(?:(?: {0,3}>[^\r\n]*|[^\S\r\n]*)\r?\n)+/;
-
-function askCardContext(context, question) {
-  const prefix = leadingQuotesAndBlanks.exec(context.body)?.[0] ?? '';
-  const source = context.body.slice(prefix.length);
-  const firstBreak = source.indexOf('\n');
-  const opening = firstBreak < 0 ? source : source.slice(0, firstBreak);
-  // A question derived from the first line can itself be the fence opener.
-  if (opening.trim() !== question.trim() || fenceOpen(opening.trimEnd())) return context;
-  // Keep any leading quote, including its original Markdown and the break
-  // before later context, while the question is shown in the heading.
-  const rest = firstBreak < 0 ? '' : source.slice(firstBreak);
-  const body = prefix.trim() ? prefix + rest : rest.replace(leadingBlankLines, '');
-  return body.trim() || context.truncated ? { ...context, body } : null;
 }
 
 function revisionLine(doc, cover, context) {
@@ -1178,9 +1161,10 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askRevision = String(wait.revision);
     }
     const context = wait.ask_context;
-    const ask = inBlock && context ? askCardContext(context, wait.text) : null;
+    const preview = inBlock && context && askPreview(doc, context, wait.text);
+    const ask = preview?.rest;
     const words = element(doc, 'span', 'cover-words');
-    words.append(...askNodes(wait.text, { doc }));
+    words.append(...askNodes(preview?.caption ?? wait.text, { doc }));
     const links = words.querySelectorAll('a');
     const link = links.length === 1 ? links[0] : null;
     if (link) {
@@ -1211,14 +1195,22 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       (inBlock ? row.children[0] : row).append(markSourceDecoration(button));
     }
-    if (ask) {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
+    if (preview?.opening) {
+      const opening = element(doc, 'strong', 'ask-opening cover-words');
+      opening.append(...askNodes(preview.opening, { doc }));
+      wireCodeWords(opening, { doc });
+      row.append(opening);
+      words.classList.add('ask-prompt');
+      fitAskOpening(opening, preview.repeated ? words : null);
+    } else if (preview) {
+      words.classList.add('ask-opening');
+      fitAskOpening(words);
     }
-    else {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
-    }
+    // A richer caption borrowed from the message has different source
+    // offsets. Only the actual cover text can supply a cover passage.
+    row.append(' ', preview && preview.caption !== wait.text ? words : quotable(words, `wait.${index}`, wait.text));
+    if (ask) drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
+    else if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
     wireCodeWords(words, { doc });
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
@@ -1262,6 +1254,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner), inlineClose: inBlock,
       leadingControls: inBlock && groupAnswers ? answers.querySelectorAll('button.cover-answer') : [],
       showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
+    // Give the action group the question alone, without Markdown markers
+    // or the opening that already contains it.
+    if (preview?.repeated) (choices ?? answers)?.setAttribute('aria-label', words.textContent || words.text);
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);

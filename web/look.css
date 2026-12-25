@@ -704,7 +704,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   .cover-stands, .cover-section-body, .wiki-prose-paragraph,
   .ask-choice-question, .cover-wait-question, .cover-wait-lead, .cover-payload-text,
   :where(.cover-wait:not([data-wait-met=true]), .cover-payload) .cover-words,
-  :where(.agent-card-wait-row:not([data-release-item] *, .for-you-deadline *)) :is(.agent-card-wait-source, .for-you-context),
+  :where(.agent-card-wait-row:not([data-release-item] *, .for-you-deadline *)) :is(.agent-card-wait-source, .for-you-context, .ask-opening),
   .agent-card-ask-words, .for-you-answer-body, .for-you-answer-words, .for-you-answer-question,
   :where(.wheelhouse .wh-wait) :is(.wh-question, .wh-explanation)) {
   --reading-code: color-mix(in srgb, var(--accent) 40%, var(--ink));
@@ -712,7 +712,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   line-height: var(--reading-leading);
 
   /* Keep Ask titles compact. The answer excerpt is strong body text. */
-  &:is(.ask-choice-question, .cover-wait-question, .cover-payload-text, .agent-card-wait-source,
+  &:is(.ask-opening, .ask-choice-question, .cover-wait-question, .cover-payload-text, .agent-card-wait-source,
     .agent-card-ask-words, .for-you-answer-question, .wh-question, .for-you-answer-words) {
     --terminal-weight: 600;
     font-weight: 600;
