@@ -147,13 +147,14 @@ class Intake:
         return self.store._passkey_read(query, noun="private reply intake")
 
     def _checked(self, role, guid, *, publish=False, digest=None, event=None):
-        """Compare to the first observation. Commit quarantine even on refusal."""
+        """Return the stamp and whether a direct read still needs confirmation."""
         check_guid(guid)
         wake, pin, route = self._read(role, lambda db, binding: (
             _wake(db, binding, guid), _metadata(db, PIN + guid), _metadata(db, REPLIES) if event else None))
         require(wake or publish)
         if pin and pin["quarantined"]:
             mismatch()
+        confirm = bool(event and wake.get("direct") and not (pin and pin.get("reply_ready")))
         stamp = self.spool.stamp(guid)
         if wake:
             if stamp["identity"] == wake["stamp"]["identity"]:
@@ -161,7 +162,7 @@ class Intake:
             if stamp == wake["stamp"] and (not digest or pin and digest == pin["digest"]):
                 if route:
                     require(event["alias"] == route["alias"])
-                return stamp
+                return stamp, confirm
         prior_receipt = self.spool.receipt_identity(guid) if not wake else None
         conflict = False
 
@@ -202,23 +203,46 @@ class Intake:
         self.store._operator_write(write, "recorded", "private reply")
         if conflict:
             mismatch()
-        return stamp
+        return stamp, confirm
+
+    def _confirm_read(self, guid, stamp, digest):
+        """A digest pins content even on a refused read. Only a completed read permits replies."""
+        def confirm(db):
+            binding, _ = _route(self.store, db, self.actor, "assistant")
+            wake = _wake(db, binding, guid)
+            pin = _metadata(db, PIN + guid)
+            route = _metadata(db, REPLIES)
+            require(wake and wake.get("direct") and wake["stamp"] == stamp)
+            require(pin and not pin["quarantined"] and pin["digest"] == digest)
+            require(route and route["binding"] == binding and pin.get("alias") == route["alias"])
+            # Waiting for this lock can itself outlast the lease.
+            require(self.spool.stamp(guid) == stamp)
+            if pin.get("reply_ready"):
+                return False
+            pin["reply_ready"] = True
+            db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(pin), PIN + guid))
+            return True
+
+        self.store._operator_write(confirm, "confirmed", "private reply read")
 
     def check_relay(self):
         self._read("relay", lambda db, binding: None)
 
     def receive(self, guid):
         """No payload access. A restart also repairs a lost external receipt."""
-        stamp = self._checked("relay", guid, publish=True)
+        stamp, _ = self._checked("relay", guid, publish=True)
         self._ack("relay", guid, stamp)
 
     def fetch(self, guid):
-        stamp = self._checked("assistant", guid)
+        stamp, _ = self._checked("assistant", guid)
         event, digest = self.spool.payload(guid, stamp)
-        require(self._checked("assistant", guid, digest=digest, event=event) == stamp)
+        checked, confirm = self._checked("assistant", guid, digest=digest, event=event)
+        require(checked == stamp)
         # The first digest write can wait past revocation or lease expiry.
         # Reopen the lease and check the same file after that transaction.
         require(self.spool.stamp(guid) == stamp)
+        if confirm:
+            self._confirm_read(guid, stamp, digest)
         return event
 
     def process(self, guid, *, destination=None, propose=None):
@@ -262,7 +286,7 @@ class Intake:
         _, result = self._read("assistant", inspect)
         require(result)
         try:
-            stamp = self._checked("assistant", guid)
+            stamp, _ = self._checked("assistant", guid)
         except FileNotFoundError:
             return result
         self._ack("assistant", guid, stamp)

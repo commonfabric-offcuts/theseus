@@ -91,7 +91,7 @@ def _inspect(consumer, db, binding, guid):
     wake = intake._wake(db, binding, guid)
     pin = _metadata(db, intake.PIN + guid)
     require(wake and wake.get("direct") and pin and pin["digest"] and not pin["quarantined"]
-            and pin.get("alias") == route["alias"])
+            and pin.get("reply_ready") and pin.get("alias") == route["alias"])
     return route, pin
 
 

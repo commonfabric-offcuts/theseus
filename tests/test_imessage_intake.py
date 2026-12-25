@@ -628,6 +628,13 @@ class IntakeCase(IntakeFixture):
         self.assertFalse(self.receipt.exists())
 
     def test_first_read_rechecks_consent_and_file_after_pinning(self):
+        self.check_first_read(direct=False)
+
+    def test_failed_first_read_does_not_authorize_replies_after_renewal(self):
+        self.bind_replies()
+        self.check_first_read(direct=True)
+
+    def check_first_read(self, *, direct):
         original = type(self.store)._operator_write
         for index, change in enumerate(("pause and remove", "expire", "new generation", "replace file")):
             with self.subTest(change=change):
@@ -660,7 +667,48 @@ class IntakeCase(IntakeFixture):
                         patch("tools.imessage_reply_spool._now_ms", side_effect=lambda: now):
                     self.read_tool(guid)
                 self.assertFalse((self.acks / guid).exists())
+                if direct:
+                    # The digest commit survives a failed final read. Even a
+                    # fresh, enabled lease must not turn it into authority.
+                    self.put(self.status, dict(self.lease, generation=6))
+                    with patch("tools.imessage_send_mcp.send_imessage", return_value="sent") as send:
+                        self.reply_tool("Answer", guid=guid, error="Private reply unavailable")
+                        self.reply_tool("", "--status", guid=guid, error="Private reply unavailable")
+                        send.assert_not_called()
+                        if change == "expire":
+                            # A successful retry on the original event can
+                            # complete the pin. A later renewal then works.
+                            self.put(self.status, self.lease)
+                            self.assertEqual(self.read_tool(guid, ok=True)["guid"], guid)
+                            self.put(self.status, dict(self.lease, generation=7))
+                            self.assertEqual(self.reply_tool("Answer", guid=guid)["messages"][0]["n"], 1)
+                            send.assert_called_once()
         self.assertEqual(self.sql("SELECT COUNT(*) FROM operations WHERE kind='imessage.process'"), [(0,)])
+
+    def test_first_read_rechecks_consent_after_waiting_to_confirm(self):
+        self.bind_replies()
+        self.receiver.receive(GUID)
+        original = type(self.store)._operator_write
+        writes = 0
+
+        def delayed(store, write, *args, **kwargs):
+            nonlocal writes
+            writes += 1
+            if writes == 2:
+                self.put(self.status, dict(self.lease, generation=6))
+            return original(store, write, *args, **kwargs)
+
+        with patch.object(type(self.store), "_operator_write", delayed):
+            self.read_tool()
+        self.assertEqual(writes, 2)
+        with patch("tools.imessage_send_mcp.send_imessage") as send:
+            self.reply_tool("Answer", error="Private reply unavailable")
+            send.assert_not_called()
+
+        self.put(self.status, self.lease)
+        self.assertEqual(self.read_tool(ok=True), self.data)
+        with patch.object(type(self.store), "_operator_write", side_effect=AssertionError("already confirmed")):
+            self.assertEqual(self.read_tool(ok=True), self.data)
 
     def test_unsafe_paths_and_size_refused_before_payload(self):
         self.receiver.receive(GUID)
