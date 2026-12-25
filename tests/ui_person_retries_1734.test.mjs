@@ -251,3 +251,51 @@ test('1734 the empty profile retries quietly and ignores a superseded denial aft
   assert.equal(warnings.size, 0);
   assert.equal(page.notice.text, '');
 });
+
+test('1734 a queued Older sees the refreshed Tells row before it starts, even if Older fails', async t => {
+  const { page, calls, warnings, advance } = setup(t, 'messages');
+  const tells = text => ({
+    ...pageFor('tells'), items:[{ excerpt:text, is_dm:true, sent_ms:1, read:true }],
+    total:2, next_cursor:text + '-cursor',
+  });
+  const first = page.load('tells');
+  calls[0].resolve(tells('Original'));
+  await first;
+  const visible = () => page.tells.querySelector('.person-tell').text;
+  assert.match(visible(), /Original/);
+  const read = page.reads.read;
+  let shownAtDispatch;
+  page.reads.read = (name, args, options) => {
+    if (args.cursor) shownAtDispatch = visible();
+    return read(name, args, options);
+  };
+  const refresh = page.load('tells');
+  const older = page.tells.querySelector('.wh-more').onclick();
+  assert.equal(calls.length, 2);
+  calls[1].resolve(tells('Changed'));
+  await refresh;
+  await tick();
+  assert.equal(calls[2].args.cursor, 'Changed-cursor');
+  calls[2].reject(busy());
+  await older;
+  assert.equal(warnings.size, 1);
+  const recover = page.load('tells');
+  calls[3].resolve(tells('Changed'));
+  await recover;
+  await advance(30000);
+  assert.equal(calls.length, 4);
+  assert.equal(warnings.size, 0);
+  assert.match(visible(), /Changed/, 'unchanged recovery must not leave the original row visible');
+  assert.match(shownAtDispatch, /Changed/, 'the refresh paints before the new cursor is read');
+});
+
+test('1734 a failed render does not trigger a transport retry', async t => {
+  const { page, calls, warnings, advance } = setup(t, 'messages');
+  page.renderTells = () => { throw Error('render failed'); };
+  const read = page.load('tells');
+  calls[0].ok();
+  await assert.rejects(read, /render failed/);
+  await advance(30000);
+  assert.equal(calls.length, 1);
+  assert.equal(warnings.size, 0);
+});

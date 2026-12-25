@@ -109,8 +109,11 @@ export class PersonReads {
     // The Waiting list doesn't include edits below the excerpt. Give open
     // disclosures a chance to recheck the source even on an identical page.
     if (!more && before && JSON.stringify(before) === JSON.stringify(page))
-      return part === 'waiting_on_me' ? before : undefined;
-    this.pages.set(part, page);
+      page = part === 'waiting_on_me' ? before : undefined;
+    else this.pages.set(part, page);
+    // Publish the confirmed rows before resolving pending. A queued Older
+    // can then take the cursor without separating the cache from the DOM.
+    request.confirm?.(page, before);
     return page;
   }
 }
@@ -453,19 +456,24 @@ export class PersonPage {
     }
   }
   async load(part, more = false) {
-    const reads = this.reads, before = reads.pages.get(part), request = {};
+    const reads = this.reads, request = {};
     const current = () => !this.dead && this.current() && this.reads === reads && reads.requests.get(part) === request;
     this.beginRead(part);
-    let page;
-    try { page = await reads.load(part, more, request); }
+    let confirmed = false;
+    request.confirm = (page, before) => {
+      confirmed = true;
+      if (current()) this.confirmRead(part, page, before);
+    };
+    try { await reads.load(part, more, request); }
     catch (error) {
+      if (confirmed) throw error; // Rendering errors are not read failures.
       if (!current()) return;
       if (hardStop(error)) return this.unavailable();
       return this.failedRead(part, () => this.load(part, more));
     }
-    // An unchanged page also confirms recovery. A superseded read, or
-    // Older waiting behind a replaced access check, confirms nothing.
-    if (!current()) return;
+  }
+  confirmRead(part, page, before) {
+    // Even unchanged rows confirm recovery. Superseded reads never commit.
     this.clearFailure(part);
     if (!page) return;
     if (part === 'waiting_on_me' && page === before) {
