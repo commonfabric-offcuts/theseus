@@ -83,7 +83,7 @@ function reveal(field, host, bar) {
   }
   // On a full page the tools stick to the viewport edge. The inline
   // sheet toolbar scrolls with its card and never covers the caret.
-  if (bar && !bar.hidden && bar.parentElement === host) {
+  if (bar && !bar.hidden && (bar.parentElement === host || bar.classList.contains('above'))) {
     const rect = bar.getBoundingClientRect();
     if (bar.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
     else area.bottom = Math.min(area.bottom, rect.top);

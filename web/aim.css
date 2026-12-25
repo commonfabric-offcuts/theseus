@@ -1781,13 +1781,19 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
-.deck-page>.notebook-editor-bar:not([hidden]){
+.deck-page>.notebook-editor-bar:not([hidden]),.notebook-editor-dock>.notebook-editor-bar:not([hidden]){
   position:sticky;bottom:0;z-index:2;background:var(--panel);
   border-top:1px solid var(--line);padding:.5rem
 }
-.deck-page>.notebook-editor-bar.above:not([hidden]){
-  position:fixed;inset:0 0 auto;max-width:46rem;margin-inline:auto;
-  border-top:0;border-bottom:1px solid var(--line)
+.notebook-editor-dock:has(>.above:not([hidden])){position:sticky;top:0;z-index:2}
+.notebook-editor-dock:has(>.above:not([hidden]))>.deck-keys{opacity:0;pointer-events:none}
+.notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+  position:absolute;inset:0 0 auto;border-top:0;border-bottom:1px solid var(--line)
+}
+@media(max-width:760px){
+  /* Phones have no shortcut row. Keep the tools at the viewport edge. */
+  .notebook-editor-dock{display:contents}
+  .notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){position:fixed}
 }
 /* A changing save message must not anchor the document to the editor. */
 .deck-page:has(.deck-writing>.notebook-rendered){overflow-anchor:none}

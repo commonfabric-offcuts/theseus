@@ -784,8 +784,10 @@ deck has the width; the eyebrow goes back to the page in its topic or outcome.
 Existing Cards links still open it. Its count and buttons stand above the
 cards. The full page keeps the card's formatting tools, Cancel and Done outside
 the card so opening the editor leaves the next card in place. They stay at the
-bottom unless that would cover the opening caret, when they appear at the
-top of the window. The sheet and pop-out keep the tools inside the card.
+bottom unless that would cover the opening caret, when they take the place of
+the keyboard hints and stick to the top as you scroll. Phones have no hints,
+so the upper tools use the full width of the window. The sheet and pop-out keep
+the tools inside the card.
 
 The checks are `tests/notebook_sheet_native.mjs`, in the `notebook` and
 `webkit-notebook` modes. Its "notebook item 642" cases compare the controls'

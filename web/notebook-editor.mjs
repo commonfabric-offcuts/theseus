@@ -50,14 +50,25 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
+  let dock;
   function placeByList() {
     page.list.after(bar);
     // A click opens in place, even in the viewport's bottom line.
     const caret = caretRect(field) ?? field.getBoundingClientRect();
     const tools = bar.getBoundingClientRect();
-    // The first card can itself start at the bottom. Use the viewport
-    // edge rather than the list's top, which would cover that same card.
-    if (caret.bottom > tools.top && caret.top < tools.bottom) bar.classList.add('above');
+    if (caret.bottom > tools.top && caret.top < tools.bottom) {
+      // The first card can itself start at the bottom. On desktop the
+      // existing shortcut row gives the upper dock a place below the
+      // page header without adding a row or covering that first card.
+      dock = node('div', 'notebook-editor-dock');
+      page.keys.before(dock);
+      bar.classList.add('above');
+      dock.append(page.keys, bar);
+    }
   }
-  return {bar, paint, placeByList, dispose() { bar.remove(); tools.marks.dispose(); field.dispose(); }};
+  return {bar, paint, placeByList, dispose() {
+    bar.remove();
+    dock?.replaceWith(page.keys);
+    tools.marks.dispose(); field.dispose();
+  }};
 }
