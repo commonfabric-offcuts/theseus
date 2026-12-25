@@ -1359,7 +1359,7 @@ class DeployAgainstStoreCases:
         return True
 
     def test_after_every_write_what_is_stored_is_the_state_derived_from_the_facts(self):
-        # A seeded property check: 60 sequences of 120 writes, each write of any kind with arguments chosen at random, from
+        # A seeded property check: 60 sequences of 60 writes, each write of any kind with arguments chosen at random, from
         # release 23 (items 1 and 2) in checks with items 3 to 8 in Now, under stages where a piece's last stage and the
         # release's approval wait on the owner's word, beside outcome w2, which keeps a pipeline of its own items 1 to 8
         # in Now and ships in releases whenever w1 does not. After every write, taken or refused, the store holds exactly
@@ -1382,17 +1382,25 @@ class DeployAgainstStoreCases:
         start = Path(self.temp.name) / "before-the-writes.sqlite3"
         with closing(sqlite3.connect(str(self.path))) as db, closing(sqlite3.connect(str(start))) as copy:
             db.backup(copy)
+        # Conversation and busy topics can refuse starts. Also exercise release transitions from a frozen
+        # piece awaiting the owner, before random drops and records can overtake it.
+        self.assertTrue(self.record(23, "e" * 40, [1, 2])["recorded"])
+        piece = self.approved([3, 4], "t-a")
+        self.on_the_owners_word(piece, "t-a", "sign", left_outcome="approved")
+        signed = Path(self.temp.name) / "before-combine.sqlite3"
+        with closing(sqlite3.connect(str(self.path))) as db, closing(sqlite3.connect(str(signed))) as copy:
+            db.backup(copy)
         taken = dict.fromkeys(self.WRITES, 0)
         kinds = [kind for kind, weight in self.WRITES.items() for _ in range(weight)]
-        for seed in range(60):
-            with closing(sqlite3.connect(str(start))) as copy, closing(sqlite3.connect(str(self.path))) as db:
+        release_kinds = [kind for kind in kinds if kind in ("combine", "checks", "release move")]
+        for seed in range(80):
+            initial, choices, steps = (start, kinds, 60) if seed < 60 else (signed, release_kinds, 20)
+            with closing(sqlite3.connect(str(initial))) as copy, closing(sqlite3.connect(str(self.path))) as db:
                 copy.backup(db)
             rng = random.Random(seed)
             done = []
-            # Retain every original 60-write prefix. With refusals of conversation and busy-topic starts,
-            # continue each sequence so enough pieces reach Combine and subsequent release stages.
-            for step in range(120):
-                kind = rng.choice(kinds)
+            for step in range(steps):
+                kind = rng.choice(choices)
                 before = self.words()
                 if self.write_at_random(rng, kind, topics, w2_topics):
                     taken[kind] += 1
