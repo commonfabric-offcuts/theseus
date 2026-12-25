@@ -104,7 +104,9 @@ try {
         const icon = mark.querySelector('svg').getBoundingClientRect();
         const words = document.createRange();
         words.selectNodeContents(quote.querySelector('.md-p'));
-        const lines = [...words.getClientRects()].map(r => ({ left: r.left, middle: r.top + r.height / 2 }));
+        // Chromium can report a separate rectangle for the space at a soft wrap.
+        const lines = [...words.getClientRects()].filter((r, i, rects) => !i || r.top > rects[i - 1].top)
+          .map(r => ({ left: r.left, middle: r.top + r.height / 2 }));
         const style = getComputedStyle(quote);
         return { lines, right: icon.right, middle: icon.top + icon.height / 2, size: icon.width,
           font: parseFloat(style.fontSize), italic: style.fontStyle, color: style.color, ink: getComputedStyle(mark).color };
@@ -117,8 +119,10 @@ try {
       await select(plain);
       await card(plain).waitFor();
       assert.equal(await cover(plain).count(), 0);
-      await snap('uncovered');
       if (await toggle(plain).getAttribute('aria-expanded') === 'false') await press(toggle(plain));
+      const run = section(plain).locator('.stack-run[aria-expanded=false]:visible');
+      if (await run.count()) await press(run);
+      await snap('uncovered');
       for (const [id, attribute] of [[adjacent, 'data-reply-parent-visible'], [repeated, 'data-reply-echo']]) {
         const bubble = card(plain, id);
         await bubble.waitFor();
