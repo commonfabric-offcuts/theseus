@@ -180,6 +180,9 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
   box-sizing: border-box;
   overflow-anchor: none;
 }
+@media (prefers-color-scheme: light) {
+  :root:not([data-look]) #messages[data-direct] { --dm-peer: #e9e9eb }
+}
 :root[data-look=paper] #messages[data-direct] { --dm-peer: #e9e9eb; --dm-text: #111 }
 body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-person],.open-dossiers-count),
 body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
