@@ -1611,10 +1611,10 @@ export class MessageWindows {
   }
 
   minimumWidth() {
-    // While switching to desktop, WebKit can still report the full-width
-    // phone drawer. Never cache a minimum larger than the window can be.
-    const rail = this.doc.getElementById('things')?.getBoundingClientRect().width;
-    return rail > 0 && rail <= this.maximumWidth() ? rail : 240;
+    // During a desktop transition WebKit can still measure the phone drawer.
+    // It starts at the left edge even when a scrollbar reduces its width.
+    const rail = this.doc.getElementById('things')?.getBoundingClientRect();
+    return rail?.left > 0 && rail.width > 0 && rail.width <= this.maximumWidth() ? rail.width : 240;
   }
 
   size(index) {
