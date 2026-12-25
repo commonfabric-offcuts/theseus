@@ -231,7 +231,14 @@ record without a number on an instance with none is refused with
 - `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
   attaches the landing cleanup's `disk-freed` measurement beside a verified
   deployment. The receipt names `workspace_id`, `release`, `commit`,
-  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
+  `before_bytes`, and `after_bytes`. The command validates these fields before
+  opening the store. It retries only a retryable `DATABASE_BUSY` while
+  opening the store or writing the reading. Every attempt rechecks the
+  original actor and binding and uses the same reading. The command waits
+  at most 250 ms between attempts and starts no new attempt after 60 seconds
+  of elapsed time. Exhaustion returns the busy error and exit 75. Other
+  errors stop immediately. An identical retry returns the first reading
+  with `recorded: false` without repeating cleanup.
 - `bin/aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json`
   attaches a release's hosted judgment, or a scoped release's full run (above), from a JSON file. Like
   `record-release` it is an operator act on the local instance, never an HTTP

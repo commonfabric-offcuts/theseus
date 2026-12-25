@@ -341,6 +341,17 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
   return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
 }
 
+// Keep active cards in place, followed by the remaining stars oldest first.
+// Older pages can arrive newest first. Never reorder the underlying history.
+export function closedStarOrder(stack, active) {
+  const star = item => actsOf(item).starred && !active(item);
+  const stars = stack.replies.filter(star);
+  if (!stars.length) return stack;
+  const replies = stack.replies.filter(item => !star(item));
+  replies.splice(replies.findLastIndex(active) + 1, 0, ...stars.sort((a, b) => compareReplies(a, b, stack.dossier)));
+  return { ...stack, replies };
+}
+
 // Whether a reply shows at the stack's level. A reader's stars stay visible;
 // kept(item) holds replies that were unread or starred when this partial view
 // drew them (reply-stacks.mjs). A fold never decides this:
@@ -356,12 +367,12 @@ function replySelection(stack, options) {
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
-    const heldReply = writing(item) || item.yours?.note === true;
+    const heldReply = actsOf(item).starred === true || writing(item) || item.yours?.note === true;
     const openReply = record !== null
-      ? record || newReply(item) || reading(item) || peeked(item) || actsOf(item).starred === true
+      ? record || newReply(item) || reading(item) || peeked(item)
       : stack.filled?.has(item.id) && revealed(item) ||
         (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
-        (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
+        (level === 'folded' && (item.seq === latest || reading(item) ||
           kept(item) || newReply(item) || stack.branches?.has(item.id)));
     if (heldReply || openReply) selected.add(item.id);
   }
@@ -418,7 +429,9 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
   const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
-  const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
+  // Keep the seven-message boundary, but count and focus only what the line hides.
+  const hiddenEarlier = earliest.filter(item => actsOf(item).starred !== true &&
+    !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
   let run = [], before = true;
   const flush = () => {
