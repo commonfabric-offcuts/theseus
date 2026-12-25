@@ -13,7 +13,8 @@
 .menu-palette .palette-pair-words .glyph{order:-1;width:18px;height:18px;margin-right:10px;opacity:.85}
 .menu-palette .palette-seg{display:inline-flex;gap:.3rem}
 .message-menu-list.menu-palette .palette-seg button{min-height:1.75rem;padding:.1rem .65rem;border:1px solid var(--line);border-radius:.4rem;font-size:.82rem}
-.message-menu-list button.palette-danger{color:var(--alert,#e0806f)}
+.message-menu-list button.palette-danger,
+:root .message-menu-list.menu-sheet button.palette-danger:is(:hover,:focus,:active){color:var(--alert,#e0806f)}
 .menu-palette .palette-keys{display:flex;flex-wrap:wrap;align-items:center;gap:.15rem .9rem;padding:.15rem .6rem .2rem .85rem;font-size:.72rem;color:var(--muted)}
 .menu-palette .palette-key-group{display:inline-flex;align-items:center;gap:.1rem}
 .menu-palette .palette-key-word{margin-right:.15rem}
@@ -52,6 +53,11 @@
 }
 
 .reader-palette .palette-seg, .menu-palette .palette-pin-choices {flex-wrap:wrap}
+@media(max-width:430px){
+  .dossier-palette .palette-pair:has(.palette-pin-choices){column-gap:.25rem}
+  .dossier-palette .palette-pin-choices{gap:.2rem}
+  .message-menu-list.menu-palette .palette-pin-choices button{padding-inline:.25rem}
+}
 .message-menu-list.reader-palette .palette-seg button[aria-pressed=true] {
   color:var(--paper);
   background:var(--ink);

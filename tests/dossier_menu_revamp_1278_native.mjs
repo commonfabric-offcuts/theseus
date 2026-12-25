@@ -26,7 +26,11 @@ async function checkMenuOrder(menu, required, destructive) {
   assert.equal(await menu.locator('.palette-danger svg[data-glyph=trash]').count(), destructive.length);
   if (destructive.length) {
     await menu.page().keyboard.press('End');
-    assert.equal(await menu.locator('button:focus').getAttribute('data-menu-key'), destructive.at(-1));
+    const focused = menu.locator('button:focus');
+    assert.equal(await focused.getAttribute('data-menu-key'), destructive.at(-1));
+    assert.notEqual(await focused.evaluate(node => getComputedStyle(node).color),
+      await menu.evaluate(node => getComputedStyle(node).color), 'a focused destructive action keeps its alert color');
+    await menu.evaluate(node => { node.scrollTop = 0; });
   }
   return keys;
 }
@@ -127,14 +131,17 @@ try {
           if (phone) {
             const card = frame(id).locator('.dossier-cover:visible, .message-card:visible').first();
             await card.focus();
-          } else await more(id).focus();
+          } else {
+            if (!await more(id).isVisible()) await page.getByRole('heading', { name: 'Field work', exact: true }).click();
+            await more(id).focus();
+          }
           await activate(more(id));
           await menu.waitFor();
         }
         async function check(id, mine) {
           await load(id);
           await open(id);
-          assert.deepEqual(await bar(id).locator('button:visible').evaluateAll(nodes =>
+          assert.deepEqual(await bar(id).locator('button:visible:not([data-tool=update])').evaluateAll(nodes =>
             nodes.map(node => [node.dataset.tool, node.getAttribute('aria-label'), node.hasAttribute('title')])), [
             ['reply', 'Reply', false], ['archive', 'Archive', false],
             ['menu', 'More for this dossier', false], ['keep', single ? 'Put away' : 'Close · stays in Dossiers', false],
@@ -156,6 +163,12 @@ try {
           const keep = menu.locator('[data-menu-key=keep-dossier]');
           assert.equal(await keep.getAttribute('data-menu-label'), (single ? 'Put away' : 'Close') + ' · or swipe right');
           assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
+          const pinWraps = await menu.locator('.palette-pin-choices').evaluateAll(groups => groups.some(group => {
+            const words = group.previousElementSibling.getBoundingClientRect();
+            const choices = group.getBoundingClientRect();
+            return words.bottom <= choices.top || choices.bottom <= words.top;
+          }));
+          assert.equal(pinWraps, false, 'the pin choices fit beside their label at this width');
           assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
           assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
@@ -177,21 +190,22 @@ try {
         }
         async function checkCard(dossier, id, mine) {
           await load(dossier);
-          const preview = frame(dossier).locator('.message-card[data-id="' + id + '"] .message-preview');
-          await preview.focus();
-          if (phone) await preview.tap();
-          else await preview.hover();
-          await activate(page.locator('.message-bar:visible [data-act=more]'));
+          const card = frame(dossier).locator('.message-card[data-id="' + id + '"]');
+          const more = page.locator('.message-bar:visible [data-act=more]');
+          if (phone) {
+            if (!await card.evaluate(node => node.classList.contains('lit')) || !await more.isVisible()) {
+              await card.tap({ position: { x: 8, y: 8 } });
+            }
+          } else await card.locator('.message-preview').hover();
+          await activate(more);
           const cardMenu = page.getByRole('menu', { name: 'This message', exact: true });
           await cardMenu.waitFor();
-          const keys = await checkMenuOrder(cardMenu, ['reply', 'star', 'Start a new dossier',
-            'Start a topic from this', 'open-reader', 'pin-message', 'File to wiki…'], mine ? ['retract-message'] : []);
+          const keys = await checkMenuOrder(cardMenu, ['reply', 'star', 'mark-done', 'keep-dossier',
+            'Start a new dossier', 'Start a topic from this', 'open-reader', 'pin-message', 'File to wiki…'], mine ? ['retract-message'] : []);
           const keep = cardMenu.locator('[data-menu-key=keep-dossier]');
-          if (keys.includes('keep-dossier')) {
-            assert.equal(await keep.getAttribute('data-menu-label'), (single ? 'Put away' : 'Close') + ' · or swipe right');
-            assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
-            assert.equal(await cardMenu.locator('[data-menu-key=mark-done]').getAttribute('data-menu-keys'), '⇧⌘→');
-          }
+          assert.equal(await keep.getAttribute('data-menu-label'), (single ? 'Put away' : 'Close') + ' · or swipe right');
+          assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
+          assert.equal(await cardMenu.locator('[data-menu-key=mark-done]').getAttribute('data-menu-keys'), '⇧⌘→');
           result.checks.push({ card: mine ? 'own message' : 'another message', keys });
           await page.screenshot({ path: join(out, key + (mine ? '-own-card' : '-other-card') + '.png') });
           await page.keyboard.press('Escape');

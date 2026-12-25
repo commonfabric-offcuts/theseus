@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
-const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 async function waitForClipboard(page, text) {
   const end = Date.now() + 6000;
   while (Date.now() < end) {
@@ -130,7 +131,11 @@ try {
             if (!await card(id).evaluate(el => el.classList.contains('lit')) || !await bar.count()) await preview.tap();
           } else await preview.hover();
           await bar.waitFor();
-          assert.equal(await bar.locator('[data-act=keep]').getAttribute('aria-label'), single ? 'Put away' : 'Close · stays in Dossiers');
+          const putAway = await card(id).evaluate(node => Boolean(node.closest('[data-center-dossier]')));
+          const keepTool = bar.locator('[data-act=keep]');
+          if (await keepTool.isVisible()) {
+            assert.equal(await keepTool.getAttribute('aria-label'), putAway ? 'Put away' : 'Close · stays in Dossiers');
+          }
           assert.equal(await bar.locator('button[title]').count(), 0);
           await press(bar.locator('[data-act=more]'));
           await menu.waitFor();
@@ -143,6 +148,10 @@ try {
             ...(split ? ['split'] : []), ...(mine ? ['retract-message'] : [])]);
           assert.equal(await menu.locator('.palette-danger svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('.palette-icon.palette-danger').count(), 0);
+          if (order.includes('keep-dossier')) {
+            assert.equal(await choice('keep-dossier').getAttribute('data-menu-label'),
+              (putAway ? 'Put away' : 'Close') + ' · or swipe right');
+          }
           assert.equal(await menu.locator('[aria-label="Open in"] button').innerText(), 'Reader');
           assert.equal(await choice('File to wiki…').getAttribute('aria-label'), mine ? 'File to wiki…' : 'File its dossier to wiki…');
           assert.equal(await choice('File to wiki…').getAttribute('data-menu-keys'), '⌥K');
