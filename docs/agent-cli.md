@@ -19,6 +19,14 @@ the CLI keeps attachment/outbox file I/O inside its sandbox. It supports the
 bounded verbs below; long `watch` refuses there because hosted delivery owns
 waking the agent. A missing or stale endpoint never falls back to a profile.
 See [Codex hosting](codex-hosting.md).
+
+The broker allows up to 8 MiB of UTF-8 JSON, including the result wrapper,
+for replies to `workspace_topics` and `topic`. The ordinary page budget
+still applies first. A Build page also carries every topic being
+built, even at limit one. Opening a topic returns its full title, which can
+take 6 MiB after JSON escaping. Larger replies still return
+`RESPONSE_TOO_LARGE`. Requests, other views and media keep their usual limits.
+
 The launcher uses Python's isolated mode. The supported explicit interpreter
 form is `/usr/bin/python3 -I /absolute/bin/aim-next ...`, as in the example below.
 
