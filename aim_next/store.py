@@ -1010,6 +1010,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
+    def _workspace_attention(self, db, actor, row, rail):
+        """Counts and short light use one reader snapshot on both outline reads."""
+        workspace = row["id"]
+        batch, snoozed = rail.batches[workspace], rail.timers.active
+        covers = self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=snoozed, batch=batch)
+        stands = self._outcome_stands(db, actor, row, snoozed=snoozed, batch=batch)
+        return {"cover_waiting": sum(covers.values()), "light": stands["light"]}
+
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
         reached, ended = args.get("reached", False), args.get("ended", False)
@@ -1048,8 +1056,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
-                    "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"], snoozed=counts.timers.active).values()),
-                    "light": self._outcome_stands(db, actor, row, snoozed=counts.timers.active)["light"],
+                    **self._workspace_attention(db, actor, row, counts),
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
         return _bounded_page({"instance_id": self.instance_id, "reached_count": reached_count, "ended_count": ended_count,
@@ -1081,8 +1088,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             workspace = row["id"]
             build = self._build_counts(rail, self._open_build_topics(db, workspace))
             items.append({"id": workspace, **rail.outcome(workspace, build),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=rail.timers.active).values()),
-                          "light": self._outcome_stands(db, actor, row, snoozed=rail.timers.active)["light"],
+                          **self._workspace_attention(db, actor, row, rail),
                           **self._outcome_color(db, actor, workspace)})
         answer = {"instance_id": self.instance_id, "items": items}
         room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
