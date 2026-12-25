@@ -211,7 +211,8 @@ export function feedKey(event, doc, navigate = () => {}) {
     if (moved) event.preventDefault();
     return moved;
   }
-  if (action === 'write') moved = Boolean(panes.write?.(null));
+  // A held send key can reach the feed as soon as Pencil closes.
+  if (action === 'write') moved = event.repeat || Boolean(panes.write?.(null));
   else {
     const rows = headerRows(doc), r = rows.findIndex(row => row.buttons.includes(doc.activeElement));
     if (r >= 0) {
