@@ -22,26 +22,30 @@ try {
   const current = () => control({method: 'agent_view', actor, name: 'memory_current', args: {item_id: item}});
   const before = await current();
   browser = await launcher.launch(engine === 'chromium' ? {executablePath: process.env.AIM_CHROME} : {});
-  const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce'});
-  page.setDefaultTimeout(6000);
   const pageErrors = [];
-  page.on('pageerror', error => pageErrors.push(error.message));
-  const shot = name => page.screenshot({path: join(out, engine + '-' + name + '.png')});
+  const shot = (page, name) => page.screenshot({path: join(out, engine + '-' + name + '.png')});
+  // Opening the second case in place can interrupt the topic's pending
+  // reads, which WebKit reports as access-control errors.
   const open = async suffix => {
+    const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce'});
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', error => pageErrors.push(error.message));
     await page.goto(origin + '/?topic=t1' + suffix);
     await page.locator('body[data-ready=true]').waitFor();
+    return page;
   };
-  await open('');
-  console.log(engine, await verifyPencilBuild(page, build));
-  await page.keyboard.press('Meta+Enter');
-  const composer = page.locator('#new-message-sheet[open]');
+  const topic = await open('');
+  console.log(engine, await verifyPencilBuild(topic, build));
+  await topic.keyboard.press('Meta+Enter');
+  const composer = topic.locator('#new-message-sheet[open]');
   await composer.locator('#inline-writing-body:focus').waitFor();
-  assert.equal(await page.locator('dialog[open]').count(), 1);
-  await shot('topic');
-  await page.keyboard.press('Escape');
+  assert.equal(await topic.locator('dialog[open]').count(), 1);
+  await shot(topic, 'topic');
+  await topic.keyboard.press('Escape');
   await composer.waitFor({state: 'hidden'});
   console.log('Topic shortcut opened one composer and Escape closed it.');
 
+  const page = await open('&page=' + item);
   let refused;
   await page.route('**/api/command', route => {
     const e = route.request().postDataJSON();
@@ -50,7 +54,6 @@ try {
     return route.fulfill({json: {instance_id: e.instance_id, operation_id: e.operation_id,
       kind: e.kind, status: 'rejected', recorded: false, error: {code: 'FORBIDDEN', message: 'Writing paused.'}}});
   });
-  await open('&page=' + item);
   const sheet = page.locator('#notebook-sheet-dialog[open].notebook-docked');
   await sheet.locator('button.notebook-menu').click();
   await page.locator('.notebook-palette [data-notebook-action="cards"]').click();
@@ -65,8 +68,8 @@ try {
   const paused = await state();
   console.log('Refused card', paused);
   await page.keyboard.press('Meta+Enter');
-  await shot('refused');
-  assert.equal(await composer.count(), 0, 'Command-Return stays in the Notebook');
+  await shot(page, 'refused');
+  assert.equal(await page.locator('#new-message-sheet[open]').count(), 0, 'Command-Return stays in the Notebook');
   assert.deepEqual(await state(), [true, paused[1], true]);
   assert.ok(paused[1].includes('Kept words'));
   const after = await current();
