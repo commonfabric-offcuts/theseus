@@ -72,7 +72,7 @@ FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
 EXTERNAL_DELIVERY_GRACE_MS = 15 * MINUTE_MS
-EXTERNAL_SEAT_RECENT_MS = 24 * 60 * MINUTE_MS
+EXTERNAL_PICKUP_WINDOW_MS = 7 * 24 * 60 * MINUTE_MS
 RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
@@ -1232,6 +1232,7 @@ class Health:
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
+        from .team_activity import READABLE_ACK
         from . import wake_diagnostics
         from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
         now = _now_ms()
@@ -1306,12 +1307,16 @@ class Health:
             if execution is not None: item["execution"] = execution
             if (route is None and execution is None and not item.get("failing") and not item.get("not_answering")
                     and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS):
-                # A hosted seat can lose its pin. Private replies must never change shared Health.
+                # A hosted seat can lose its pin. A fresh public pickup clears
+                # the warning even if an older delivery is still waiting.
                 last = db.execute(
-                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=:agent AND private_to IS NULL "
+                    "SELECT recorded_ms FROM operations INDEXED BY operations_actor_recorded "
+                    "WHERE actor_id=:agent AND recorded_ms>:since AND recorded_ms<=:now AND kind='delivery.ack' "
                     "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent) "
-                    "ORDER BY seq DESC LIMIT 1", {"agent": row["id"]}).fetchone()
-                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
+                    "AND json_extract(outcome,'$.status')='committed' "
+                    f"AND {READABLE_ACK} ORDER BY recorded_ms DESC LIMIT 1",
+                    {"agent": row["id"], "actor": actor, "since": now - EXTERNAL_PICKUP_WINDOW_MS, "now": now}).fetchone()
+                if last is not None and now - last["recorded_ms"] > EXTERNAL_DELIVERY_GRACE_MS:
                     item["external_delivery_overdue"] = True
             agents.append(item)
         workspace_id = self._health_pipeline(db, actor)
