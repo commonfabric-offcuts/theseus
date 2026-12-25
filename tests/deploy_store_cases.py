@@ -466,6 +466,7 @@ class DeployAgainstStoreCases:
         # One the records do not name is built as before.
         self.committed(self.start_of([self.add("Item 3", section="now", size="small")], "t-three"))
 
+    # Keep the historical test ID. Shipped agent Build topics now close as Done (1081).
     def test_a_piece_whose_items_have_all_shipped_is_finished_and_its_topic_ready_for_review(self):
         # 7.2 step 11 (D1): the record of release 23 names items 1 to 4. Release 23's own topic and the piece of item 3
         # are finished, "Shipped in release 23"; the piece of items 4 and 5 still builds item 5, so it and its topic stay
@@ -480,8 +481,13 @@ class DeployAgainstStoreCases:
                                     actor="agent-a"))
         # The outcome's conversation never ends (docs/conversation.md), even when work done there ships.
         conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
-        seven = self.committed(self.command("pipeline.piece_start", {"numbers": [self.add("Item 7", section="now", size="small")],
-                                                                     "topic_id": conversation, "stage_id": "build"}, {"workspace_id": "w1"}))["piece_id"]
+        number = self.add("Item 7", section="now", size="small")
+        self.rejected(self.command("pipeline.piece_start", {"numbers": [number], "topic_id": conversation, "stage_id": "build"},
+                                   {"workspace_id": "w1"}), "PIECE_TOPIC_REQUIRED")
+        # Reproduce a retained pre-632 link in this disposable store, as in test_build_topic_lifecycle_1081.
+        seven = self.committed(self.start_of([number], "t-seven"))["piece_id"]
+        with closing(sqlite3.connect(str(self.path))) as db, db:
+            db.execute("UPDATE pipeline_pieces SET topic_id=? WHERE id=?", (conversation, seven))
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Another", "purpose": "", "team": ["agent-a"]}))
         self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w2"}, {"pipeline_revision": 0}))
         version = self.store.view("owner", "pipeline", {"workspace_id": "w2", "limit": 1})["pipeline"]["version"]
@@ -499,7 +505,7 @@ class DeployAgainstStoreCases:
                          (("build", "shipped", "Shipped in release 23"), ("build", "shipped", "Shipped in release 23"), [("build",)], [("build",)]))
         self.assertEqual(self.sql("SELECT id,state,state_note,state_by FROM topics WHERE id IN ('t1','t-three','t-45','t-six','t-w2') ORDER BY id"),
                          [("t-45", "active", "", None), ("t-six", "done", "Wrapped up early", "agent-a"),
-                          ("t-three", "review", self.live(23), None), ("t-w2", "active", "", None), ("t1", "review", self.live(23), None)])
+                          ("t-three", "done", self.live(23), None), ("t-w2", "active", "", None), ("t1", "done", self.live(23), None)])
         # Nothing reads an open piece as the release once it has shipped, and the other outcome builds its own item 1.
         self.assertEqual(self.live_view()["release_piece"], None)
         self.committed(self.command("pipeline.piece_start", {"numbers": theirs[:1], "topic_id": self.topic_of_w1("t-w2b", workspace="w2"),
@@ -521,7 +527,7 @@ class DeployAgainstStoreCases:
 
     def test_a_release_sharing_its_topic_with_a_piece_whose_item_went_back_leaves_that_topic_open(self):
         # 7.2 step 11 (D1): release 24 is put together in Q's own topic, t-q, and its record names only item 3. Release 24
-        # has shipped, but item 4, combined from Q, went back to building, so Q's topic is not ready for review while item 4 is built there.
+        # has shipped, but item 4, combined from Q, went back to building, so Q's topic is not Done while item 4 is built there.
         release = self.release_24_from_its_own_topic("t-q")
         self.assertTrue(self.record(24, "a" * 40, [3])["recorded"])
         self.assertEqual((self.entries(release)[-1], self.members(release)), (("combine", "shipped", "Shipped in release 24"), [(3, None), (4, "returned")]))
@@ -530,7 +536,7 @@ class DeployAgainstStoreCases:
                                             actor="agent-a"))["piece_id"]
         self.assertEqual(self.topics("t-q"), [("t-q", "active", "")])
         self.assertTrue(self.record(25, "e" * 40, [4])["recorded"])
-        self.assertEqual((self.entries(again)[-1], self.topics("t-q")), (("build", "shipped", "Shipped in release 25"), [("t-q", "review", self.live(25))]))
+        self.assertEqual((self.entries(again)[-1], self.topics("t-q")), (("build", "shipped", "Shipped in release 25"), [("t-q", "done", self.live(25))]))
 
     def test_an_item_a_record_ships_from_a_piece_still_being_built_leaves_it_and_is_never_combined_again(self):
         # Item 3 is built in piece P with item 4 when the record of release 23 names it (a trailer on release 23's commit):
@@ -545,7 +551,7 @@ class DeployAgainstStoreCases:
         self.assertEqual(self.store.view("owner", "pipeline", {"workspace_id": "w1"})["facts"]["next_release"]["items"], [4])
         # Item 4 ships in release 24, and P with it.
         self.assertTrue(self.record(24, "a" * 40, [4])["recorded"])
-        self.assertEqual(self.topics("t-p"), [("t-p", "review", self.live(24))])
+        self.assertEqual(self.topics("t-p"), [("t-p", "done", self.live(24))])
 
     def test_a_piece_whose_combined_item_its_release_left_out_has_not_finished(self):
         # 7.2 step 11 (D1): items 3 and 4 left piece Q when it was combined, and release 24's record names only item 3, so
@@ -553,13 +559,13 @@ class DeployAgainstStoreCases:
         release = self.release_24_from_its_own_topic()
         self.assertTrue(self.record(24, "a" * 40, [3])["recorded"])
         self.assertEqual((self.entries(release)[-1], self.members(release)), (("combine", "shipped", "Shipped in release 24"), [(3, None), (4, "returned")]))
-        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "review", self.live(24)), ("t-q", "active", "")])
+        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "done", self.live(24)), ("t-q", "active", "")])
         again = self.committed(self.command("pipeline.piece_start", {"numbers": [4], "topic_id": "t-q", "stage_id": "build"}, {"workspace_id": "w1"},
                                             actor="agent-a"))["piece_id"]
         self.assertEqual(self.topics("t-q"), [("t-q", "active", "")])
         # Once item 4 ships too, Q and the piece building item 4 are finished, and so is their topic.
         self.assertTrue(self.record(25, "e" * 40, [4])["recorded"])
-        self.assertEqual((self.entries(again)[-1], self.topics("t-q")), (("build", "shipped", "Shipped in release 25"), [("t-q", "review", self.live(25))]))
+        self.assertEqual((self.entries(again)[-1], self.topics("t-q")), (("build", "shipped", "Shipped in release 25"), [("t-q", "done", self.live(25))]))
 
     def test_a_piece_whose_combined_item_was_dropped_from_its_release_finishes_with_the_rest(self):
         # Item 4 was combined from Q into release 24 and dropped there, so it never ships: Q finishes when item 3 does.
@@ -569,7 +575,7 @@ class DeployAgainstStoreCases:
                                     {"item_revision": version}, actor="owner"))
         self.assertEqual(self.members(release), [(3, None), (4, "dropped")])
         self.assertTrue(self.record(24, "a" * 40, [3])["recorded"])
-        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "review", self.live(24)), ("t-q", "review", self.live(24))])
+        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "done", self.live(24)), ("t-q", "done", self.live(24))])
 
     def test_older_records_that_take_every_item_out_of_the_release_end_it_unshipped(self):
         # An older record ends no release (3.4): one naming item 3 leaves release 24 open with item 4, and Q, whose item 4 is
@@ -584,7 +590,7 @@ class DeployAgainstStoreCases:
         self.assertEqual((self.entries(release)[-1], self.members(release)), (("combine", "held", "Its last items shipped in release 6"),
                                                                               [(3, "returned"), (4, "returned")]))
         self.assertEqual((self.live_view()["release_piece"], self.live_view()["candidate_release"]), (None, 24))
-        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "active", ""), ("t-q", "review", self.live(6, "2026-10-02T09:00:00-07:00"))])
+        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "active", ""), ("t-q", "done", self.live(6, "2026-10-02T09:00:00-07:00"))])
         new = self.approved([self.add("Item 5", section="now", size="small")], self.topic_of_w1("t-five"))
         self.assertEqual(self.committed(self.combine([new], topic_id="t-24"))["release_number"], 24)
 
@@ -593,7 +599,7 @@ class DeployAgainstStoreCases:
         self.assertTrue(self.record(5, "a" * 40, [3, 4], source="backfill", at="2026-10-01T09:00:00-07:00")["recorded"])
         self.assertEqual(self.entries(release)[-1], ("combine", "held", "Its last items shipped in release 5"))
         self.assertEqual((self.live_view()["release_piece"], self.live_view()["candidate_release"]), (None, 24))
-        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "active", ""), ("t-q", "review", self.live(5, "2026-10-01T09:00:00-07:00"))])
+        self.assertEqual(self.topics("t-24", "t-q"), [("t-24", "active", ""), ("t-q", "done", self.live(5, "2026-10-01T09:00:00-07:00"))])
 
     # ---- the end of a piece is one rule over the facts, whatever order they come in (3.4, D1, D25) -------------------
 
@@ -632,12 +638,12 @@ class DeployAgainstStoreCases:
 
     def test_a_piece_whose_last_item_is_dropped_after_its_other_item_shipped_has_shipped_whichever_came_first(self):
         # Reviewer's case A: piece P builds items 3 and 4 in t-p. Release 5, recorded late, names item 3, and item 4 is
-        # dropped. Every item P held has shipped or left it and one shipped, so P has shipped and t-p is ready for review (D1), in
+        # dropped. Every item P held has shipped or left it and one shipped, so P has shipped and t-p is Done (D1), in
         # either order; the drop used to end P `dropped` by its own test and leave t-p open when it came last.
         piece = self.committed(self.start_of([self.add("Item %d" % n, section="now", size="small") for n in (3, 4)], "t-p"))["piece_id"]
         self.assert_one_end({"release 5 names 3": lambda: self.backfill(5, [3]), "drop 4": lambda: self.drop(4)},
                             lambda: self.end_of(piece, "t-p"),
-                            (("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)))
+                            (("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)))
 
     def test_a_piece_whose_combined_item_is_dropped_after_its_release_shipped_finishes_whichever_came_first(self):
         # Reviewer's case B: release 24 holds items 3 and 4, combined from Q in t-q. Its record names item 3, and item 4 is
@@ -647,7 +653,7 @@ class DeployAgainstStoreCases:
                              "drop 4": lambda: self.drop(4)},
                             lambda: self.end_of(release, "t-24", "t-q"),
                             (("combine", "shipped", "Shipped in release 24"), (3,),
-                             (("t-24", "review", self.live(24)), ("t-q", "review", self.live(24)))))
+                             (("t-24", "done", self.live(24)), ("t-q", "done", self.live(24)))))
 
     def test_a_release_taken_apart_by_a_return_and_a_drop_ends_held_whichever_came_first(self):
         # D35 and D25 on one release: item 1 goes back to building and item 2 is dropped. The release ends held, saying
@@ -664,7 +670,7 @@ class DeployAgainstStoreCases:
         # Piece P builds items 3, 4 and 6 in t-p while release 23 (items 1 and 2) is held in checks. Releases 5 and 6,
         # recorded late, name items 3 and 6; item 4 is dropped; item 1 goes back to building from the release (D35); item 1
         # is moved below item 5 in Now. In all 120 orders P has shipped, "Shipped in release 6" (the newest record naming
-        # one of its items), t-p is ready for review with it, the release stays open with item 2 and t1 stays open.
+        # one of its items), t-p is Done with it, the release stays open with item 2 and t1 stays open.
         self.recorded("d" * 40, units="failed")
         numbers = [self.add("Item %d" % n, section="now", size="small") for n in (3, 4, 5, 6)]
         self.assertEqual(numbers, [3, 4, 5, 6])
@@ -679,7 +685,7 @@ class DeployAgainstStoreCases:
                                                                                           "from_release": True}, {"workspace_id": "w1"})),
                  "move 1": move}
         self.assert_one_end(facts, lambda: (self.end_of(piece, "t-p"), self.end_of(self.release, "t1")),
-                            ((("build", "shipped", "Shipped in release 6"), (), (("t-p", "review", self.live(6)),)),
+                            ((("build", "shipped", "Shipped in release 6"), (), (("t-p", "done", self.live(6)),)),
                              (("checks", None, ""), (2,), (("t1", "active", ""),))))
 
     def test_turning_releases_on_decides_what_shipped_as_a_record_would_whichever_came_first(self):
@@ -694,11 +700,11 @@ class DeployAgainstStoreCases:
         piece = self.committed(self.start_of(numbers, "t-p"))["piece_id"]
         self.assert_one_end({"releases on": lambda: self.committed(self.on(ships_in_releases=True)), "drop 4": lambda: self.drop(4)},
                             lambda: self.end_of(piece, "t-p"),
-                            (("build", "shipped", "Shipped in release 24"), (), (("t-p", "review", self.live(24)),)))
+                            (("build", "shipped", "Shipped in release 24"), (), (("t-p", "done", self.live(24)),)))
 
     def test_combining_work_into_the_topic_of_a_shipped_piece_keeps_that_topic_open_whichever_came_first(self):
         # Reviewer's case: piece P builds item 3 in t-p; release 5, recorded late, names item 3; approved piece Q (item 4)
-        # is combined as release 24 in t-p. Release 24 is being put together in t-p, so t-p is not ready for review, in either order;
+        # is combined as release 24 in t-p. Release 24 is being put together in t-p, so t-p is not Done, in either order;
         # the record used to close t-p "Shipped in release 5" when it came first, and the combine never opened it again.
         self.assertTrue(self.record(23, SHA, [1, 2])["recorded"])
         three, four = (self.add("Item %d" % n, section="now", size="small") for n in (3, 4))
@@ -710,7 +716,7 @@ class DeployAgainstStoreCases:
 
     def test_new_work_in_the_topic_of_a_shipped_release_keeps_that_topic_open_whichever_came_first(self):
         # Reviewer's case: release 24 holds Q's items 3 and 4 (Q in t-q); its record names both, and item 5 starts in t-q.
-        # Item 5 is being built in t-q, so t-q is not ready for review, in either order; the record used to close t-q when it came
+        # Item 5 is being built in t-q, so t-q is not Done, in either order; the record used to close t-q when it came
         # first, and the start never opened it again.
         self.release_24_from_its_own_topic()
         five = self.add("Item 5", section="now", size="small")
@@ -739,7 +745,7 @@ class DeployAgainstStoreCases:
             return self.end_of(made["release"], "t-24", "t-q"), tuple(self.members(waiting)), tuple(self.members(made["release"]))
         self.assert_one_end({"drop 3": lambda: self.drop(3), "combine Q": combine}, recorded_then_the_end,
                             ((("combine", "shipped", "Shipped in release 24"), (3, 4),
-                              (("t-24", "review", self.live(24)), ("t-q", "review", self.live(24)))),
+                              (("t-24", "done", self.live(24)), ("t-q", "done", self.live(24)))),
                              ((3, "combined"), (4, "combined")), ((3, None), (4, None))))
 
     def test_an_older_record_naming_an_item_dropped_before_its_piece_was_combined_ships_it_from_that_release_whichever_came_first(self):
@@ -764,7 +770,7 @@ class DeployAgainstStoreCases:
     def test_the_state_is_one_whatever_order_starts_combines_a_record_a_drop_and_a_move_come_in(self):
         # Release 23 has shipped. Piece P builds item 6 in t-p, and Q (items 3 and 4, in t-q) is approved. Q is combined as
         # release 24 in t-24; item 5 starts in t-5; release 5, recorded late, names item 6; item 3 is dropped (from Q, or
-        # from release 24); item 5 is moved below item 6. In all 120 orders P has shipped in release 5 and t-p is ready for review with
+        # from release 24); item 5 is moved below item 6. In all 120 orders P has shipped in release 5 and t-p is Done with
         # it, release 24 holds item 4 and keeps t-24 open, t-q stays open while item 4 is in release 24, and t-5 is open
         # with item 5's work.
         self.assertTrue(self.record(23, SHA, [1, 2])["recorded"])
@@ -786,7 +792,7 @@ class DeployAgainstStoreCases:
                  "start 5 in t-5": lambda: self.committed(self.command("pipeline.piece_start", {"numbers": [5], "topic_id": "t-5", "stage_id": "build"},
                                                                        {"workspace_id": "w1"}, actor="agent-a"))}
         self.assert_one_end(facts, lambda: (self.end_of(piece, "t-p"), self.end_of(made["release"], "t-24", "t-q"), tuple(self.topics("t-5"))),
-                            ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)),
+                            ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)),
                              (("combine", None, ""), (4,), (("t-24", "active", ""), ("t-q", "active", ""))), (("t-5", "active", ""),)))
 
     def test_an_item_dropped_and_put_back_before_its_piece_was_combined_is_still_that_pieces_work(self):
@@ -805,11 +811,11 @@ class DeployAgainstStoreCases:
 
     def test_a_release_recorded_with_none_of_its_items_in_a_topic_of_its_own_closes_that_topic(self):
         # Release 24, put together in t-24 from Q's items 3 and 4, is recorded with no items: it has shipped, so t-24, where
-        # nothing else is built, is ready for review; items 3 and 4 went back to building, so Q's topic is not.
+        # nothing else is built, is Done; items 3 and 4 went back to building, so Q's topic is not.
         release = self.release_24_from_its_own_topic()
         self.assertTrue(self.record(24, "a" * 40, [])["recorded"])
         self.assertEqual(self.end_of(release, "t-24", "t-q"), (("combine", "shipped", "Shipped in release 24"), (),
-                                                               (("t-24", "review", self.live(24)), ("t-q", "active", ""))))
+                                                               (("t-24", "done", self.live(24)), ("t-q", "active", ""))))
 
     # ---- a record overtakes the acts it makes impossible: what it names shipped, as if it had come first (3.4, D25) ----
 
@@ -849,14 +855,14 @@ class DeployAgainstStoreCases:
     def test_a_record_naming_an_item_dropped_from_its_piece_ships_that_piece_and_closes_its_topic(self):
         # Review case (a): the deploy takes a record's items from its commits' trailers, so a record can name an item
         # already dropped. Piece P built item 3 alone in t-p; item 3 is dropped, and release 5, recorded late, names it.
-        # Item 3 shipped, so P has shipped and t-p is ready for review, as when the record came first and the drop was refused; the
+        # Item 3 shipped, so P has shipped and t-p is Done, as when the record came first and the drop was refused; the
         # drop used to end P `dropped` for good and leave t-p open while item 3 read as shipped, and the page showed it
         # in Dropped with the dropped glyph.
         piece = self.committed(self.start_of([self.add("Item 3", section="now", size="small")], "t-p"))["piece_id"]
         self.ship_naming([1, 2])
         self.assert_one_end_overtaken({"drop 3": lambda: self.drop_unless_shipped(3), "release 5 names 3": lambda: self.backfill(5, [3])},
                                       lambda: (self.end_of(piece, "t-p"), self.item_shipped(3)),
-                                      ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)), (5, "shipped", False)))
+                                      ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)), (5, "shipped", False)))
 
     def item_shipped(self, number):
         """How the page reads an item: the release it shipped in, its glyph, and whether Dropped lists it."""
@@ -867,7 +873,7 @@ class DeployAgainstStoreCases:
     def test_the_record_of_a_release_naming_an_item_dropped_from_it_keeps_that_item_in_it_and_closes_its_topic(self):
         # Review case (b): release 24 is combined from Q (item 4, t-q) and Q2 (item 3, t-q2) in t-24. Item 4 is dropped from
         # the release, and release 24's record names items 3 and 4: item 4 shipped in release 24, so it stays in that
-        # release and Q's topic is ready for review, as when the record came first. t-q used to stay open with item 4 shipped.
+        # release and Q's topic is Done, as when the record came first. t-q used to stay open with item 4 shipped.
         self.assertTrue(self.record(23, SHA, [1, 2])["recorded"])
         three, four = (self.add("Item %d" % n, section="now", size="small") for n in (3, 4))
         pieces = [self.approved([four], self.topic_of_w1("t-q")), self.approved([three], self.topic_of_w1("t-q2"))]
@@ -876,23 +882,23 @@ class DeployAgainstStoreCases:
         self.assert_one_end_overtaken({"drop 4": lambda: self.drop_unless_shipped(4),
                                        "release 24 names 3 and 4": lambda: self.assertTrue(self.record(24, "a" * 40, [3, 4])["recorded"])},
                                       lambda: self.end_of(release, "t-24", "t-q", "t-q2"),
-                                      (("combine", "shipped", shipped), (3, 4), (("t-24", "review", self.live(24)), ("t-q", "review", self.live(24)), ("t-q2", "review", self.live(24)))))
+                                      (("combine", "shipped", shipped), (3, 4), (("t-24", "done", self.live(24)), ("t-q", "done", self.live(24)), ("t-q2", "done", self.live(24)))))
 
     def test_the_record_of_a_release_emptied_by_drops_it_overtakes_ships_that_release(self):
         # Release 24 (items 3 and 4 from Q in t-q, put together in t-24) loses both items to drops, so it ended and never
         # held its number; release 24's record then names them. It ships release 24 as it would have before the drops: the
-        # release is left `shipped` holding them, both topics are ready for review, and the next release is 25.
+        # release is left `shipped` holding them, both topics are Done, and the next release is 25.
         release = self.release_24_from_its_own_topic()
         shipped = "Shipped in release 24"
         self.assert_one_end_overtaken({"drop 3": lambda: self.drop_unless_shipped(3), "drop 4": lambda: self.drop_unless_shipped(4),
                                        "release 24 names 3 and 4": lambda: self.assertTrue(self.record(24, "a" * 40, [3, 4])["recorded"])},
                                       lambda: (self.end_of(release, "t-24", "t-q"), self.live_view()["release_piece"], self.live_view()["candidate_release"]),
-                                      ((("combine", "shipped", shipped), (3, 4), (("t-24", "review", self.live(24)), ("t-q", "review", self.live(24)))), None, 25))
+                                      ((("combine", "shipped", shipped), (3, 4), (("t-24", "done", self.live(24)), ("t-q", "done", self.live(24)))), None, 25))
 
     def test_the_record_of_the_next_release_ships_the_release_open_though_it_overtakes_a_drop_from_one_emptied_before(self):
         # Release 24's items 3 and 4 are both dropped, so it ended and passed its number on: item 5's piece is combined as
         # release 24 and deployed, and its record names item 5 and, from an older trailer, item 3. The release deployed is
-        # the one it ships; the emptied release only learns where item 3 went, and Q's topic is ready for review. (Had the record come
+        # the one it ships; the emptied release only learns where item 3 went, and Q's topic is Done. (Had the record come
         # before the drops, the combine would have made release 25, refused here as release 24: not the same facts.)
         release = self.release_24_from_its_own_topic()
         five = self.approved([self.add("Item 5", section="now", size="small")], self.topic_of_w1("t-five"))
@@ -902,31 +908,31 @@ class DeployAgainstStoreCases:
         self.assertTrue(self.record(24, "a" * 40, [3, 5])["recorded"])
         shipped = "Shipped in release 24"
         self.assertEqual((self.end_of(release, "t-24", "t-q"), self.end_of(later, "t-25", "t-five")),
-                         ((("combine", "held", "Its items shipped in release 24 or were dropped"), (), (("t-24", "active", ""), ("t-q", "review", self.live(24)))),
-                          (("combine", "shipped", shipped), (5,), (("t-25", "review", self.live(24)), ("t-five", "review", self.live(24))))))
+                         ((("combine", "held", "Its items shipped in release 24 or were dropped"), (), (("t-24", "active", ""), ("t-q", "done", self.live(24)))),
+                          (("combine", "shipped", shipped), (5,), (("t-25", "done", self.live(24)), ("t-five", "done", self.live(24))))))
         self.assertEqual((self.live_view()["release_piece"], self.live_view()["candidate_release"]), (None, 25))
 
     def test_a_release_emptied_by_drops_is_shipped_only_by_the_record_of_its_own_number(self):
         # Release 24 loses items 3 and 4 to drops; release 24 is then recorded naming neither (a hotfix, with no release
         # open), and release 25 names item 3. The emptied release would have been release 24, not 25, so release 25 does
-        # not ship it: it says item 3 shipped in release 25 and item 4 was dropped, and Q's topic is ready for review.
+        # not ship it: it says item 3 shipped in release 25 and item 4 was dropped, and Q's topic is Done.
         release = self.release_24_from_its_own_topic()
         self.drop(3)
         self.drop(4)
         self.assertTrue(self.record(24, "a" * 40, [])["recorded"])
         self.assertTrue(self.record(25, "e" * 40, [3])["recorded"])
         self.assertEqual(self.end_of(release, "t-24", "t-q"), (("combine", "held", "Its items shipped in release 25 or were dropped"), (),
-                                                               (("t-24", "active", ""), ("t-q", "review", self.live(25)))))
+                                                               (("t-24", "active", ""), ("t-q", "done", self.live(25)))))
 
     def test_an_older_record_naming_items_dropped_from_the_release_says_where_they_went(self):
         # Release 5, recorded late, names items 3 and 4, both dropped from release 24: they shipped in release 5, so the
-        # emptied release says so and Q's topic is ready for review, as when the record came first and they left it `returned`.
+        # emptied release says so and Q's topic is Done, as when the record came first and they left it `returned`.
         release = self.release_24_from_its_own_topic()
         self.assert_one_end_overtaken({"drop 3": lambda: self.drop_unless_shipped(3), "drop 4": lambda: self.drop_unless_shipped(4),
                                        "release 5 names 3 and 4": lambda: self.backfill(5, [3, 4])},
                                       lambda: self.end_of(release, "t-24", "t-q"),
                                       (("combine", "held", "Its last items shipped in release 5"), (),
-                                       (("t-24", "active", ""), ("t-q", "review", self.live(5)))))
+                                       (("t-24", "active", ""), ("t-q", "done", self.live(5)))))
 
     def test_a_newer_record_naming_an_item_dropped_after_its_piece_shipped_is_the_release_it_shipped_in(self):
         # P builds items 3 and 4 in t-p; release 5 names item 3, item 4 is dropped, and release 7 names item 4. Every order
@@ -937,7 +943,7 @@ class DeployAgainstStoreCases:
         self.assert_one_end_overtaken({"release 5 names 3": lambda: self.backfill(5, [3]), "drop 4": lambda: self.drop_unless_shipped(4),
                                        "release 7 names 4": lambda: self.backfill(7, [4])},
                                       lambda: self.end_of(piece, "t-p"),
-                                      (("build", "shipped", "Shipped in release 7"), (), (("t-p", "review", self.live(7)),)))
+                                      (("build", "shipped", "Shipped in release 7"), (), (("t-p", "done", self.live(7)),)))
 
     def test_turning_releases_on_overtakes_a_drop_of_an_item_a_record_names(self):
         # Out of releases, release 24's record names item 4 of piece P (items 3 and 4, t-p), which is then dropped, as is
@@ -950,10 +956,10 @@ class DeployAgainstStoreCases:
         self.assert_one_end_overtaken({"releases on": lambda: self.committed(self.on(ships_in_releases=True)),
                                        "drop 4": lambda: self.drop_unless_shipped(4), "drop 3": lambda: self.drop_unless_shipped(3)},
                                       lambda: self.end_of(piece, "t-p"),
-                                      (("build", "shipped", "Shipped in release 24"), (), (("t-p", "review", self.live(24)),)))
+                                      (("build", "shipped", "Shipped in release 24"), (), (("t-p", "done", self.live(24)),)))
 
     def test_turning_releases_back_on_never_takes_back_what_a_piece_shipped(self):
-        # P's item 3 shipped in release 5, so P has shipped and t-p is ready for review. Out of releases item 3 reads as unshipped and is
+        # P's item 3 shipped in release 5, so P has shipped and t-p is Done. Out of releases item 3 reads as unshipped and is
         # dropped and put back; turning releases back on decides P's end again, which only a record overtaking a drop
         # changes, and never from shipped: P and t-p stay as they were.
         self.ship_naming([1, 2])
@@ -964,7 +970,7 @@ class DeployAgainstStoreCases:
         version = self.sql("SELECT version FROM pipeline_items WHERE workspace_id='w1' AND number=3")[0][0]
         self.committed(self.command("pipeline.item_move", {"section": "now"}, {"workspace_id": "w1", "number": 3}, {"item_revision": version}, actor="owner"))
         self.committed(self.on(ships_in_releases=True))
-        self.assertEqual(self.end_of(piece, "t-p"), (("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)))
+        self.assertEqual(self.end_of(piece, "t-p"), (("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)))
 
     def test_an_item_put_back_after_its_drop_is_new_work_whatever_ships_it(self):
         # Item 3 is dropped from P (t-p), put back and built again by P2 (t-p2), which release 5 ships. Only the drop the
@@ -978,7 +984,7 @@ class DeployAgainstStoreCases:
         self.backfill(5, [3])
         self.assertEqual((self.end_of(piece, "t-p"), self.end_of(again, "t-p2")),
                          ((("build", "dropped", ""), (), (("t-p", "active", ""),)),
-                          (("build", "shipped", "Shipped in release 5"), (), (("t-p2", "review", self.live(5)),))))
+                          (("build", "shipped", "Shipped in release 5"), (), (("t-p2", "done", self.live(5)),))))
 
     def test_an_item_put_back_after_its_drop_from_a_release_ships_as_new_work(self):
         # Release 24 (items 3 and 4 from Q) loses both to drops; item 3 is put back and built by P2 in t-p2, and release
@@ -993,7 +999,7 @@ class DeployAgainstStoreCases:
         self.assertTrue(self.record(24, "a" * 40, [3])["recorded"])
         self.assertEqual((self.end_of(release, "t-24", "t-q"), self.end_of(again, "t-p2")),
                          ((("combine", "dropped", ""), (), (("t-24", "active", ""), ("t-q", "active", ""))),
-                          (("build", "shipped", "Shipped in release 24"), (), (("t-p2", "review", self.live(24)),))))
+                          (("build", "shipped", "Shipped in release 24"), (), (("t-p2", "done", self.live(24)),))))
 
     def unless_shipped(self, name, receipt):
         """An act a record makes impossible: applied before the record, refused after it (ITEM_SHIPPED)."""
@@ -1017,14 +1023,14 @@ class DeployAgainstStoreCases:
                  "release 24 names 3": lambda: self.assertTrue(self.record(24, "a" * 40, [3])["recorded"])}
         shipped = "Shipped in release 24"
         self.assert_one_end_overtaken(facts, lambda: (self.end_of(release, "t-24", "t-q"), self.item_shipped(4)),
-                                      ((("combine", "shipped", shipped), (3,), (("t-24", "review", self.live(24)), ("t-q", "review", self.live(24)))), (5, "shipped", False)),
+                                      ((("combine", "shipped", shipped), (3,), (("t-24", "done", self.live(24)), ("t-q", "done", self.live(24)))), (5, "shipped", False)),
                                       orders=[("drop 4", "release 5 names 4", "release 24 names 3"), ("release 5 names 4", "drop 4", "release 24 names 3")])
 
     def test_a_release_never_takes_back_an_item_a_finished_piece_keeps(self):
         # Release 23 (items 1 and 2), held by a failed check, sends both back to building in t-fix and ends. Releases are
         # turned off, the piece in t-fix finishes (a finished piece keeps its items), and releases are turned on again before
         # release 23's record names them. The finished piece keeps them, so release 23 is not shipped holding them: the
-        # record is written, the emptied release says they shipped in release 23, and t1, whose work they were, is ready for review.
+        # record is written, the emptied release says they shipped in release 23, and t1, whose work they were, is Done.
         self.recorded("d" * 40, units="failed")
         self.topic_of_w1("t-fix")
         piece = self.committed(self.command("pipeline.piece_start", {"numbers": [1, 2], "topic_id": "t-fix", "stage_id": "build", "from_release": True},
@@ -1034,7 +1040,7 @@ class DeployAgainstStoreCases:
         self.committed(self.on(ships_in_releases=True))
         self.assertTrue(self.record(23, SHA, [1, 2])["recorded"])
         self.assertEqual((self.end_of(self.release, "t1"), self.members(piece)),
-                         ((("checks", "held", "Its last items shipped in release 23"), (), (("t1", "review", self.live(23)),)), [(1, None), (2, None)]))
+                         ((("checks", "held", "Its last items shipped in release 23"), (), (("t1", "done", self.live(23)),)), [(1, None), (2, None)]))
 
     def test_a_record_naming_none_of_an_emptied_releases_items_never_ships_it(self):
         # Review T2: release 24 (items 3 and 4) loses both to drops, release 5, recorded late, names item 3, and release 24
@@ -1045,14 +1051,14 @@ class DeployAgainstStoreCases:
                  "release 5 names 3": lambda: self.backfill(5, [3]), "release 24 names none": lambda: self.assertTrue(self.record(24, "a" * 40, [])["recorded"])}
         self.assert_one_end_overtaken(facts, lambda: (self.end_of(release, "t-24", "t-q"), self.live_view()["release_piece"], self.live_view()["candidate_release"]),
                                       ((("combine", "held", "Its items shipped in release 5 or were dropped"), (),
-                                        (("t-24", "active", ""), ("t-q", "review", self.live(5)))), None, 25),
+                                        (("t-24", "active", ""), ("t-q", "done", self.live(5)))), None, 25),
                                       orders=[("drop 3", "drop 4", "release 5 names 3", "release 24 names none"),
                                               ("release 5 names 3", "drop 3", "drop 4", "release 24 names none")])
 
     def test_the_record_of_a_release_whose_items_went_back_to_building_ships_that_release_holding_them(self):
         # Review T3: release 23 (items 1 and 2) is held by a failed check; both go back to building in t-fix, and release
         # 23's record (a went-live or kept record written late) names them. A return is refused after the record as a drop
-        # is, so the record wins over it too: release 23 ships holding items 1 and 2, and t1 is ready for review, in either order.
+        # is, so the record wins over it too: release 23 ships holding items 1 and 2, and t1 is Done, in either order.
         self.recorded("d" * 40, units="failed")
         self.applied, self.overtaken = set(), set()
         self.topic_of_w1("t-fix")
@@ -1062,20 +1068,20 @@ class DeployAgainstStoreCases:
         shipped = "Shipped in release 23"
         states = self.in_every_order(facts, lambda: (self.end_of(self.release, "t1"), self.item_shipped(1), self.item_shipped(2),
                                                      self.live_view()["release_piece"], self.live_view()["candidate_release"]))
-        self.assertEqual(list(states), [((("checks", "shipped", shipped), (1, 2), (("t1", "review", self.live(23)),)), (23, "shipped", False),
+        self.assertEqual(list(states), [((("checks", "shipped", shipped), (1, 2), (("t1", "done", self.live(23)),)), (23, "shipped", False),
                                          (23, "shipped", False), None, 24)], states)
         self.assertEqual((self.applied, self.overtaken), ({"return"}, {"return"}))
 
     def test_an_item_dropped_and_put_back_but_never_built_again_ships_from_the_piece_it_was_dropped_from(self):
         # Review T4: piece P builds item 3 alone in t-p; item 3 is dropped (ending P) and put back in Now, as an Undo does,
         # and nothing builds it again before release 5, recorded late, names it. No piece took it since the drop, so the
-        # record overtakes the drop: P has shipped and t-p is ready for review, as when the record came first.
+        # record overtakes the drop: P has shipped and t-p is Done, as when the record came first.
         piece = self.committed(self.start_of([self.add("Item 3", section="now", size="small")], "t-p"))["piece_id"]
         self.ship_naming([1, 2])
         self.assert_one_end_overtaken({"drop 3": lambda: self.drop_unless_shipped(3), "put back 3": lambda: self.put_back_unless_shipped(3),
                                        "release 5 names 3": lambda: self.backfill(5, [3])},
                                       lambda: (self.end_of(piece, "t-p"), self.item_shipped(3)),
-                                      ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)), (5, "shipped", False)),
+                                      ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)), (5, "shipped", False)),
                                       orders=[("drop 3", "put back 3", "release 5 names 3"), ("release 5 names 3", "drop 3", "put back 3")])
 
     def test_a_topic_whose_only_piece_was_dropped_stays_open_whatever_ships_after(self):
@@ -1098,7 +1104,7 @@ class DeployAgainstStoreCases:
 
     def test_a_persons_reopen_or_done_of_a_topic_the_pipeline_closed_stands_against_a_later_record(self):
         # P builds items 3 and 4 in t-p, Q builds 5 and 6 in t-q; 3 and 5 are dropped. Release 5, recorded late, names 4 and
-        # 6, so both pieces have shipped and the pipeline holds both topics shipped, ready for review. The owner reopens t-p and says t-q is done
+        # 6, so both pieces have shipped and the pipeline holds both topics shipped, Done. The owner reopens t-p and says t-q is done
         # in their own words. Release 6, recorded late, names 3 and 5: the drops count for nothing, both pieces shipped in
         # release 6 and the pipeline holds both topics with it, yet each topic keeps the person's word (docs/pipeline.md,
         # "A topic the pipeline holds shipped"; review follow-up 1).
@@ -1109,8 +1115,8 @@ class DeployAgainstStoreCases:
         self.drop(5)
         self.backfill(5, [4, 6])
         self.assertEqual((self.end_of(p, "t-p"), self.end_of(q, "t-q")),
-                         ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "review", self.live(5)),)),
-                          (("build", "shipped", "Shipped in release 5"), (), (("t-q", "review", self.live(5)),))))
+                         ((("build", "shipped", "Shipped in release 5"), (), (("t-p", "done", self.live(5)),)),
+                          (("build", "shipped", "Shipped in release 5"), (), (("t-q", "done", self.live(5)),))))
         for topic, args in (("t-p", {"state": "active"}), ("t-q", {"state": "done", "note": "Wrapped up"})):
             version = self.store.view("owner", "topic", {"topic_id": topic})["topic"]["version"]
             self.committed(self.command("topic.update", args, {"topic_id": topic}, {"topic_revision": version}, actor="owner"))
@@ -1168,15 +1174,14 @@ class DeployAgainstStoreCases:
                 self.assertTrue(left_by == "owner" or by_a_record, "%s: %s left %s by %s" % (said, piece, stage, left_by))
             for topic in db.execute("SELECT t.* FROM topics t WHERE t.id IN (SELECT topic_id FROM pipeline_pieces WHERE workspace_id=?)", (workspace,)):
                 nobodys = topic["state_by"] is None and topic["state_message_id"] is None
-                # The pipeline never says a topic is Done: only a person does.
-                self.assertFalse(nobodys and topic["state"] == "done", "%s: %s is Done by nobody" % (said, topic["id"]))
+                # All the piece topics here are agent-created. Only legacy person-linked topics go to review.
+                self.assertFalse(nobodys and topic["state"] == "review", "%s: %s went to review" % (said, topic["id"]))
                 if topic["id"] in state.done_topics and nobodys:
-                    # Nobody has said anything since the pipeline did: it is Ready for review, live since the release that
-                    # shipped the last of it.
-                    self.assertEqual((topic["state"], topic["state_note"]), ("review", self.live(state.done_topics[topic["id"]], db.execute(
+                    # Core closes the Build topic with the date of the release that shipped the last of its work.
+                    self.assertEqual((topic["state"], topic["state_note"]), ("done", self.live(state.done_topics[topic["id"]], db.execute(
                         "SELECT deployed_at FROM releases WHERE number=?", (state.done_topics[topic["id"]],)).fetchone()[0])), said)
                 elif topic["id"] not in state.done_topics:
-                    self.assertFalse(nobodys and topic["state"] == "review", "%s: %s is held for review by nobody with work left in it" % (said, topic["id"]))
+                    self.assertFalse(nobodys and topic["state"] == "done", "%s: %s is closed by Core with work left in it" % (said, topic["id"]))
 
     def words(self):
         """Every topic's (state, note, who said it, the message that reopened it), and the topics the pipeline holds."""
@@ -1185,7 +1190,7 @@ class DeployAgainstStoreCases:
 
     def assert_a_persons_word_stands(self, said, before, after):
         """A person's word on a topic (docs/pipeline.md, "A topic the pipeline holds shipped"): what they said is what the topic
-        says, and nothing but another person's word changes it afterwards. A Done stands against every write; a reopen
+        says until a new manual decision, message or piece reopens it. A manual Done survives shipment. A reopen
         stands while the pipeline goes on holding the topic (a record naming more of its work, review follow-up 1), lets
         it go, or never held it, and gives way only when the pipeline starts to hold the topic again."""
         (was, held_before), (now, held_after) = before, after
@@ -1221,7 +1226,7 @@ class DeployAgainstStoreCases:
                                       {"item_revision": version}, actor=actor or rng.choice(self.ACTORS)))
 
         def message(topic, ask):
-            """agent-a writes in topic (an ask to the owner when ask); a done topic is reopened by it, said by agent-a."""
+            """An agent post reopens a manual Done and preserves a Build topic closed by Core."""
             before = self.sql("SELECT state,state_note,state_by,state_message_id FROM topics WHERE id=?", (topic,))[0]
             args = self.owner_question() if ask else {
                 "body": "Still on it", "divergence_reason": "Separate work has started in this topic."}
@@ -1229,7 +1234,8 @@ class DeployAgainstStoreCases:
             if not taken(receipt):
                 return None
             sent = receipt["result"]["message_id"]
-            self.said[topic] = ("active", "Reopened by a new message", "agent-a", sent) if before[0] == "done" else tuple(before)
+            manual_done = before[0] == "done" and (before[2] is not None or before[3] is not None)
+            self.said[topic] = ("active", "Reopened by a new message", "agent-a", sent) if manual_done else tuple(before)
             return sent
 
         def enter(piece, stage, left_outcome, actor):
@@ -1294,9 +1300,14 @@ class DeployAgainstStoreCases:
                 args = {}
             if not ready:
                 return False
-            return taken(self.command("pipeline.piece_start", dict({"numbers": rng.sample(ready, min(len(ready), rng.choice((1, 2, 2, 3)))),
-                                                                    "topic_id": rng.choice(w2_topics if kind == "w2 start" else topics), "stage_id": "build"}, **args),
-                                      {"workspace_id": "w2" if kind == "w2 start" else "w1"}, actor=rng.choice(self.ACTORS)))
+            numbers = rng.sample(ready, min(len(ready), rng.choice((1, 2, 2, 3))))
+            topic = rng.choice(w2_topics if kind == "w2 start" else topics)
+            was_done = self.sql("SELECT state FROM topics WHERE id=?", (topic,))[0][0] == "done"
+            started = taken(self.command("pipeline.piece_start", dict(args, numbers=numbers, topic_id=topic, stage_id="build"),
+                                         {"workspace_id": "w2" if kind == "w2 start" else "w1"}, actor=rng.choice(self.ACTORS)))
+            if started and was_done:
+                self.said[topic] = ("active", "", None, None)
+            return started
         if kind == "approve":
             building = [piece for piece in pieces if piece[2] == "build"]
             if not building:
