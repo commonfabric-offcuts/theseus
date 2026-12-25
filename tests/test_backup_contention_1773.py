@@ -101,11 +101,17 @@ class BackupContentionCase(unittest.TestCase):
         evidence = self.refused(lambda: self.trace([(0, 5, 0), (3, 6, 0), (5, 5, 0)]))
         self.assert_metrics(evidence, 5, 5, 3, 0, 0)
 
-    def test_flat_and_increasing_counts_each_expire_without_busy(self):
-        for delta in (0, 64):
-            with self.subTest(delta=delta):
-                steps = [(i, 0, 195 + delta*i) for i in range(7)]
-                self.assert_metrics(self.refused(lambda: self.trace(steps)), 6, 0, 0, 5, 6)
+    def test_flat_counts_expire_without_busy(self):
+        steps = [(i, 0, 195) for i in range(7)]
+        self.assert_metrics(self.refused(lambda: self.trace(steps)), 6, 0, 0, 5, 6)
+
+    def test_increasing_counts_expire_without_busy(self):
+        steps = [(i, 0, 195 + 64*i) for i in range(7)]
+        self.assert_metrics(self.refused(lambda: self.trace(steps)), 6, 0, 0, 5, 6)
+
+    def test_initial_busy_can_recover_before_slow_progress(self):
+        result = self.trace([(0, 5, 0), (4, 0, 500), (25, 0, 400)])
+        self.assert_metrics(result, 25, 4, 1, 0, 0)
 
     def test_busy_cannot_reset_stall_or_supply_a_false_baseline(self):
         steps = [(0, 0, 195), (1, 0, 195), (3, 5, 900), (4, 0, 195), (6, 0, 131)]
