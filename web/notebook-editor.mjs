@@ -50,19 +50,14 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
-  let rail;
   function placeByList() {
-    rail = node('div', 'notebook-card-tools');
-    rail.append(bar);
-    page.list.after(rail);
-    // A click near the bottom opens in place. Keep the line under the
-    // pointer visible without scrolling it up behind the toolbar.
+    page.list.after(bar);
+    // A click opens in place, even in the viewport's bottom line.
     const caret = caretRect(field) ?? field.getBoundingClientRect();
     const tools = bar.getBoundingClientRect();
-    if (caret.bottom > tools.top && caret.top < tools.bottom) {
-      rail.classList.add('above');
-      page.list.before(rail);
-    }
+    // The first card can itself start at the bottom. Use the viewport
+    // edge rather than the list's top, which would cover that same card.
+    if (caret.bottom > tools.top && caret.top < tools.bottom) bar.classList.add('above');
   }
-  return {bar, paint, placeByList, dispose() { rail?.remove(); tools.marks.dispose(); field.dispose(); }};
+  return {bar, paint, placeByList, dispose() { bar.remove(); tools.marks.dispose(); field.dispose(); }};
 }

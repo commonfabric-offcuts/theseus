@@ -83,9 +83,9 @@ function reveal(field, host, bar) {
   }
   // On a full page the tools stick to the viewport edge. The inline
   // sheet toolbar scrolls with its card and never covers the caret.
-  if (bar && !bar.hidden && bar.parentElement?.classList.contains('notebook-card-tools')) {
+  if (bar && !bar.hidden && bar.parentElement === host) {
     const rect = bar.getBoundingClientRect();
-    if (bar.parentElement.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
+    if (bar.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
     else area.bottom = Math.min(area.bottom, rect.top);
   }
   const owner = scroller ?? doc.scrollingElement;

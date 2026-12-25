@@ -1781,11 +1781,13 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
-.notebook-card-tools{position:sticky;bottom:0;z-index:2}
-.notebook-card-tools.above{top:0;bottom:auto;height:0;margin-bottom:-.6rem}
-.notebook-card-tools>.notebook-editor-bar:not([hidden]){
-  background:var(--panel);
+.deck-page>.notebook-editor-bar:not([hidden]){
+  position:sticky;bottom:0;z-index:2;background:var(--panel);
   border-top:1px solid var(--line);padding:.5rem
+}
+.deck-page>.notebook-editor-bar.above:not([hidden]){
+  position:fixed;inset:0 0 auto;max-width:46rem;margin-inline:auto;
+  border-top:0;border-bottom:1px solid var(--line)
 }
 /* A changing save message must not anchor the document to the editor. */
 .deck-page:has(.deck-writing>.notebook-rendered){overflow-anchor:none}
