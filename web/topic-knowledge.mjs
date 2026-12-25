@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { finishPaint, finishUnpainted, loadTimedModule, timingCall } from './action-timing.mjs';
 import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
@@ -115,8 +116,8 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -237,7 +238,7 @@ export class TopicKnowledge {
     return button;
   }
 
-  active() { return !this.abort.signal.aborted && this.current(); }
+  active() { return !this.abort.signal.aborted && !this.wikiWriting?.api?.signedOut && this.current(); }
 
   async view(name, args, current = () => this.active()) {
     return this.read(name, args, this.abort.signal, current);
@@ -515,12 +516,12 @@ export class TopicKnowledge {
         suggestion: from && !restoring ? { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name } : null,
         read: this.view.bind(this), envelope: this.envelope, send: this.send, restoreFocus: from?.restoreFocus,
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
-        openWiki: (wiki, pageId, source) => {
+        openWiki: (wiki, pageId, source, requested) => {
           const destination = from?.workspaceId ? { ...wiki, workspace_id: from.workspaceId } : wiki;
           if (from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id) {
             return from.created(destination);
           }
-          return this.openWiki(destination, pageId, Boolean(pageId));
+          return this.openWiki(destination, pageId, Boolean(pageId), requested);
         },
         reopen: async () => {
           const activeSource = from?.current();
@@ -632,6 +633,7 @@ export class TopicKnowledge {
         factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
+          editorActions: this.editorActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
             destinations: this.destinations, layout,
             fieldsFact: id => frame.fieldTable?.facts.get(id),
@@ -1319,9 +1321,11 @@ export class TopicKnowledge {
     let receipt, error;
     try {
       receipt = await this.send(operation);
-      if (receipt.status === 'committed' && receipt.operation_id === operation.operation_id &&
+      const exact = receipt?.instance_id === operation.instance_id && receipt?.kind === operation.kind &&
+        receipt?.operation_id === operation.operation_id;
+      if (exact && receipt.status === 'committed' && receipt.recorded === true &&
           receipt.result?.fact_id) return { ok: true };
-      if (receipt.status === 'committed') receipt = null;
+      if (!exact || receipt.status === 'committed' || receipt.error?.code === 'REQUEST_UNCONFIRMED') receipt = null;
     } catch (failure) { error = failure; }
     const { kind, why } = notTaken({ error, receipt });
     const retry = ['unconfirmed', 'unreached', 'busy', 'restarted'].includes(kind);
@@ -1329,8 +1333,41 @@ export class TopicKnowledge {
     return { retry, conflict: kind === 'conflict', message: message + (retry ? '. Retry the same change.' : '.') };
   }
 
+  // Only fact editors survive a page run. Other card and Wiki actions keep
+  // their existing lifetime within the current page.
+  get pendingEditors() { return this.editorActions ?? this.pendingActions; }
+
+  // A replacement editor offers an explicit check of a dismissed request.
+  // It never submits a second command while the first answer is outstanding.
+  async editorWrite(key, operation, current) {
+    let attempt = this.pendingEditors.get(key);
+    if (!attempt?.completion) {
+      attempt = { command: operation, completion: this.write(operation) };
+      this.pendingEditors.set(key, attempt);
+    }
+    const result = await attempt.completion;
+    if (current() && this.pendingEditors.get(key) === attempt) {
+      if (result.retry) attempt.completion = null;
+      else this.pendingEditors.delete(key);
+    }
+    return result;
+  }
+
+  watchEditor(dialog, opener, dispose) {
+    // Native close is queued. A new sheet can already own focus by then.
+    dialog.addEventListener('close', () => {
+      dispose?.();
+      dialog.remove();
+      if (this.dialog !== dialog) return;
+      this.dialog = null;
+      if (this.active() && opener?.isConnected && !this.doc.querySelector('dialog[open]'))
+        opener.focus({ preventScroll: true });
+    }, { once: true });
+    return () => this.active() && this.dialog === dialog && dialog.open;
+  }
+
   link(fact) {
-    if (this.dialog) return;
+    if (this.dialog?.open) return;
     const opener = this.doc.activeElement;
     const dialog = this.dialog = this.node('dialog', 'knowledge-editor');
     const form = this.node('form', 'knowledge-form');
@@ -1354,42 +1391,43 @@ export class TopicKnowledge {
     form.append(label, status, buttons);
     dialog.append(form);
     this.host.append(dialog);
-    let operation;
     const key = fact.fact_id + ':link';
-    if (this.pendingActions.get(key)?.command) {
-      operation = this.pendingActions.get(key).command;
-      save.textContent = 'Retry link';
+    const pending = this.pendingEditors.get(key);
+    let operation = pending?.command;
+    const current = this.watchEditor(dialog, opener);
+    if (operation) {
+      save.textContent = 'Check link';
+      status.textContent = checkPendingChange;
+      placeholder.value = operation.args.target_id;
+      placeholder.textContent = 'Original destination';
+      save.disabled = false;
     }
-    dialog.addEventListener('cancel', event => { if (save.disabled && operation) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-      this.dialog = null;
-      dialog.remove();
-      if (this.active()) opener?.focus({ preventScroll: true });
-    }, { once: true });
     form.onsubmit = async event => {
       event.preventDefault();
-      if (!this.active() || save.disabled || (!operation && !list.value)) return;
+      if (!current() || save.disabled || (!operation && !list.value)) return;
       operation ??= this.command('link', fact, { rel: 'linked_into', target_kind: 'workspace', target_id: list.value });
-      this.pendingActions.set(key, { command: operation });
-      list.disabled = cancel.disabled = save.disabled = true;
+      list.disabled = save.disabled = true;
       status.textContent = 'Linking…';
-      const result = await this.write(operation);
-      if (!result.retry) this.pendingActions.delete(key);
-      if (!this.active() || this.dialog !== dialog) return;
+      const result = await this.editorWrite(key, operation, current);
+      if (!current()) return;
       if (result.ok || result.conflict) {
         dialog.close();
         void this.showCard(fact.fact_id, this.cardOpener);
         return;
       }
-      status.textContent = result.message;
-      if (!result.retry) operation = null;
-      list.disabled = Boolean(operation);
-      cancel.disabled = save.disabled = false;
-      save.textContent = result.retry ? 'Retry link' : 'Link fact';
+      status.textContent = result.retry ? checkPendingChange : result.message;
+      if (!result.retry) {
+        operation = null;
+        placeholder.value = '';
+        placeholder.textContent = 'Choose an outcome';
+      }
+      save.disabled = !operation && list.options.length === 1;
+      list.disabled = Boolean(operation) || save.disabled;
+      save.textContent = result.retry ? 'Check link' : 'Link fact';
     };
     dialog.showModal();
     void Promise.resolve().then(() => this.destinations()).then(outcomes => {
-      if (!this.active() || this.dialog !== dialog) return;
+      if (!current()) return;
       for (const outcome of outcomes ?? []) {
         if (outcome.id === fact.outcome.id) continue;
         const choice = this.node('option', '', outcome.title);
@@ -1397,24 +1435,30 @@ export class TopicKnowledge {
         list.append(choice);
       }
       if (operation) {
+        placeholder.value = '';
+        placeholder.textContent = 'Choose an outcome';
         list.value = operation.args.target_id;
         if (!list.value) {
           placeholder.value = operation.args.target_id;
           placeholder.textContent = 'Original destination';
           list.value = placeholder.value;
         }
+        return;
       }
-      save.disabled = !operation && list.options.length === 1;
-      list.disabled = Boolean(operation) || save.disabled;
-      status.textContent = save.disabled ? 'There is no other open outcome available.' : '';
+      list.disabled = save.disabled = list.options.length === 1;
+      if (status.textContent === 'Loading outcomes…')
+        status.textContent = save.disabled ? 'There is no other open outcome available.' : '';
     }).catch(error => {
-      if (this.active() && this.dialog === dialog)
+      if (current() && !operation)
         status.textContent = error.message || 'Couldn’t load the outcomes.';
     });
   }
 
   edit(fact = null) {
-    if (this.dialog) return;
+    if (this.dialog?.open) return;
+    const key = fact ? fact.fact_id + ':supersede' : this.topic.id + ':add';
+    const pending = this.pendingEditors.get(key);
+    let operation = pending?.command, basis = fact;
     const opener = this.doc.activeElement;
     const dialog = this.dialog = this.node('dialog', 'knowledge-editor');
     const form = this.node('form', 'knowledge-form');
@@ -1430,11 +1474,11 @@ export class TopicKnowledge {
       wrap.append(label, input);
       return { wrap, input };
     };
-    const subject = field('Subject', fact?.subject);
-    const words = field('Fact', fact?.words);
+    const subject = field('Subject', operation?.args.subject ?? fact?.subject);
+    const words = field('Fact', operation?.args.words ?? fact?.words);
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
-    const sources = this.sourcePicker(fact?.workspace_id ?? this.topic?.workspace_id);
+    const sources = this.sourcePicker(fact?.workspace_id ?? this.topic?.workspace_id, operation?.args.sources);
     const cancel = this.button('Cancel', () => dialog.close(), 'knowledge-outline');
     const save = this.node('button', 'knowledge-primary', fact ? 'Save correction' : 'Add fact');
     save.type = 'submit';
@@ -1448,17 +1492,15 @@ export class TopicKnowledge {
     });
     dialog.append(form);
     this.host.append(dialog);
-    let operation = null, sending = false, basis = fact;
-    dialog.addEventListener('cancel', event => { if (sending || operation) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-      this.dialog = null;
-      sources.dispose();
-      dialog.remove();
-      if (this.active() && opener?.isConnected) opener.focus({ preventScroll: true });
-    }, { once: true });
+    const current = this.watchEditor(dialog, opener, sources.dispose);
+    if (operation) {
+      subject.input.disabled = words.input.disabled = sources.host.disabled = true;
+      save.textContent = 'Check fact';
+      status.textContent = checkPendingChange;
+    }
     form.onsubmit = async event => {
       event.preventDefault();
-      if (sending || !this.active()) return;
+      if (save.disabled || !current()) return;
       if (!operation) {
         const pointers = sources.value({ required: true });
         if (!pointers) return;
@@ -1469,14 +1511,11 @@ export class TopicKnowledge {
         const args = { subject: subject.input.value.trim(), words: words.input.value.trim(), sources: pointers };
         operation = this.command(basis ? 'supersede' : 'add', basis, args);
       }
-      sending = true;
       save.disabled = true;
-      cancel.disabled = true;
       subject.input.disabled = words.input.disabled = sources.host.disabled = true;
       status.textContent = 'Saving…';
-      const result = await this.write(operation);
-      if (!this.active() || this.dialog !== dialog) return;
-      sending = false;
+      const result = await this.editorWrite(key, operation, current);
+      if (!current()) return;
       if (result.ok) {
         operation = null;
         dialog.close();
@@ -1484,19 +1523,19 @@ export class TopicKnowledge {
         void this.load({ reset: true });
         return;
       }
-      status.textContent = result.message;
+      status.textContent = result.retry ? checkPendingChange : result.message;
       save.disabled = false;
       if (result.retry) {
-        save.textContent = 'Retry save';
+        save.textContent = 'Check fact';
       } else {
         operation = null;
-        cancel.disabled = false;
+        save.textContent = fact ? 'Save correction' : 'Add fact';
         subject.input.disabled = words.input.disabled = sources.host.disabled = false;
-        if (result.conflict) {
+        if (result.conflict && basis) {
           save.disabled = true;
           try {
             const latest = await this.readFact(basis.fact_id);
-            if (!this.active() || this.dialog !== dialog) return;
+            if (!current()) return;
             if (['current', 'wrong'].includes(latest.state)) {
               basis = latest;
               status.textContent = 'This fact changed. Review your correction and save again.';
@@ -1505,7 +1544,7 @@ export class TopicKnowledge {
               status.textContent = 'This version has closed. Your correction is still here to copy.';
             }
           } catch {
-            if (!this.active() || this.dialog !== dialog) return;
+            if (!current()) return;
             status.textContent = 'Couldn’t read the latest version. Try again.';
             save.disabled = false;
           }
@@ -1513,10 +1552,10 @@ export class TopicKnowledge {
       }
     };
     dialog.showModal();
-    subject.input.focus();
+    (operation ? save : subject.input).focus();
   }
 
-  sourcePicker(workspaceId) {
+  sourcePicker(workspaceId, initial = []) {
     const host = this.node('fieldset', 'knowledge-picker');
     host.append(this.node('legend', '', 'Source'));
     const kind = this.node('select', '');
@@ -1555,7 +1594,7 @@ export class TopicKnowledge {
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
     const kept = this.node('div', 'knowledge-picker-kept');
-    let selected = [];
+    let selected = [...initial];
     let timer, request = 0, searchAbort;
     const paint = () => {
       kept.replaceChildren();
