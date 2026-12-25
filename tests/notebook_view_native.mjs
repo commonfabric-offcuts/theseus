@@ -66,17 +66,3 @@ export async function showFeed(p, until) {
     await selectTab(p, until, '[role=tab][aria-controls=messages]', '#messages');
   }
 }
-
-export const notebookRail = '#things .things-sec[data-key="notebook"]';
-export const topicRow = id => `${notebookRail} a[data-page-id="${id}"]`;
-
-export async function showTopicRail(p, until) {
-  await showFeed(p, until);
-  if (await p.evaluate("!matchMedia('(min-width:1181px)').matches && !document.documentElement.hasAttribute('data-things-open')")) {
-    await until(() => p.evaluate("document.querySelector('#things-open')?.checkVisibility()"), 'the topic rail control shows');
-    await p.point('#things-open');
-  }
-  await until(() => p.evaluate(`document.querySelector('${notebookRail}')?.checkVisibility()`), 'the topic rail lists its Notebook');
-  if (!await p.evaluate(`document.querySelector('${notebookRail}').open`)) await p.point(notebookRail + ' > summary');
-  assert.equal(await p.evaluate("document.querySelectorAll('#things .things-scope').length"), 0, 'the rail is scoped to the topic');
-}

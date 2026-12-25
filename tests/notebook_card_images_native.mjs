@@ -385,12 +385,13 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       const excerpt = await p.evaluate(`(()=>{
         const visible=[...document.querySelectorAll('${panel}')].find(n=>n.querySelector('.topic-pin-heading')?.textContent==='Excerpt images');
         const preview=visible.querySelector('.topic-pin-preview');
-        return {headings:[...preview.querySelectorAll('.md-heading,h2')].map(h=>h.textContent),text:preview.textContent};
+        return {headings:[...preview.querySelectorAll('.md-heading,h2')].map(h=>h.textContent),text:preview.textContent,webImage:Boolean(preview.querySelector('img[src*="example.invalid"]'))};
       })()`);
       assert.deepEqual(excerpt.headings,['Shown','Gone','Words']);
       assert.ok(excerpt.text.includes('An image from the page.'));
       assert.ok(excerpt.text.includes(`![code.png](attachment:${id}-media-0)`),'code stays literal');
-      assert.ok(excerpt.text.includes('![web.png](https://example.invalid/web.png)'),'web image stays literal');
+      assert.ok(excerpt.text.includes('!web.png') && !excerpt.text.includes('🖼 web.png'),'external Markdown stays text in the preview');
+      assert.equal(excerpt.webImage,false,'the external image is never embedded');
       for (const name of ['wide.png','gone.png']) {
         assert.ok(excerpt.text.includes('🖼 '+name),`${label}: the image line shows the glyph and ${name}`);
         assert.ok(!excerpt.text.includes(`![${name}](attachment:`),'no attachment markup in an image line');
