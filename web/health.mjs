@@ -110,6 +110,8 @@ function mailWatcherPhrase(watcher, now) {
 
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
+const externalDeliveryOverdue = agent => agent.external_delivery_overdue === true && Number.isInteger(agent.waiting_since_ms);
+
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
   const problems = [];
   const alert = answer.host_attention;
@@ -176,6 +178,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   for (const agent of agents.filter(agent => agent.not_answering && !agent.failing)) {
     const item = agent.not_answering;
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
+  }
+  for (const agent of agents) {
+    if (externalDeliveryOverdue(agent)) {
+      problems.push(`${actorName(agent)} hasn't picked up its messages since ${at(agent.waiting_since_ms, now)}, so its watcher may have stopped.`);
+    }
   }
   const machine = answer.machine;
   if (overloaded(machine)) {
@@ -267,8 +274,10 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
-    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+  const overdue = externalDeliveryOverdue(agent);
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue ? ' · not picking up messages' : ''}${replaced ? ' · context replaced' : ''}`, details,
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
+    bad: Boolean(agent.failing || agent.not_answering || overdue) };
 }
 
 // Settings can find the standard rows before the first Health read. Conditional
