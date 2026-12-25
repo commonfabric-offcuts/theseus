@@ -3069,17 +3069,13 @@ def main():
                         # pipeline.* command fenced on the revision that sender reads
                         # now. "sender": "agent" is the fixture's agent, on w1's team;
                         # otherwise the person, w1's owner. With "ask", the sender
-                        # first asks the person in t1, as an owner-gated stage needs.
+                        # first asks the person in the piece's topic, as an owner-gated stage needs.
                         kind, operation, target = request["kind"], request["operation_id"], request["target"]
                         assert kind.startswith("pipeline."), kind
                         selected = request.get("sender")
                         sender = on_team(operation) if selected == "agent" else actor if selected in (None, "person") else selected
                         args, workspace = dict(request.get("args") or {}), request.get("workspace_id", "w1")
-                        if request.get("ask"):
-                            fields = ask_fields(request, request["ask"], sender)
-                            fields.setdefault("divergence_reason", "A separate pipeline stage needs owner review.")
-                            asked = command("message.post", operation + "-ask", fields, {"topic_id": "t1"}, sender=sender)
-                            args["ask_message_id"] = asked["result"]["message_id"]
+                        ask_topic = args.get("topic_id", "t1")
                         if kind in ("pipeline.configure", "pipeline.stages_set"):
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "limit": 1})["pipeline"]
                             expected = {"pipeline_revision": current["version"] if current else 0}
@@ -3092,9 +3088,15 @@ def main():
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})
                             open_pieces = current["pieces"] + ([current["release_piece"]] if current["release_piece"] else [])
                             [piece] = [piece for piece in open_pieces if piece["id"] == target["piece_id"]]
+                            ask_topic = piece["topic"]["id"]
                             expected = {"piece_revision": piece["version"]}
                         else:
                             expected = {}
+                        if request.get("ask") and "ask_message_id" not in args:
+                            fields = ask_fields(request, request["ask"], sender)
+                            fields.setdefault("divergence_reason", "A separate pipeline stage needs owner review.")
+                            asked = command("message.post", operation + "-ask", fields, {"topic_id": ask_topic}, sender=sender)
+                            args["ask_message_id"] = asked["result"]["message_id"]
                         if "at_ms" in request:
                             # The isolated test clock supplies historical stage durations to the real pipeline commands.
                             from unittest.mock import patch

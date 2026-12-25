@@ -92,7 +92,13 @@ class BrowserControlTests(FixtureCase):
         setup("stages_set", stages=[{"stage_id": "build", "name": "Build"},
                                     {"stage_id": "review", "name": "Review", "gate": {"owner": True}}])
         number = setup("item_add", title="Check road", section="now", size="small", sources=[{"note": "Trip"}])["number"]
-        piece = setup("piece_start", numbers=[number], topic_id="t1", stage_id="build")["piece_id"]
+        # A person opened t1. Core only accepts an agent's topic for a piece.
+        refused = self.control("pipeline", kind="pipeline.piece_start", operation_id="person-topic", target=work,
+                               args={"numbers": [number], "topic_id": "t1", "stage_id": "build"}, refusable=True)
+        self.assertEqual(refused["error"]["code"], "PERSON_TOPIC")
+        self.piece_topic = self.committed("source_start", operation_id="road", message_id=self.ready["sources"][0]["id"],
+                                          title="Road review", body="Check the route.")["topic"]["id"]
+        piece = setup("piece_start", numbers=[number], topic_id=self.piece_topic, stage_id="build")["piece_id"]
         return dict(kind="pipeline.stage_enter", target={"piece_id": piece}, sender="agent",
                     args={"stage_id": "review", "left_outcome": "approved"})
 
@@ -100,8 +106,11 @@ class BrowserControlTests(FixtureCase):
         gate = self.review_gate()
         refused = self.control("pipeline", operation_id="no-ask", refusable=True, **gate)
         self.assertEqual(refused["error"]["code"], "ASK_REQUIRED")
+        explicit = dict(gate, args=dict(gate["args"], ask_message_id=self.ready["sources"][0]["id"]))
+        refused = self.control("pipeline", operation_id="wrong-ask", ask="Ready?", refusable=True, **explicit)
+        self.assertEqual(refused["error"]["code"], "ASK_REQUIRED")
         self.committed("pipeline", operation_id="review", ask="Is the route clear?", **gate)
-        ask = self.last_message("t1")
+        ask = self.last_message(self.piece_topic)
         self.assertEqual((ask["intent"], ask["body"]), ("ask", "Is the route clear?"))
         self.assertEqual(ask["question"]["choice_rows"][0]["options"], ["Yes", "No"])
 
@@ -115,4 +124,4 @@ class BrowserControlTests(FixtureCase):
             self.control("pipeline", operation_id="no-choices", ask="Ready?", ask_wait=None, **gate)
         self.committed("pipeline", operation_id="permission", ask="May I start?", go_ahead=True,
                        divergence_reason="A separate road review.", **gate)
-        self.assertTrue(self.last_message("t1")["go_ahead"])
+        self.assertTrue(self.last_message(self.piece_topic)["go_ahead"])
