@@ -27,10 +27,14 @@ class BrowserControlTests(FixtureCase):
 
     def test_birth_preserves_existing_cover(self):
         root, reply = self.covered_root()
-        result = self.committed("stack_act", operation_id="road-birth", kind="stack.birth",
-                                sender=self.ready["agent"], message_id=root, args={
-                                    "reply_id": reply, "nature": "Question", "done_when": "The road is checked.",
-                                })
+        birth = dict(kind="stack.birth", message_id=root, args={
+            "reply_id": reply, "nature": "Question", "done_when": "The road is checked.",
+        })
+        # Only the owner reads the payload's choice context. That lookup must
+        # succeed before Core can refuse the wrong responder and accept the agent.
+        refused = self.control("stack_act", operation_id="owner-birth", sender=self.ready["actor"], **birth)
+        self.assertEqual(refused["error"]["code"], "NOT_FIRST_RESPONDER")
+        result = self.committed("stack_act", operation_id="road-birth", sender=self.ready["agent"], **birth)
         self.assertEqual(result["cover_revision"], 2)
         self.assertEqual(result["cover"]["stands"], "Road checked.")
         self.assertEqual(result["cover"]["birth"]["done_when"], "The road is checked.")
@@ -69,6 +73,10 @@ class BrowserControlTests(FixtureCase):
         self.assertEqual((tell["intent"], tell["body"]), ("tell", "The pass is open."))
         self.assertIsNone(tell.get("question"))
         self.assertEqual(self.view("attention", {"workspace_id": "w1"})[1]["waiting_outcomes"]["count"], 1)
+
+        self.committed("agent_message", operation_id="answer", sender="person", topic_id=asked["topic_id"],
+                       whole_topic=True, body="It is open.", post_args={"reply_to": ask["id"]})
+        self.assertEqual(self.view("attention", {"workspace_id": "w1"})[1]["waiting_outcomes"]["count"], 0)
 
     def test_elsewhere_keeps_explicit_choices_and_permission(self):
         wait = {"root_id": None, "cover_revision": 0, "questions": [
