@@ -57,6 +57,7 @@ async function check(kind) {
       const sample = await page.evaluate(label => {
         const box = el => Math.round(el.getBoundingClientRect().bottom);
         const dock = document.querySelector('#inline-composer'), field = document.querySelector('#inline-writing-body');
+        const status = document.querySelector('#inline-save-state');
         const last = [...document.querySelectorAll('#messages > .dm-bubble')].at(-1);
         const send = document.querySelector('#inline-send'), rect = send.getBoundingClientRect();
         return {label,y:scrollY, moves:window.moves.splice(0), height:innerHeight,top:visualViewport.offsetTop,
@@ -68,7 +69,10 @@ async function check(kind) {
           listTop:Math.round(document.querySelector('#messages').getBoundingClientRect().top),
           length:field.value.length, caret:field.selectionEnd,
           below:field.scrollHeight - field.clientHeight - field.scrollTop,
-          saves:window.saves.splice(0), status:document.querySelector('#inline-save-state').dataset.save};
+          saves:window.saves.splice(0), status:status.dataset.save,
+          saveText:status.textContent, saveLabel:status.getAttribute('aria-label'),
+          saveTime:!!status.parentElement.querySelector('time.save-time'),
+          saveRow:!!status.parentElement.getClientRects().length};
       },label);
       report.states.push(sample);
       return sample;
@@ -94,9 +98,32 @@ async function check(kind) {
     await state('first',150);
     await shot('saving');
     await field.press('Shift+Enter');
-    await page.keyboard.insertText('Next line');
-    await state('line',200);
-    const draft = await field.inputValue();
+    // A quiet DM has no saving or saved label. Match the complete draft, not
+    // an earlier autosave of the tall setup text or the first keystroke.
+    const draft = (await field.inputValue()) + 'Next line';
+    const finishTyping = async () => {
+      await page.keyboard.insertText('Next line');
+      await state('line',200);
+      assert.equal(await field.inputValue(),draft);
+    };
+    const [response] = await Promise.all([
+      page.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== '/api/command') return false;
+        const command = response.request().postDataJSON();
+        return command.kind === 'draft.save' && command.args.topic_id === data.dm && command.args.body === draft;
+      }),
+      finishTyping(),
+    ]);
+    const command = response.request().postDataJSON(), receipt = await response.json();
+    report.save = {kind:receipt.kind, recorded:receipt.recorded, status:receipt.status,
+      revision:receipt.result?.draft_revision, length:draft.length};
+    assert.equal(receipt.kind,'draft.save');
+    assert.equal(receipt.operation_id,command.operation_id);
+    assert.equal(receipt.instance_id,command.instance_id);
+    assert.equal(receipt.recorded,true);
+    assert.equal(receipt.status,'committed');
+    assert.equal(receipt.result.draft_id,command.target.draft_id);
+    assert.equal(receipt.result.draft_revision,command.expected.draft_revision+1);
     const saved = await state('saved',1500);
     await shot('typing');
     await field.blur();
@@ -168,8 +195,12 @@ async function check(kind) {
       await send(() => page.locator('#inline-send:enabled').tap());
     }
     assert.deepEqual(report.faults,[]);
-    assert.ok(report.states.some(s => s.label === 'first' && s.saves.includes('saving')));
-    assert.equal(saved.status,'saved');
+    for (const label of ['first','line','saved']) {
+      const s = report.states.find(sample => sample.label === label);
+      assert.ok(s.saves.every(sign => sign === ''),s.label+' announced a routine save');
+      assert.deepEqual([s.status,s.saveText,s.saveLabel,s.saveTime,s.saveRow],
+        ['','',null,false,false],s.label+' showed a routine save');
+    }
     assert.ok(Math.abs(saved.last-reopened.last)<=1 && Math.abs(saved.composer-reopened.composer)<=1);
     for (const s of report.states) {
       if (['before','closed','history','reading','sent'].includes(s.label)) continue;
