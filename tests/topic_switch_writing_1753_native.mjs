@@ -26,13 +26,17 @@ try {
       const result = { engine, mode, errors: [], sends: [], checks: [] };
       results.push(result);
       page.setDefaultTimeout(6500);
-      let leaving = false;
+      let leaving = false, fillingWithoutSpace = false;
       result.canceledReads = [];
       // WebKit reports canceled reads on an explicit reload. Keep the
       // evidence, and fail on any other error or any canceled write.
       page.on('pageerror', e => {
         if (leaving && engine === 'webkit' && /^\/127\.0\.0\.1:\d+\/api\/(view|bootstrap) due to access control checks\.$/.test(e.message))
           result.canceledReads.push(e.message);
+        // WebKit can report one resize notification as the existing
+        // quota warning appears on input, before any navigation click.
+        else if (fillingWithoutSpace && engine === 'webkit' && !result.quotaResize &&
+            e.message === 'ResizeObserver loop completed with undelivered notifications.') result.quotaResize = e.message;
         else result.errors.push(e.message);
       });
       const field = page.locator('#inline-writing-body');
@@ -112,7 +116,10 @@ try {
             };
             window.reenableWriting = () => { IDBObjectStore.prototype.put = put; };
           });
+          fillingWithoutSpace = true;
           await field.fill(words);
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+          fillingWithoutSpace = false;
           await link(b).click();
           await page.getByText('Free space and try again.', { exact: false }).first().waitFor();
           assert.equal(new URL(page.url()).searchParams.get('topic'), a);
