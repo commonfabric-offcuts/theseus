@@ -44,13 +44,18 @@ def _metadata(db, key):
 def _route(store, db, actor, role):
     binding = _metadata(db, BINDING)
     require(binding and binding[role] == actor and store._outside_access is None and store._person_access is None)
+    return binding, active_topic(store, db, binding)
+
+
+def active_topic(store, db, binding):
+    """Check the participants and topic without authorizing any file access."""
     relay, assistant = binding["relay"], binding["assistant"]
     require(db.execute("SELECT 1 FROM actors WHERE id=? AND kind='agent' AND enabled=0", (relay,)).fetchone())
     require(store._actor(db, assistant)["kind"] == "agent" and outside_record(db, assistant) is None)
     topic = store._topic(db, assistant, binding["topic"])
     require(not topic["archived"] and not topic["replaced_by"] and topic["state"] != "done")
     store._refuse_if_closed(db, assistant, topic["workspace_id"])
-    return binding, topic
+    return topic
 
 
 def configure(store, *, relay, assistant, topic):
