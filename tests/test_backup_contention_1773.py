@@ -95,7 +95,28 @@ class BackupContentionCase(unittest.TestCase):
     def test_brief_writer_restart_then_forward_steps_inside_online_deadline(self):
         result = self.trace([(1, 0, 195), (2, 0, 195), (3, 0, 259), (4, 0, 195),
                              (9, 0, 131), (12, 5, 0), (13, 0, 67)], bounded_copy=True)
-        self.assert_metrics(result, 13, 1, 1, 2, 2)
+        self.assert_metrics(result, 13, 1, 1, 7, 3)
+
+    def test_restarts_with_forward_steps_spend_the_cumulative_budget(self):
+        # The copy advances after each restart but never beats the first pass.
+        steps = [(i, 0, (500, 436, 372)[i % 3]) for i in range(24)]
+        self.assert_metrics(self.refused(lambda: self.trace(steps)), 23, 0, 0, 20, 21)
+
+    def test_late_restart_can_take_six_seconds_to_beat_the_previous_best(self):
+        result = self.trace([(0, 0, 960), (4, 0, 100), (4.25, 0, 960),
+                             (4.5, 0, 896), (8, 0, 320), (10, 0, 100), (10.25, 0, 36)])
+        self.assert_metrics(result, 10.25, 0, 0, 6, 4)
+
+    def test_completion_ends_contention_but_retains_the_online_deadline(self):
+        def finish(clock, progress, status, remaining, total):
+            if status == 101:
+                clock[0] = 15.
+                progress(5, 0, 0)
+                clock[0] = 20.
+                progress(status, remaining, total)
+
+        self.assert_metrics(self.copy(finish, name='stopped'), 20, 5, 1, 0, 0)
+        self.assert_metrics(self.refused(lambda: self.copy(finish, bounded_copy=True)), 20, 5, 1, 0, 0)
 
     def test_continuous_busy_and_locked_share_one_streak(self):
         evidence = self.refused(lambda: self.trace([(0, 5, 0), (3, 6, 0), (5, 5, 0)]))

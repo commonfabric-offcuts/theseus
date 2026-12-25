@@ -48,16 +48,19 @@ signature against a malicious operator. Pending media bytes are not ready bytes.
 Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
 while serving, giving the SQLite copy a 20-second deadline even when writes
 restart it. Pre-merge and stopped backups can take longer while progressing.
-All three stop after 5 seconds of continuous contention or 20 seconds of
-contention across the copy. Wait time runs from a busy or locked callback, or
-a flat or increasing remaining page count on successive successful steps,
-until progress resumes. Only a decrease in pages remaining starts a fresh
-allowance for continuous contention. Deadlines are checked at SQLite callbacks.
+All three allow 5 seconds of continuous contention and 20 seconds of
+contention across the copy. A busy or locked callback, or a successful step
+with a flat or rising remaining page count, starts a wait. A decrease from
+the previous successful step ends the continuous wait. After a restart, time
+spent re-copying pages still counts toward the cumulative limit until fewer
+pages remain than on any previous pass. Each interval counts only once.
+SQLite callbacks enforce these limits. A completed copy needs no further
+contention retries, but the online deadline still applies on the final step.
 
 A completed backup reports its bundle directory identity and `snapshot_at_ms`,
 the time the SQLite copy completed. The result also includes `copy_seconds`
 for SQLite alone, `busy_callbacks` and `busy_seconds` for busy or locked steps,
-and `stalled_steps` and `stall_seconds` for successful steps without progress.
+and `stalled_steps` and `stall_seconds` for steps without new progress.
 These measures stay outside the manifest. A timeout or busy error returns
 retryable `DATABASE_BUSY` with the same measures and `bundle_path` in its
 evidence. The exception text includes the measures for pre-merge diagnostics.

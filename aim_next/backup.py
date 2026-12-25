@@ -26,7 +26,8 @@ class _CopyProgress:
     def __init__(self, root, bounded):
         self.root = root
         self.bounded = bounded
-        self.remaining = None
+        self.remaining = self.min_remaining = None
+        self.repeated = False
         self.stall_since = None
         self.busy = False
         self.copy_seconds = self.busy_seconds = self.stall_seconds = 0.
@@ -45,39 +46,46 @@ class _CopyProgress:
         # Charge the interval *after* a stalled callback, including the wait
         # until the next successful step. A late first BUSY starts at zero.
         elapsed = time.perf_counter() - self.started
-        if self.stall_since is not None:
-            if self.busy:
-                self.busy_seconds += elapsed - self.copy_seconds
-            else:
-                self.stall_seconds += elapsed - self.copy_seconds
+        if self.busy:
+            self.busy_seconds += elapsed - self.copy_seconds
+        elif self.repeated:
+            self.stall_seconds += elapsed - self.copy_seconds
         self.copy_seconds = elapsed
 
     def __call__(self, status, remaining, total):
         self._sample()
-        # CPython 3.9 lacks the SQLITE_BUSY/LOCKED constants. Those callbacks
-        # can report stale counts, so compare only successive SQLITE_OK steps.
+        # CPython 3.9 lacks SQLITE_BUSY/LOCKED constants. These steps can
+        # report stale counts, so use only SQLITE_OK to track page progress.
         self.busy = status in (5, 6)
-        stalled = status == 0 and self.remaining is not None and remaining >= self.remaining
+        self.repeated = status == 0 and self.min_remaining is not None and remaining >= self.min_remaining
         if self.busy:
             self.busy_callbacks += 1
-        elif stalled:
+        elif self.repeated:
             self.stalled_steps += 1
 
-        # Check the previous wait before a recovery step can clear it.
-        if ((self.bounded and self.copy_seconds >= SQLITE_COPY_TIMEOUT_SECONDS)
-                or self.busy_seconds + self.stall_seconds >= SQLITE_COPY_TIMEOUT_SECONDS
+        # Deploy keeps its wall deadline on every callback. SQLITE_DONE needs
+        # no more retries, even if the final step crossed a contention limit.
+        if self.bounded and self.copy_seconds >= SQLITE_COPY_TIMEOUT_SECONDS:
+            raise self.busy_error()
+        if status == 101:
+            return
+        if (self.busy_seconds + self.stall_seconds >= SQLITE_COPY_TIMEOUT_SECONDS
                 or (self.stall_since is not None
                     and self.copy_seconds - self.stall_since >= SQLITE_BUSY_STREAK_SECONDS)):
             raise self.busy_error()
 
+        # A restarted pass can advance locally while re-copying old pages.
+        # Only the cumulative budget charges that work until a new minimum.
+        stalled = status == 0 and self.remaining is not None and remaining >= self.remaining
         if (self.busy or stalled) and self.stall_since is None:
             self.stall_since = self.copy_seconds
         if status == 0:
-            # After an initial BUSY, the first OK starts from the full page count.
             previous = total if self.remaining is None else self.remaining
             if remaining < previous:
                 self.stall_since = None
             self.remaining = remaining
+            if not self.repeated:
+                self.min_remaining = remaining
 
     def telemetry(self):
         return dict(copy_seconds=self.copy_seconds, busy_seconds=self.busy_seconds,
