@@ -144,7 +144,7 @@ class WorkspaceQueriesCase(ReaderCase):
         self.stages({"stage_id": "build", "name": "Build"})
         samples = {}
         for count in range(1, 11):
-            number = self.add("Item %d" % count)
+            number = self.add("Item %d" % count, size="small")
             self.committed(self.move(number, section="now"))
             topic = "build-%d" % count
             self.build_topic(topic)
