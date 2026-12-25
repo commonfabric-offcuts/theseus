@@ -222,7 +222,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   --dm-bg:var(--dm-own); --dm-fg:var(--dm-own-text); align-self:flex-end; justify-content:flex-end;
 }
 #messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
-#messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
+#messages[data-direct] > :is(.dm-bubble,.dm-pending[hidden]) + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
 /* A short retraction still needs room for the status below it, which is
    capped at the width of the bubble. */
 #messages[data-direct] > .dm-bubble:has(+ .dm-status:not(.dm-pending)) { min-width:min(8.5rem,var(--dm-width)) }

@@ -1036,6 +1036,7 @@ function paintSubmittedWriting() {
       parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null,
       pictureSize: attachment => registry.sessionFor(editor).uploads.previewSubmissionSize?.(item, attachment) }),
     nameOf: displayActor, displayRules: displayRules(), editableCode: item => mayEdit(item, editRights()), end: views.directMessages?.bottom ?? $('new-message-sheet'),
+    lastBubble: views.directMessages?.lastBubble,
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     pictureLayout: (paint, act, options) => keepListAnchor(paint, act, options),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
@@ -12485,8 +12486,11 @@ async function initialize() {
     captureCenterPost,
     pending: (_p, _editor, item) => {
       if (views.directMessages && _p === registry.inline) {
-        views.directMessages.latest();
-        views.directMessages.show();
+        const transcript = views.directMessages;
+        transcript.show();
+        // Let the editor finish resizing, then pin the pending bubble
+        // above the sticky composer before the first animation frame.
+        queueMicrotask(() => { if (transcript.opening) transcript.latest(); });
         return Boolean(pendingSendCard(item.id)?.getClientRects().length);
       }
       const single = stackFeed?.singleDossierWorkflow?.view;

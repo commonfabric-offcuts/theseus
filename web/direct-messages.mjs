@@ -50,6 +50,13 @@ export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new
   return rows;
 }
 
+export function paintBubbleTime(stamp, day, date) {
+  const clock = time.format(date);
+  if (!stamp.firstElementChild || stamp.textContent !== day + ' ' + clock)
+    stamp.replaceChildren(element(stamp.ownerDocument, 'strong', '', day), ' ' + clock);
+  stamp.dateTime = date.toISOString();
+}
+
 export function directAddress(peer, draft) {
   return { addressees:[peer], intent:draft.intent === 'ask' ? 'ask' : 'tell', whisper:false };
 }
@@ -244,6 +251,7 @@ export class DirectMessages {
       entries.delete(id);
     }
     this.first = rows[0]?.item.id;
+    this.lastBubble = rows.at(-1)?.item;
     let cursor = this.before;
     const place = el => {
       if (cursor.nextElementSibling !== el) cursor.after(el);
@@ -267,8 +275,7 @@ export class DirectMessages {
       }
       if (day) {
         const stamp = line('time'+item.id, 'time', 'dm-time', day + ' ' + time.format(date));
-        if (!stamp.firstElementChild) stamp.replaceChildren(element(doc,'strong','',day), ' ' + time.format(date));
-        stamp.dateTime = date.toISOString();
+        paintBubbleTime(stamp, day, date);
       }
       if (unread) line('new', 'div', 'dm-unread', 'New messages');
       if (showsParent(item)) {

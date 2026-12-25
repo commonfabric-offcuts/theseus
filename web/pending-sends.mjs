@@ -1,5 +1,5 @@
 // Local submission presentation. No item here enters the canonical message map.
-import { bigEmoji } from './direct-messages.mjs';
+import { bigEmoji, bubbleRows, paintBubbleTime } from './direct-messages.mjs';
 import { cardClass } from './author-colors.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
@@ -109,12 +109,12 @@ export function pendingSendVisual(editor, item, { authorKind = 'human', parent =
 // A DM keeps the sent bubble's dimensions. The adjoining status line
 // belongs to this local card and leaves with it, including on adoption.
 const directLines = new WeakMap();
-function directLine(card) {
+function directLine(card, item) {
   const line = card.ownerDocument.createElement('div');
   line.className = 'dm-status dm-mine dm-pending';
-  const entry = { line, timer: setTimeout(() => {
+  const entry = { line, attempted: item.attemptedMs ?? Date.now(), timer: setTimeout(() => {
     entry.timer = null;
-    if (line.querySelector('.pending-send-state')?.textContent) line.hidden = false;
+    if (entry.sending) line.hidden = false;
   }, 1000) };
   directLines.set(card, entry);
   return entry;
@@ -123,6 +123,7 @@ function dropDirectLine(card) {
   const entry = directLines.get(card);
   if (!entry) return;
   clearTimeout(entry.timer);
+  entry.stamp?.remove();
   entry.line.remove();
   directLines.delete(card);
 }
@@ -134,7 +135,7 @@ export function clearPendingSends(host) {
 }
 
 export function paintPendingSends(host, editors, { topicId, placed = () => false, target = () => null,
-  windowTarget = () => null,
+  windowTarget = () => null, lastBubble = null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   errorOf = (_editor, item) => item.status === 'refused' ? item.receipt?.error ?? null : null,
   failureReason = () => '',
@@ -178,7 +179,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       if (!card) {
         card = doc.createElement('div'); card.tabIndex = -1; card.setAttribute('role', 'article');
         card.dataset.pendingSend = id;
-        if (host.hasAttribute?.('data-direct') && !floating) directLine(card);
+        if (host.hasAttribute?.('data-direct') && !floating) directLine(card, item);
         else {
           const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
         }
@@ -191,6 +192,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const details = direct?.line ?? card;
       const heading = direct?.line ?? card.querySelector(':scope > .message-author');
       if (direct) {
+        direct.message = { ...message, sent_ms: direct.attempted, seq: Infinity };
         card.classList.add('dm-bubble');
         card.toggleAttribute('data-dm-emoji', bigEmoji(message));
       } else author(heading, message);
@@ -218,7 +220,12 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const words = automatic && !refused ? '' : state;
       if (status.textContent !== words) status.textContent = words;
       card.dataset.sendState = refused ? 'refused' : item.status;
-      if (direct) details.hidden = !words || (active && !refused && direct.timer !== null);
+      if (direct) {
+        // A receipt can arrive before the canonical bubble. Never flash
+        // "Sent — placing…" between confirmation and adoption.
+        direct.sending = Boolean(words && active && !refused && item.status !== 'confirmed');
+        details.hidden = !words || (!refused && item.status === 'confirmed') || (direct.sending && direct.timer !== null);
+      }
       let reason = details.querySelector('.pending-send-reason');
       if (refused) {
         if (!reason) {
@@ -252,13 +259,28 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     group.sort((a, b) => order.get(a) - order.get(b));
     let before = container === host && end?.parentElement === host ? end : null;
     for (let index = group.length - 1; index >= 0; index--) {
-      const card = group[index], line = directLines.get(card)?.line;
+      const card = group[index], direct = directLines.get(card), line = direct?.line;
       if (line) {
         if (line.parentElement !== container || line.nextElementSibling !== before) container.insertBefore(line, before);
         before = line;
       }
       if (card.parentElement !== container || card.nextElementSibling !== before) container.insertBefore(card, before);
       before = card;
+      if (direct) {
+        // Use the same time break and consecutive-sender spacing as the
+        // transcript. The preceding bubble can itself still be pending.
+        const previous = directLines.get(group[index - 1])?.message ?? lastBubble;
+        const message = direct.message;
+        const row = bubbleRows(previous ? [previous, message] : [message], message.author_id, null).at(-1);
+        card.dataset.group = row.group;
+        if (row.day) {
+          const stamp = direct.stamp ??= doc.createElement('time');
+          stamp.className = 'dm-time';
+          paintBubbleTime(stamp, row.day, row.date);
+          if (stamp.nextElementSibling !== card) container.insertBefore(stamp, card);
+          before = stamp;
+        } else direct.stamp?.remove();
+      }
     }
   }
   restoreFocus?.();

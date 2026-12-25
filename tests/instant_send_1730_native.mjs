@@ -14,7 +14,7 @@ const [output, engine, ...only] = process.argv.slice(2);
 const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs', 'pending-sends.mjs']);
+const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs', 'pending-sends.mjs', 'direct-messages.mjs']);
 const cases = ['inline', 'sheet', 'hosted', 'center', 'card', 'reader', 'dm', 'unconfirmed', 'archived', 'other', 'refused'];
 const results = [];
 try {
@@ -121,6 +121,7 @@ try {
               readerOpacity: getComputedStyle(document.querySelector('#reader')).opacity, focus: document.activeElement.id || document.activeElement.className,
               pending: !!box && box.height > 0 && box.top < innerHeight && box.bottom > 0, top: box?.top, bottom: box?.bottom,
               width: box?.width, height: box?.height, header: !!card?.querySelector('.message-author'),
+              time: card?.previousElementSibling?.matches('.dm-time') ? card.previousElementSibling.innerText : null,
               statusShown: !!card?.nextElementSibling?.matches('.dm-status:not([hidden])'),
               dock: dock?.top, focused: document.activeElement === input || card === document.activeElement };
           });
@@ -161,6 +162,7 @@ try {
         if (mode === 'dm') {
           assert(log.frame.bottom <= log.frame.dock);
           assert(!log.frame.header && !log.frame.statusShown);
+          assert.match(log.frame.time, /^Today /);
           const status = page.locator('[data-pending-send] + .dm-status.dm-mine');
           await status.filter({ hasText: 'Sending…' }).waitFor();
           await page.screenshot({ path: join(output, 'dm-waiting.png') });
@@ -171,6 +173,14 @@ try {
       }
       await page.keyboard.up('Enter');
       await page.keyboard.up('Meta');
+      if (mode === 'dm') {
+        // Let the receipt land while the canonical read is still held.
+        releaseWrites();
+        const local = page.locator('[data-send-state=confirmed] + .dm-pending');
+        await local.waitFor({ state: 'attached' });
+        assert.equal(await local.isVisible(), false);
+        await page.screenshot({ path: join(output, 'dm-receipt.png') });
+      }
       releaseReads();
       releaseWrites();
       if (mode === 'refused') {
@@ -188,7 +198,8 @@ try {
         if (mode === 'dm') {
           const bubble = page.locator('.dm-bubble:not([data-pending-send])').filter({ hasText: words });
           const { width, height } = await bubble.boundingBox();
-          log.confirmed = { width, height };
+          log.confirmed = { width, height, time: await bubble.evaluate(el => el.previousElementSibling.innerText) };
+          assert.equal(log.confirmed.time.split(' ')[0], log.frame.time.split(' ')[0]);
           assert(Math.abs(log.frame.height - height) < 1 && Math.abs(log.frame.width - width) < 1);
           assert.equal(await page.locator('.dm-pending').count(), 0);
           await page.screenshot({ path: join(output, 'dm-confirmed.png') });
