@@ -23,7 +23,7 @@ import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { menuDoor } from '../web/outline-menus.mjs';
 import { clock, repaintTimes } from '../web/times.mjs';
-import { markDoneMenuItem } from '../web/stack-menu-items.mjs';
+import { dossierCloseMenuLabel, markDoneMenuItem } from '../web/stack-menu-items.mjs';
 import { positionOf } from '../web/stack-order.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 Element.prototype.click = function() { return this.onclick?.(event(this)); };
@@ -306,7 +306,7 @@ function doneCard1599({ floating = false, keep = false, position = {} } = {}) {
     feedMessages: () => new Map([[source.id, source]]),
     messageWindows: { eligible: () => true, markDossierDone: id => calls.push(['window', id]) },
     stackFeed: { stackFor: () => keep ? stack : null, markDone: s => calls.push(['feed', s.dossier]) },
-    markDoneMenuItem, positionOf,
+    dossierCloseMenuLabel, markDoneMenuItem, positionOf,
   };
   const code = slice('function openMessageMore(', 'function openWindowMenu(');
   const open = new Function(...Object.keys(ports), code + ';return openMessageMore;')(...Object.values(ports));
@@ -332,6 +332,7 @@ test('1599 centered cards keep Put away but omit Mark done when done or trashed'
   const { choices, calls } = doneCard1599({ keep: true });
   const [keep, done] = choices();
   assert.equal(keep.key, 'keep-dossier');
+  assert.equal(keep.label, 'Put away · or swipe right');
   done.act();
   assert.deepEqual(calls, [['feed', 'root']]);
 });
