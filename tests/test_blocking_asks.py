@@ -208,7 +208,7 @@ class RecordingCase(BlockingCase):
         piece = self.committed(self.start())["piece_id"]
         self.topic("t2")
         held = self.asked("Please restart fseventsd.", blocks={"kind": "piece", "ref": piece})
-        self.asked("Which colour for the header?", topic="t2")
+        colour = self.asked("Which colour for the header?", topic="t2")
         light = self.light()
         self.assertEqual(light["lead"], {"kind": "asks", "count": 2, "blocking": "piece"})
         self.assertEqual([(fact["topic_id"], fact.get("blocking")) for fact in light["facts"]],
@@ -216,7 +216,7 @@ class RecordingCase(BlockingCase):
         # Once it is answered the topics' waits are newest first again, and none says it blocks.
         self.thumb(held)
         self.asked("Anything else?")
-        self.post("Blue.", actor="owner", topic="t2")
+        self.post("Blue.", actor="owner", topic="t2", reply_to=colour)
         self.asked("And the footer?", topic="t2")
         light = self.light()
         self.assertEqual(light["lead"], {"kind": "asks", "count": 2})
@@ -253,7 +253,7 @@ class RefusingCase(BlockingCase):
         self.refused(self.command("message.post", {"body": "To everyone.", "blocks": blocks}, {"topic_id": "t1"}, actor="agent-a"),
                      "BLOCKS_NEEDS_ASK")
         self.assertEqual(self.messages(), before, "nothing was sent")
-        self.assertIn("Only an ask holds work", self.ask(blocks=blocks, intent="tell")["error"]["message"])
+        self.assertIn("Only an ask holds work", self.ask("Restarted.", blocks=blocks, intent="tell")["error"]["message"])
 
     def test_it_is_refused_unless_it_names_a_piece_being_built_or_the_release_of_the_topics_outcome(self):
         piece = self.committed(self.start())["piece_id"]
@@ -306,7 +306,7 @@ class ClearingCase(BlockingCase):
         self.post("Still on it.", actor="agent-b")
         self.assertEqual(self.blocking(), [(held, {"kind": "piece", "piece_id": self.piece, "items": [1, 2]})], "another's writing answers nothing")
         self.assertEqual(len(self.held(self.piece)), 1)
-        self.post("Restarted.", actor="owner")
+        self.post("Restarted.", actor="owner", reply_to=held)
         self.shows_nothing_held(self.piece)
         self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 0, "the topic's wait cleared in the same act")
         # A later plain ask makes the topic wait on them again; the answered one still holds nothing.
@@ -373,7 +373,7 @@ class ClearingCase(BlockingCase):
                                     target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
         held = self.asked("Please both look.", blocks={"kind": "piece", "ref": self.piece}, to=("owner", "other-reader"))
         self.assertEqual(self.held(self.piece), [(held, ["owner", "other-reader"], "Please both look.")])
-        self.post("Looked.", actor="owner")
+        self.post("Looked.", actor="owner", reply_to=held)
         self.assertEqual(self.held(self.piece), [(held, ["other-reader"], "Please both look.")])
         self.assertEqual(self.blocking(), [])
         self.assertEqual([message for message, _ in self.blocking("other-reader")], [held])
@@ -395,7 +395,7 @@ class ClearingCase(BlockingCase):
         self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 1)
         self.thumb(held, on=False)
         self.agree(self.piece, [held])
-        self.post("Restarted.", actor="owner")
+        self.post("Restarted.", actor="owner", reply_to=held)
         self.agree(self.piece, [])
 
 

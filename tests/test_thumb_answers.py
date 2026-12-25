@@ -281,8 +281,8 @@ class TopicThumbCase(ThumbAnswerCase):
     def test_the_wait_moves_only_to_a_later_ask_to_the_person_in_this_topic_that_their_own_thumb_has_not_answered(self):
         """Every ask the move passes over, and the one it lands on, each by the rule that decides it."""
         self.open_topic("t2", "w1")
-        self.ask("Which colour?")
-        self.post("Blue.", actor="owner")
+        colour = self.ask("Which colour?")
+        self.post("Blue.", actor="owner", reply_to=colour)
         first = self.ask("Which day?")
         theirs = self.ask("Which room, other reader?", to=("other-reader",))
         self.ask("Which venue?", topic="t2")
@@ -335,7 +335,7 @@ class TopicThumbCase(ThumbAnswerCase):
     def test_taking_it_back_after_writing_in_the_topic_puts_nothing_back(self):
         ask = self.ask()
         self.thumb(ask)
-        self.post("On it.", actor="owner")
+        self.post("On it.", actor="owner", reply_to=ask)
         self.thumb(ask, on=False)
         self.assertEqual(self.asks(), [], "writing in the topic answered it")
 
@@ -444,7 +444,7 @@ class TopicThumbCase(ThumbAnswerCase):
 
     def test_a_thumb_on_an_ask_already_answered_by_writing_answers_nothing(self):
         ask = self.ask()
-        self.post("Friday.", actor="owner")
+        self.post("Friday.", actor="owner", reply_to=ask)
         self.assertFalse(self.thumb(ask).get("answered"))
         later = self.ask("And the hour?")
         self.thumb(ask, on=False)

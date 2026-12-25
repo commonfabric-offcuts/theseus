@@ -152,7 +152,9 @@ class PipelineVerbCase(AgentVerbCase):
                       "--option", "Proceed", "--option", "Wait", "--default", "Wait",
                       "--blocks", "piece:" + piece, "Please restart fseventsd.\nIt stopped at 9.")
         message = out.split()[1]
-        self.assertRegex(out, r"^posted m-\S+ in t1 \(\d+ deliveries queued\); it holds piece %s until it is answered\n$" % piece)
+        self.assertRegex(out, r"^posted (m-\S+) in t1 \(\d+ deliveries queued\); it holds piece %s until it is answered\n"
+                              r"Cover next · Please restart fseventsd\. · updated \d+s ago\n"
+                              r"to add or correct: aim-next edit \1 --expected 1 -\n$" % piece)
         self.assertIn("  (holds piece %s until it is answered)\n" % piece, self.ok("read", "t1"))
         held = "     held: waiting on owner — Please restart fseventsd. (%s)\n" % message
         self.assertIn(held, self.ok("pipeline", "w1", "--section", "now"))
@@ -160,7 +162,7 @@ class PipelineVerbCase(AgentVerbCase):
         line = "w1  Isolated test  (owner owner, to keep)  %s\n"
         self.assertEqual(self.ok("outcomes", actor="owner"), line % "blocking a piece: waiting on you · 1 question")
         self.assertNotIn("waiting on you", self.ok("outcomes"))
-        self.ok("post", "t1", "Restarted.", actor="owner")
+        self.ok("post", "t1", "--reply-to", message, "Restarted.", actor="owner")
         self.assertNotIn("held:", self.ok("pipeline", "w1", "--section", "now"))
         self.assertNotIn("waiting on you", self.ok("outcomes", actor="owner"))
         # A plain ask leaves the listing as it was, and the outcomes line counts it without saying it blocks.
@@ -178,8 +180,9 @@ class PipelineVerbCase(AgentVerbCase):
         self.ok("add", "w1", "--title", "Build me", "--section", "now", "--size", "medium", "--note", "n", "-")
         piece = self.ok("piece", "w1", "1", "--topic", "t1", "--stage", "build").split()[2]
         # The ask about the item first: it is the one t1 waits on agent-a for.
-        about = self.ok("post", "t1", "--asks", "agent-a", "--subject", "item:1", "Which way for 1?", actor="owner").split()[1]
-        holds = self.ok("post", "t1", "--asks", "agent-a", "--blocks", "piece:" + piece, "Please restart fseventsd.", actor="owner").split()[1]
+        about = self.ok("post", "t1", "--asks", "agent-a", "--no-go-ahead", "--subject", "item:1", "Which way for 1?", actor="owner").split()[1]
+        holds = self.ok("post", "t1", "--asks", "agent-a", "--no-go-ahead", "--blocks", "piece:" + piece,
+                        "Please restart fseventsd.", actor="owner").split()[1]
         for message in (holds, about):
             self.committed(self.command("message.edit_open", {"holder": "h-laptop"}, target={"message_id": message}))
         for out in (self.ok("pipeline", "w1", "--section", "now"), self.ok("item", "w1", "1")):

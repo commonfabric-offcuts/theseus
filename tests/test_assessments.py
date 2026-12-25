@@ -187,7 +187,8 @@ class AssessmentCase(unittest.TestCase):
         private=self.ok(self.command('message.post',{'body':'Private','whisper':True,'addressees':['agent-b']},{'topic_id':'t1'}))['message_id']
         for evidence,code in [([other],'ASSESSMENT_SOURCE_SCOPE'),([private],'ASSESSMENT_PRIVATE_SOURCE'),
                               ([self.source,self.source],'INVALID_ARGUMENT'),(['not-a-message'],'FORBIDDEN')]:
-            args=dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,evidence_message_ids=evidence,next_checkpoint='Artifact')
+            args=dict(thread_id=thread,body='Report',recommendation='continue',reply_without_quote=REPORT_REASON,
+                      evidence_message_ids=evidence,next_checkpoint='Artifact')
             self.refused(self.command('assessment.finish',args,{'assessment_id':identity},actor='agent-b'),code)
         self.assertEqual(self.read(identity)['assessment']['state'],'attached')
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='agent-b'"),[(0,)])

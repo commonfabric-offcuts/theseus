@@ -800,7 +800,7 @@ class WhisperAnswersAskCase(WhisperCase):
 
     def test_a_reply_in_the_topic_and_a_thumbs_up_still_answer_an_ask(self):
         ask = self.ask()
-        self.committed(self.post("The fourth works.", "owner", addressees=["agent-a"], intent="tell"))
+        self.committed(self.post("The fourth works.", "owner", addressees=["agent-a"], intent="tell", reply_to=ask))
         self.assertEqual((self.asks_on(), self.waiting_on_me()), ([], (0, [])), "writing in the topic answers it")
         again = self.ask("And the room?")
         self.assertEqual(self.asks_on(), [(again,)])

@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import selectors
 import signal
@@ -35,6 +36,15 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
         code = cli.main(["--profile", str(self.profiles[actor])] + list(argv),
                         stdin=io.BytesIO(stdin), stdout=stdout, stderr=stderr)
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def root_post_guidance(self, out, message):
+        """Check the complete guidance, allowing the age of a fresh cover to vary."""
+        age = re.search(r" · updated (\d+s) ago\n", out)
+        self.assertIsNotNone(age, out)
+        return (f"Cover next · No Now or Next row · updated {age[1]} ago\n"
+                f"If these words change what is next, update the cover with aim-next cover {message}"
+                " --expected 1 --now 'Current step' --next 'Next step'\n"
+                f"to add or correct: aim-next edit {message} --expected 1 -\n")
 
     def watch_post(self, body, **kwargs):
         return self.run_cli("post", "t1", "--divergence-reason", "Separate watch delivery",
@@ -331,8 +341,8 @@ class PostAndOutboxCase(AgentVerbCase):
         self.assertEqual((code, err), (0, ""))
         message = self.latest()
         self.assertEqual(message[2:5], ("agent-a", "Hello from the CLI", '["owner"]'))
-        self.assertEqual(out, ("posted %s in t1 (1 deliveries queued)\n"
-                               "to add or correct: aim-next edit %s --expected 1 -\n") % (message[0], message[0]))
+        self.assertEqual(out, "posted %s in t1 (1 deliveries queued)\n" % message[0]
+                         + self.root_post_guidance(out, message[0]))
         [request] = seen[0]
         operation = request[:-len(".request.json")]
         self.assertTrue(request.endswith(".request.json"))
@@ -600,7 +610,7 @@ class ReadingVerbCase(AgentVerbCase):
         self.assertEqual(answers(self.run_cli(*post)), answers(sent))
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(2,)])
         # The same name for different words is refused, and sends nothing.
-        code, out, _ = self.run_cli("--json", "post", topic, "--divergence-reason", "New failure", "--tells", "agent-b", "--operation", "fix-post-units-abc", "Other words")
+        code, out, _ = self.run_cli(*post[:-1], "Other words")
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "OPERATION_PAYLOAD_MISMATCH"))
         code, out, _ = self.run_cli("--json", "start", "w1", "--title", "Fix it now", "--operation", "fix-units-abc", "It got worse")
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "OPERATION_PAYLOAD_MISMATCH"))
@@ -609,11 +619,13 @@ class ReadingVerbCase(AgentVerbCase):
         blocker = sqlite3.connect(str(self.path), isolation_level=None)
         self.addCleanup(blocker.close)
         blocker.execute("BEGIN IMMEDIATE")
-        self.assertEqual(self.run_cli("post", topic, "--tells", "agent-b", "--operation", "fix-post-units-def", "First words")[0], 75)
+        retry = ("post", topic, "--divergence-reason", "Retry after contention", "--tells", "agent-b",
+                 "--operation", "fix-post-units-def")
+        self.assertEqual(self.run_cli(*retry, "First words")[0], 75)
         blocker.rollback()
-        code, out, _ = self.run_cli("--json", "post", topic, "--tells", "agent-b", "--operation", "fix-post-units-def", "Later words")
+        code, out, _ = self.run_cli("--json", *retry, "Later words")
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "OPERATION_PAYLOAD_MISMATCH"))
-        self.assertEqual(self.run_cli("post", topic, "--tells", "agent-b", "--operation", "fix-post-units-def", "First words")[0], 0)
+        self.assertEqual(self.run_cli(*retry, "First words")[0], 0)
         self.assertEqual([row[0] for row in self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))][1:],
                          ["Worse again", "First words"])
         # Without --operation, each start is its own topic.

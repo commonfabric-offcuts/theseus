@@ -58,7 +58,8 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.sql("SELECT actor_id,state FROM media_intents WHERE id IN (?,?) ORDER BY name", (image["id"], log["id"])),
                          [("agent-a", "ready"), ("agent-a", "ready")])
         self.assertEqual(out, "attached screen.png (image/png, %s, inline) as %s\nattached results.log (text/plain, %s) as %s\n"
-                              "posted %s in t1 (1 deliveries queued)\n" % (cli._size(len(PNG)), image["id"], cli._size(len(NOTES)), log["id"], message))
+                              "posted %s in t1 (1 deliveries queued)\n" % (cli._size(len(PNG)), image["id"], cli._size(len(NOTES)), log["id"], message)
+                         + self.root_post_guidance(out, message))
         # The outbox holds what `retry` can finish: the post. The uploads only prepare it, so
         # they are not there for an agent to retry in its place.
         kinds = sorted(json.loads((self.outbox() / name).read_text())["command"]["kind"] for name in self.saved() if name.endswith(".request.json"))

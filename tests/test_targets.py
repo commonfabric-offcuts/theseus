@@ -330,11 +330,11 @@ class ReadingsCase(TargetCase):
 
     def test_an_ask_to_the_owner_about_a_check_waits_on_him_and_opens_its_group(self):
         self.committed(self.report([measured("wake", 8)]))
-        self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask",
-                  ask_wait=choices("Is 8 s good enough for the wake time?"), subjects=[{"kind": "check", "ref": "wake"}])
+        ask = self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask",
+                        ask_wait=choices("Is 8 s good enough for the wake time?"), subjects=[{"kind": "check", "ref": "wake"}])
         self.assertEqual(self.check("wake")["status"], "waiting")
         self.assertEqual([group["open"] for group in self.checks_view()["groups"]], [False, True])
-        self.post("Yes", actor="owner")
+        self.post("Yes", actor="owner", reply_to=ask)
         self.assertEqual(self.check("wake")["status"], "measured", "his answer clears it")
 
     def test_a_members_report_at_the_live_commit_is_never_the_live_baseline(self):

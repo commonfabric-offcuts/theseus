@@ -24,10 +24,12 @@ class ReplyVerbCase(AgentVerbCase):
         other = self.post("Unrelated newer request")
         self.new_topic()
         newest = self.post("Newest request in another topic", topic="t2")
+        warning = ""
         for body in ("Working on the first request", "The first request is complete"):
             code, out, err = self.run_cli("reply", request, "--quote", "First request", "--tells", "owner", body)
-            self.assertEqual((code, err), (0, ""))
+            self.assertEqual((code, err), (0, warning))
             message = self.latest("t1")
+            warning = f"You posted in this dossier recently. aim-next edit {message[0]} --expected 1 - instead?\n"
             self.assertEqual(message[3:], ('> First request\n\n' + body, '["owner"]', request))
             self.assertIn(message[0], out)
             self.assertEqual(self.latest("t2")[0], newest)
