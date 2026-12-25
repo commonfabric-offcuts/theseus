@@ -10,6 +10,52 @@ const WIDTHS = [320, 375, 390, 1280];
 const GEOMETRY_TOLERANCE_PX = 2;
 const TOUCH_TARGET_TOLERANCE_PX = 0.75;
 const row = id => `#outline .ol-dossier[data-dossier-id="${id}"]`;
+const outcomeRow = id => `#outline .ol-outcome[data-workspace-id="${id}"]`;
+const parentRow = id => `#outline a[data-topic-id="${id}"]`;
+const dossierGroup = id => `#outline .ol-dossiers[data-parent-topic-id="${id}"]:not(.ol-pages, .ol-pictures)`;
+const CONTRAST_MINIMUM = 4.5;
+const PHONE_TOUCH_HEIGHT = 44;
+const REGULAR_DESKTOP_ROW_HEIGHT = 30;
+
+// Canvas resolves computed rgb() and color(srgb …) in the same sRGB space and
+// composites translucent layers over the actual rail instead of the document.
+function railGeometry({ parentSelector, groupSelector }) {
+  const parent = document.querySelector(parentSelector);
+  const pr = parent.getBoundingClientRect();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ink = canvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
+  const pixel = () => [...ink.getImageData(0, 0, 1, 1).data];
+  const paint = color => { ink.fillStyle = color; ink.fillRect(0, 0, 1, 1); };
+  return [...document.querySelectorAll(`${groupSelector} .ol-dossier[data-dossier-id]`)].map(link => {
+    const rect = link.getBoundingClientRect();
+    const words = link.querySelector('.ol-dossier-words');
+    const backgroundLayers = [];
+    for (let node = words; node; node = node.parentElement) {
+      const color = getComputedStyle(node).backgroundColor;
+      backgroundLayers.unshift(color);
+    }
+    ink.clearRect(0, 0, 1, 1);
+    for (const color of backgroundLayers) paint(color);
+    const background = pixel();
+    const textColor = getComputedStyle(words).color;
+    paint(textColor);
+    return {
+      root: link.dataset.dossierId, left: rect.left - pr.left, right: rect.right - pr.right, height: rect.height,
+      color: textColor, parent: getComputedStyle(parent).color, backgroundLayers, background, foreground: pixel(),
+      words: words.textContent, label: link.getAttribute('aria-label'), title: link.getAttribute('title'),
+      level: link.getAttribute('aria-level'),
+    };
+  });
+}
+
+function luminance(pixel) {
+  const [r, g, b] = pixel.slice(0, 3).map(byte => {
+    const value = byte / 255;
+    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+  });
+  return .2126 * r + .7152 * g + .0722 * b;
+}
 
 export async function item715Checks({check, page, until, control, view, facts, shot, observations, evidencePath}) {
   const press = async (p, selector, width) => {
@@ -26,10 +72,17 @@ export async function item715Checks({check, page, until, control, view, facts, s
       await p.send('Emulation.setDeviceMetricsOverride', {width,height:900,deviceScaleFactor:1,mobile:width!==1280});
       if(width!==1280) await p.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
     }});
-    await until(()=>p.evaluate(`Boolean(document.querySelector('#outline a[data-topic-id="${seed.topic}"]')) && !document.documentElement.hasAttribute('data-rails-reading')`), 'the actual parent topic has loaded');
-    if(width!==1280) await press(p,'#rail-open',width);
-    const group=await p.evaluate(`Boolean(document.querySelector('#outline a[data-topic-id="${seed.topic}"]')?.closest('details:not([open])'))`);
-    if(group) await press(p,`#outline .ol-outcome[data-workspace-id="${seed.workspace}"] details:has(a[data-topic-id="${seed.topic}"]) > summary`,width);
+    const outcome = outcomeRow(seed.workspace);
+    const disclosure = `${outcome} > .ol-row > .ol-disclosure`;
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(outcome)})) &&
+      !document.documentElement.hasAttribute('data-rails-reading')`), 'the outcome is drawn in the left rail');
+    if (width !== 1280) await press(p, '#rail-open', width);
+    if (await p.evaluate(`document.querySelector(${JSON.stringify(disclosure)}).getAttribute('aria-expanded') === 'false'`))
+      await press(p, disclosure, width);
+    const parent = JSON.stringify(parentRow(seed.topic));
+    await until(() => p.evaluate(`Boolean(document.querySelector(${parent})?.getClientRects().length)`),
+      'the actual parent topic is visible in its expanded outcome');
+    await p.evaluate(`document.querySelector(${parent}).scrollIntoView({block:'nearest'})`);
     await p.evaluate(observeReader);
     await shot(p, label+'-initial'); // actual unmodified baseline, even while the feature is absent
     return p;
@@ -42,16 +95,39 @@ export async function item715Checks({check, page, until, control, view, facts, s
     return actual;
   };
   const opened = async (p, root, topic, label) => {
-    await until(()=>p.evaluate('Boolean(document.querySelector("#reader")?.open)'), 'native title press opens a Reader');
+    await until(async () => {
+      const state = await p.evaluate(readerSnapshot);
+      return state.open && state.source?.id === root && state.context?.sourceRef?.id === root;
+    }, 'the ordinary message link opens the canonical root and its reply editor');
     const actual=await capture(p,label);
-    const legacyURL={expected:root,actual:new URL(actual.url).searchParams.get('message')};
-    legacyURL.passed=legacyURL.actual===legacyURL.expected;
-    await writeFile(path.join(evidencePath,label+'-oracle.json'),JSON.stringify({legacyURL,actual,expected:{root,topic}},null,2));
-    observations.push({name:'item715 native red-first URL observation then Reader oracle',label,root,topic,legacyURL,actual});
     assertReaderDestination(actual,root,topic);
     return actual;
   };
-  const loaded = (p, seed) => until(()=>p.evaluate(`document.querySelector('#outline .ol-dossiers[data-parent-topic-id="${seed.topic}"]')?.dataset.loaded==='true' && document.querySelector('#outline .ol-dossiers[data-parent-topic-id=\"${seed.topic}\"]').getAttribute('aria-busy')==='false'`), 'the scoped starred dossier read has settled under its parent');
+  // Item 780 moved plain rail activation to the canonical feed card.
+  // An ordinary message link can still open the Reader to work on a reply.
+  const landed = async (p, root, topic, label) => {
+    const state = () => p.evaluate(`(() => {
+      const selected = document.activeElement?.closest('#messages [data-id]');
+      return { root: selected?.dataset.id, visible: Boolean(selected?.getClientRects().length),
+        topic: new URL(location.href).searchParams.get('topic'), url: location.href,
+        reader: Boolean(document.querySelector('#reader')?.open),
+        writing: Boolean(document.querySelector('#new-message-sheet')?.open),
+        navigation: document.querySelector('#topic-navigation-status')?.textContent ?? '' };
+    })()`);
+    await until(async () => {
+      const actual = await state();
+      return actual.root === root && actual.topic === topic && actual.visible;
+    }, 'the native press selects its canonical root in the feed');
+    const actual = await state();
+    assert.equal(actual.reader, false, 'rail landing leaves the Reader closed');
+    assert.equal(actual.writing, false, 'rail landing leaves the writing sheet closed');
+    await writeFile(path.join(evidencePath, label + '-landing.json'), JSON.stringify({actual, expected:{root,topic}}, null, 2));
+    await shot(p, label);
+    return actual;
+  };
+  const loaded = (p, seed) => until(() => p.evaluate(`(box => box?.dataset.loaded === 'true' &&
+    box.getAttribute('aria-busy') === 'false')(document.querySelector(${JSON.stringify(dossierGroup(seed.topic))}))`),
+  'the scoped starred dossier read has settled under its parent');
   const act = async (seed, root, kind, args, prefix) => {
     const answer = await control({method:'item715_act',operation_id:prefix+'-'+randomUUID(),message_id:root,kind,args});
     assert.equal(answer.status,'committed','fixture act actually committed');
@@ -61,6 +137,15 @@ export async function item715Checks({check, page, until, control, view, facts, s
       await check(`rail item 715 ${state} at ${width} ${theme}, geometry tolerance 2px and touch tolerance 0.75px`,async()=>{
         const label=`item715-${state}-${width}-${theme}`, prefix=label+'-'+randomUUID();
         const seed=await control({method:'item715_seed',operation_id:prefix,empty:state==='empty',read_only:state==='read-only',unloaded:state==='unloaded',cross_topic:state==='guarded'});
+        let sourceLinks;
+        if (state === 'guarded') {
+          const ids = [seed.roots[0], seed.roots[3]];
+          const links = ids.map((id, index) => `[Open fixture reply source ${index + 1}](${facts.origin}/?topic=${seed.topic}&message=${id})`);
+          const answer = await control({method:'agent_message', operation_id:prefix+'-links', sender:'person',
+            topic_id:seed.topic, whole_topic:true, body:links.join('\n\n')});
+          assert.equal(answer.status,'committed','the fixture has ordinary message links to both sources');
+          sourceLinks = ids.map(id => `#messages [data-id="${answer.result.message_id}"] a[href*="message=${id}"]`);
+        }
         const p=await up(seed,width,theme,label);
         let closed=false;
         try {
@@ -70,21 +155,34 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),0,'an empty parent adds no dossier or duplicate group');
             await shot(p,label); return;
           }
-          const ids = await p.evaluate(`[...document.querySelectorAll('#outline .ol-dossiers[data-parent-topic-id="${seed.topic}"] .ol-dossier')].map(e=>e.dataset.dossierId)`);
+          const group = dossierGroup(seed.topic);
+          const children = JSON.stringify(`${group} .ol-dossier`);
+          const ids = await p.evaluate(`[...document.querySelectorAll(${children})].map(e=>e.dataset.dossierId)`);
           assert.deepEqual(ids,[...seed.roots].reverse(),'newest stars first, equal titles retain separate real identities');
           assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))}).textContent.trim()`),'★ Fallback words 3','empty name uses the feed preview');
-          const geometry=await p.evaluate(`(()=>{const parent=document.querySelector('#outline a[data-topic-id="${seed.topic}"]'), pr=parent.getBoundingClientRect();
-            return [...document.querySelectorAll('#outline .ol-dossier')].map(e=>{const b=e.getBoundingClientRect(),c=getComputedStyle(e);return {left:b.left-pr.left,right:b.right-pr.right,height:b.height,color:c.color,parent:getComputedStyle(parent).color,bg:getComputedStyle(document.documentElement).backgroundColor,title:e.title,level:e.getAttribute('aria-level')}})})()`);
-          await writeFile(path.join(evidencePath,label+'-geometry.json'),JSON.stringify({geometry,GEOMETRY_TOLERANCE_PX,TOUCH_TARGET_TOLERANCE_PX},null,2));
-          for(const g of geometry) {
+          const geometry = await p.evaluate(`(${railGeometry})(${JSON.stringify({
+            parentSelector: parentRow(seed.topic), groupSelector: dossierGroup(seed.topic),
+          })})`);
+          await writeFile(path.join(evidencePath,label+'-geometry.json'),JSON.stringify({geometry,GEOMETRY_TOLERANCE_PX,TOUCH_TARGET_TOLERANCE_PX,CONTRAST_MINIMUM},null,2));
+          assert.deepEqual(geometry.map(entry => entry.root), ids, 'geometry covers every scoped dossier');
+          const contrastFailures = [];
+          for (const g of geometry) {
             assert.ok(g.left>=12-GEOMETRY_TOLERANCE_PX,'children are visibly tucked under their parent, tolerance 2px');
             assert.ok(g.right<=GEOMETRY_TOLERANCE_PX,'long titles stay within the parent width, tolerance 2px');
-            assert.ok(g.height>=44-TOUCH_TARGET_TOLERANCE_PX,'each child is a 44px touch target, tolerance 0.75px');
+            // Pipeline 1059 (053f6109) sets Regular's 30px desktop rows.
+            // The phone drawer still requires a 44px touch target.
+            const minHeight = width === 1280 ? REGULAR_DESKTOP_ROW_HEIGHT : PHONE_TOUCH_HEIGHT;
+            assert.ok(g.height >= minHeight - TOUCH_TARGET_TOLERANCE_PX,
+              `each child is at least ${minHeight}px high, tolerance 0.75px`);
             assert.notEqual(g.color,g.parent,'titles use a distinct theme color');
-            const luminance = color => {const channels=color.match(/[\d.]+/g).slice(0,3).map(v=>{const c=Number(v)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722;};
-            const a=luminance(g.color),b=luminance(g.bg);
-            assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,'distinct text meets 4.5:1 contrast in its theme');
-            assert.ok(g.title.length>0,'each title has a tooltip');
+            assert.equal(g.background[3], 255, 'the sampled rail surface is opaque');
+            const a = luminance(g.foreground), b = luminance(g.background);
+            const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+            if (ratio < CONTRAST_MINIMUM)
+              contrastFailures.push(`ratio ${ratio.toFixed(2)}, ${g.color} on ${g.background.slice(0, 3)}`);
+            // Pipeline 1246 (84d76817f) removed native title tooltips.
+            assert.ok(g.words && g.label?.startsWith(`Starred dossier: ${g.words}`), 'the full title names the starred dossier');
+            assert.equal(g.title, null, 'the title has no native tooltip');
             assert.equal(g.level,state==='read-only'?'4':'3','children are in the outline tree at the topic child level');
           }
           await shot(p,label);
@@ -106,13 +204,15 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(await p.evaluate(`Boolean(document.querySelector('#outline a[data-topic-id="${seed.unloaded.topic}"]'))`),false,'the old parent is outside the loaded range');
             assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))}))`),false,'an unloaded parent has no orphan title');
             assert.equal(p.calls.some(c=>c.payload?.name==='stars'&&c.payload.args?.topic_id===seed.unloaded.topic),false,'an unloaded parent starts no star read');
-            await press(p,'#more-topics',width);
+            await press(p,`${outcomeRow(seed.workspace)} .ol-core-more`,width);
             await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))}))`),'native More topics brings the old parent and its own starred dossier');
             assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.unloaded.root))}).closest('.ol-dossiers').previousElementSibling.dataset.topicId`),seed.unloaded.topic,'the title belongs to that loaded parent');
           }
           if(state==='guarded') {
             await press(p,row(seed.roots[0]),width);
-            await opened(p,seed.roots[0],seed.topic,label+'-original');
+            await landed(p,seed.roots[0],seed.topic,label+'-original');
+            await press(p,sourceLinks[0],width);
+            await opened(p,seed.roots[0],seed.topic,label+'-original-reader');
             await p.point('#writing-body');
             const fault=await control({method:'item715_save_fault',enabled:true});
             assert.equal(fault.enabled,true,'isolated save refusal is installed before typing');
@@ -121,14 +221,18 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'Escape keeps the reply and closes its Reader');
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.roots[3]),width);
-            const same=await opened(p,seed.roots[3],seed.topic,label+'-same-topic');
-            assert.equal(same.navigation.includes('not confirmed saved'),false,'same-topic Reader opening does not invoke the leave-topic guard');
+            const sameLanding=await landed(p,seed.roots[3],seed.topic,label+'-same-topic');
+            assert.equal(sameLanding.navigation.includes('not confirmed saved'),false,'same-topic landing does not invoke the leave-topic guard');
+            await press(p,sourceLinks[1],width);
+            const same=await opened(p,seed.roots[3],seed.topic,label+'-same-topic-reader');
             assert.equal(same.writing,'','another source does not inherit the original reply');
             await p.key('Escape');
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close the other source');
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.roots[0]),width);
-            const returned=await opened(p,seed.roots[0],seed.topic,label+'-returned');
+            await landed(p,seed.roots[0],seed.topic,label+'-returned');
+            await press(p,sourceLinks[0],width);
+            const returned=await opened(p,seed.roots[0],seed.topic,label+'-returned-reader');
             assert.equal(returned.writing,writing,'returning to the original source retains exact writing and destination');
             await p.key('Escape');
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close before leaving the topic');
@@ -137,7 +241,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await until(()=>p.evaluate(`document.getElementById('topic-navigation-status').textContent.includes('not confirmed saved')`),'cross-topic navigation is refused by the real writing guard');
             const originalRowState = `(()=>{
               const rail=document.getElementById('rail'), parent=document.querySelector('#outline a[data-topic-id="${seed.topic}"]'),
-                group=document.querySelector('#outline .ol-dossiers[data-parent-topic-id="${seed.topic}"]'),
+                group=document.querySelector(${JSON.stringify(group)}),
                 original=group?.querySelector('.ol-dossier[data-dossier-id="${seed.roots[0]}"]');
               const visible=e=>Boolean(e && e.getClientRects().length && !e.closest('[inert]') && getComputedStyle(e).visibility==='visible');
               const actual={drawerOpen:rail?.classList.contains('open')??false,topic:new URL(location.href).searchParams.get('topic'),
@@ -180,6 +284,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             const ready=await captureOriginalRow('original-row-ready');
             assert.equal(ready.ready,true,'Unsupported original row readiness: '+JSON.stringify(ready));
             await press(p,row(seed.roots[0]),width);
+            await landed(p,seed.roots[0],seed.topic,label+'-original-after-refusal');
+            await press(p,sourceLinks[0],width);
             const kept=await opened(p,seed.roots[0],seed.topic,label+'-writing-kept');
             assert.equal(kept.writing,writing,'the original reply remains readable after the guard');
             await p.key('Escape');
@@ -187,9 +293,9 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.unloaded.root),width);
             await until(()=>p.evaluate(`new URL(location.href).searchParams.get('topic')===${JSON.stringify(seed.unloaded.topic)} && document.body.dataset.ready==='true'`),'the restored save allows the actual destination');
-            // Moving in place loads a new app module, while Reader remains the shared build module.
-            const destination=await opened(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
-            assert.equal(destination.writing,'','the new topic inherits no original writing');
+            await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
+            const destination = await view('editor_state', {source_ref:{kind:'message',id:seed.unloaded.root},topic_id:seed.unloaded.topic,limit:10,unsent:true});
+            assert.ok(!destination.draft?.body,'the new topic inherits no original writing');
             const saved=await view('editor_state',{source_ref:{kind:'message',id:seed.roots[0]},topic_id:seed.topic,limit:10,unsent:true});
             assert.equal(saved.draft.body,writing,'Core holds the exact original writing after the allowed move');
             assert.deepEqual(saved.source_ref,{kind:'message',id:seed.roots[0]});
@@ -224,7 +330,10 @@ export async function item715Checks({check, page, until, control, view, facts, s
               await q?.close(); await control({method:'server_stop'}); Object.assign(facts,await control({method:'server_start'}));
             }
           }
-          if(state==='actor-isolation') return;
+          if(state==='actor-isolation') {
+            assert.equal(contrastFailures.length, 0, `distinct text meets 4.5:1 contrast in its theme (${contrastFailures[0]})`);
+            return;
+          }
           if(state==='updates') {
             await act(seed,seed.roots[3],'stack.name',{name:'Renamed live'},prefix);
             await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))})?.textContent==='★ Renamed live'`),'rename arrives live');
@@ -239,8 +348,9 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await act(seed,seed.roots[3],'stack.name',{name:'After held read'},prefix);
             await until(()=>p.held.length>0,'the actual scoped read response is held');
             assert.equal(intercepted,true);
-            assert.equal(await p.evaluate(`document.querySelector('#outline .ol-dossiers').getAttribute('aria-busy')`),'true','busy is exposed without discarding confirmed titles');
-            assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),4,'busy keeps confirmed titles');
+            const scoped = JSON.stringify(group);
+            assert.equal(await p.evaluate(`document.querySelector(${scoped}).getAttribute('aria-busy')`),'true','busy is exposed without discarding confirmed titles');
+            assert.equal(await p.evaluate(`document.querySelectorAll(${children}).length`),4,'busy keeps confirmed titles');
             await shot(p,label+'-held');
             const held=p.held.shift(); p.intercept(null);
             if(state==='busy') await p.release(held);
@@ -248,11 +358,12 @@ export async function item715Checks({check, page, until, control, view, facts, s
               const answer={instance_id:facts.instance_id,error:{code:state==='refused'?'FORBIDDEN':'DATABASE_BUSY',message:'Scoped read unavailable',retryable:state==='error'}};
               if(held.route) await held.route.fulfill({status:200,json:answer});
               else await p.send('Fetch.fulfillRequest',{requestId:held.event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(answer)).toString('base64')});
-              await until(()=>p.evaluate(`document.querySelector('#outline .ol-dossiers').getAttribute('aria-busy')==='false'`),'the scoped read settled');
-              assert.equal(await p.evaluate(`Boolean(document.querySelector('#outline .ol-dossiers button[data-retry]'))`),state==='refused','only a refusal offers local recovery');
-              assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),state==='refused'?0:4,'denied clears private titles; an ordinary read error keeps confirmed titles');
+              const retry = `${group} button[data-retry]`;
+              await until(()=>p.evaluate(`document.querySelector(${scoped}).getAttribute('aria-busy')==='false'`),'the scoped read settled');
+              assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(retry)}))`),state==='refused','only a refusal offers local recovery');
+              assert.equal(await p.evaluate(`document.querySelectorAll(${children}).length`),state==='refused'?0:4,'denied clears private titles; an ordinary read error keeps confirmed titles');
               await shot(p,label+'-recovery');
-              if(state==='refused') await press(p,'#outline .ol-dossiers button[data-retry]',width);
+              if(state==='refused') await press(p,retry,width);
             }
             await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))})?.textContent==='★ After held read'`),'recovery reads the new title');
           }
@@ -269,9 +380,10 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await press(p,row(state==='unloaded'?seed.unloaded.root:seed.roots[3]),width);
           }
           if(['available','keyboard','read-only','folded','unloaded'].includes(state)) {
-            await opened(p,state==='unloaded'?seed.unloaded.root:seed.roots[3],state==='unloaded'?seed.unloaded.topic:seed.topic,label+'-opened');
+            await landed(p,state==='unloaded'?seed.unloaded.root:seed.roots[3],state==='unloaded'?seed.unloaded.topic:seed.topic,label+'-landed');
           }
           assert.deepEqual(p.errors,[]);
+          assert.equal(contrastFailures.length, 0, `distinct text meets 4.5:1 contrast in its theme (${contrastFailures[0]})`);
         } catch(error) {
           if(!closed) await capture(p,label+'-failure-before-close',error);
           throw error;
@@ -283,10 +395,13 @@ export async function item715Checks({check, page, until, control, view, facts, s
     }
   }
   const mutations = [
-    {name:'indent',file:'rails.css',from:'.ol-dossiers{margin:0 0 .15rem .9rem;',to:'.ol-dossiers{margin:0 0 .15rem 0;',expected:/tucked/},
-    {name:'touch',file:'rails.css',from:'.ol-dossier{display:block;min-height:44px;',to:'.ol-dossier{display:block;min-height:30px;height:30px;',expected:/44px/},
-    {name:'color',file:'rails.css',from:'padding:.55rem .5rem;color:var(--warn);font-size:.85rem',to:'padding:.55rem .5rem;color:var(--accent);font-size:.85rem',expected:/distinct/},
-    {name:'route',file:'outline-dossiers.mjs',from:"this.outline.open({kind:'topic',id:state.id,message:id}, link.title);",to:"this.outline.open({kind:'topic',id:state.id,message:state.stars.find(s=>s.dossier.id!==id).dossier.id}, link.title);",expected:/canonical root/},
+    {name:'indent',file:'rail-dense.css',from:'.ol-dossiers{margin:0 0 .1rem 1.15rem}',to:'.ol-dossiers{margin:0 0 .1rem 0}',expected:/tucked/},
+    {name:'touch',file:'rail-dense.css',from:'height:auto;min-height:var(--rail-touch-row);line-height:var(--rail-touch-row);',
+      to:'height:30px;min-height:30px;line-height:30px;',expected:/44px/},
+    {name:'color',file:'rail-dense.css',from:'color:color-mix(in srgb,var(--warn) 88%,var(--ink));',
+      to:'color:var(--ink);',expected:/distinct/},
+    {name:'route',file:'outline-dossiers.mjs',from:'this.outline.open(landing, link.starTitle);',
+      to:'this.outline.open({ ...landing, message: state.stars.find(s => s.dossier.id !== id).dossier.id }, link.starTitle);',expected:/canonical root/},
   ];
   const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
   for(const mutation of mutations) await check(`rail item 715 applied ${mutation.name} source mutant and restored control`,async()=>{
@@ -314,7 +429,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
         }
         if(mutation.name==='route') {
           await press(p,row(seed.roots[3]),390);
-          await opened(p,seed.roots[3],seed.topic,label+'-canonical-root');
+          await landed(p,seed.roots[3],seed.topic,label+'-canonical-root');
         }
         await shot(p,label);
         assert.deepEqual(p.errors,[]);

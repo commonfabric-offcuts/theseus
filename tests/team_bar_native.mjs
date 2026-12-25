@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 // both Chromium and WebKit. Every press below is a native mouse click or tap.
 export async function teamBarChecks({ check, page, until, shot, control, view, facts, prefix = 'colors', onlySpelling = false }) {
   const opener = '#participants .add-chip', label = '#participants .topic-add-team';
+  const filter = '#participants .topic-add-row input[aria-label="Find someone to add"]';
   const shown = p => p.evaluate(`!document.querySelector('#participants .people-add').hidden`);
   const word = p => p.evaluate(`document.querySelector('${opener}').getAttribute('aria-label')`);
   const membership = async () => (await view('topic', { topic_id: 't1' })).participants.map(x => x.actor_id).sort();
@@ -25,7 +26,15 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     const candidate = 'fixture-outside-agent';
     const choice = `#participants .people-chips button[data-id="${candidate}"]`;
     const openPage = async suffix => {
-      await control({ method: 'outcome_change', operation_id: `item-643-candidate-${tag}-${suffix}`, sender: 'fixture-person', workspace_id: 'w1', member: candidate, present: true });
+      if (suffix !== 'spelling') {
+        const operation = `item-643-candidate-${tag}-${suffix}`;
+        const provisioned = await control({ method: 'outcome_change', operation_id: operation, sender: 'fixture-person', workspace_id: 'w1', member: candidate, present: true });
+        assert.equal(provisioned.status, 'committed', 'the fixture candidate is on the outcome team');
+        if ((await membership()).includes(candidate)) {
+          const reset = await control({ method: 'topic_participation', operation_id: operation + '-reset', topic_id: 't1', member: candidate, present: false });
+          assert.equal(reset.status, 'committed', 'the fixture candidate is available to add');
+        }
+      }
       const p = await page(`item-643-${tag}-${suffix}`, null, true, { beforeNavigate: async p => {
         await setup(p);
         if (!['refused', 'error', 'busy'].includes(suffix)) return;
@@ -47,7 +56,12 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
         })()` });
       } });
       await until(() => p.evaluate(`Boolean(document.querySelector('${opener}')?.getClientRects().length)&&Boolean(document.querySelector('#participants .person-pill'))`), 'Team is drawn');
-      if (width >= 760) await until(() => p.evaluate(`!document.querySelector('#things [data-key=notebook]').hidden&&!document.querySelector('#things [data-key=images]').hidden`), 'Notebook and Images are drawn before the screenshot');
+      if (width >= 760) {
+        // Notebook and Images moved from the side rail to Knowledge.
+        await until(() => p.evaluate(`['#things [data-key="dossiers"]', '[role="tab"][aria-controls="topic-knowledge"]']
+          .every(selector => document.querySelector(selector)?.getClientRects().length)`),
+        'the Dossiers section and Knowledge tab are drawn before the screenshot');
+      }
       await p.evaluate('scrollTo(0,0)'); return p;
     };
     const press = async (p, selector) => {
@@ -68,24 +82,35 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await until(() => p.evaluate("document.querySelector('#topic-rename')?.hidden ?? true"), 'the title editor is closed');
     };
     const keepOnDrag = async (p, state) => {
-      // Native pointer gestures even at phone widths: click.target for a drag
-      // is the common ancestor, not necessarily the node under pointerup.
-      for (const [from, to, direction] of [['#topic-team-link', label, 'in'], [label, '#topic-team-link', 'out'], ['#topic-team-link', '#participants .people-chips', 'choices']]) {
-        await p.evaluate(`(()=>{window.item643Gesture={};for(const type of ['pointerup','click'])document.addEventListener(type,event=>{window.item643Gesture[type]={tag:event.target.tagName,id:event.target.id,landed:document.elementFromPoint(event.clientX,event.clientY)?.tagName}},{once:true,capture:true})})()`);
+      // Record native press endpoints. Cross-element drags can retarget or
+      // suppress click, while the picker must honor where the pointer landed.
+      const outside = '#topic-title';
+      for (const [from, to, direction] of [[outside, label, 'in'], [label, outside, 'out'], [label, filter, 'choices']]) {
         const a = await p.box(from), b = await p.box(to);
-        const start = { x: a.x + a.width - 4, y: a.y + a.height / 2 }, end = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        const start = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
+        const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        await p.evaluate(`(([from, to]) => {
+          window.item643Gesture = {};
+          for (const [type, selector] of [['pointerdown', from], ['pointerup', to]]) {
+            document.addEventListener(type, event => {
+              const landed = document.elementFromPoint(event.clientX, event.clientY);
+              window.item643Gesture[type] = {
+                trusted: event.isTrusted,
+                landed: Boolean(landed?.closest(selector)),
+                inside: Boolean(landed?.closest('#participants')),
+              };
+            }, { once: true, capture: true });
+          }
+        })(${JSON.stringify([from, to])})`);
         await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start });
         await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
         for (let n = 1; n <= 8; n++) await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x + (end.x - start.x) * n / 8, y: start.y + (end.y - start.y) * n / 8, button: 'left', buttons: 1 });
         await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
-        await until(() => p.evaluate('Boolean(window.item643Gesture.click)'), 'the native drag click is delivered');
         const gesture = await p.evaluate('window.item643Gesture');
-        if (direction === 'in') {
-          assert.equal(gesture.pointerup.tag, 'SPAN', 'the press actually releases at the team label');
-          assert.equal(gesture.click.id, 'participants', 'the browser retargets the click to the participants ancestor');
-        }
+        assert.deepEqual(gesture.pointerdown, { trusted: true, landed: true, inside: from !== outside }, `${direction}: native press starts at ${from}`);
+        assert.deepEqual(gesture.pointerup, { trusted: true, landed: true, inside: to !== outside }, `${direction}: native press ends at ${to}`);
         await shot(p, `item-643-${tag}-${state}-drag-${direction}`);
-        assert.equal(await shown(p), true, `${state}: a drag ${direction} keeps the picker open despite its common-ancestor click`);
+        assert.equal(await shown(p), true, `${state}: a drag ${direction} keeps the picker open`);
         assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
       }
     };
@@ -101,8 +126,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     await check(`${prefix} item 643 Add becomes Done and closes without adding ${tag}`, async () => {
       const p = await openPage('toggle'), before = await membership(), placed = await place(p);
       await open(p);
-      await until(() => p.evaluate(`document.querySelector('${opener}')===document.activeElement`), 'Done has focus');
-      assert.equal(await p.evaluate("document.querySelector('#participants .topic-add-row input')"), null);
+      await until(() => p.evaluate(`document.activeElement?.matches(${JSON.stringify(filter)})`), 'the name filter has focus');
       await shot(p, `item-643-${tag}-open`);
       assert.equal(await word(p), 'Done', 'the seat is named Done while the team choices show');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'true');
@@ -114,15 +138,20 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
         }
       }
       assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
-      const initial = await p.evaluate(`document.querySelector('${choice}').textContent.trim()[0].toLowerCase()`);
-      await p.key(initial);
-      await until(() => p.evaluate(`document.activeElement===document.querySelector('${choice}')`), 'a name leads the focus to its pill');
+      await p.send('Input.insertText', { text: candidate });
+      await until(() => p.evaluate(`(() => {
+        const field = document.querySelector(${JSON.stringify(filter)});
+        const ids = [...document.querySelectorAll('#participants .people-chips button[data-id]')].map(button => button.dataset.id);
+        return document.activeElement === field && field.value === '${candidate}' &&
+          ids.length === 1 && ids[0] === '${candidate}';
+      })()`), 'typing keeps focus in the filter and reveals the matching choice');
       await press(p, opener); await until(async () => !await shown(p), 'Done closes the choices');
       assert.equal(await word(p), 'Add to this topic');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'false');
-      assert.deepEqual(await membership(), before, 'typing to focus and pressing Done do not add anyone');
+      assert.deepEqual(await membership(), before, 'filtering and pressing Done do not add anyone');
       await open(p);
       await p.key('Escape'); await until(async () => !await shown(p), 'Escape still closes');
+      assert.equal(await p.evaluate(`document.activeElement?.matches('${opener}')`), true, 'Escape returns focus to Add');
       assert.equal(await word(p), 'Add to this topic');
       await p.close();
     });
@@ -136,8 +165,15 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       assert.deepEqual(await membership(), before, 'outside never adds a team member');
       // The outside press must still do its own work, without a second press.
       await finishTitlePress(p);
-      await open(p); await press(p, '#new-message');
-      await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), 'the outside New message press also opens writing');
+      await open(p);
+      // Pipeline 1394 (8f768a99) moved New dossier into Dossiers.
+      if (width < 760) {
+        await press(p, '#things-open');
+        await until(() => p.evaluate(`document.documentElement.hasAttribute('data-things-open')`), 'the outside press opens the Dossiers drawer');
+        assert.equal(await shown(p), false, 'opening Dossiers dismisses the team picker');
+      }
+      await press(p, '#things #new-message');
+      await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), 'New dossier opens writing');
       assert.equal(await shown(p), false);
       await p.close();
     });
@@ -149,8 +185,10 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await until(() => p.evaluate(`!document.querySelector('#participants .people-chips button[data-id="${candidate}"]')`), 'the chosen agent leaves the choices');
       const calls = p.calls.filter(c => c.payload?.kind === 'participation.set' && c.payload.args.actor_id === candidate && c.payload.args.present);
       assert.equal(calls.length, 1, 'a pill adds once');
-      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .team-card-arrival'))`), 'the new participant gets the landing outline');
-      await press(p, `#participants .pill-remove[aria-label="Remove ${candidate}"]`);
+      const arrival = `#participants .pill-arrive:has([data-topic-agent="${candidate}"])`;
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(arrival)}))`), 'the new participant gets the landing outline');
+      const remove = `#participants .person-pill:has([data-topic-agent="${candidate}"]) .pill-remove`;
+      await press(p, remove);
       await until(async () => !(await membership()).includes(candidate), 'this case restores its added member');
       await press(p, opener); await until(async () => !await shown(p), 'Done closes after removing');
       await p.close();
