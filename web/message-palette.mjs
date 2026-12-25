@@ -44,7 +44,7 @@ function groupRows(rows, families) {
 const actionSections = [
   ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question'],
   [...quote.choices.keys(), ...open.choices.keys(), 'open-link-tab', 'Open in Reader'],
-  [...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), COVER_REQUEST_KEY],
+  [...pin.choices.keys(), 'Tags…', 'File to wiki…', ...move.choices.keys(), 'cover-refresh'],
 ];
 const actionOrder = new Map(actionSections.flat().map((key, index) => [key, index]));
 const actionKey = item => keyOf(item) === 'aside' && item.glyph === 'close' ? 'keep-dossier' : keyOf(item);
