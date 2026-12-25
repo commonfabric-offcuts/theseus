@@ -455,6 +455,14 @@
 .message-card[data-reply-echo]>.message-reply-to,
 :is(.message-card[data-dossier-exchange], [data-dossier-exchange] .message-card)[data-reply-parent-visible]>.message-reply-to,
 .message-card:is([data-reply-echo],[data-reply-parent-visible])>.message-preview>.reply-basis-mark{display:none}
+/* Let the arrow share the first line without changing the reason's source or the Reader. */
+.message-card:not([data-reply-echo],[data-reply-parent-visible])>.message-preview{
+  >.reply-basis-mark:has(+.md-quote){
+    float:inline-start;display:grid;align-items:center;width:1em;height:1lh;margin:0;
+    >svg{width:1em;height:1em}
+  }
+  >.reply-basis-mark+.md-quote{padding-inline-start:1.3em}
+}
 @media(max-width:640px),(pointer:coarse){.reply-echo{min-height:44px}}
 /* Later faces paint above earlier ones in DOM order. The root stays static:
    its absolutely positioned tab still belongs to the folder, not the card. */
