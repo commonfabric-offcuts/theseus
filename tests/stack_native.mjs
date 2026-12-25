@@ -1,4 +1,3 @@
-import { question } from './posting_seed.mjs';
 // Reply stacks on the topic page (docs/reply-stacks.md), pressed as a person
 // presses them: a pointer and keys at 1280 wide, and a finger at 390 wide.
 // Each check seeds a topic of its own through the fixture's real commands and
@@ -7,7 +6,6 @@ import { question } from './posting_seed.mjs';
 // that only repaints the page fails. Run from topic_reading_native.mjs, in
 // Chrome for Testing (reader_persistence_native.mjs --reading) and in Safari's
 // engine (webkit_native.mjs --reading). Screenshots are kept as stack-*.png.
-import { seedMessage } from './posting_seed.mjs';
 import { fixtureCommand, question, seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10252,7 +10250,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Two weekends suit the cabin trip.' }],
       ['note', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'I checked the road report: it is clear both weekends.' }],
       ['answer', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The second weekend: the lake is open and the road is clear.' }],
-      ['bare', { sender: other, addressees: [facts.actor], body: 'A dossier nobody wrote a cover for.' }],
+      // A separate agent post already owns a cover from its divergence reason.
+      ['bare', { sender: 'person', body: 'A dossier nobody wrote a cover for.' }],
       ['bareReply', { sender: 'aim-ux', reply_to: 'bare', addressees: [facts.actor], body: 'And its one reply.' }],
       ['lone', { sender: other, addressees: [facts.actor], body: 'A message on its own, with its answer in it: the lake opens in May.' }],
     ]);
@@ -10526,9 +10525,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const geometryTolerance = 2; // CSS-pixel rounding; a sheet overlapping its tab by 16px still fails.
     for (const device of Object.keys(DEVICES)) {
       const topic = 'cover-late-' + device;
-      const ids = await seed(topic, [['other', { sender: other, join: true, addressees: [facts.actor], body: 'Another dossier, its one reply far below.', read: true }],
-        ['root', { sender: other, addressees: [facts.actor], body: 'The first message, above the loaded page.', read: true }],
-        ...Array.from({ length: 35 }, (_, i) => ['r' + i, { sender: other, reply_to: i ? 'r' + (i - 1) : 'root', addressees: [facts.actor], body: `Reply ${i}.`, read: true }]),
+      // Both covers must start at revision zero. An agent root would create
+      // revision one before either explicit cover write below.
+      const ids = await seed(topic, [['other', { sender: 'person', body: 'Another dossier, its one reply far below.', read: true }],
+        ['root', { sender: 'person', body: 'The first message, above the loaded page.', read: true }],
+        ...Array.from({ length: 35 }, (_, i) => ['r' + i, { sender: other, join: i === 0, reply_to: i ? 'r' + (i - 1) : 'root', addressees: [facts.actor], body: `Reply ${i}.`, read: true }]),
         ['otherReply', { sender: other, reply_to: 'other', addressees: [facts.actor], body: 'The other dossier\'s one reply.', read: true }]]);
       const write = async (message, args, op, revision) => {
         const answer = await control({ method: 'stack_act', sender: other, kind: 'stack.cover', message_id: message, operation_id: `${topic}-${op}`, args });
