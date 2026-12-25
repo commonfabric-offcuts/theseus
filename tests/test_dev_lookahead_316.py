@@ -185,13 +185,13 @@ class DevLookaheadFacts(unittest.TestCase):
         def run(argv):
             return subprocess.run(argv, capture_output=True, text=True)
 
-        with patch.object(gauntlet_admission, 'approved', return_value=([piece], {316}, 3)):
+        with patch.object(gauntlet_admission, '_approval_snapshot', return_value=([piece], {316}, 3, None)):
             result = gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
             self.assertEqual(result['producer']['lookahead']['candidate_tree'], self.source_tree)
             piece['approval'] = {'by': 'audit', 'at_ms': 12, 'seq': 17}
             with self.assertRaisesRegex(gauntlet_admission.Refused, 'lookahead sources changed'):
                 gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
-        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+        with patch.object(gauntlet_admission, '_approval_snapshot', return_value=([], set(), 4, None)):
             with self.assertRaisesRegex(gauntlet_admission.Refused, 'missing or unapproved items'):
                 gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
 
@@ -200,7 +200,7 @@ class DevLookaheadFacts(unittest.TestCase):
         self.git('checkout', '-q', '--detach', current)
         train = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
             'producer_runs': [selectors['run']], 'verdict_checks': [selectors['check']], 'audit': 'm-fixture'}}
-        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+        with patch.object(gauntlet_admission, '_approval_snapshot', return_value=([], set(), 4, None)):
             with self.assertRaisesRegex(deploy.Refused, 'early Dev Verdict requires.*archive'):
                 deploy.admit(config, candidate, trained=train, github=github)
 
@@ -231,7 +231,7 @@ class DevLookaheadFacts(unittest.TestCase):
         options = decisions.admission_options('judged-first', deploy.admit, judgment, selectors['pr'])
         trained = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
             **judgment, 'verdict_checks': [{'id': number} for number in judgment['verdict_checks']]}}
-        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+        with patch.object(gauntlet_admission, '_approval_snapshot', return_value=([], set(), 4, None)):
             for entry in (options, {'trained': trained}):
                 with self.subTest(entry=entry), self.assertRaisesRegex(deploy.Refused, 'exactly one producer and one'):
                     deploy.admit(config, candidate, github=github, **entry)
@@ -243,7 +243,7 @@ class DevLookaheadFacts(unittest.TestCase):
         self.add_standard_verdict(github, 77)
         train = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
             'producer_runs': [selectors['run']], 'verdict_checks': [74, 77], 'audit': 'm-fixture'}}
-        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+        with patch.object(gauntlet_admission, '_approval_snapshot', return_value=([], set(), 4, None)):
             result = deploy.admit(config, candidate, trained=train, github=github)
         self.assertEqual(result['items'], [316])
         self.assertIsNone(result['producer'])

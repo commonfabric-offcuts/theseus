@@ -143,7 +143,10 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         return report
 
     try:
-        guard.admit(config, candidate, read)
+        receipt = guard.admit(config, candidate, read)
+        if receipt.get('express'):
+            report['express'] = receipt['express']
+            report['deferred_by_express'] = receipt['deferred_by_express']
         report['status'] = 'ready for early checks'
     except read_errors as error:
         report['refusal'] = str(error)

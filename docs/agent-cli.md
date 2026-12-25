@@ -1009,6 +1009,10 @@ are absolute local times.
   read. Both topics refresh on open pages; writing and stage history stay put.
   The destination is an agent-opened topic in the same outcome. A person's
   topic and the outcome's Conversation cannot hold a new piece (632).
+- `express-set OUTCOME ITEM --expected REV --reason TEXT [--authority MESSAGE]`
+  marks an approved item for [Express delivery](pipeline.md#express-delivery).
+  `express-clear OUTCOME --expected REV [--authority MESSAGE]` clears the mark.
+  Read the plan revision on Now. Only the owner can omit the citation.
 - `piece OUTCOME N[,N...] --topic T --stage S [--size S] [--ask MSG]` starts
   work on items in a topic; `enter-stage PIECE STAGE [--round R] [--left approved|sent-back|passed|held] [--note N] [--ask MSG]`,
   `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
