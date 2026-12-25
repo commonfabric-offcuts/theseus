@@ -212,8 +212,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
               JSON.stringify(response.body).includes('Changed while folded')),
             'the topic has read back the renamed title while the outline is folded');
             assert.equal(p.calls.filter(c=>c.payload?.name==='stars'&&c.payload.args?.topic_id===seed.topic).length,before,'a folded parent starts no scoped star reads');
-            assert.equal(await p.evaluate(`[...document.querySelectorAll(${children})].some(row => row.getClientRects().length)`),
-              false, 'folding hides every child title under that parent');
+            assert.equal(await p.evaluate(`document.querySelectorAll(${children}).length`),
+              0, 'folding removes every scoped dossier node');
             await p.key('ArrowRight',4); await loaded(p,seed);
             await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))})?.textContent==='★ Changed while folded'`),'unfolding refreshes the title');
           }
@@ -264,8 +264,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await p.key('Escape');
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close before leaving the topic');
             if(width!==1280) await press(p,'#rail-open',width);
-            // Observe the real navigation promise. A transport refusal can
-            // leave the toast tray when Connection hears a successful read.
+            // Observe the navigation result for this exact destination as
+            // well as the refusal shown to the person.
             await p.evaluate(`(async expected => {
               const entry = document.querySelector('script[type="module"][src]').src;
               const {TopicNavigation} = await import(new URL('topic-navigation.mjs', entry).href);
@@ -285,6 +285,10 @@ export async function item715Checks({check, page, until, control, view, facts, s
               'the native cross-topic press settles its departure guard', 20000);
             assert.equal(departure.destination.message, seed.unloaded.root, 'the press asked for the exact other dossier');
             assert.match(departure.error ?? '', /not confirmed saved/, 'the real writing guard refuses a move after the failed save');
+            await until(() => p.evaluate(`(expected => [...document.querySelectorAll('.toast-tray .page-toast[data-tone="trouble"] > span')]
+              .some(notice => notice.textContent === expected && notice.getClientRects().length &&
+                getComputedStyle(notice).visibility === 'visible'))(${JSON.stringify(departure.error)})`),
+              'the departure refusal is visible with its exact reason');
             const originalRowState = `(()=>{
               const rail=document.getElementById('rail'), parent=document.querySelector('#outline a[data-topic-id="${seed.topic}"]'),
                 group=document.querySelector(${JSON.stringify(group)}),
