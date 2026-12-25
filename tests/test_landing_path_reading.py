@@ -116,10 +116,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 prior_attempts = set((work / "receipts").glob("group-*"))
 
                 def run(argv, **kwargs):
-                    self.assertEqual(argv[3:5], ["run", "--label"])
+                    separator = argv.index("--")
+                    self.assertEqual(argv[3:6], ["run", "--priority", "--label"])
                     self.assertEqual(kwargs["env"]["THESEUS_LANE_SEAT"], "landing-fixture")
-                    if Path(argv[9]).name == "compare_ordinary.py":
-                        source, out = Path(argv[10]), Path(argv[11])
+                    command = argv[separator + 1:]
+                    if Path(command[2]).name == "compare_ordinary.py":
+                        source, out = Path(command[3]), Path(command[4])
                         item = int(source.name.split("-")[0])
                         both_running.wait()
                         completed.add(item)
@@ -131,7 +133,7 @@ class LandingPathReadingCase(unittest.TestCase):
                              "status": "passed", "started_ms": 1000 + item, "finished_ms": 2000 + item}))
                         return subprocess.CompletedProcess(argv, 0)
                     self.assertEqual(completed, set(items))
-                    out = Path(argv[12])
+                    out = Path(command[5])
                     combined.append(out)
                     try:
                         release_group.compare(folder, out, 5000)
