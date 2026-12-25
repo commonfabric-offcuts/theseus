@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { seedAsk, seedIncoming, seedMessage } from './posting_seed.mjs';
+import { spawn } from 'node:child_process';
+import { fixtureControl } from './fixture_control.mjs';
+import { pieceTopic, seedAsk, seedIncoming, seedMessage } from './posting_seed.mjs';
 import { readingSeed } from './topic_reading_native.mjs';
 
 const actor = 'fixture-person';
@@ -30,6 +32,10 @@ test('reading setup resolves aliases before choosing a basis and keeps the actua
 
 test('drafts default to replies, whole-topic posts use nested fields, explicit values survive', () => {
   assert.ok(seedMessage(capture, request).reply_without_quote);
+  assert.ok(seedMessage(capture, { ...request, topic_id: 't1' }).reply_without_quote);
+  const elsewhere = seedMessage(capture, { ...request, topic_id: 'elsewhere' });
+  assert.ok(elsewhere.divergence_reason);
+  assert.equal(elsewhere.reply_without_quote, undefined);
   const root = seedMessage(capture, { ...request, whole_topic: true });
   assert.ok(root.post_args.divergence_reason);
   assert.equal(root.divergence_reason, undefined);
@@ -78,4 +84,40 @@ test('incoming messages precede Notebook records and retain separate ids across 
   assert.ok(sent[0].divergence_reason && sent[1].divergence_reason);
   assert.equal(sent[1].body, 'Incoming fixture message 1');
   assert.deepEqual(sent[2], { method: 'seed', memory_items: 1, source: 'topic', topic_id: 'here' });
+});
+
+test('real Core refuses the four stale setups and accepts their replacements', async () => {
+  const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness'],
+    { cwd: new URL('..', import.meta.url) });
+  const { control, exit, errors } = fixtureControl(child);
+  try {
+    const facts = await control({ method: 'ready' });
+    const post = { ...request, topic_id: 't1', whole_topic: true };
+    await assert.rejects(control({ ...post, operation_id: 'old-root' }), /DIVERGENCE_REASON_REQUIRED/);
+    const root = await seedMessage(control, post);
+    assert.equal(root.status, 'committed');
+    const reply = { ...post, post_args: { reply_to: root.result.message_id } };
+    await assert.rejects(control({ ...reply, operation_id: 'old-reply' }), /REPLY_PASSAGE_REQUIRED/);
+    assert.equal((await seedMessage(control, { ...reply, operation_id: 'new-reply' })).status, 'committed');
+
+    const ask = { ...post, body: 'Which day?' };
+    await assert.rejects(control({ ...ask, operation_id: 'old-ask', post_args: {
+      divergence_reason: 'Pick a separate meeting date.', intent: 'ask', addressees: [facts.actor],
+    } }), /CHOICES_NEEDED/);
+    assert.equal((await seedAsk(control, { ...ask, operation_id: 'new-ask' }, facts.actor, ['Monday', 'Tuesday'])).status, 'committed');
+
+    const pipeline = (operation_id, kind, args) => control({ method: 'pipeline', operation_id, kind,
+      target: { workspace_id: 'w1' }, args });
+    await pipeline('enable', 'pipeline.configure', { enabled: true });
+    await pipeline('stages', 'pipeline.stages_set', { stages: [{ stage_id: 'build', name: 'Build' }] });
+    const { result: { number } } = await pipeline('add', 'pipeline.item_add',
+      { title: 'Test piece', section: 'now', size: 'small', sources: [{ note: 'Fixture setup' }] });
+    const start = (id, topic_id) => pipeline(id, 'pipeline.piece_start', { numbers: [number], topic_id, stage_id: 'build' });
+    await assert.rejects(start('old-piece', 't1'), /PERSON_TOPIC/);
+    const topic = await pieceTopic(control, facts, 'test-build', 'Build this piece');
+    assert.equal((await start('new-piece', topic)).status, 'committed');
+  } finally {
+    child.stdin.end();
+    assert.equal((await exit).code, 0, errors());
+  }
 });

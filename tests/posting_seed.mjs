@@ -8,7 +8,10 @@ export function seedMessage(control, request) {
   const { sender, whole_topic, post_args = {} } = request;
   if (person(sender) || request.refusable || request.unsent) return control(request);
   const fields = whole_topic ? post_args : request;
-  const reply = fields.reply_to || (!whole_topic && request.source !== 'topic');
+  // The implicit source is the first message in t1. In a different
+  // destination Core treats that draft as the start of a new subject.
+  const implicit = !whole_topic && request.source !== 'topic' && (request.topic_id ?? 't1') === 't1';
+  const reply = fields.reply_to || implicit;
   const basis = reply
     ? ('reply_passage' in fields ? {} : { reply_without_quote: 'Responding to the entire message.' })
     : { divergence_reason: 'Separate subject for this browser fixture.' };
