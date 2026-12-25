@@ -305,6 +305,8 @@ class Conversation:
         member = self._recipients(db, [args.get("actor_id")], require_enabled=present)[0]
         if present:
             require_admission(db, actor, member, topic["id"])
+            from .reminder_proposals import check_readers
+            check_readers(db, topic["workspace_id"], [member])
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
         joined = present and (not old or not old["active"])
         if joined:
@@ -669,6 +671,8 @@ class Conversation:
         """Create a topic with its author and chosen participants, ready for its first message."""
         participants = self._recipients(db, participants)
         participants = list(dict.fromkeys([actor] + participants))
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace_id, participants)
         for member in participants:
             require_admission(db, actor, member, topic_id)
         if len(participants) > LIMITS["topic_participants"]:
