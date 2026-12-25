@@ -1064,6 +1064,7 @@ VIEW_PATHS = {
     "knowledge_wiki_contents": "admitted pages in the Wiki; unread counts include only the reader's visible subject threads",
     "knowledge_wiki_sections": "one admitted Wiki page and visible pending subject messages grouped by section",
     "knowledge_question_answers": "Wiki membership and a readable current question on that page before returning current facts in its answer slot",
+    "wiki_page_stars": "topic and page visibility before the reader's own star rows, with no message or whisper references",
     "media": "goes through _source",
     "editor_state": "the reader's own drafts; a whisper source goes through _message_access",
     "submission": "the reader's own", "submissions": "the reader's own",

@@ -78,6 +78,7 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
         calls += [("pipeline_item", {"workspace_id": "w1", "number": number}) for number in (1, 2, 3)]
         for topic in topics:
             calls.append(("cover_review", {"topic_id": topic}))
+            calls.append(("wiki_page_stars", {"topic_id": topic}))
             calls += [("topic", {"topic_id": topic}), ("topic_messages", {"topic_id": topic}), ("topic_messages", {"topic_id": topic, "direction": "before"}),
                       ("topic_messages", {"topic_id": topic, "audience": "reader"}), ("marks", {"topic_id": topic}), ("topic_unread", {"topic_id": topic}),
                       ("message_acts", {"topic_id": topic}), ("assessments", {"topic_id": topic}), ("topic_tools", {"topic_id": topic})]

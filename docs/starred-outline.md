@@ -46,11 +46,19 @@ previous one.
 
 Core advertises `outline-star-pages-v1` under `read_formats.outline_star_pages`.
 The `outline_star_pages` view accepts `topic_ids` in outline order. Each
-returned item pairs its `topic_id` with the usual scoped `stars` and
-`memory_stars` pages, or an error for that topic. When the combined byte
+returned item pairs its `topic_id` with the scoped `stars` and `memory_stars`
+pages and the `image_stars` page when available. An unreadable topic returns
+an error. When the combined byte
 limit leaves a suffix unread, `next_cursor` is the last topic included.
 The client then requests the remaining visible topics. An older server uses
 the original scoped views for visible rows.
+
+`outline-star-pages-v2` keeps the v1 fields and adds a bounded
+`wiki_page_stars` page for each readable parent. Its continuation uses
+that view's own numeric cursor. A Wiki page belongs under the topic
+owning the Wiki, including when the page was linked from another outcome.
+The [Wiki contract](knowledge.md#wiki-pages-and-fields) defines the rows
+and their access rules.
 
 Rows join the outline's single Tab stop and native arrow navigation as children
 of their topic. Return, a click or a phone tap opens the canonical root in its
