@@ -39,6 +39,10 @@ def _json_call(run, argv, request=None):
 
 
 def approved(config, run):
+    return _approval_snapshot(config, run)[:3]
+
+
+def _approval_snapshot(config, run):
     outcome = getattr(config, 'pipeline_outcome', None)
     instance = getattr(config, 'pipeline_instance', None)
     broker = getattr(config, 'pipeline_broker', None)
@@ -54,7 +58,7 @@ def approved(config, run):
             'The admission binding belongs to another instance')
     cursor, seen, pieces, expected, waiting = 0, set(), {}, None, None
     unseen = object()
-    open_release = unseen
+    open_release = express = unseen
     for _ in range(1000):
         request = {'v': 1, 'binding': binding, 'view': {'name': 'pipeline',
             'args': {'workspace_id': outcome, 'section': 'now', 'cursor': cursor, 'limit': 100}}}
@@ -112,12 +116,29 @@ def approved(config, run):
             pieces[value['id']] = value
         else:
             require(page.get('release_piece') is None, 'The admission pipeline has an unaccounted open release')
+        # A release that already started owns its decision, even after the
+        # next mark changes. Never use the queued mark for this release.
+        options = facts.get('release_options') or {}
+        require(isinstance(options, dict), 'Malformed release options')
+        landing = options.get('landing_gate')
+        require(landing is None or isinstance(landing, dict), 'Malformed landing gate')
+        if open_release:
+            mark = release.get('express')
+        elif landing:
+            mark = landing.get('express')
+        else:
+            mark = options.get('express')
+            if isinstance(mark, dict) and (options.get('merge_gate') or mark.get('status') != 'current'):
+                mark = None
+        require(mark is None or isinstance(mark, dict), 'Malformed Express decision')
+        require(express is unseen or express == mark, 'The Express decision changed while paging')
+        express = mark
         next_cursor = page['next_cursor']
         if next_cursor is None:
             pending = waiting | (set(open_release['items']) if open_release else set())
             require(pending <= {n for p in pieces.values() for n in p['items']},
                     'The admission pipeline omitted an approved piece')
-            return list(pieces.values()), pending, expected
+            return list(pieces.values()), pending, expected, express
         require(type(next_cursor) is int and next_cursor > cursor and next_cursor not in seen,
                 'The admission pipeline did not complete its pages')
         seen.add(cursor); cursor = next_cursor
@@ -376,7 +397,7 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
                 **({'protected_lookahead': protected} if protected is not None else {}))
 
 
-def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
+def _sources(config, pieces, waiting, items, candidate, run, git, judged_head, *, express=None):
     selected = []
     for piece in pieces:
         own = set(piece['items']) & items
@@ -384,7 +405,12 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
             continue
         require(set(piece['items']) <= items, 'A judged bundle omits items of its frozen piece')
         if piece.get('release'):
-            require(piece.get('train_candidate') in (candidate, judged_head) and isinstance(piece.get('train_sources'), list),
+            # A single Combine may omit the candidate or name the source
+            # before GitHub creates the merge. Verify the exact merge below.
+            candidates = (candidate, judged_head)
+            if express:
+                candidates += (None, express.get('head_commit'))
+            require(piece.get('train_candidate') in candidates and isinstance(piece.get('train_sources'), list),
                     'The open judged bundle has no exact candidate/source snapshot')
             selected.extend(piece['train_sources'])
         else:
@@ -498,7 +524,10 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                 raise Refused(str(error))
     require(len(items) <= 1 or producer is not None,
             'A judged bundle needs its complete authenticated producer/Verdict context')
-    pieces, waiting, version = approved(config, run)
+    pieces, waiting, version, express = _approval_snapshot(config, run)
+    if express:
+        require(type(express.get('item')) is int and items == {express['item']},
+                'The next release must contain only the Express item')
     blocked = []
     for piece in pieces:
         pending = sorted(set(piece['items']) if piece.get('release') else (set(piece['items']) & waiting) - items)
@@ -520,10 +549,31 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                 context = _producer(config, candidate, base, git, producer, github, verdict=verdict)
         except (AttributeError, KeyError, IndexError, TypeError) as error:
             raise Refused('The authenticated producer context is malformed: ' + str(error))
-    if len(items) > 1 or (blocked or lookahead) and context is not None:
-        sources = _sources(config, pieces, waiting, items, candidate, run, git, context['head_commit'])
-        require(all(source['approval']['at_ms'] <= context['started_at_ms'] for source in sources),
-                'The judged bundle contains a source approved after its producer began')
+    if express or len(items) > 1 or (blocked or lookahead) and context is not None:
+        sources = _sources(config, pieces, waiting, items, candidate, run, git,
+                           context['head_commit'] if context else candidate, express=express)
+        if context is not None:
+            require(all(source['approval']['at_ms'] <= context['started_at_ms'] for source in sources),
+                    'The judged bundle contains a source approved after its producer began')
+    deferred = []
+    if express:
+        require(len(sources) == 1 and sources[0]['piece_id'] == express.get('piece_id')
+                and sources[0]['freeze']['head_commit'] == express.get('head_commit')
+                and type(express.get('approved_at_ms')) is int
+                and sources[0]['approval']['at_ms'] == express['approved_at_ms'],
+                'The Express decision does not match this frozen source and approval')
+        head = express['head_commit']
+        if candidate != head:
+            require(git('rev-list', '--parents', '-n', '1', candidate).split()[1:] == [base, head]
+                    and git('rev-parse', candidate + '^{tree}').strip() == git('rev-parse', head + '^{tree}').strip(),
+                    'Express requires the exact approved head or its unchanged merge onto Live')
+        remaining = []
+        for row in blocked:
+            if row['unclassified'] or row['piece'].get('release'):
+                remaining.append(row)
+            else:
+                deferred.append({'piece_id': row['piece_id'], 'items': row['items']})
+        blocked = remaining
     if lookahead:
         frozen = context.pop('protected_lookahead')
         observed = lookahead_facts(config.live, config.release_branch, candidate, sources,
@@ -552,4 +602,5 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                       'then carry and rerun the judged head on live; nothing else waits on its gauntlet.' % names)
     return {'judged': True, 'base_commit': base, 'head_commit': candidate, 'guarded_paths': guarded,
             'items': sorted(items), 'pipeline_revision': version, 'blocked': [],
-            'sources': sources, 'producer': context, 'passed_waiters': passed}
+            'sources': sources, 'producer': context, 'passed_waiters': passed,
+            **({'express': express, 'deferred_by_express': deferred} if express else {})}
