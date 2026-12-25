@@ -725,7 +725,9 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    the selected topic owns its editor. A send attempt reveals the notice at once.
    A newer choice cancels the older opening and takes its own guard. An
    unavailable combined view takes the separate-read path for the current
-   choice. An access refusal stays on the authorized page.
+   choice. A destination access refusal stays on the authorized page. An
+   expired session or a changed reader conceals that page as soon as either
+   current opening read reports it, even while the build check is pending.
    The address changes with `pushState` when the move is admitted. Each entry
    the page makes carries its place in the page's history (`aimPlace`).
    A build read that cannot reach the server keeps the current page visible

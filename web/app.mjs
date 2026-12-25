@@ -245,7 +245,16 @@ const thisRun = shell.begin({ open: (target, title, options) => openDestination(
     });
     return true;
   },
-  sessionRefused: () => bootstrap?.person ? run(() => pausePeopleSession('other-person')) : shell.leave(),
+  sessionRefused: () => {
+    if (bootstrap?.person) return run(() => pausePeopleSession('other-person'));
+    api.signedOut = true;
+    document.body.dataset.peopleChecking = 'true';
+    document.title = 'Theseus';
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    shell.pausePeopleMoves();
+    live?.stop();
+    location.reload();
+  },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);

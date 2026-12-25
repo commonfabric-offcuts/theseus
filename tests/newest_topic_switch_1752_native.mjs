@@ -172,18 +172,38 @@ try {
 
     pendingB = hold();
     unblock = pendingB.release.resolve;
-    const feedTop = await headerTop();
-    const firstCard = page.locator('#messages .message-card').first();
-    const cardTop = () => firstCard.evaluate(card => card.getBoundingClientRect().top);
-    const originalCardTop = await cardTop();
+    // Forward can restore the card before the source feed has stopped
+    // laying out. Compare the two frames around the notice's appearance.
+    await page.evaluate(() => {
+      window.openingNoticeFrames = new Promise(resolve => {
+        let previous;
+        const frame = at => {
+          const current = {
+            at,
+            headerTop: document.getElementById('topic-title')?.getBoundingClientRect().top,
+            cardTop: document.querySelector('#messages .message-card')?.getBoundingClientRect().top,
+            openingShown: Boolean(document.getElementById('topic-switch-status')?.getClientRects().length),
+          };
+          if (current.openingShown && previous && !previous.openingShown) {
+            resolve({ before: previous, after: current });
+            return;
+          }
+          previous = current;
+          requestAnimationFrame(frame);
+        };
+        frame(performance.now());
+      });
+    });
     await page.locator(row(b)).click();
     await pendingB.caught.promise;
     const notice = page.locator('#topic-switch-status');
     await notice.waitFor();
     assert.match(await notice.textContent(), /Opening Skipped topic B/);
-    assert.equal(await headerTop(), feedTop);
-    assert.equal(await cardTop(), originalCardTop);
-    report.slow = { headerTop: feedTop, cardTop: originalCardTop, openingShown: true };
+    const { before, after } = await page.evaluate(() => window.openingNoticeFrames);
+    report.slow = { before, ...after };
+    assert.ok(Number.isFinite(before.headerTop) && Number.isFinite(before.cardTop));
+    assert.equal(after.headerTop, before.headerTop);
+    assert.equal(after.cardTop, before.cardTop);
     if (process.env.AIM_1752_SCREENSHOT) await page.screenshot({ path: process.env.AIM_1752_SCREENSHOT });
 
     const attempts = calls.length;
@@ -223,13 +243,36 @@ try {
     assert.equal(used.filter(read => read.name === 'topic_opening').length, 1);
     assert.ok(used.some(read => read.name === 'topic_dossiers'));
     report.fallback = used.map(read => read.name);
+    // Keep both the build response and the replacement document waiting.
+    // The refused session must conceal the source before either answers.
+    const buildHeld = hold(), reloadHeld = hold();
+    unblock = () => { buildHeld.release.resolve(); reloadHeld.release.resolve(); };
+    await page.route('**/api/build', async route => {
+      if (buildHeld.taken) return route.fallback();
+      buildHeld.taken = true;
+      buildHeld.caught.resolve();
+      await buildHeld.release.promise;
+      await route.continue().catch(() => {});
+    });
+    await page.route(href(b), async route => {
+      if (!route.request().isNavigationRequest() || reloadHeld.taken) return route.fallback();
+      reloadHeld.taken = true;
+      reloadHeld.caught.resolve();
+      await reloadHeld.release.promise;
+      await route.continue().catch(() => {});
+    });
     await control({ method: 'read_fault', name: 'topic_opening', status: 401,
       body: { error: { code: 'SESSION_REQUIRED', message: 'This browser session expired.' } } });
     const reloaded = page.waitForEvent('domcontentloaded');
     await page.locator(row(c)).click();
+    await buildHeld.caught.promise;
+    await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
+    await page.locator('#messages .message-card').first().waitFor({ state: 'hidden' });
+    await reloadHeld.caught.promise;
+    unblock();
     await reloaded;
     await ready(b);
-    report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), reloaded: true };
+    report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), sourceHiddenBeforeReload: true, reloaded: true };
     assert.deepEqual(report.errors, []);
   }
 } finally {

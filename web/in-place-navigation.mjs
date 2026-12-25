@@ -712,7 +712,7 @@ export class Shell {
     const controller = this.confirming = confirm || way.keepSource ? new AbortController() : null;
     const page = this.page;
     let build, allowed, failure, sourceReads, sourceReadTimer, finishOpening;
-    let waitingForBuild = true;
+    let waitingForBuild = true, sessionLost = false;
     const releaseSource = () => {
       clearTimeout(sourceReadTimer);
       if (this.peopleFenced || epoch !== this.peopleMoveEpoch) sourceReads?.cancel();
@@ -725,6 +725,24 @@ export class Shell {
       buildWait.abort();
     };
     controller?.signal.addEventListener('abort', cancelMove, { once: true });
+    const watchOpeningIdentity = (opening, snapshot) => {
+      if (!way.keepSource || !opening) return;
+      const fence = () => {
+        if (sessionLost || this.page !== page || opening !== this.opening || !current() || controller.signal.aborted) return;
+        sessionLost = true;
+        waitingForBuild = false;
+        this.dropOpening();
+        controller.abort();
+        page?.sessionRefused?.();
+      };
+      const refused = error => { if (sessionRefused(error)) fence(); };
+      // Either response can revoke the current session. A stalled build or a
+      // refused destination must not keep the old identity on screen.
+      void opening.bootstrap.then(fresh => {
+        if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) fence();
+      }, refused);
+      void snapshot.catch(refused);
+    };
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
@@ -734,6 +752,7 @@ export class Shell {
         let snapshot = this.prepareOpening(way);
         let opening = this.opening;
         if (way.keepSource && opening) finishOpening = this.showOpening(way);
+        watchOpeningIdentity(opening, snapshot);
         let retried = false;
         const buildCheck = this.waitForBuild(() => {
           retried = true;
@@ -763,18 +782,19 @@ export class Shell {
           if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
             snapshot = this.prepareOpening(way);
             opening = this.opening;
+            watchOpeningIdentity(opening, snapshot);
           }
         }
         if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
           // Admit the topic before replacing the displayed run. The same
           // cancellation also stops a wait for a response that never arrives.
-          const [fresh] = await waitForRead(Promise.all([opening.bootstrap, snapshot]), controller.signal);
-          if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) {
-            page?.sessionRefused?.();
-            allowed = false;
-          } else if (fresh.build !== this.build) {
+          const [fresh, destination] = await waitForRead(
+            Promise.allSettled([opening.bootstrap, snapshot]), controller.signal);
+          if (destination.status === 'rejected') throw destination.reason;
+          if (fresh.status === 'rejected') throw fresh.reason;
+          if (fresh.value.build !== this.build) {
             this.dropOpening();
-            build = fresh.build ?? null;
+            build = fresh.value.build ?? null;
           }
         }
         if (confirm && !controller.signal.aborted && current()) {
@@ -808,17 +828,15 @@ export class Shell {
     // The newest choice takes its own guard. A newer history entry owns the address.
     const queuedOpeningHold = this.owed?.noteOpening?.holdSourceReads;
     try {
-      if (this.owed) this.stay({ ready: way.ready });
+      if (sessionLost) this.moving = false;
+      else if (this.owed) this.stay({ ready: way.ready });
       else if (!current() || !allowed || failure) {
         this.stay(way);
-        if (failure && current()) {
-          if (way.keepSource && sessionRefused(failure)) page?.sessionRefused?.();
-          else this.page?.refused?.(failure);
-        }
+        if (failure && current()) this.page?.refused?.(failure);
       } else this.decide(way, build);
     } finally {
       finishOpening?.();
-      if (this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
+      if (sessionLost || this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
       // stay() schedules the queued choice. Give it a turn to hold its
       // source reads before this opening lets them go.
       else if (queuedOpeningHold && sourceReads) queueMicrotask(releaseSource);

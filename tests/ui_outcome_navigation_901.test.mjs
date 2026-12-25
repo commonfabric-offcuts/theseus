@@ -405,6 +405,7 @@ test('1752 a newer ordinary switch starts before its superseded opening answers'
     if (args.topic_id === skipped) {
       first.resolve();
       await oldRead.promise;
+      return expiredOpeningSession();
     } else {
       assert.equal(args.topic_id, latest);
       second.resolve();
@@ -416,6 +417,8 @@ test('1752 a newer ordinary switch starts before its superseded opening answers'
   Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
   const route = id => ({ kind: 'topic', id });
   const ready = held();
+  let fences = 0;
+  f.shell.page.sessionRefused = () => { fences++; };
   f.shell.follow({ ready: handles => { if (handles.route.id === latest) ready.resolve(); } });
   try {
     assert.equal(await f.shell.open(route(skipped), 'Skipped'), true);
@@ -429,11 +432,81 @@ test('1752 a newer ordinary switch starts before its superseded opening answers'
     await choosing;
     oldRead.resolve();
     await ready.promise;
+    assert.equal(fences, 0, 'a reply for the superseded request does not fence the latest move');
     assert.deepEqual(reads, [skipped, latest]);
     assert.deepEqual(f.win.history.entries, [routeHref(route(latest))]);
     assert.equal(f.retired.length, 1);
   } finally {
     oldRead.resolve();
+  }
+});
+
+const expiredOpeningSession = () => Response.json({
+  error: { code: 'PERSON_SESSION_REQUIRED', message: 'The browser session ended.' },
+}, { status: 401 });
+
+for (const route of ['/api/bootstrap', '/api/view']) {
+  test(`1752 a session refusal from ${route} fences the source before the build or sibling read settles`, { timeout: 5000 }, async t => {
+    const build = held(), sibling = held(), reached = held();
+    const bootstrap = ordinaryOpeningBootstrap, target = { kind: 'topic', id: 't-' + 'e'.repeat(32) };
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async path => {
+      requests.push(path);
+      if (path === route) {
+        reached.resolve();
+        return expiredOpeningSession();
+      }
+      await sibling.promise;
+      return expiredOpeningSession();
+    });
+    const f = fixture({ served: () => build.promise });
+    Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+    let fences = 0;
+    f.shell.page.sessionRefused = () => { fences++; };
+    try {
+      assert.equal(await f.shell.open(target, 'Session ended'), true);
+      await reached.promise;
+      await new Promise(setImmediate);
+      assert.deepEqual(requests, ['/api/bootstrap', '/api/view']);
+      assert.equal(fences, 1);
+      assert.equal(f.shell.route().id, 't1');
+      assert.deepEqual(f.win.history.entries, []);
+      sibling.resolve();
+      await new Promise(setImmediate);
+      assert.equal(fences, 1);
+    } finally {
+      build.resolve(bootstrap.build);
+      sibling.resolve();
+    }
+  });
+}
+
+test('1752 a destination refusal cannot hide a changed bootstrap identity', { timeout: 5000 }, async t => {
+  const bootstrapAnswer = held(), refused = held();
+  const bootstrap = ordinaryOpeningBootstrap, target = { kind: 'topic', id: 't-' + 'e'.repeat(32) };
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === '/api/bootstrap') {
+      await bootstrapAnswer.promise;
+      return Response.json({ ...bootstrap, actor: 'another-reader' });
+    }
+    refused.resolve();
+    return Response.json({ error: { code: 'FORBIDDEN', message: 'The destination is unavailable.' } }, { status: 403 });
+  });
+  const f = fixture({ served: async () => bootstrap.build });
+  Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+  let fences = 0;
+  f.shell.page.sessionRefused = () => { fences++; };
+  try {
+    assert.equal(await f.shell.open(target, 'Refused destination'), true);
+    await refused.promise;
+    await new Promise(setImmediate);
+    bootstrapAnswer.resolve();
+    await new Promise(setImmediate);
+    assert.equal(fences, 1);
+    assert.deepEqual(f.win.history.entries, []);
+    assert.ok(!f.events.some(([event]) => event === 'refused'));
+  } finally {
+    bootstrapAnswer.resolve();
   }
 });
 
