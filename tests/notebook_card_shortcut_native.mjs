@@ -1,0 +1,83 @@
+// Run from the checkout with a disposable fixture and native keys. The normal
+// topic shortcut is the positive control for the same key in a docked Notebook.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['notebook-editor.mjs', 'notebook-page.mjs']);
+await mkdir(out, {recursive: true});
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const {control, exit, errors} = fixtureControl(fixture);
+let browser;
+try {
+  const {origin, actor} = await control({method: 'ready'});
+  const item = 'card-shortcut', body = '## Morning walk\n\nBring water.';
+  const created = await control({method: 'outcome_reference', operation_id: item, item_id: item, title: 'Walk', body});
+  assert.equal(created.status, 'committed');
+  const current = () => control({method: 'agent_view', actor, name: 'memory_current', args: {item_id: item}});
+  const before = await current();
+  browser = await launcher.launch(engine === 'chromium' ? {executablePath: process.env.AIM_CHROME} : {});
+  const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce'});
+  page.setDefaultTimeout(6000);
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  const shot = name => page.screenshot({path: join(out, engine + '-' + name + '.png')});
+  const open = async suffix => {
+    await page.goto(origin + '/?topic=t1' + suffix);
+    await page.locator('body[data-ready=true]').waitFor();
+  };
+  await open('');
+  console.log(engine, await verifyPencilBuild(page, build));
+  await page.keyboard.press('Meta+Enter');
+  const composer = page.locator('#new-message-sheet[open]');
+  await composer.locator('#inline-writing-body:focus').waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 1);
+  await shot('topic');
+  await page.keyboard.press('Escape');
+  await composer.waitFor({state: 'hidden'});
+  console.log('Topic shortcut opened one composer and Escape closed it.');
+
+  let refused;
+  await page.route('**/api/command', route => {
+    const e = route.request().postDataJSON();
+    if (e.kind !== 'memory.revise' || e.target.item_id !== item) return route.continue();
+    refused = e.args.body;
+    return route.fulfill({json: {instance_id: e.instance_id, operation_id: e.operation_id,
+      kind: e.kind, status: 'rejected', recorded: false, error: {code: 'FORBIDDEN', message: 'Writing paused.'}}});
+  });
+  await open('&page=' + item);
+  const sheet = page.locator('#notebook-sheet-dialog[open].notebook-docked');
+  await sheet.locator('button.notebook-menu').click();
+  await page.locator('.notebook-palette [data-notebook-action="cards"]').click();
+  await sheet.locator('.deck-card .deck-title').click();
+  const editor = sheet.locator('.deck-editor');
+  await sheet.locator('.deck-editor:focus').waitFor();
+  await page.keyboard.insertText('Kept words');
+  const retry = sheet.getByRole('button', {name: 'Try again', exact: true});
+  await retry.waitFor();
+  assert.ok(refused.includes('Kept words'));
+  const state = () => editor.evaluate(el => [el.readOnly, el.value, el === document.activeElement]);
+  const paused = await state();
+  console.log('Refused card', paused);
+  await page.keyboard.press('Meta+Enter');
+  await shot('refused');
+  assert.equal(await composer.count(), 0, 'Command-Return stays in the Notebook');
+  assert.deepEqual(await state(), [true, paused[1], true]);
+  assert.ok(paused[1].includes('Kept words'));
+  const after = await current();
+  assert.deepEqual([after.body, after.source_ref.revision], [body, before.source_ref.revision]);
+  await retry.click({trial: true});
+  await page.keyboard.press('Tab');
+  assert.equal((await state())[2], false, 'Tab can leave the paused editor');
+  assert.deepEqual(pageErrors, []);
+  console.log('The card kept its words, Core did not change and Try again was reachable.');
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.equal((await exit).code, 0, errors());
+}

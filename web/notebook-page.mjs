@@ -1023,6 +1023,9 @@ export class NotebookPage extends DeckPage {
     // text action and the editor's own key handling intact.
     if (event.key.startsWith('Arrow') && (event.target === this.editing?.field ||
         this.mode === 'text' && event.target === this.text)) event.stopPropagation?.();
+    // A paused card retains focus, but its editing keys (including Tab for
+    // indentation) must not trap navigation away from the recovery controls.
+    if (this.readOnly && event.target === this.editing?.field && event.key !== 'Escape') return;
     const picker=this.mode==='text'?this.textImages:this.cardImages;
     if(event.target===picker?.field&&picker.key(event))return;
     if(this.mode==='text') {

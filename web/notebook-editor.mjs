@@ -10,6 +10,9 @@ export function notebookField(page, className, {cardTitle = false} = {}) {
   const field = page.node(rendered ? 'div' : 'textarea', className);
   if (!rendered) return field;
   field.classList.add('notebook-rendered');
+  // A refused save turns off contenteditable. Keep focus on the card so
+  // Command-Return cannot fall through to the topic behind a docked sheet.
+  if (cardTitle) field.tabIndex = 0;
   return renderedInput(field, {normalizePaste: cardTextValue, cardTitle});
 }
 
