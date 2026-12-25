@@ -4,10 +4,10 @@ from __future__ import annotations
 # helpers/dispatch bodies, without importing main, creating a server or reading
 # any identity/session. Each process owns one disposable real Core store.
 import ast
+import contextlib
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 
@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
+from aim_next.store import _connect
 
 assert sys.version_info[:2] == (3, 9), sys.version
 assert sys.pycache_prefix == sys.argv[1] and sys.pycache_prefix
@@ -23,7 +24,7 @@ source = Path('tests/fixtures/ui_http.py').read_bytes()
 parsed = ast.parse(source)
 main = next(n for n in parsed.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
 helpers = {}
-for name in ('command', 'agent_message'):
+for name in ('command', 'agent_message', 'stack_acts'):
     matches = [n for n in ast.walk(main) if isinstance(n, ast.FunctionDef) and n.name == name]
     assert len(matches) == 1, name
     helpers[name] = compile(ast.fix_missing_locations(ast.Module(body=matches, type_ignores=[])), str(Path('tests/fixtures/ui_http.py')), 'exec')

@@ -29,7 +29,7 @@ Object.defineProperties(Element.prototype, {
 Element.prototype.contains = function(node) { return node === this || [...this.descendants()].includes(node); };
 Element.prototype.after = function(node) { this.parent.insertBefore(node, this.nextElementSibling); };
 
-function fixture({ count = 3, only = false, records = new Map(), wrapped = false } = {}) {
+function fixture({ count = 3, only = false, records = new Map(), wrapped = false, fresh = [] } = {}) {
   const doc = withReaderArchive(miniDocument()), list = doc.createElement('div'); list.root = true;
   const messages = new Map(), cards = new Map(), entries = new Map(), commands = [], notices = [];
   for (let seq = 1; seq <= count; seq++) {
@@ -59,7 +59,8 @@ function fixture({ count = 3, only = false, records = new Map(), wrapped = false
       commands.push({ kind, id: item.id, args, previous: before.fold_revision, revision: kept.fold_revision });
       return { recorded: true };
     } });
-  const draw = () => arrangeStacks(list, messages, { doc, viewer: 'reader', on: { fold: id => feed.foldId(id), unfold: id => feed.unfoldId(id) } });
+  const draw = () => arrangeStacks(list, messages, { doc, viewer: 'reader', unread: item => fresh.includes(item.id),
+    on: { fold: id => feed.foldId(id), unfold: id => feed.unfoldId(id) } });
   feed.arrange = draw;
   draw(); setLevel(state, state.stacks[0], 'open'); draw();
   const card = id => cards.get(id), header = id => card(id).querySelector(':scope > .message-author');
@@ -125,6 +126,83 @@ test('a saved fold closes a visible reply without sending another fold', async (
   assert.equal(card.dataset.folded,'true');
   assert.deepEqual(f.commands,[]);assert.deepEqual(f.feed.undos,[]);assert.deepEqual(f.notices,[]);
   assert.equal(f.records.get(item.id).fold_revision,7);
+});
+
+test('1757 keyboard, menu and toggle fold a whole reply with a saved fold without a write', () => {
+  const f = fixture({ fresh: ['m2'], records: new Map([['m2', { folded: true, fold_revision: 7 }]]) });
+  const item = f.messages.get('m2'), entry = f.entries.get('m2');
+  setLevel(f.state, f.state.stacks[0], 'folded'); f.draw();
+  for (const fold of [
+    () => f.feed.foldKey({ preventDefault() {} }, entry),
+    () => {
+      const choice = f.feed.menuItems(item).first.find(entry => entry.key === 'fold');
+      assert.equal(choice.label, 'Fold');
+      choice.act();
+    },
+    () => f.feed.toggleFold(item),
+  ]) {
+    assert.equal(f.card('m2').dataset.folded, 'false');
+    fold();
+    assert.equal(f.card('m2').dataset.folded, 'true');
+    f.feed.undos.pop()();
+  }
+  assert.deepEqual(f.commands, []);
+});
+
+test('1757 closing an empty reply leaves its saved fold visible and keeps a nonempty editor open', () => {
+  const f = fixture({ fresh: ['m2'], records: new Map([['m2', { folded: true, fold_revision: 7 }]]) });
+  const item = f.messages.get('m2'), card = f.card('m2');
+  card.setAttribute('data-card-reply', '');
+  setLevel(f.state, f.state.stacks[0], 'folded'); f.draw();
+  f.feed.closeReplyToFold = () => assert.fail('nonempty editor stays visible');
+  assert.equal(f.feed.setFold(item, true), false);
+  assert.equal(card.dataset.folded, 'false');
+  f.feed.captureEmptyReply = () => () => { card.removeAttribute('data-card-reply'); return true; };
+  assert.equal(f.feed.setFold(item, true), true);
+  assert.equal(card.dataset.folded, 'true');
+  assert.deepEqual(f.commands, []);
+});
+
+test('1757 a refused explicit fold restores the peek and releases its row marker', () => {
+  const f = fixture({ fresh: ['m2'] });
+  const item = f.messages.get('m2');
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.state.peeked.add(item.id); f.state.replySources.add(item.id); f.draw();
+  let refused;
+  f.feed.act = (_kind, _item, _args, _also, hooks) => { refused = hooks.refused; item.acts.folded = true; };
+  f.feed.setFold(item, true);
+  assert.equal(f.card('m2').dataset.folded, 'true');
+  item.acts.folded = false;
+  refused();
+  assert.equal(f.card('m2').dataset.folded, 'false');
+  assert.equal(f.state.peeked.has(item.id), true);
+  assert.equal(f.state.replySources.has(item.id), true);
+  assert.equal(f.state.explicitReplyFolds.has(item.id), false);
+});
+
+test('1757 fold-through also collapses already saved folds and Undo keeps their Core values', async () => {
+  const f = fixture({ fresh: ['m2', 'm3'], records: new Map([['m2', { folded: true, fold_revision: 7 }]]) });
+  setLevel(f.state, f.state.stacks[0], 'folded'); f.draw();
+  const foldOne = f.feed.act.bind(f.feed);
+  f.feed.settled = () => {};
+  f.feed.act = (kind, item, args, shown, { committed } = {}) => {
+    if (kind !== 'message.fold_through') return foldOne(kind, item, args);
+    const folds = shown.map(([id, value]) => {
+      Object.assign(f.messages.get(id).acts, value);
+      return { message_id: id };
+    });
+    const result = { folds };
+    committed(result);
+    return Promise.resolve(result);
+  };
+  f.feed.foldThrough(f.state.stacks[0], f.messages.get('m3'));
+  assert.equal(f.card('m2').dataset.folded, 'true');
+  assert.equal(f.card('m3').dataset.folded, 'true');
+  await f.feed.undos.pop()();
+  assert.deepEqual(f.commands.map(({ id }) => id), ['m1', 'm3']);
+  assert.equal(f.card('m2').dataset.folded, 'false');
+  assert.equal(f.card('m3').dataset.folded, 'false');
+  assert.equal(f.messages.get('m2').acts.fold_revision, 7);
 });
 
 test('the Reader menu can unfold a saved fold even when the message is open alone', () => {
@@ -280,6 +358,7 @@ test('a fold confirmed on retry closes the captured empty opening once', async (
 
 test('fold-through closes only empty openings for cards named in its receipt', async () => {
   const f = fixture(), closed = [];
+  f.feed.standIns = new Map([['not loaded', { id: 'not loaded' }]]);
   f.feed.captureEmptyReply = id => () => { closed.push(id); return true; };
   f.feed.settled = () => {};
   let committed;
