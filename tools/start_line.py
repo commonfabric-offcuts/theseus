@@ -59,6 +59,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 SENTENCE = "a 👍, or nothing by %s, builds it as written; anything you write, I rewrite the line and post it again"
 # Asked under a line posted again for a dissent: a 👎 says the line is wrong, not what to build instead.
 ASK = "say what to change"
+REWRITE_REASON = "This start line responds to the entire correction."
 # A reply with no letter or digit that holds one of these is a dissent: thumbs down, cross mark, stop sign, no entry,
 # prohibited. Any skin tone or variation selector beside it is not a letter.
 DISSENT = frozenset("\U0001f44e\u274c\U0001f6d1\u26d4\U0001f6ab")
@@ -117,7 +118,9 @@ class LiveCli:
         if to:
             args["intent"] = "tell"
         if reply_to:
-            args["reply_to"] = reply_to
+            args.update(reply_to=reply_to, reply_without_quote=REWRITE_REASON, exchange="Start line")
+        else:
+            args["divergence_reason"] = "This item revision opens its own start line and response window."
         envelope = {"v": 1, "instance_id": binding["instance_id"], "operation_id": operation, "kind": "message.post",
                     "target": {"topic_id": topic}, "args": args,
                     "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}}}
@@ -205,6 +208,15 @@ def window_end(now, minutes):
 def clock(end):
     """H:MM, as the sentence states it."""
     return "%d:%02d" % (end.hour % 12 or 12, end.minute)
+
+
+def brief_of(source):
+    """Read the writer's line after Core's reason for replying without a quote."""
+    words = source["body"]
+    if source.get("reply_to"):
+        reason = (source.get("reply_basis") or {}).get("reason", REWRITE_REASON)
+        words = words.removeprefix("> " + reason + "\n\n")
+    return words.split("\n", 1)[0]
 
 
 def window_of(source, message_id):
@@ -359,7 +371,7 @@ def open_line(cli, outcome, number, topic, surface, writer, clock, window=WINDOW
     for reply, rewrite in pending:
         said = read_message(cli, reply["id"])["body"]
         newest = read_message(cli, lines[-1]["message_id"])
-        written = newest["body"].split("\n", 1)[0]
+        written = brief_of(newest)
         dissented = dissent(said)
         if dissented:
             line, commit = written, None
@@ -374,7 +386,7 @@ def open_line(cli, outcome, number, topic, surface, writer, clock, window=WINDOW
                                        **({"surface_commit": commit} if posted and commit else {})))
     newest = read_message(cli, lines[-1]["message_id"])
     result.update(operation_id=lines[-1]["operation_id"], message_id=lines[-1]["message_id"], topic_id=newest["topic_id"],
-                  brief=newest["body"].split("\n", 1)[0], window_ends=window_of(newest, lines[-1]["message_id"]).isoformat(timespec="minutes"))
+                  brief=brief_of(newest), window_ends=window_of(newest, lines[-1]["message_id"]).isoformat(timespec="minutes"))
     return result
 
 
@@ -393,7 +405,7 @@ def cut(cli, outcome, number, now):
     newest = lines[-1]
     start = read_message(cli, newest["message_id"])
     end = window_of(start, newest["message_id"])
-    written = start["body"].split("\n", 1)[0]
+    written = brief_of(start)
     result = {"item": number, "revision": revision_operation.rsplit("-", 1)[1], "operation_id": newest["operation_id"],
               "message_id": newest["message_id"], "topic_id": start["topic_id"], "owner": owner, "brief": written,
               "lines": len(lines), "window_ends": end.isoformat(timespec="minutes")}
