@@ -125,7 +125,7 @@ try {
         console.log(width, surface, s.name, count, words.slice(0, 146));
         await page.screenshot({ path: join(out, [width, surface, s.name].join('-') + '.png') });
         if (side === 'control' || side === 'held') {
-          if (side === 'control' && surface !== 'outcome' && !['shore', 'blue'].includes(s.name)) assert.ok(count >= 2, words);
+          if (side === 'control' && surface !== 'outcome' && !['shore', 'blue', 'crossing'].includes(s.name)) assert.ok(count >= 2, words);
           if (side === 'held' && ['waiting', 'cover'].includes(surface) && s.name === 'blue') assert.equal(count, 2);
           return;
         }
@@ -227,6 +227,11 @@ try {
         await press(page.locator('#rail-open'));
         await press(page.locator('#rail .ol-for-you'));
       } else await press(page.locator('.for-you-window .floating-window-title'));
+      // The seventh Ask puts the oldest example on the next page.
+      const oldest = page.locator('.for-you-list-row[data-dossier="' + subjects[0].root + '"]');
+      const more = page.getByRole('button', { name: 'Show more', exact: true });
+      await oldest.or(more).first().waitFor();
+      if (!await oldest.isVisible()) await press(more);
       for (const s of subjects) await check(s, 'for-you', page.locator('.for-you-list-row[data-dossier="' + s.root + '"]'));
       assert.deepEqual(errors, []);
       assert.deepEqual(commands, []);
