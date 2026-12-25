@@ -113,8 +113,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     assert.equal(answer.status, 'committed', JSON.stringify(answer));
     return id;
   };
-  // Topic pages appear in Knowledge and the topic rail. Workspace pages can be linked in the feed.
-  const RAIL_NOTEBOOK = '#things .things-sec[data-key="notebook"]';
+  // Topic pages appear in Knowledge. Workspace pages can be linked in the feed.
   const shelf = '#topic-knowledge .knowledge-resources';
   const card = id => `${shelf} a[data-page-id="${id}"]`, row = id => `#outcome-references-list .reference[data-id="${id}"]`;
   // Same-topic links switch to Knowledge (3df9237f85). A workspace link
@@ -131,15 +130,14 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.evaluate(`document.querySelector('${selector}').scrollIntoView({block:'center',behavior:'instant'})`);
     return rested(p);
   };
-  // A page listed in the topic's Notebook, the outcome's page or the right rail, pressing More as a reader would while
-  // the list holds only its first pages (the checks before these leave many). A row or More counts once it shows.
+  // Reveal an entry in topic Knowledge or the workspace Notebook.
   const listed = async (p, selector, said) => {
     if (selector.startsWith(shelf)) {
       const tab = '[role=tab][aria-controls=topic-knowledge]';
       await until(() => p.evaluate(`document.body.dataset.ready==='true' && document.querySelector('${tab}')?.getClientRects().length`), 'Knowledge tab is available');
       if (await p.evaluate("document.querySelector('#topic-knowledge').hidden")) await p.point(tab);
     }
-    const [more, rows] = selector.startsWith(shelf) ? [shelf + ' .knowledge-resource-more[aria-expanded=false]', shelf + ' a[data-page-id]'] : selector.startsWith('#things') ? [`${RAIL_NOTEBOOK} .things-more`, `${RAIL_NOTEBOOK} .things-list a.row`] : ['#more-references', '#outcome-references-list > *'];
+    const [more, rows] = selector.startsWith(shelf) ? [shelf + ' .knowledge-resource-more[aria-expanded=false]', shelf + ' a[data-page-id]'] : ['#more-references', '#outcome-references-list > *'];
     const look = () => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(more)});const shown=e=>Boolean(e&&e.getClientRects().length);return {here:shown(document.querySelector(${JSON.stringify(selector)})),more:shown(b)&&!b.disabled&&b.getAttribute('aria-disabled')!=='true',rows:document.querySelectorAll(${JSON.stringify(rows)}).length}})()`);
     for (;;) {
       const now = await until(async () => { const at = await look(); return at.here || at.more ? at : null; }, said);
@@ -147,13 +145,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       // More shown here may be the one an earlier press is still reading for: when that read brings the list's last
       // page, More goes away as it is aimed at, and the list is looked at again rather than More pressed.
       try { await press(p, more); } catch (error) { if ((await look()).more) throw error; continue; }
-      // More while the list is being read again does nothing (outcome-references.mjs): once the read is done, More
-      // is pressed again unless it brought the page. The right rail's More shows on, in its place, while the read it
-      // asked for is under way, and every press of it reads the rail again for more pages (things-rail.mjs): its
-      // read is done once more rows show or More has gone. Pressed again before then, the rows that read draws in
-      // move under the pointer, and the press opens one of them.
-      const rail = selector.startsWith('#things');
-      await until(async () => { const at = await look(); return at.here || at.rows > now.rows || (rail || selector.startsWith(shelf) ? !at.more : at.more); }, `${said}, after More`);
+      // Knowledge expands locally. The workspace button returns after a read.
+      await until(async () => { const at = await look(); return at.here || at.rows > now.rows || (selector.startsWith(shelf) ? !at.more : at.more); }, `${said}, after More`);
     }
   };
   // A pointer on a control in view; the topic's own Notebook is at the end of the feed, scrolled to as a reader would.
@@ -195,7 +188,18 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const tap = async (p, selector) => {
     let last = null;
     await until(async () => { const now = await p.box(selector), same = Boolean(last && now) && ['x', 'y', 'width', 'height'].every(key => now[key] === last[key]); last = now; return same; }, selector + ' holds its place');
-    const x = last.x + last.width / 2, y = last.y + last.height / 2;
+    // The bounding box of a wrapped link can include blank space. Tap the
+    // middle of a visible fragment and confirm which element will receive it.
+    const target = await p.evaluate(`(()=>{
+      const e=document.querySelector(${JSON.stringify(selector)});
+      for(const r of e.getClientRects()){
+        const x=r.left+r.width/2,y=r.top+r.height/2;
+        if(r.width && r.height && e.contains(document.elementFromPoint(x,y))) return {x,y};
+      }
+      return null;
+    })()`);
+    assert.ok(target, selector + ' receives the tap');
+    const {x,y} = target;
     assert.ok(x >= 0 && y >= 0 && x < last.viewportWidth && y < last.viewportHeight, selector + ' is on screen');
     await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -812,7 +816,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const composer = p => p.evaluate(`(()=>{const r=document.querySelector('#inline-composer'),v=e=>Boolean(e?.checkVisibility()),a=document.activeElement;
       return {compose:r.dataset.compose,panel:r.dataset.panel??null,panels:[...r.querySelectorAll('.compose-panel')].filter(v).map(e=>e.id),
         expanded:[...r.querySelectorAll('#inline-who-chip,#inline-plus-button')].filter(e=>e.getAttribute('aria-expanded')==='true').map(e=>e.id),
-        send:v(document.querySelector('#inline-send')),words:document.querySelector('#inline-writing-body').value,
+        send:v(document.querySelector('#inline-send')),disabled:document.querySelector('#inline-send').disabled,words:document.querySelector('#inline-writing-body').value,
         focus:a===document.querySelector(${JSON.stringify(entry)})?'the link':(a?.id||a?.tagName||null)}})()`);
     for (const [label, width, height] of [['laptop', 1440, 600], ['phone-320', 320, 568], ['phone-375', 375, 667], ['phone-390', 390, 844]]) {
       const touch = label !== 'laptop';
@@ -838,7 +842,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
           await until(async () => (await composer(p)).panel === 'plus', `${said}: the + panel opens`);
         }
         const before = await composer(p);
-        assert.deepEqual([before.compose, before.panel, before.send], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, state !== 'line'], `${said}, as the page opens: ${JSON.stringify(before)}`);
+        // Only Reader hides its Send button on a folded line (38aa93647).
+        assert.deepEqual([before.compose, before.panel, before.send, before.disabled], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, true, state === 'line'], `${said}, as the page opens: ${JSON.stringify(before)}`);
         if (state !== 'line') assert.ok(before.words.includes(` Kept ${state} ${label}.`), `${said}: the words are in the composer: ${JSON.stringify(before)}`);
         // The page opens from its link: on a laptop by the keys (the focus on the link, as Tab puts it, and Return), so
         // a + panel open stays open until the page hides the composer; on a phone by a finger.
@@ -853,7 +858,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         await closed(p);
         // The browser's close event comes with a later frame: what it does is done by then.
         await settle(p); await settle(p);
-        assert.deepEqual(await composer(p), { compose: 'line', panel: null, panels: [], expanded: [], send: false, words: before.words, focus: 'the link' },
+        assert.deepEqual(await composer(p), { compose: 'line', panel: null, panels: [], expanded: [], send: true, disabled: before.disabled, words: before.words, focus: 'the link' },
           `${said}: closing the page folds the composer back to its line, its writing kept, and the focus is on the link that opened the page`);
       }
       assert.deepEqual(p.errors, []);
