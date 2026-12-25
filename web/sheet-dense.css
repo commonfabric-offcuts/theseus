@@ -276,6 +276,15 @@ dialog.composer-home[open]:not(.notebook-mode){
   }
 }
 
+/* The modal's Design controls put Send in the footer. Keep the warning
+   immediately after that row as well. */
+#new-message-sheet[open]:not(.notebook-mode) > #inline-composer:not([data-kind=dossier-reply], [data-searching]):has(
+    #inline-design:not([hidden])) > .compose-head > .save-status:has(
+    > #inline-save-state:not(:empty, [data-save=saved], [data-save=saving], [data-save=sent])) {
+  grid-column: 1 / -1;
+  grid-row: calc(11 + var(--pencil-save-rows, 0));
+}
+
 /* Only the main row takes the room held from a taller mode. Keep the other rows
    at least their content height so tall panels scroll inside the composer. */
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {

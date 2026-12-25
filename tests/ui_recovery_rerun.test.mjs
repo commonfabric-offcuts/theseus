@@ -134,6 +134,42 @@ test('transient cleanup retries quietly with bounded backoff and rechecks on rec
   }
 });
 
+test('foreground releases spend the retry budget and reconnect cancels any obsolete timer', async () => {
+  const pending = new Map();
+  const timers = {
+    setTimeout(run, delay) { pending.set(run, delay); return run; },
+    clearTimeout(run) { pending.delete(run); },
+  };
+  let online = false;
+  const { cleanup, session, calls } = fixture({ timers, check: () => {
+    if (!online) throw new AttemptError('Disconnected');
+  } });
+  await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
+  for (const delay of [250, 1000, 4000]) {
+    assert.deepEqual([...pending.values()], [delay]);
+    cleanup.foreground().release();
+    await cleanup.idle(key);
+  }
+  assert.deepEqual([...pending.values()], []);
+  for (let opened = 0; opened < 2; opened++) {
+    cleanup.foreground().release();
+    await cleanup.idle(key);
+  }
+  assert.equal(calls.length, 4, 'unrelated foreground reads cannot revive an exhausted retry');
+  const fresh = { ...imageRow, id: 'r2' };
+  await cleanup.candidates(session, { items: [fresh], nextCursor: null });
+  assert.deepEqual([...pending.values()], [250], 'a new failed check can start a retry');
+  const foreground = cleanup.foreground();
+  cleanup.reconnected();
+  assert.equal(pending.size, 0, 'reconnect clears the old timer even while foreground holds the queue');
+  assert.equal(calls.length, 5, 'foreground retains priority on reconnect');
+  online = true;
+  foreground.release();
+  await cleanup.idle(key);
+  assert.deepEqual(calls.slice(5).sort(), ['r1', 'r2']);
+  assert.equal(pending.size, 0);
+});
+
 test('disposing cleanup cancels its scheduled retry and permanent refusals need no timer', async () => {
   const pending = new Set();
   const timers = {

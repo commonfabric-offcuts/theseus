@@ -5,7 +5,7 @@
 
 #new-message-sheet[open] #inline-composer:has(#inline-design:not([hidden])) > .compose-head > .compose-actions {
   grid-area: auto;
-  grid-row: 10;
+  grid-row: calc(10 + var(--pencil-save-rows, 0));
   grid-column: 1 / -1;
   justify-self: end;
   column-gap: .5rem;

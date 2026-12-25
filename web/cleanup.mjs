@@ -98,9 +98,11 @@ export class RecoveryCleanup {
     if (held && held.session !== session) this.forget(key);
     const entry = held?.session === session ? held : { session, ids: new Set(), own: false, ready: false, attempt, timer: null };
     if (row) entry.ids.add(row.id); else entry.own = true;
+    entry.attempt = Math.min(entry.attempt, attempt);
     entry.ready ||= interrupted;
     this.waiting.set(key, entry);
-    if (entry.ready || entry.timer !== null || entry.attempt >= RETRY_DELAYS.length) return;
+    if (entry.ready) { this.clearRetryTimer(entry); return; }
+    if (entry.timer !== null || entry.attempt >= RETRY_DELAYS.length) return;
     entry.timer = this.timers.setTimeout(() => {
       entry.timer = null;
       entry.attempt++;
@@ -109,9 +111,13 @@ export class RecoveryCleanup {
     }, RETRY_DELAYS[entry.attempt]);
     entry.timer?.unref?.();
   }
+  clearRetryTimer(entry) {
+    if (entry.timer !== null) this.timers.clearTimeout(entry.timer);
+    entry.timer = null;
+  }
   forget(key) {
     const entry = this.waiting.get(key);
-    if (entry?.timer != null) this.timers.clearTimeout(entry.timer);
+    if (entry) this.clearRetryTimer(entry);
     this.waiting.delete(key);
   }
   checking(session, rowId) {
@@ -132,6 +138,7 @@ export class RecoveryCleanup {
   }
   reconnected() {
     for (const entry of this.waiting.values()) {
+      this.clearRetryTimer(entry);
       entry.attempt = 0;
       entry.ready = true;
     }
@@ -204,7 +211,20 @@ export class RecoveryCleanup {
     }
     const deadline = new Deadline(this.runtime.readTimeoutMs, 'Reader request timed out. Your writing is kept.');
     let released = false, inFlight = 0, counted = true;
-    const releaseCount = () => { if (released && !inFlight && counted) { counted = false; if (!--this.foregroundCount) { for (const entry of this.waiting.values()) entry.ready = true; this.resume(); } } };
+    const releaseCount = () => {
+      if (!released || inFlight || !counted) return;
+      counted = false;
+      if (--this.foregroundCount) return;
+      // Foreground activity can bring the next retry forward, spending a step
+      // of the same budget. Interrupted reads are already ready to finish.
+      for (const entry of this.waiting.values()) {
+        if (entry.ready || entry.attempt >= RETRY_DELAYS.length) continue;
+        this.clearRetryTimer(entry);
+        entry.attempt++;
+        entry.ready = true;
+      }
+      this.resume();
+    };
     return {
       read: async operation => {
         if (released) throw Error('This foreground read was released.');
