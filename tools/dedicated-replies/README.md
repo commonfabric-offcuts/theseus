@@ -14,6 +14,8 @@ The dedicated login owns `~/.theseus-replies` (0700), including `policy.json`, `
 {"account":"synthetic-account","alias":"sailor","chat":"iMessage;-;sailor@example.invalid","enabled":false,"generation":1,"handle":"sailor@example.invalid","host_uid":502}
 ```
 
+Set `chat` to the exact direct chat GUID stored by Messages, either `iMessage;-;<handle>` or `any;-;<handle>` with the configured `handle`. The prefixes are literal. Selecting one never matches a row with the other. Both require iMessage for the message, chat and sender. Changing the prefix requires a new consent generation.
+
 The account is the exact Messages account GUID. The chat GUID, direct chat identifier, sole handle and sender must match. Alias is a local lowercase identifier. Each new consent uses a larger positive generation. Pause, revocation, an identity change or a safety failure invalidates previous authority. A new generation starts above the current highest message ROWID and after the activation time. A missed lease discards old authority. The reader can miss messages during an outage. It never backfills them. Keep the protected policy updated by atomic replacement.
 
 Under the root-owned 0750 `/Users/Shared/TheseusMessages`, the dedicated login owns `replies` and the hosted login owns `reply-acks`, both 2750 with files 0640. The sharing group `theseusmessages` is limited to these two logins. Neither login may change the other's files. Extended access grants are unsupported.
