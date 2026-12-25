@@ -77,7 +77,7 @@ class FolderCountsCase(ReaderCase):
         parent = self.folder("Parent")["id"]
         home = self.folder("Home", parent_id=parent, topic_ids=["t1"])["id"]
         marked = self.committed(self.command("message.post", {
-            "body": "Can you keep this for later?", "addressees": ["owner"], "intent": "tell",
+            "body": "Saved for later.", "addressees": ["owner"], "intent": "tell",
         }, {"topic_id": "t1"}, actor="agent-a"))["message_id"]
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (marked,))[0][0]
         self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))

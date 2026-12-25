@@ -172,7 +172,7 @@ class NeedsYouCase(ReaderCase):
         root, _ = self.preview("Inside", "This preview", topic=topic)
         messages = []
         for index in range(24):
-            messages.append(self.post("Comment %d" % index, topic=topic, reply_to=root))
+            messages.append(self.post("Comment %d" % index, topic=topic, reply_to=root, exchange="Comments"))
             if interleave:
                 self.post("Separate opening %d" % index, topic=topic, actor="owner")
 
