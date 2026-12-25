@@ -17,6 +17,10 @@ function stamp(ms) {
 }
 
 function attribution(run, ctx) {
+  if (run.credit?.standing_id) {
+    const person = run.credit.approved_by;
+    return 'Ran without asking · ' + (person === ctx.viewer ? 'your standing approval' : 'approved by ' + ctx.nameOf(person));
+  }
   const by = run.credit?.confirmed_by ?? run.credit?.by ?? run.by;
   if (!by) return run.credit === 'scheduled' ? 'Scheduled' : '';
   return (run.credit?.confirmed_by ? 'Confirmed by ' : 'Run by ') + (by === ctx.viewer ? 'you' : ctx.nameOf(by));
@@ -60,6 +64,8 @@ export function runHistory(doc, row, make, showReply, openRun) {
       why.onclick = event => { event.stopPropagation(); expand(!entry.contains(detail)); };
       failures.set(run.reply_message_id, () => { expand(true); return why; });
       result.append(make('span', 'cover-action-failed', '✗ Failed'), ' · ', why);
+    } else if (run.outcome === 'approval_cleared') {
+      result.textContent = 'Approval cleared · the action changed';
     } else if (run.outcome === 'skipped') {
       result.textContent = 'Skipped · ' + (skipReasons.get(run.reason) ?? 'unavailable');
     } else if (run.outcome === 'no_result') {

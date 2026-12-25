@@ -106,7 +106,7 @@ function createRow(doc) {
     return node;
   };
   const row = make('div', 'cover-action');
-  const schedule = scheduleControl(doc);
+  const schedule = scheduleControl(doc, row);
   const words = make('div', 'cover-action-words'), label = make('strong', 'cover-action-label');
   const status = make('div', 'cover-action-status'), controls = make('div', 'cover-action-controls');
   const run = make('button', 'cover-action-run', 'Run'), cancel = make('button', 'cover-action-cancel', 'Cancel');

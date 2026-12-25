@@ -2558,6 +2558,12 @@ def main():
                     elif freshness and request["method"] == "archive_for":
                         from fixtures.requested_archive import archive_for
                         answer = archive_for(request, store(), command, actor)
+                    elif freshness and request["method"] == "approved_routes_1759":
+                        from aim_next import action_standing
+                        action_standing.publish_routes(store(), "fixture-notebook-agent", actor, [
+                            dict(channel="imessage", to="a" * 64, label="Sailing crew"),
+                            dict(channel="imessage", to="b" * 64, label="Marina")])
+                        answer = {"ready": True}
                     elif freshness and request["method"] == "stack_act":
                         # A star, a stack's short name, a join, a place or a dossier's cover, as another person or
                         # an agent makes it through Core (docs/reply-stacks.md, docs/dossier-covers.md), fenced on

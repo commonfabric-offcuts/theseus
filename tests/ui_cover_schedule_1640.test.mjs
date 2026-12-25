@@ -349,3 +349,56 @@ test('1640 activity polls keep an open draft while a real change or lost access 
   draw({ schedule }, { readOnly:true });
   assert.ok(!lost.open);
 });
+
+const crew = { channel:'imessage', to:'a'.repeat(64) };
+const sender = { risky:'The crew receives an iMessage.', send_destinations:[{ ...crew, label:'Sailing crew' }] };
+const standing = { by:'lee', at_ms:when, scope:[crew] };
+const approved = { ...plan, set_by:'lee', standing, approval_revision:'current', confirm_first:false };
+
+test('1759 only selected exact routes enter a grant and no scope enters a one-time schedule', () => {
+  const draft = scheduleDraft(sender);
+  assert.ok(draft.confirm);
+  assert.ok(!('scope' in scheduleArgs(draft)));
+  draft.confirm = false;
+  assert.throws(() => scheduleArgs(draft), /approved destination/);
+  draft.preset = 'once';
+  assert.ok(!('scope' in scheduleArgs(draft)));
+  const saved = scheduleDraft({ ...sender, schedule:approved });
+  assert.deepEqual(scheduleArgs(saved).scope, [crew]);
+  assert.equal(scheduleArgs(saved).approval_revision, 'current');
+  saved.confirm = true;
+  assert.ok(!('scope' in scheduleArgs(saved)));
+  assert.ok(!('approval_revision' in scheduleArgs(saved)));
+});
+
+test('1759 prefill filters last-used destinations against current approved options', () => {
+  const draft = scheduleDraft({ ...sender, last_destinations:[crew, { ...crew, to:'absent' }] });
+  assert.deepEqual(draft.routes, sender.send_destinations);
+  draft.confirm = false;
+  assert.deepEqual(scheduleArgs(draft).scope, [crew]);
+});
+
+test('1759 the cover credits the approver and limits Revoke to the direct setter', t => {
+  const { draw } = setup(t);
+  const row = draw({ ...sender, schedule:approved });
+  const line = () => row.querySelector('.cover-approval');
+  assert.match(line().text, /Runs without asking · approved by lee Dec/);
+  assert.equal(line().querySelector('button').text, 'Revoke');
+  draw({ ...sender, schedule:approved }, {viewer:'pat'});
+  assert.match(line().text, /approved by lee/);
+  assert.equal(line().querySelector('button'), null);
+  draw({ ...sender, schedule:approved }, {readOnly:true});
+  assert.equal(line().querySelector('button'), null);
+  draw({ ...sender, schedule:plan });
+  assert.equal(line(), null);
+});
+
+test('1759 history distinguishes standing approval and invalidation from a skipped run', t => {
+  const { draw } = setup(t);
+  const runs = [{ outcome:'approval_cleared', at_ms:when + 2 }, { outcome:'no_result', at_ms:when,
+    started_ms:when - 3600000, run_message_id:'notice', credit:{standing_id:'grant', approved_by:'lee'} }];
+  const row = draw({ ...sender, runs });
+  press(row.querySelector('.cover-history-toggle'));
+  assert.match(row.text, /Approval cleared · the action changed/);
+  assert.match(row.text, /Ran without asking · your standing approval/);
+});
