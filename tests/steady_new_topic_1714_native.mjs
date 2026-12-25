@@ -18,7 +18,75 @@ const committed = record => {
 const start = 't-' + 'a'.repeat(32);
 const initial = 'Previous topic';
 const report = { engine, mode, cases: [], pageErrors: [] };
-let browser;
+let browser, move;
+
+// Leave a real source locked while both creations and their list reads finish.
+// The first write never reaches the fixture. Resume its receipt lookup only
+// after both paints, then require a single replay of the original placement.
+async function holdMove(page, outcome, folder) {
+  const source = outcome.locator('a.nav-item[data-topic-id^="steady-"]:visible').first();
+  const id = await source.getAttribute('data-topic-id');
+  const locked = outcome.locator(`a[data-topic-id="${id}"][data-move-pending]`);
+  const trace = report.pendingMove = [];
+  let bytes, operation, release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/command', async route => {
+    const request = route.request(), body = request.postDataJSON();
+    if (body.kind !== 'folder.place' || !body.args.topic_ids?.includes(id)) return route.continue();
+    trace.push('write');
+    if (!bytes) {
+      bytes = request.postData();
+      operation = body.operation_id;
+      return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED', message: 'No confirmation' } } });
+    }
+    assert.equal(request.postData(), bytes);
+    return route.continue();
+  });
+  await page.route('**/api/view', async route => {
+    const body = route.request().postDataJSON();
+    if (body.name === 'operation' && body.args.operation_id === operation) {
+      trace.push('receipt');
+      await held;
+    }
+    return route.continue();
+  });
+  await source.click({ modifiers: ['Meta'] });
+  await page.locator('.ol-selection-bar').getByRole('button', { name: 'Move to…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Move to' });
+  await dialog.locator('select').selectOption(folder.id);
+  const lookup = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+    request.postDataJSON()?.name === 'operation' && request.postDataJSON().args.operation_id === operation);
+  await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+  await lookup;
+  await locked.locator('.ol-move-clock').waitFor();
+  return {
+    release,
+    async check() {
+      assert.deepEqual(trace, ['write', 'receipt']);
+      assert.equal(await locked.locator('.ol-move-clock').count(), 1);
+      assert.equal(await locked.getAttribute('aria-disabled'), 'true');
+      assert.equal(await outcome.locator('[data-move-pending]').count(), 1);
+    },
+    async finish() {
+      release();
+      // A lookup from the retired page may need explicit confirmation.
+      const retry = page.locator('.folder-move-retry').getByRole('button', { name: 'Try again' });
+      const manual = await Promise.race([
+        retry.waitFor().then(() => true),
+        locked.waitFor({ state: 'detached' }).then(() => false),
+      ]);
+      if (manual) {
+        await this.check();
+        await retry.click();
+      }
+      await outcome.locator(`.ol-folder[data-folder-id="${folder.id}"] a[data-topic-id="${id}"]`).waitFor({ state: 'attached' });
+      await outcome.locator('[data-move-pending]').waitFor({ state: 'detached' });
+      assert.deepEqual(trace, manual ? ['write', 'receipt', 'receipt', 'write'] : ['write', 'receipt', 'write']);
+      assert.equal(await page.locator('#topic-title').innerText(), 'Steady creation 2');
+      assert.equal(await page.locator('.folder-move-retry').count(), 0);
+    },
+  };
+}
 
 async function waitFor(page, predicate, arg) {
   const end = Date.now() + 8000;
@@ -90,6 +158,7 @@ try {
   });
   await pause(200);
 
+  if (mode === '--pending-move') move = await holdMove(page, outcome, folder);
   for (const index of [1, 2]) {
     const previous = await current.getAttribute('data-topic-id');
     const previousTitle = await page.locator('#topic-title').innerText();
@@ -160,6 +229,7 @@ try {
       return values;
     });
     report.cases.push(trial);
+    await move?.check();
     assert.ok(trial.paintedNew > 0, JSON.stringify(trial));
     assert.equal(await folderRow.getAttribute('aria-expanded'), 'true');
     if (mode !== '--control') {
@@ -172,7 +242,8 @@ try {
     assert.ok(report.cases.some(row => row.blankFrames || row.badNewFrames || row.previousFolded || row.grossShift || row.replaced),
       'The Release 1180 control must show the regression.');
   }
-  if (mode !== '--control') {
+  if (move) await move.finish();
+  else if (mode !== '--control') {
     const previous = report.cases.at(-1).previous;
     const selector = `a[data-topic-id="${previous}"]`;
     const rootRow = outcome.locator(`.ol-own > .ol-topic-list > ${selector}`);
@@ -219,6 +290,7 @@ try {
   }
   assert.deepEqual(report.pageErrors, []);
 } finally {
+  move?.release();
   await writeFile(join(out, 'observations.json'), JSON.stringify(report, null, 2) + '\n');
   await browser?.close();
   fixture.stdin.end();

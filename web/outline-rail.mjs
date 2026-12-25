@@ -357,6 +357,7 @@ export class OutlineRail {
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed, route) {
     if (this.topicVisit?.id !== route?.id || route?.kind !== 'topic') this.finishTopicVisit();
+    else if (this.topicVisit) this.topicVisit.priorId = null;
     this.forYou?.dispose();
     this.forYou = null;
     this.topicRename?.begin(feed);
@@ -2211,20 +2212,37 @@ export class OutlineRail {
   }
   startTopicVisit(outcome, id) {
     if (!outcome.fold.host || this.phone) return;
-    this.finishTopicVisit();
     const previous = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    const fold = outcome.fold;
+    // Successive creations share the visit. The original current row can
+    // lie beyond the loaded page. Releasing it even for one paint removes
+    // its link before the next title can take the editor's place.
+    if (this.topicVisit?.fold === fold && this.topicVisit.id === previous?.id) {
+      this.topicVisit.priorId = previous.id;
+      this.topicVisit.id = id;
+      fold.visitRows = new Set([...(fold.visibleIds ?? []), previous.id, id]);
+      return;
+    }
+    this.finishTopicVisit();
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
     const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
       .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
     if (oldRail) oldRail.visitPrevious = oldRail.rowItems.get(oldRail.links.get(previous.id));
-    const fold = outcome.fold;
     fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
     this.topicVisit = { id, fold, oldRail };
   }
-  finishTopicVisit(id = this.topicVisit?.id) {
+  // A refusal names its attempted destination. Stay on the current visit
+  // even if the shell refused after open() returned. A departure ends it.
+  finishTopicVisit(refusedId) {
     const visit = this.topicVisit;
-    if (!visit || visit.id !== id) return;
+    if (!visit || (refusedId && visit.id !== refusedId)) return;
+    if (refusedId && visit.priorId) {
+      // Only navigation failed. The published link still fills the editor slot.
+      visit.id = visit.priorId;
+      visit.priorId = null;
+      return;
+    }
     this.topicVisit = null;
     visit.fold.visitRows = null;
     visit.fold.invalidate();
