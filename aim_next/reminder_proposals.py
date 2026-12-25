@@ -6,8 +6,9 @@ import json
 import re
 import uuid
 
-from . import action_schedules, delivery, imessage_intake as intake, people
+from . import action_schedules, delivery, imessage_intake as intake
 from .contract import Refusal, _identifier, _json
+from .dossier_move import readers
 from .imessage_intake import _metadata, require
 from .operation_records import operation_fingerprint, record_operation
 from .reminder_time import display_time, suggested_time
@@ -24,41 +25,65 @@ def _insert(db, key, value):
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (key, _json(value)))
 
 
-def configure(store, *, person, alias):
-    """Operator only. Bind one enrolled reader alias to one human, never infer a sender."""
+def check_readers(db, workspace, members):
+    """Keep existing review history private, even between proposals."""
+    route = _metadata(db, ROUTE)
+    if route and workspace == route["workspace"]:
+        if not set(members) <= {route["person"], route["binding"]["assistant"]}:
+            raise Refusal("FORBIDDEN", "This outcome is reserved for private reminder review")
+
+
+def _private_team(store, db, route):
+    person, assistant = route["person"], route["binding"]["assistant"]
+    workspace = route["workspace"]
+    require(store._actor(db, person)["kind"] == "human")
+    require(store._actor(db, assistant)["kind"] == "agent")
+    team = store._workspace(db, person, workspace)
+    require(team["owner_id"] == person and team["coordinator_id"] in (None, person, assistant))
+    require({row[0] for row in db.execute("SELECT actor_id FROM workspace_members WHERE workspace_id=?",
+                                         (workspace,))} == {person, assistant})
+    store._refuse_if_closed(db, assistant, workspace)
+
+
+def configure(store, *, person, alias, workspace):
+    """Operator only. Use a fresh, dedicated outcome. Never infer a sender."""
     _identifier(person)
+    _identifier(workspace)
     require(isinstance(alias, str) and re.fullmatch("[a-z][a-z0-9-]{0,47}", alias))
 
     def write(db):
         binding = _metadata(db, intake.BINDING)
         require(binding)
         assistant = binding["assistant"]
-        intake._route(store, db, assistant, "assistant")
-        require(store._actor(db, person)["kind"] == "human")
+        _, source = intake._route(store, db, assistant, "assistant")
         store._topic(db, person, binding["topic"])
+        require(workspace != source["workspace_id"])
+        route = dict(binding=binding, person=person, alias=alias, workspace=workspace)
         old = _metadata(db, ROUTE)
         if old:
-            require(old["person"] == person and old["alias"] == alias and old["binding"] == binding)
+            require(old == dict(route, topic=old["topic"]))
+            _private_topic(store, db, old)
             return False
-        pair = tuple(sorted((person, assistant)))
-        dm, _ = store._open_pair(db, person, pair, "Private reminder review")
-        _insert(db, ROUTE, dict(binding=binding, person=person, alias=alias, topic=dm["topic_id"]))
+        _private_team(store, db, route)
+        require(not store._retirement_reservations(db, workspace, team=True))
+        require(not db.execute("SELECT 1 FROM topics WHERE workspace_id=? AND kind<>'conversation'",
+                               (workspace,)).fetchone())
+        topic = "t-" + uuid.uuid4().hex
+        store._open_topic(db, person, topic, workspace, "Reminder review", [assistant],
+                          Refusal("INVALID_ARGUMENT", "Missing review title"))
+        _insert(db, ROUTE, dict(route, topic=topic))
         return True
 
     return store._operator_write(write, "configured", "private reminder review")
 
 
 def _private_topic(store, db, route):
+    _private_team(store, db, route)
     person, assistant = route["person"], route["binding"]["assistant"]
-    require(store._actor(db, person)["kind"] == "human")
     topic = store._topic(db, assistant, route["topic"])
-    require(topic["workspace_id"] == people.PEOPLE_WORKSPACE and not topic["archived"]
-            and not topic["replaced_by"] and topic["state"] != "done")
-    pair = sorted((person, assistant))
-    require(db.execute("SELECT 1 FROM dm_pairs WHERE topic_id=? AND actor_a=? AND actor_b=?",
-                       (topic["id"], *pair)).fetchone())
-    store._topic(db, person, topic["id"])
-    store._refuse_if_closed(db, assistant, topic["workspace_id"])
+    require(topic["workspace_id"] == route["workspace"] and topic["creator_id"] == person
+            and not topic["archived"] and not topic["replaced_by"] and topic["state"] != "done")
+    require(readers(db, topic["id"]) == {person, assistant})
     return topic
 
 
@@ -103,9 +128,9 @@ def _candidates(store, db, route, event, now):
                 "AND revision=? AND at_ms>?", (root, candidate["cover"], sent)).fetchone():
             continue
         target = suggested_time(event["text"], sent, candidate["tz"])
-        if target is None or not now < target < 253402214400000:
-            # A gap, ambiguous wall time or past date in one timezone must
-            # not silently select another reminder in a different timezone.
+        if target is None or target == candidate["old"] or not now < target < 253402214400000:
+            # A no-op, invalid or ambiguous time must not silently select
+            # another reminder, including one in a different timezone.
             return []
         matches.append(dict(candidate, target=target))
     return matches
@@ -210,6 +235,7 @@ def choose(store, db, actor, ask, question, choice, proposal):
     route = _metadata(db, ROUTE)
     require(route and actor == route["person"] == proposal["person"] and route["topic"] == ask["topic_id"]
             and ask["author_id"] == route["binding"]["assistant"])
+    _private_topic(store, db, route)
     ordinal = choice["ordinal"]
     if ordinal is None or choice["option"] == LEAVE:
         return []

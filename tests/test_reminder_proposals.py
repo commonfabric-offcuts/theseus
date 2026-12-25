@@ -48,6 +48,15 @@ class TimeCase(unittest.TestCase):
                 self.assertIsNone(suggested_time(words, SENT, TZ))
 
 
+class TeamCase(IntakeFixture):
+    def test_configure_refuses_a_shared_outcome_even_with_only_one_extra_agent(self):
+        self.committed(self.command("workspace.create", dict(id="review", title="Shared", team=[ASSISTANT, "agent-b"])))
+        with self.assertRaises(Refusal):
+            proposals.configure(self.store, person="owner", workspace="review", alias="synthetic")
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", (proposals.ROUTE,)))
+        self.assertFalse(self.sql("SELECT 1 FROM topics WHERE workspace_id='review' AND kind<>'conversation'"))
+
+
 class ReviewCase(IntakeFixture):
     def setUp(self):
         self.now = SENT - MINUTE
@@ -67,8 +76,9 @@ class ReviewCase(IntakeFixture):
                         dict(id="warned", text="Shopping list", owner=ASSISTANT, risky="External message.")]
         self.cover(self.actions)
         self.config()
-        self.assertTrue(proposals.configure(self.store, person="owner", alias="synthetic"))
-        self.dm = self.sql("SELECT topic_id FROM dm_pairs")[0][0]
+        self.committed(self.command("workspace.create", dict(id="review", title="Private reminders", team=[ASSISTANT])))
+        self.assertTrue(proposals.configure(self.store, person="owner", workspace="review", alias="synthetic"))
+        self.review_topic = self.sql("SELECT id FROM topics WHERE workspace_id='review' AND kind<>'conversation'")[0][0]
 
     def cover(self, actions, revision=0):
         return self.committed(self.command("stack.cover", {"nature": "Tracking", "actions": actions},
@@ -105,7 +115,7 @@ class ReviewCase(IntakeFixture):
 
     def messages(self):
         return self.sql("SELECT id,body FROM messages WHERE topic_id=? AND author_id=? ORDER BY seq",
-                        (self.dm, ASSISTANT))
+                        (self.review_topic, ASSISTANT))
 
     def moves(self):
         return self.sql("SELECT id FROM operations WHERE kind='action.schedule' AND id LIKE 'reminder-move-%'")
@@ -125,7 +135,7 @@ class ReviewCase(IntakeFixture):
             self.assertIn("Groceries", question["text"])
             self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=?", (ask,)), [("owner",)])
             for actor in ("agent-b", "other-reader", "outsider"):
-                self.rejected(self.store.view(actor, "topic_messages", {"topic_id": self.dm}), "FORBIDDEN")
+                self.rejected(self.store.view(actor, "topic_messages", {"topic_id": self.review_topic}), "FORBIDDEN")
         self.committed(self.choose(first, 1))
         self.assertEqual(self.state(), prior)
         answer = self.committed(self.choose(second, op="save-reply"))
@@ -255,18 +265,74 @@ class ReviewCase(IntakeFixture):
         self.rejected(self.choose(ask, actor=ASSISTANT), "NOT_ASKED")
         self.rejected(self.choose(ask, actor="other-reader"), "FORBIDDEN")
         self.rejected(self.command("participation.set", {"actor_id": "other-reader", "present": True},
-                                   {"topic_id": self.dm}), "FORBIDDEN")
+                                   {"topic_id": self.review_topic}), "FORBIDDEN")
         self.committed(self.command("message.post", {"body": "yes", "reply_to": ask,
                                                      "intent": "tell", "addressees": [ASSISTANT]},
-                                    {"topic_id": self.dm}))
+                                    {"topic_id": self.review_topic}))
         self.rejected(self.choose(ask), "QUESTION_NOT_WAITING")
         self.assertEqual(self.state()["once_at"], OLD)
         self.assertFalse(self.moves())
 
-    def test_operator_binding_and_local_tool_do_not_accept_user_supplied_routes(self):
-        self.assertFalse(proposals.configure(self.store, person="owner", alias="synthetic"))
+    def test_review_history_cannot_gain_an_extra_reader(self):
+        self.offer()
+        for member in ("agent-b", "other-reader"):
+            self.rejected(self.command("workspace.member_set", dict(actor_id=member, present=True),
+                                       {"workspace_id": "review"}, {"workspace_revision": 1}), "FORBIDDEN")
+            self.rejected(self.command("participation.set", dict(actor_id=member, present=True),
+                                       {"topic_id": self.review_topic}), "FORBIDDEN")
+            self.rejected(self.store.view(member, "topic_messages", {"topic_id": self.review_topic}), "FORBIDDEN")
+        self.assertEqual(self.sql("SELECT version FROM workspaces WHERE id='review'"), [(1,)])
+        self.assertFalse(self.sql("SELECT 1 FROM dm_pairs"))
+
+    def test_new_topics_cannot_open_the_dedicated_outcome_to_another_agent(self):
+        source = {"kind": "new_topic", "id": "review-extra", "workspace_id": "review"}
+        self.committed(self.save_draft("extra-draft", source, "extra", "Unrelated",
+                                      opening={"workspace_id": "review", "title": "Extra", "participants": ["agent-b"]}))
+        self.committed(self.prepare("extra-draft", "extra", submission="extra-submission", send_op="send-extra"))
+        self.rejected(self.command("topic.create_and_send", {"submission_id": "extra-submission"},
+                                   {"topic_id": "extra"}, op="send-extra"), "FORBIDDEN")
+        self.assertFalse(self.sql("SELECT 1 FROM topics WHERE id='extra'"))
+
+    def test_team_drift_stops_publication_and_confirmation(self):
+        ask = self.offer()
+        self.event(OTHER)
+        self.sql("INSERT INTO workspace_members VALUES ('review','agent-b')")
         with self.assertRaises(Refusal):
-            proposals.configure(self.store, person="owner", alias="elsewhere")
+            proposals.configure(self.store, person="owner", workspace="review", alias="synthetic")
+        with self.assertRaises(Refusal):
+            proposals.review(self.assistant, OTHER)
+        self.assertFalse((self.acks / OTHER).exists())
+        self.rejected(self.choose(ask), "FORBIDDEN")
+        self.assertEqual(len(self.messages()), 1)
+        self.assertTrue(self.question(ask))
+        self.assertFalse(self.moves())
+        self.assertEqual(self.state()["once_at"], OLD)
+
+    def test_participant_drift_stops_publication_without_ack(self):
+        self.sql("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES (?, 'other-reader',1,1)",
+                 (self.review_topic,))
+        self.event()
+        with self.assertRaises(Refusal):
+            proposals.review(self.assistant, GUID)
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(self.messages())
+
+    def test_same_time_never_offers_a_noop_or_silently_reduces_ambiguity(self):
+        self.offer(text="in 4 hours")
+        second_sent = self.now + MINUTE
+        self.config("dentist", dict(kind="once", tz=TZ, once_at=second_sent + 5 * HOUR))
+        self.now = second_sent + MINUTE
+        self.offer(OTHER, text="in 5 hours", sent_ms=second_sent)
+        for mid, body in self.messages():
+            self.assertIn("Nothing moved", body)
+            self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE ask_id=?", (mid,)))
+        self.assertEqual(len(self.messages()), 2)
+        self.assertFalse(self.moves())
+
+    def test_operator_binding_and_local_tool_do_not_accept_user_supplied_routes(self):
+        self.assertFalse(proposals.configure(self.store, person="owner", workspace="review", alias="synthetic"))
+        with self.assertRaises(Refusal):
+            proposals.configure(self.store, person="owner", workspace="review", alias="elsewhere")
         self.event()
         with patch("tools.review_imessage_reply.Spool.hosted", return_value=self.spool), \
                 redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()) as out:
@@ -386,7 +452,7 @@ class ReviewCase(IntakeFixture):
             self.assertNotIn(ask, json.dumps(self.store.view(viewer, "deliveries", {})))
         self.committed(self.choose(ask))
         pending = self.store.view(ASSISTANT, "deliveries", {})["items"]
-        self.assertNotIn(self.dm, json.dumps(pending))
+        self.assertNotIn(self.review_topic, json.dumps(pending))
         self.assertEqual(len(self.moves()), 1)
 
     def test_another_person_setting_the_same_schedule_does_not_transfer_consent(self):

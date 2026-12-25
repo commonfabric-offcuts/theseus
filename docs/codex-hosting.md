@@ -442,11 +442,14 @@ isolate programs with unrestricted access to the same login's files.
 
 This optional route also ships unconfigured. No existing Mac task is
 imported or modified. The operator must first bind the private intake
-above, then call `aim_next.reminder_proposals.configure(store, person=...,
-alias=...)` with the human actor and the enrolled reader alias. Repeating
-the same pair is safe. A different person, alias or intake binding is
-refused. This opens a private People topic for that person and the bound
-assistant. Ordinary `dm.open` still requires two people. The original
+above. Create a new outcome owned by the person with just the bound
+assistant on their team, then call `aim_next.reminder_proposals.configure(
+store, person=..., alias=..., workspace=...)` with the person, enrolled
+reader alias and that outcome ID. The operator can repeat the same binding
+safely. A different person, alias, outcome or intake binding is refused.
+The dedicated outcome holds an ordinary Reminder review topic. It cannot
+be shared with additional team members or topic participants. Core checks
+the readers again before publishing or accepting a choice. The original
 intake topic can have other readers. They see neither the review nor the
 source text.
 

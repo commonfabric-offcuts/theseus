@@ -274,15 +274,12 @@ class People:
                             "ORDER BY id", pair).fetchall()
         if len(people) != 2:
             raise Refusal("FORBIDDEN", "A private topic needs two different people")
-        return self._open_pair(db, actor, pair, " & ".join(row[0] for row in people))
-
-    def _open_pair(self, db, actor, pair, title):
-        """The caller has validated the two participants before opening the pair."""
         current = db.execute("SELECT topic_id FROM dm_pairs WHERE actor_a=? AND actor_b=?", pair).fetchone()
         if current:
             return {"topic_id": current[0]}, []
         _ensure_workspace(db)
         topic_id = "t-" + uuid.uuid4().hex
+        title = " & ".join(row[0] for row in people)
         self._open_topic(db, actor, topic_id, PEOPLE_WORKSPACE, title, list(pair),
                          Refusal("EMPTY_TITLE", "A private topic needs a title"))
         db.execute("INSERT INTO dm_pairs(actor_a,actor_b,topic_id) VALUES (?,?,?)", (*pair, topic_id))
