@@ -1139,6 +1139,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/reminder_proposals.py": ("due index limited to public roots in the bound topic, then rechecked "
+                                       "by _action_context for the original human setter", 1),
     "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
                                       "then check the setter's dossier root before triggering", 2),
     "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
@@ -1271,6 +1273,9 @@ MESSAGE_READS = {
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
+    "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
+                                    "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
+                                    "The reply probe checks only the reader's own active reply, without returning its words", 4),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),

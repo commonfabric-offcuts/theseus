@@ -55,7 +55,7 @@ import json
 import math
 import re
 
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
@@ -76,7 +76,7 @@ def _act_table(kinds):
 
 # SQL for an aside that can appear on the Archived shelf. The caller still
 # selects the reader's latest act and checks whether a newer reply returned it.
-ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true'"
+ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true' AND json_extract(a.value,'$.until_ms') IS NULL"
 
 
 ACT_INDEXES = ["CREATE INDEX topic_acts ON message_acts(topic_id,seq)", "CREATE INDEX reader_stars ON message_acts(owner,kind,id)"]
@@ -272,6 +272,10 @@ def _shown(kind, row):
     if kind == "aside":
         by = (value.get("request") or {}).get("agent_id")
         shown = {"aside": value["through"]}
+        if "until_ms" in value:
+            if value["until_ms"] <= _now_ms():
+                return {"aside": None}
+            shown["aside_until_ms"] = value["until_ms"]
         if value.get("keep") is True:
             shown["aside_keep"] = True
         if value.get("done"):
@@ -1055,7 +1059,7 @@ def stack_positions(db, actor, items, *, context=None):
             positions[root] = {**move_fields(db, actor, root), **trash,
                                **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
-                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done") if field in acts},
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done", "aside_until_ms") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -1187,7 +1191,7 @@ class Stacks:
             at = row[0]
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
-    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None):
+    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None, snoozed_cards=None):
         """Read this actor's visible dossier through the observed boundary.
 
         Called only after all placement, root, access and revision fences, within
@@ -1200,6 +1204,10 @@ class Stacks:
         params = {"actor": actor, "root": message["id"], "through": through}
         eligible = (" m.seq<=:through AND m.author_id<>:actor AND NOT EXISTS ("
                     "SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')")
+        if snoozed_cards is not None:
+            # A timer acknowledges only the snoozed cards' deliveries.
+            params["only"] = json.dumps(snoozed_cards)
+            eligible += " AND m.id IN (SELECT value FROM json_each(:only))"
         roots = StackRoots(db, actor)
         receipt_roots = roots if receipt_actor == actor else StackRoots(db, receipt_actor)
 
@@ -1223,6 +1231,9 @@ class Stacks:
                 continue
             self._acknowledge(db, actor, row)
             deliveries += reportable(row, row["message_id"])
+        if snoozed_cards is not None:
+            # Even on those cards, a personal mark is a separate reminder.
+            return {"through": through, "deliveries": deliveries, "marks": 0}
         marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                             "JOIN message_marks k ON k.message_id=m.id AND k.actor_id=:actor "
                             "WHERE k.revision%2=1 AND " + eligible, params).fetchall()
@@ -1666,9 +1677,39 @@ class Stacks:
         return [{'kind': 'acts', 'id': message['topic_id'], 'version': version}]
 
     def _view_message_acts(self, db, actor, args):
-        """The acts as they stand for the reader on one topic's messages, newest message first, paged by sequence:
-        only messages with any, and only messages the reader may see. `version` is the newest act the reader hears of."""
+        """Read visible acts by message ID, by exact version, or newest first on messages with acts.
+        `version` is the newest act the reader hears of."""
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "message_ids" in args:
+            from .message_edit import plain
+            ids = args["message_ids"]
+            if (set(args) - {"topic_id", "message_ids"} or not isinstance(ids, list)
+                    or not 1 <= len(ids) <= LIMITS["page_max"]
+                    or len({_identifier(mid, "message_id") for mid in ids}) != len(ids)):
+                raise Refusal("INVALID_ARGUMENT", "Name one to 100 distinct message IDs and the topic alone")
+            # Seek by ID even for scattered originals. The tag clock survives
+            # removal of a reader's last tag, which must send an explicit [].
+            rows = db.execute(
+                "SELECT m.id,m.seq,g.act_version FROM json_each(:ids) requested "
+                "CROSS JOIN messages m ON m.id=requested.value "
+                "LEFT JOIN target_tags g INDEXED BY target_tags_act_owner "
+                "ON g.target_kind='dossier' AND g.target_id=m.id AND g.topic_id=:topic "
+                "AND g.actor_id=:actor AND g.act_version IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
+                "WHERE m.topic_id=:topic AND " + VISIBLE,
+                {"topic": topic["id"], "actor": actor, "ids": json.dumps(ids)}).fetchall()
+            found = current_acts(db, actor, [row["id"] for row in rows], page_lookup=True)
+            items = []
+            for row in rows:
+                acts = found.get(row["id"], dict(EMPTY))
+                if row["act_version"] is not None:
+                    acts.setdefault("tags", [])
+                items.append({"message_id": row["id"], "seq": row["seq"], "acts": acts})
+            answer = {"instance_id": self.instance_id, "topic_id": topic["id"],
+                      "version": _seen_acts(db, actor, topic["id"]), "items": items}
+            if len(_json(plain(answer)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                raise Refusal("VIEW_TOO_LARGE", "The named acts cannot fit in one bounded response")
+            return answer
         if "versions" in args:
             versions = args["versions"]
             if (set(args) - {"topic_id", "versions"} or type(versions) is not list or not 1 <= len(versions) <= 50

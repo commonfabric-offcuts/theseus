@@ -591,7 +591,7 @@ sits on a readable page. Otherwise `original_page` is null. Follow the returned 
 when a page contains no current facts. Each read examines one bounded
 window of recorded links.
 
-Esc and Cancel discard local writing from New page and New wiki. Opening a
+Before submission, Esc and Cancel discard local writing from New page and New wiki. Opening a
 matching page from New page also discards that draft. A sheet with writing
 or pictures offers **Page draft discarded · Undo** or **Wiki draft discarded ·
 Undo** for six seconds. Undo reopens the sheet with its fields and local
@@ -599,6 +599,11 @@ images. When device storage is temporarily unavailable, Undo can be tried
 again within the original six seconds. A newer draft in the same sheet is
 kept. A blank sheet closes quietly. A sent Create awaiting confirmation stays
 in the device journal for readback.
+
+During an upload, Create, keeper Tell or confirmation check, **Close** and
+Escape return to the page immediately. Reopen the sheet to check the saved
+request. The sheet keeps the original operation ID. A late answer cannot
+open a Wiki or page after the reader has dismissed the sheet.
 
 `knowledge_page` takes `page_id` and returns `page` plus paged `items`
 with the readable fact values and their revisions. Each item includes
@@ -801,11 +806,13 @@ its instructions, `aim-next know research WIKI --section open_questions`
 to read its questions, and `aim-next wiki contents WIKI` to list its pages.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
-A repeat returns the existing receipt. A manager pressing Ask on Research
-Home can pass `ask_again: true` to send a new Tell after the keeper has
-read the previous one. An unread Tell keeps its existing receipt, so two
-presses cannot stack pending Tells. Ask again applies to Learns Wikis
-after setup. `knowledge_wiki`,
+A repeat returns the existing receipt. After setup, a manager can pass
+`ask_again: true` for Ask on Research Home or Run now on a Records Wiki.
+Core sends a new Tell only when the current keeper has read the previous
+one or has no Tell. An unread Tell keeps its existing receipt, so two
+presses cannot stack pending Tells. Run now leaves the Records Wiki's
+schedule and next slot intact, including the original weekly weekday.
+It cannot be combined with `finish_setup`. `knowledge_wiki`,
 `knowledge_wiki_contents` and the `knowledge_research` header show
 `keeper_tell: null` when there is no Tell for the current keeper. Otherwise
 they add `read`, which is true once Core has handed the Tell's words to that
@@ -1578,6 +1585,12 @@ The page uses the existing `knowledge.add` command and refreshes the explicit
 Knowledge view after a confirmed write. Correction, pinning and retirement use
 the revision from the fact card. The list and card apply Core's source access
 checks through their normal views.
+
+In **Link fact**, **Add a fact** and **Correct fact**, Cancel and Escape
+also work while a change is being sent. Reopen the same editor in the
+same tab to check the original request, even after switching topics and
+returning. A retry keeps its operation ID, destination, writing and sources.
+Signing out or changing readers clears these pending checks.
 
 Fact writes and recall publish an opaque Knowledge key for the affected topic
 inside the write transaction. Incremental topic change pages with

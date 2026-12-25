@@ -1241,8 +1241,27 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
 
-/* New topic keeps the source paint until the destination has its first view. */
+/* Keep an opening notice above the feed without shifting the source page. */
+#topic-switch-status{position:absolute;z-index:3;inline-size:max-content;max-inline-size:min(32rem,calc(100vw - 3rem));margin:0;pointer-events:none}
+dialog #topic-switch-status{position:static;grid-area:notice;max-inline-size:100%;inline-size:auto}
+html[data-topic-switch-pending] .compose-send{opacity:.6}
+#outline a.nav-item[data-topic-opening]{background:var(--row-current);color:var(--ink);border-color:var(--focus)}
+
 html[data-topic-creation-paint]::view-transition-group(root),
 html[data-topic-creation-paint]::view-transition-old(root),
 html[data-topic-creation-paint]::view-transition-new(root){animation:none}
 html[data-topic-creation-paint]::view-transition-old(root){opacity:0}
+
+#outline [data-move-pending] { opacity:.75 }
+#outline :is(a,button)[data-move-pending], #outline [data-move-pending] * { cursor:not-allowed }
+#outline [data-move-pending] > .ol-move-clock { flex:none; width:.875rem; height:.875rem }
+#outline .ol-folder-name[data-move-pending] ~ .ol-folder-actions { display:none }
+.folder-move-retry [role=status] { text-wrap:balance; overflow-wrap:anywhere }
+
+/* Snoozed dossiers stay outside the open list and its New markers. */
+.snoozed-heading{font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:.9rem .4rem .28rem}
+.snoozed-dossier-rows[hidden]{display:none}
+#things .open-dossier-row.snoozed-dossier-row,.open-dossier-row.snoozed-dossier-row{
+  grid-template-columns:.85rem minmax(0,1fr) auto;color:var(--muted);font-weight:400}
+.snoozed-dossier-row .open-dossier-title{font-weight:400}
+.snoozed-time{font-size:.72rem;white-space:nowrap;font-variant-numeric:tabular-nums}
