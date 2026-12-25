@@ -10,6 +10,8 @@ export function menuRouteValid(route) {
   if (['wiki-tonight', 'wiki-page', 'wiki-deadline-fact', 'wiki-fact'].includes(route.act)) return route.kind === 'topic' &&
     !route.message && !route.page && !route.at && !route.land &&
     (route.act === 'wiki-page' ? /^[^:]+:[^:]+$/u.test(route.choice ?? '') : Boolean(route.choice));
+  if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) return route.kind === 'topic' &&
+    Boolean(route.message && route.choice) && route.land === 'dossier' && !route.at && !route.page;
   if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
     /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
   if (route.act === 'wiki-completion') return route.kind === 'topic' && !route.message && !route.page &&

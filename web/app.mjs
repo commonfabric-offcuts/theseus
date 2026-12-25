@@ -54,7 +54,7 @@ import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback,
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
-import { refreshRunReplies, runServices } from './cover-actions.mjs';
+import { focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -6383,7 +6383,7 @@ function paintHeader(current) {
         const paging = views?.dossierPaging;
         topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
         forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
-        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasSnoozed);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasExtras);
         desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
         desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
@@ -8335,6 +8335,15 @@ function runDossierMenuChoice(id, key, label, anchor) {
   choice.act(); return true;
 }
 function openDossierMenuRoute(id, route) {
+  if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) {
+    if (retired || topicUnavailable || topic?.id !== route.id) return;
+    // The same sheet moves out of the feed when its cover is popped out.
+    // Raise a window only if it is already open for this exact root.
+    const floating = messageWindows?.hasDossierWindow(id) && messageWindows.openDossierWindow(id)?.cover;
+    if (focusCoverAction(floating?.sheet ?? dossierSection(id), id, route)) return;
+    if (route.act === 'cover-failure') return openDestination(topicTarget(route.id, route.choice));
+    return status('That action is no longer on the cover.');
+  }
   const item = views?.messages.get(id), entry = messageEntries.get(id), anchor = entry && cardIn(entry);
   if (retired || topicUnavailable || !item || item.topic_id !== topic?.id || !anchor) return status('That dossier action is no longer available here.');
   const items = messageMenuItems(item, null, anchor), key = route.act === 'rename' ? 'rename' : route.choice;
@@ -16373,7 +16382,7 @@ function paintPhoneForYou() {
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
-  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasSnoozed);
+  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasExtras);
   const deadlines = sheetAvailable && forYouWindow.hasDeadlines;
   chip.hidden = count === 0 && !checking && !deadlines && !topicAnswerCount;
   if (sheetAvailable) {
@@ -16388,7 +16397,7 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasSnoozed && !forYouWindow.hasChecking;
+  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasExtras && !forYouWindow.hasChecking;
   const answerWords = snoozedOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
   const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
     : count ? `For you · ${count}` : 'For you';
@@ -16425,7 +16434,7 @@ async function openRailForYou(opener) {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasSnoozed && !forYouWindow?.hasDeadlines)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasExtras && !forYouWindow?.hasDeadlines)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
@@ -16500,6 +16509,13 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
     snoozedChanged: () => { if (topic && current()) paintHeader(topic); },
+    upcoming: {
+      binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
+      read: (name, args, owns, signal) => read(name, args, signal, name !== 'coming_up', owns),
+      command: (request, settle) => api.command(request, {
+        onChecked: receipt => { if (settle(receipt)) forYouWindow?.refresh(0); },
+      }),
+    },
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,
