@@ -88,6 +88,44 @@ class HealthCase(HostedFixture):
         self.assertFalse(any("its watcher may have stopped" in body for _, body in self.notices()))
 
     @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ages_each_correction_from_its_edit(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        posted = self.command("message.post", {"body": "Here for review"}, target=topic, actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        message_id = self.send_next("Original instructions", ["agent-b"])
+        original, = self.store.view("agent-b", "deliveries", {})["items"]
+        source = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": message_id}})
+        self.assertEqual(source["body"], "Original instructions")
+        self.assertTrue(self.ack(original["id"], actor="agent-b")["result"]["acknowledged"])
+        self.now += 60 * 60_000
+
+        for revision in (2, 3):
+            edited_ms = self.now
+            edited = self.command("message.edit", {"body": f"Corrected instructions {revision}"},
+                                  target={"message_id": message_id}, expected={"message_revision": revision - 1})
+            self.assertEqual(edited["status"], "committed", edited)
+            self.assertEqual(edited["result"]["edited_ms"], edited_ms)
+            correction, = self.store.view("agent-b", "deliveries", {})["items"]
+            self.assertEqual(correction["correction"], {"revision": revision})
+            fresh = self.agent("agent-b")
+            self.assertEqual((fresh["waiting"], fresh["waiting_since_ms"], fresh.get("external_delivery_overdue")),
+                             (1, edited_ms, None))
+            self.now += 15 * 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            self.now += 1
+            overdue = self.agent("agent-b")
+            self.assertTrue(overdue.get("external_delivery_overdue"))
+            self.assertEqual(overdue["waiting_since_ms"], edited_ms)
+
+        self.assertTrue(self.ack(correction["id"], actor="agent-b")["result"]["acknowledged"])
+        cleared = self.agent("agent-b")
+        self.assertEqual((cleared["waiting"], cleared["waiting_since_ms"]), (0, None))
+        self.assertNotIn("external_delivery_overdue", cleared)
+
+    @mock.patch("aim_next.conversation._now_ms")
     def test_external_delivery_warning_excludes_unseen_stale_and_disabled_seats(self, sent_clock):
         sent_clock.side_effect = lambda: self.now
         joined = self.command("participation.set", {"actor_id": "agent-b", "present": True},

@@ -1255,9 +1255,11 @@ class Health:
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
             # person who wrote it (whispers.READ_BY).
             waiting, oldest = db.execute(
-                "SELECT count(*),min(coalesce(ar.at_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
+                "SELECT count(*),min(coalesce(ar.at_ms,edit.edited_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
                 "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
-                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
+                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id "
+                "LEFT JOIN message_revisions edit ON d.revision>1 AND edit.message_id=d.message_id AND edit.revision=d.revision "
+                "WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
