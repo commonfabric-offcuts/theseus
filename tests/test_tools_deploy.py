@@ -115,6 +115,11 @@ class DeployCase(unittest.TestCase):
 
 
 class Config(DeployCase):
+    def test_installed_preflight_reads_the_database_from_the_configured_profile(self):
+        database = self.instance / "separate.sqlite3"
+        self.server_database(database)
+        self.assertEqual(deploy.backup_database(self.config), database.resolve())
+
     def test_optional_seat_template_is_carried_to_the_same_owned_runner(self):
         self.assertIsNone(self.config.seat_template)
         self.raw['seat_template'] = 'existing-seat'
@@ -278,7 +283,7 @@ class Refusals(DeployCase):
         self.assertIn("backup failed", self.refused(host))
         self.assertEqual([argv for argv in host.ran("merge") if "--ff-only" in argv], [])
 
-    def test_a_failed_fast_forward_or_migration_stops_before_any_restart(self):
+    def test_a_failed_fast_forward_skips_migration_and_a_failed_migration_skips_startup(self):
         host = FakeHost(self.config, merge=1)
         self.assertIn("fast-forward failed", self.refused(host))
         self.assertEqual(host.ran("migrate"), [])
