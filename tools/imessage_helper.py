@@ -92,7 +92,10 @@ def _destination(state, group, recipients):
 
 
 def routes(state):
-    choices = read_json(state / 'standing-destinations.json', 65536, private=True)
+    try:
+        choices = read_json(state / 'standing-destinations.json', 65536, private=True)
+    except FileNotFoundError:
+        return []
     require(isinstance(choices, list) and len(choices) <= 100)
     result = []
     for row in choices:
@@ -131,22 +134,22 @@ def announce(spool, state):
     except FileNotFoundError:
         _announced = None
         return
-    try:
-        choices = routes(state)
-    except INVALID:
-        choices = []
+    # A failed read blocks dispatch, but only an absent or deliberately
+    # emptied list should publish a withdrawal.
+    choices = routes(state)
     signature = (info.st_dev, info.st_ino, info.st_ctime_ns, choices)
     if signature != _announced:
         require(_decision(spool, {'routes': choices}))
         _announced = signature
 
 
-def _authorize(spool, state, request, run, recipients):
+def _authorize(spool, state, request, run, recipients, expires):
     # Resolve again after staging. The app gets exactly the checked recipients.
     group = request.get('group')
     destination = _destination(state, group, recipients)
     require(any(row['to'] == destination['to'] for row in routes(state)))
-    require(_decision(spool, {'run_id': run, 'destination': destination}))
+    require(time.time() < expires)
+    require(_decision(spool, {'run_id': run, 'destination': destination, 'expires': expires}))
 
 
 def check_outbox(outbox):
@@ -183,9 +186,14 @@ def deliver(state, request, images, recipients, runner, *, outbox=None, authoriz
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
                 stream.write(data)
             paths.append(str(path))
-    try:
-        if authorize is not None:
+    if authorize is not None:
+        try:
             authorize()
+        except ConfirmationRequired:
+            if paths:
+                shutil.rmtree(folder)
+            raise
+    try:
         if 'group' in request:
             # Only the dedicated app understands group frames. Never use the direct runner.
             runner.send_group(recipients, request['text'], paths)
@@ -219,7 +227,7 @@ def process(path, state, runner, *, outbox=None):
 
             def authorize():
                 try:
-                    _authorize(path.parent.parent, state, request, run, recipients)
+                    _authorize(path.parent.parent, state, request, run, recipients, envelope['expires'])
                     require(time.time() < envelope['expires'])
                 except INVALID:
                     raise ConfirmationRequired() from None

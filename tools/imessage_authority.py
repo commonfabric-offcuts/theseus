@@ -53,10 +53,11 @@ class Authority(socketserver.UnixStreamServer):
         if data.keys() == {"routes"}:
             action_standing.publish_routes(self.store, self.agent, self.person, data["routes"])
             return True
-        require(data.keys() == {"run_id", "destination"})
-        result = self.store.view(self.agent, "action_run_authority", data)
-        return (result.get("authorized") is True
-                and action_standing.claim(self.store, self.agent, self.person, data["run_id"], data["destination"]))
+        require(data.keys() == {"run_id", "destination", "expires"} and type(data["expires"]) in (int, float))
+        query = dict(run_id=data["run_id"], destination=data["destination"])
+        result = self.store.view(self.agent, "action_run_authority", query)
+        return (result.get("authorized") is True and action_standing.claim(
+            self.store, self.agent, self.person, data["run_id"], data["destination"], expires=data["expires"]))
 
 
 def main():

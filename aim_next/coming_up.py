@@ -71,7 +71,8 @@ def _actions(db, actor, now, end, page, active):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],
                     target=target, waiting=bool(ask), risky=bool(action.get("risky")), can_pause="kind" in plan,
-                    editable=plan.get("set_by") == actor or not (action.get("risky") or "approval_revision" in plan))
+                    editable=bool(ask) or plan.get("set_by") == actor
+                    or not (action.get("risky") or "approval_revision" in plan))
         if ask:
             item["ask_id"] = ask
             result[root, key] = item

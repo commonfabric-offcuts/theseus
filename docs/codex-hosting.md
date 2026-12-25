@@ -714,7 +714,9 @@ tools. Keep the private profile in the hosted account.
    store's write lock. No caller-supplied claim is accepted.
 4. To disable, revoke approvals, empty the list with `[]` and let the helper
    publish it before stopping the service. An absent socket, missing list
-   or unavailable Core blocks automatic sends. After an unclean shutdown,
+   or unavailable Core blocks automatic sends. A missing list withdraws the
+   routes. A malformed or unreadable list blocks dispatch while preserving
+   the last published list. After an unclean shutdown,
    verify the old service is stopped before removing a stale `core.sock`
    from the authority directory. Preserve the private salt, queue and ledger.
 

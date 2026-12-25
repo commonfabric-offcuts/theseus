@@ -8,7 +8,7 @@ import re
 import uuid
 from zoneinfo import ZoneInfo
 
-from . import action_standing
+from . import action_standing, delegation
 from .cadence_plan import HOUR_MS, MINUTE_MS, lead_ms, plan_schedule
 from .contract import Refusal, _json
 from .health import HEALTH_ACTOR
@@ -54,6 +54,11 @@ def _save(db, root, action, prior, state, *, ticking=False):
             _put(db, _queue_key(due, root, action), _json([root, action]))
         if not ticking:
             _next_due(db)
+    # A schedule is independent of the cover revision. Preserve a new
+    # approval revision across deletion, including late result cleanup.
+    if "kind" not in state and "approval_revision" in prior:
+        token = uuid.uuid4().hex if "kind" in prior else prior["approval_revision"]
+        state = dict(state, approval_revision=token)
     key = STATE + root + ":" + action
     if not state:
         db.execute("DELETE FROM metadata WHERE key=?", (key,))
@@ -259,14 +264,17 @@ def project(db, actor, root, actions, now):
         "SELECT key,value FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + ";"))}
     for action in actions:
         state = states.get(action["id"], {})
+        direct = delegation.writer_for(actor) is None
         if "kind" in state:
             _recheck(db, root, state, action, now)
-            action["schedule"] = schedule_view(state, now, actor)
-        if action.get("risky") and state.get("set_by", actor) == actor:
+            action["schedule"] = schedule_view(state, now, actor if direct else None)
+        if direct and action.get("risky") and state.get("set_by", actor) == actor:
             source = action_standing.catalog(db, action["owner"], actor)
             if source is not None and db.execute(
                     "SELECT 1 FROM actors WHERE id=? AND kind='human'", (actor,)).fetchone():
                 action["send_destinations"] = source["routes"]
+                if "kind" not in state and "approval_revision" in state:
+                    action["approval_revision"] = state["approval_revision"]
                 used = state.get("last_send", {}).get("destinations", [])
                 if used:
                     action["last_destinations"] = used

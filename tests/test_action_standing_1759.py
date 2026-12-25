@@ -6,6 +6,7 @@ import json
 from unittest.mock import patch
 
 from aim_next import delegation
+from aim_next.action_standing import publish_routes
 from test_action_schedules_1637 import ScheduleCase, DAILY, HOUR, NOW, CHECK, SEND
 
 A = {"channel": "imessage", "to": "a" * 64}
@@ -17,8 +18,7 @@ GRANT = dict(DAILY, confirm_first=False, scope=[A])
 class Standing(ScheduleCase):
     def setUp(self):
         super().setUp()
-        self.sql("INSERT INTO metadata(key,value) VALUES (?,?)",
-                 ("action-sender:agent-b", json.dumps({"owner": {"routes": ROUTES, "version": "v1"}})))
+        publish_routes(self.store, "agent-b", "owner", ROUTES)
 
     def grant(self, value=GRANT):
         return self.committed(self.config(value, "send"))["schedule"]
@@ -36,7 +36,6 @@ class Standing(ScheduleCase):
 
     def test_registered_sender_requires_an_exact_nonempty_set_and_direct_setter(self):
         self.assertTrue(self.grant(DAILY)["confirm_first"])
-        self.rejected(self.config({"confirm_first": False}, "send"), "INVALID_ARGUMENT")
         for scope in ([], [None], [dict(A, extra=True)], [dict(A, to="unknown")], [A, A], {}, None):
             with self.subTest(scope=scope):
                 self.rejected(self.config(dict(GRANT, scope=scope), "send"), "INVALID_ARGUMENT")
@@ -53,6 +52,55 @@ class Standing(ScheduleCase):
                           "DELEGATION_SCOPE")
         self.assertTrue(self.state("send")["confirm_first"])
 
+    def test_unscoped_untick_never_confers_send_authority(self):
+        self.grant(dict(DAILY, confirm_first=False))
+        self.tick(NOW + HOUR)
+        active = self.action(NOW + HOUR, 1)["open"]
+        self.assertEqual(active["credit"], "scheduled")
+        self.assertFalse(self.allows(active["run_message_id"]))
+
+    def test_optional_routes_are_specific_to_one_person_and_can_be_disabled(self):
+        self.participation("other-reader", True)
+        other = self.store.view("other-reader", "dossier_cover", self.target)["cover"]["actions"][1]
+        self.assertNotIn("send_destinations", other)
+        plain = dict(DAILY, confirm_first=False)
+        self.committed(self.config(plain, "send", "other-reader"))
+        self.committed(self.config(None, "send", "other-reader"))
+        self.grant()
+        publish_routes(self.store, "agent-b", "owner", [])
+        self.assertNotIn("send_destinations", self.action(index=1))
+        publish_routes(self.store, "agent-b", "owner", ROUTES)
+        self.assertTrue(self.action(index=1)["schedule"]["confirm_first"])
+        self.assertNotIn("standing", self.grant(plain))
+
+    def test_route_changes_only_invalidate_the_affected_grants(self):
+        run = self.launch()
+        publish_routes(self.store, "agent-b", "owner", ROUTES[:1])
+        self.assertTrue(self.allows(run))
+        publish_routes(self.store, "agent-b", "owner", ROUTES[1:])
+        self.assertFalse(self.allows(run))
+        publish_routes(self.store, "agent-b", "owner", ROUTES)
+        self.assertFalse(self.allows(run))
+
+    def test_deleted_schedule_rejects_stale_grant_even_after_recreation(self):
+        grant = self.grant()
+        self.committed(self.config(None, "send"))
+        fresh = self.action(index=1)
+        self.assertNotIn("schedule", fresh)
+        self.assertNotEqual(fresh["approval_revision"], grant["approval_revision"])
+        self.rejected(self.config(GRANT, "send"), "INVALID_ARGUMENT")
+        self.grant(DAILY)
+        self.rejected(self.config(GRANT, "send"), "INVALID_ARGUMENT")
+        self.grant(dict(GRANT, approval_revision=fresh["approval_revision"]))
+        self.assertIn("standing", self.state("send"))
+
+    def test_expired_claim_does_not_consume_the_route(self):
+        from aim_next.action_standing import claim
+        run = self.launch()
+        with self.clock(NOW + HOUR):
+            self.assertFalse(claim(self.store, "agent-b", "owner", run, A, expires=1))
+            self.assertTrue(self.allows(run))
+
     def test_revoke_during_run_then_regrant_does_not_restore_old_run(self):
         run = self.launch()
         self.assertTrue(self.allows(run))
@@ -64,6 +112,7 @@ class Standing(ScheduleCase):
         self.rejected(self.config({"confirm_first": True}, "send", "agent-b", 2), "FORBIDDEN")
         plan = self.committed(self.config({"confirm_first": True}, "send", revision=2))["schedule"]
         self.assertNotIn("standing", plan)
+        self.assertEqual(self.state("send")["history"][0]["outcome"], "approval_revoked")
         self.assertFalse(self.allows(run))
         self.rejected(self.config(GRANT, "send", revision=2), "INVALID_ARGUMENT")
         self.committed(self.config(dict(GRANT, approval_revision=plan["approval_revision"]), "send", revision=2))
@@ -129,7 +178,8 @@ class Standing(ScheduleCase):
         revision = 1
         for action in (dict(SEND, risky="A new warning"), dict(SEND, owner="agent-a"), None):
             with self.subTest(action=action):
-                self.committed(self.config(GRANT, "send", revision=revision))
+                grant = dict(GRANT, approval_revision=self.action(index=1).get("approval_revision"))
+                self.committed(self.config(grant, "send", revision=revision))
                 self.committed(self.cover(self.root, {"actions": [CHECK] + ([action] if action else [])}, revision))
                 revision += 1
                 self.assertNotIn("standing", self.state("send"))
@@ -186,6 +236,14 @@ class Standing(ScheduleCase):
         self.assertNotIn(email, json.dumps(routes))
         scope = [dict(channel=r["channel"], to=r["to"]) for r in routes]
         self.grant(dict(GRANT, scope=scope))
+        choices = state / "standing-destinations.json"
+        saved = choices.read_text()
+        choices.write_text("[")
+        with self.assertRaises(ValueError):
+            helper.announce(spool, state)
+        self.assertIn("standing", self.action(index=1)["schedule"])
+        choices.write_text(saved)
+        helper.announce(spool, state)
         self.tick(NOW + HOUR)
         run = self.action(NOW + HOUR, 1)["open"]["run_message_id"]
 
@@ -206,9 +264,27 @@ class Standing(ScheduleCase):
             self.assertEqual(send("wrong", recipients=[email]), "refused")
             self.assertEqual(send("many", recipients=[phone, email]), "refused")
             self.assertEqual(send("forged", recipients=[phone], standing_id="claimed"), "refused")
+            choices.write_text("[")
+            self.assertEqual(send("unreadable", recipients=[phone]), "refused")
+            choices.write_text(saved)
+            image = spool / "proof.png"
+            image.write_bytes(bytes.fromhex("89504e470d0a1a0a") + b"fixture")
+            self.assertEqual(send("image", recipients=[email], attachments=[str(image)]), "refused")
+            self.assertEqual(list((state / "outbox").iterdir()), [])
             self.assertEqual(send("one", recipients=[phone]), "sent")
             self.assertEqual(send("duplicate", recipients=[phone]), "refused")
             self.assertEqual(runner.call_count, 1)
+            self.assertEqual(send("crew", group="crew"), "sent")
+            runner.send_group.assert_called_once_with([phone, email], "Fixture", [])
+            self.assertEqual(send("crew-again", group="crew"), "refused")
+            self.assertEqual(runner.send_group.call_count, 1)
+            reply = self.post("Delivered", actor="agent-b", reply_to=run, exchange="Result")
+            self.committed(self.command("action.result", dict(action_id="send", run_message_id=run,
+                reply_message_id=reply, outcome="done"), self.target, actor="agent-b"))
+        self.tick(NOW + 25 * HOUR)
+        with self.clock(NOW + 25 * HOUR):
+            run = self.action(NOW + 25 * HOUR, 1)["open"]["run_message_id"]
+            self.assertTrue(self.allows(run, scope[1], now=NOW + 25 * HOUR))
             self.assertEqual(send("queued", group="crew", before=lambda:
-                self.committed(self.config({"confirm_first": True}, "send", revision=2))), "refused")
-            runner.send_group.assert_not_called()
+                self.committed(self.config({"confirm_first": True}, "send", revision=4, now=NOW + 25 * HOUR))), "refused")
+            self.assertEqual(runner.send_group.call_count, 1)

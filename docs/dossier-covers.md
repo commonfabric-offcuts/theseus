@@ -432,9 +432,11 @@ For example, to run on workdays at 7 AM, send these arguments.
   an explicit choice again. Timing edits alone preserve this setting.
   Only the person in `set_by` may change or remove a warned schedule.
 
-For a recurring warned action whose agent has an external route, unchecking
-requires a nonempty `schedule.scope` of exact `{channel, to}` pairs from
-`action.send_destinations`. The picker shows the sender's labels and
+Unchecking alone lets a recurring warned action run. Each external send
+still needs approval. To also approve sends, choose a nonempty
+`schedule.scope` of exact `{channel, to}` pairs from
+`action.send_destinations`. An explicit empty list is refused.
+The picker shows the sender's labels and
 preselects previously used destinations. The list is private to the setter.
 No agent or delegated writer can approve a send. The ordinary checkbox
 still controls run notices on actions without an external route. One-time
@@ -443,7 +445,8 @@ runs never grant standing approval. Existing plans acquire no approval.
 Core returns `schedule.standing` with the approver and date. Only the setter
 sees its scope. A grant binds the dossier, action ID, text, warning, agent
 and exact destination set. Send back the displayed `approval_revision`
-when granting again. Changing the set clears approval and restores asking.
+when granting again. After deletion the current revision is on the action
+until a schedule exists again. Changing the set clears approval and restores asking.
 Check **Ask me before it runs**, choose **Ask again** or press **Revoke**
 on the cover to send `{confirm_first: true}` immediately. Removal, lost
 access, changes to the action or withdrawal of a destination invalidate

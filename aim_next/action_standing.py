@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 
 from . import delivery
@@ -26,8 +27,8 @@ def _catalog(db, agent):
 
 def catalog(db, agent, person):
     registry = _catalog(db, agent)
-    if registry is not None:
-        return registry.get(person, {"routes": []})
+    entry = (registry or {}).get(person)
+    return entry if entry and entry["routes"] else None
 
 
 def publish_routes(store, agent, person, routes):
@@ -45,10 +46,14 @@ def publish_routes(store, agent, person, routes):
         _check(store._outside_access is None and store._actor(db, agent)["kind"] == "agent"
                and store._actor(db, person)["kind"] == "human")
         registry = _catalog(db, agent) or {}
-        if registry.get(person, {}).get("routes") == routes:
+        prior = registry.get(person, {})
+        if prior.get("routes") == routes:
             return False
-        # Removing and reintroducing a route can never revive an old grant.
-        registry[person] = dict(routes=routes, version=uuid.uuid4().hex)
+        # Preserve grants for unchanged routes. Reintroducing a withdrawn
+        # route later gives it a fresh identity, even under the same label.
+        versions = {row["to"]: prior["versions"][row["to"]] if row in prior.get("routes", [])
+                    else uuid.uuid4().hex for row in routes}
+        registry[person] = dict(routes=routes, versions=versions)
         _put(db, SENDER + agent, _json(registry))
         return True
 
@@ -67,17 +72,21 @@ def fingerprint(root, action, scope):
                                       risky=action.get("risky"), owner=action["owner"], scope=scope))
 
 
+def _versions(source, scope):
+    return [source["versions"][row["to"]] for row in scope]
+
+
 def valid(db, root, action, state):
     grant = state.get("standing")
     if not grant or grant["by"] != state.get("set_by") or state["confirm_first"] or state["kind"] == "once":
         return False
     source = catalog(db, action["owner"], grant["by"])
-    return (selected(grant["scope"], source) and source["version"] == state.get("sender_version")
+    return (selected(grant["scope"], source) and _versions(source, grant["scope"]) == state.get("sender_version")
             and grant["fingerprint"] == fingerprint(root, action, grant["scope"]))
 
 
 def configure(db, root, action, prior, state, value, now):
-    from .action_schedules import reset_confirmation
+    from .action_schedules import _remember, reset_confirmation
     # Replanning changes timing, never the identity or age of consent.
     for key in ("standing", "approval_revision", "sender_version", "last_send"):
         if key in prior:
@@ -85,14 +94,13 @@ def configure(db, root, action, prior, state, value, now):
     if state["confirm_first"] or state["kind"] == "once" or not action.get("risky"):
         _check("scope" not in value and "approval_revision" not in value)
         if state.pop("standing", None):
+            _remember(state, dict(outcome="approval_revoked", at_ms=now))
             state["approval_revision"] = uuid.uuid4().hex
             state.pop("sender_version", None)
         return
     if "scope" not in value and "approval_revision" not in value:
-        # A partial pause/skip edit is not a fresh grant. Legacy unchecked
-        # schedules keep running as before but confer no sender authority.
-        if value.get("confirm_first") is False and "standing" not in state:
-            _check(catalog(db, action["owner"], state["set_by"]) is None)
+        # A plain untick only schedules the action. No route is implicit,
+        # even when its agent can also send messages for this person.
         return
     source = catalog(db, action["owner"], state["set_by"])
     _check(value.get("confirm_first") is False and selected(value.get("scope"), source))
@@ -104,7 +112,7 @@ def configure(db, root, action, prior, state, value, now):
             reset_confirmation(state, now)
         return
     token = uuid.uuid4().hex
-    state.update(approval_revision=token, sender_version=source["version"],
+    state.update(approval_revision=token, sender_version=_versions(source, scope),
                  standing=dict(id=token, by=state["set_by"], at_ms=now,
                                fingerprint=fingerprint(root, action, scope), scope=scope))
 
@@ -159,7 +167,7 @@ def authorized(store, db, actor, run, destination):
         return False
 
 
-def claim(store, actor, person, run, destination):
+def claim(store, actor, person, run, destination, *, expires=None):
     """Serialize competing helpers. A view answer alone never permits a dispatch."""
     from .action_schedules import _save
 
@@ -170,7 +178,8 @@ def claim(store, actor, person, run, destination):
             current = _authorized(store, db, actor, run, destination)
         except Refusal:
             return False
-        if not current or current[2]["set_by"] != person:
+        if (not current or current[2]["set_by"] != person
+                or expires is not None and not time.time() < expires):
             return False
         root, key, prior = current
         sent = prior.get("last_send", {})
