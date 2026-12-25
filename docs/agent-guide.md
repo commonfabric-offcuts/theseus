@@ -427,6 +427,12 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**
   outside quotations, code and links. Use an Ask with choices or Go ahead.
 - Neither, when you are writing to the topic and nobody in particular.
 
+Give people one terminal command per fenced code block. This lets them copy
+the command without shell backticks. Use inline code for command names and
+flags. Outside the block, name the login and Terminal window. List any
+expected prompts or say there are none. Mention prompts such as a password
+or confirmation when they apply.
+
 Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,
 name the outcomes with `--option` and say what happens while the choice is open
 with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
