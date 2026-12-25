@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from . import dossier_order
-from .ask_guidance import open_answer_reason
+from .ask_guidance import missing_choices
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
 from .cover_values import stored_value
@@ -300,6 +300,8 @@ class AskCover:
                 raise Refusal('INVALID_ARGUMENT', 'ask_wait belongs to an agent Ask to people; nothing was sent')
             return None
         data = snapshot.get('ask_wait')
+        if data is None and not snapshot.get('go_ahead'):
+            raise missing_choices()
         if not isinstance(data, dict) or set(data) != {'root_id', 'cover_revision', 'questions'}:
             raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
         questions = data['questions']
@@ -321,11 +323,10 @@ class AskCover:
                     raise Refusal('ASK_WAIT_REQUIRED', 'The option that closes the dossier says Mark done', recorded=False)
             if default is not None:
                 literal(default, 200, 'The default')
+            if not options and not snapshot.get('go_ahead'):
+                raise missing_choices()
             if not options or default is None or reason is not None:
                 literal(reason, 300, 'The reason')
-            if not options and not snapshot.get('go_ahead') and not open_answer_reason(reason):
-                raise Refusal('CHOICES_NEEDED', 'Give the person choices or a reason they need to write their own answer. '
-                              'Nothing was sent.', recorded=False)
             literal(question['text'], LINKED_WAIT_TEXT_CHARS, 'The question')
             if not isinstance(question['actor_id'], str):
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)

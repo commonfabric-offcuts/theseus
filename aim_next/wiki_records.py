@@ -409,6 +409,28 @@ class WikiRecords:
             return None
         return receipt if receipt.get('keeper_id') == keeper_id else None
 
+    @staticmethod
+    def _repeatable_record_wikis(db, actor, ids):
+        # One bounded lookup for the manager's visible page. Match
+        # _wiki_message_keeper and the current, unremoved Tell's exposure.
+        if not ids:
+            return set()
+        rows = db.execute(
+            "SELECT k.id FROM json_each(:ids) page CROSS JOIN knowledge_wikis k ON k.id=page.value "
+            "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=k.workspace_id "
+            "CROSS JOIN actors a ON a.id=k.keeper_id "
+            "LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+            "LEFT JOIN metadata t ON t.key=:tell||k.id "
+            "WHERE a.id<>:actor AND " + READY_AGENT +
+            " AND (a.id=w.owner_id OR EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=w.id AND m.actor_id=a.id)) "
+            "AND (json_extract(t.value,'$.keeper_id') IS NOT a.id "
+            "OR EXISTS (SELECT 1 FROM message_removals WHERE message_id=json_extract(t.value,'$.message_id')) "
+            "OR EXISTS (SELECT 1 FROM message_exposures WHERE actor_id=a.id "
+            "AND message_id=json_extract(t.value,'$.message_id')))",
+            dict(ids=_json(ids), actor=actor, tell=KEEPER_TELL_KEY))
+        return {row["id"] for row in rows}
+
     def _wiki_keeper_tell_projection(self, db, wiki):
         receipt = self._wiki_keeper_tell(db, wiki['id'], self._wiki_keeper_id(db, wiki))
         if receipt is None:
@@ -444,10 +466,10 @@ class WikiRecords:
         if scheduled:
             receipt['scheduled'] = True
         if not setup:
+            if not scheduled and wiki['cadence'] == 'weekly':
+                wiki_cadence.anchor_weekly(self, db, wiki, told, preserve=ask_again and wiki['mode'] != 'learns')
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (KEEPER_TELL_KEY + wiki_id, _json(receipt)))
-            if not scheduled and wiki['cadence'] == 'weekly':
-                wiki_cadence.anchor_weekly(db, wiki, told)
         version = message['topic']['version']
         self._signal_wiki_record(db, topic, wiki_id, version)
         return dict(wiki_id=wiki_id, topic_revision=version, keeper_tell=receipt, changed=True), affected
@@ -461,8 +483,8 @@ class WikiRecords:
             raise Refusal('INVALID_ARGUMENT', 'Name the Wiki whose keeper should receive the Tell')
         wiki = self._wiki(db, actor, target['wiki_id'])
         topic = self._wiki_topic(db, actor, wiki['topic_id'], manage=True)
-        if ask_again and (wiki['mode'] != 'learns' or finish_setup):
-            raise Refusal('INVALID_ARGUMENT', 'Ask again after setting up a Research Wiki')
+        if ask_again and finish_setup:
+            raise Refusal('INVALID_ARGUMENT', 'Finish Wiki setup before asking again')
         setup = self._wiki_tell_record(db, wiki['id'])
         pending = setup.get('waiting_for_questions', False)
         if pending and (not finish_setup or setup.get('setup_by')):

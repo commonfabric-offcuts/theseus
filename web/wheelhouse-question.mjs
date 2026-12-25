@@ -1,5 +1,5 @@
-import { forYouWords } from './for-you-row.mjs';
-import { splitInlineSentence } from './message-format.mjs';
+import { forYouWords, mergeQuestionCode } from './for-you-row.mjs';
+import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { replyWords } from './reply-basis.mjs';
 
 // A cover caption may differ from the Ask. Only trim the opening sentence
@@ -11,12 +11,14 @@ function explanation(doc, source, question) {
   const lead = doc.createElement('span');
   lead.append(...first);
   const hrefs = el => JSON.stringify([...el.querySelectorAll('a')].map(a => a.href));
-  const same = lead.textContent === question.textContent && hrefs(lead) === hrefs(question);
+  const same = lead.textContent === question.textContent && hrefs(lead) === hrefs(question) &&
+    mergeQuestionCode(question, lead, { wire: true });
   const detail = doc.createElement('div');
   detail.className = 'wh-explanation';
   if (!same) detail.append(...first);
   else if (rest[0]?.nodeType === 3) rest[0].data = rest[0].data.trimStart();
   detail.append(...rest);
+  wireCodeWords(detail, { doc });
   return detail;
 }
 
@@ -58,6 +60,13 @@ async function loadDetail(panel, item, question, context) {
 // Only the current visit owns it, and closing and reopening starts a new read.
 export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context }) {
   const { visit, current } = context;
+  // The source read can give a plain heading its only copyable code.
+  // Keep that heading with its panel, including while the read is pending.
+  const open = visit.disclosures;
+  const key = item && JSON.stringify([item.revision, root, prompt, description.textContent,
+    item.attachments?.map(file => [file.id, !!file.removal])]);
+  const previous = item && open.get(item.id);
+  if (previous && previous.key === key) description = previous.description;
   entry.append(detail, description, actions);
   if (!item) {
     if (root) actions.append(link(root, 'Open dossier ›', 'wh-dossier'));
@@ -78,8 +87,6 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
   const snooze = actions.querySelector('.ask-snooze');
   if (snooze) snooze.after(button);
   else actions.append(button);
-  const open = visit.disclosures;
-  const key = JSON.stringify([item.revision, root, prompt, item.attachments?.map(file => [file.id, !!file.removal])]);
   const draw = expanded => {
     button.setAttribute('aria-expanded', String(expanded));
     button.textContent = expanded ? 'Less' : 'More';
@@ -94,7 +101,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
       const panel = node('div', 'wh-content');
       section.append(panel);
       if (root) section.append(link(root, 'Open dossier ›', 'wh-dossier'));
-      open.set(item.id, { key, section });
+      open.set(item.id, { key, section, description });
       entry.append(section);
       void loadDetail(panel, item, description, context);
     }

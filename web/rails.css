@@ -1246,3 +1246,17 @@ html[data-topic-creation-paint]::view-transition-group(root),
 html[data-topic-creation-paint]::view-transition-old(root),
 html[data-topic-creation-paint]::view-transition-new(root){animation:none}
 html[data-topic-creation-paint]::view-transition-old(root){opacity:0}
+
+#outline [data-move-pending] { opacity:.75 }
+#outline :is(a,button)[data-move-pending], #outline [data-move-pending] * { cursor:not-allowed }
+#outline [data-move-pending] > .ol-move-clock { flex:none; width:.875rem; height:.875rem }
+#outline .ol-folder-name[data-move-pending] ~ .ol-folder-actions { display:none }
+.folder-move-retry [role=status] { text-wrap:balance; overflow-wrap:anywhere }
+
+/* Snoozed dossiers stay outside the open list and its New markers. */
+.snoozed-heading{font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:.9rem .4rem .28rem}
+.snoozed-dossier-rows[hidden]{display:none}
+#things .open-dossier-row.snoozed-dossier-row,.open-dossier-row.snoozed-dossier-row{
+  grid-template-columns:.85rem minmax(0,1fr) auto;color:var(--muted);font-weight:400}
+.snoozed-dossier-row .open-dossier-title{font-weight:400}
+.snoozed-time{font-size:.72rem;white-space:nowrap;font-variant-numeric:tabular-nums}

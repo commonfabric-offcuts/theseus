@@ -70,7 +70,7 @@ def _actions(db, actor, now, end, page, active):
               or plan.get("skip_next_ms") in (due, plan["slot_ms"])):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],
-                    target=target, waiting=bool(ask), can_pause="kind" in plan)
+                    target=target, waiting=bool(ask), risky=bool(action.get("risky")), can_pause="kind" in plan)
         if ask:
             item["ask_id"] = ask
             result[root, key] = item
@@ -187,6 +187,8 @@ def _items(store, db, actor, timers, now, *, topics=None, workspace=None, end=No
         else:
             if actor != topic["owner_id"] and not topic["member"]:
                 continue
+            if item["kind"] == "wiki" and delegation.writer_for(actor):
+                manager = False
             item.update(can_run=manager, can_skip=False, can_pause=manager)
         item.update(topic_title=topic["title"], workspace_id=outcome, workspace_title=topic["workspace_title"])
         items.append(item)
@@ -229,7 +231,13 @@ def read(store, db, actor, args):
     now = _now()
     timers = snoozes.read(db, actor, now=now)
     items = _items(store, db, actor, timers, now, topics=topics, workspace=workspace)
-    return dict(instance_id=store.instance_id, items=items[:limit], total=len(items))
+    page = items[:limit]
+    records = [item for item in page if item["kind"] == "wiki"]
+    managed = [item["target"]["wiki_id"] for item in records if item["can_run"]]
+    repeatable = store._repeatable_record_wikis(db, actor, managed)
+    for item in records:
+        item["can_run"] = item["can_ask_again"] = item["target"]["wiki_id"] in repeatable
+    return dict(instance_id=store.instance_id, items=page, total=len(items))
 
 
 def attach(store, db, actor, rows, timers):

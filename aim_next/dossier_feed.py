@@ -201,7 +201,8 @@ def _archived(db, actor, topic, root, through, context):
 class VisibleWaitDossiers:
     """Reader-local visibility for current wait sources within one snapshot."""
 
-    def __init__(self, db, actor, roots=None):
+    def __init__(self, db, actor, roots=None, *, include_snoozed=False):
+        self.include_snoozed = include_snoozed
         self.db, self.actor = db, actor
         self.roots = StackRoots(db, actor) if roots is None else roots
         self.visible, self.topics = {}, {}
@@ -251,11 +252,13 @@ class VisibleWaitDossiers:
             return True
         if root not in self.visible:
             through, trashed = self.db.execute(
-                "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
+                "SELECT (SELECT CASE WHEN json_extract(value,'$.until_ms') IS NULL OR "
+                "(NOT :include AND json_extract(value,'$.until_ms')>:now) THEN json_extract(value,'$.through') END "
+                "FROM message_acts "
                 "WHERE message_id=:root AND kind='aside' AND owner=:reader ORDER BY revision DESC LIMIT 1),"
                 "(SELECT json_extract(value,'$.trashed') FROM message_acts "
                 "WHERE message_id=:root AND kind='trash' AND owner=:reader ORDER BY revision DESC LIMIT 1)",
-                {"root": root, "reader": self.actor}).fetchone()
+                {"root": root, "reader": self.actor, "include": self.include_snoozed, "now": _now_ms()}).fetchone()
             if through is None or trashed:
                 self.visible[root] = not trashed
             else:
@@ -268,7 +271,7 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
-    params = {"actor": actor, "topic": topic["id"]}
+    params = {"actor": actor, "topic": topic["id"], "now": _now_ms()}
     source, narrowed = "messages m INDEXED BY topic_messages", ""
     if tag is not None:
         source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
@@ -288,8 +291,10 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
              " WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1)")
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
-        " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL) FROM message_acts a"
+        " (SELECT CASE WHEN json_extract(a.value,'$.until_ms')<=:now THEN NULL ELSE "
+        " json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
+        " json_type(a.value,'$.done.ask_id')='text',json_extract(a.value,'$.done') IS NOT NULL,"
+        " json_extract(a.value,'$.until_ms'),a.revision) END FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside" +
         (", " + trash + " AS trashed" if count_trashed else "") +
         " FROM " + source +
@@ -321,16 +326,20 @@ def addressed_open_roots(db, actor, topic, recipient):
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
-               tag=None, binding=None, collect_open=None):
+               tag=None, binding=None, collect_open=None, collect_snoozed=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     cache_key = None
+    now = _now_ms()
     if (binding is not None and before is None and through is None and window is None
             and tag is None and limit <= OPEN_LIST_SIZE):
         cache_key = _front_page_key(db, binding, actor, topic)
     if cache_key is not None:
         cached = _get_front_page(cache_key)
-        if cached is not None and (collect_open is None or cached[3] is not None):
-            open_rows, listed_rows, counts, open_ids = cached
+        if (cached is not None and (collect_open is None or cached[3] is not None)
+                and (not cached[4] or cached[4][0][0] > now)):
+            open_rows, listed_rows, counts, open_ids, sleeping = cached
+            if collect_snoozed is not None:
+                collect_snoozed.extend(sleeping)
             if collect_open is not None:
                 collect_open.extend(open_ids)
             selected = []
@@ -343,7 +352,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     context = {} if context is None else context
     selected = []
     open_count = archived = done_count = kept_count = trashed = 0
-    open_rows, listed_rows = [], []
+    open_rows, listed_rows, sleeping = [], [], []
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
@@ -351,14 +360,17 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         if tag is None and row["trashed"]:
             trashed += 1
             continue
-        boundary, keep, choice_done, done = (
-            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False)
+        boundary, keep, choice_done, done, until, revision = (
+            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
         )
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
                 open_ids.append(row["id"])
+        elif until is not None:
+            sleeping.append((until, row["id"], revision))
+            continue
         else:
             kept = bool(keep)
             # Only a closing Ask choice overrides a star. Manual Done still
@@ -411,9 +423,12 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         counts["trashed"] = trashed
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
+    sleeping.sort()
+    if collect_snoozed is not None:
+        collect_snoozed.extend(sleeping)
     if cache_key is not None:
         roster = tuple(open_ids) if len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT else None
-        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster))
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts), roster, tuple(sleeping)))
     return selected, counts, gaps
 
 
@@ -620,6 +635,20 @@ def dossier_openings(db, actor, topic, ids, acts, *, include_notices=False):
     return first, titles
 
 
+def sleeping_rows(db, actor, topic, sleeping):
+    """Only compact openings for active placements, including ended Asks."""
+    ids = [root for _, root, _ in sleeping]
+    # Avoid loading covers, their history and reply drafts for a title.
+    names = db.execute(
+        "SELECT r.value, (SELECT json_extract(a.value,'$.name') FROM message_acts a "
+        "WHERE a.message_id=r.value AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) "
+        "FROM json_each(?) r", (json.dumps(ids),))
+    acts = {root: {"name": {"text": name}} for root, name in names if name}
+    _, titles = dossier_openings(db, actor, topic, ids, acts)
+    return [{"root_id": root, **titles[root], "until_ms": until, "aside_revision": revision}
+            for until, root, revision in sleeping if not withheld(root)]
+
+
 def _stage(cover, wait_kind, snoozed=False):
     reader_stage = ("Checking" if wait_kind == "checking" else
                     "Waiting on you" if wait_kind in ("questions", "to_accept") else
@@ -708,7 +737,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
             below = through is not None and newest_other <= through
             kept = (below and not aside_done.get("ask_id")
                     and (starred or current.get("aside_keep", False)))
-            item["archived"] = below and not kept
+            item["archived"] = below and not kept and not current.get("aside_until_ms")
             if item["archived"]:
                 item["stage"] = "Archived"
         else:
