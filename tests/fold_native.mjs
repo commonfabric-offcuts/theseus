@@ -8,6 +8,7 @@
 // opens the topic again before marking. At 390px wide nothing
 // scrolls sideways. Run by reader_persistence_native.mjs with --colors;
 // screenshots are kept as fold-*.png for review.
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 const WIDTHS = { laptop: { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, phone: { width: 390, height: 844, deviceScaleFactor: 1, mobile: true } };
@@ -19,7 +20,7 @@ export async function foldCheck({ check, page, until, view, control, shot, obser
       // one between the agents, one to the person, and a reply to the person's own,
       // which stacks under it (docs/topic-reading.md, "Reply stacks"): kinds lists
       // each message's entry, on its own or in its stack, in the page's order.
-      const topic = 'fold-' + width, say = async (n, more) => (await control({ method: 'agent_message', operation_id: `${topic}-${n}`, topic_id: topic, source: 'topic', ...more })).result.message_id;
+      const topic = 'fold-' + width, say = async (n, more) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${n}`, topic_id: topic, source: 'topic', ...more })).result.message_id;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Between others ' + width }] });
       const everyone = await say(0, { sender: 'aim-core', join: true, body: 'aim-core here, for everyone.' });
       await say(1, { sender: 'aim-ux', join: true, body: 'aim-ux here, for everyone.' });

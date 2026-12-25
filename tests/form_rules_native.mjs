@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // The form rule, on every page and dialog of the fixture, in the real browser
@@ -169,7 +170,7 @@ export async function formChecks({ check, page, until, control, view, facts, sho
 
   await check('forms the Reader on a message, on a Notebook page, its note and its Start a topic line keep to the rule', async () => {
     const body = 'Should the release go out on Friday? Everyone has checked it.';
-    const asked = await control({ method: 'agent_message', operation_id: 'forms-question', body });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'forms-question', body });
     const card = `#messages [data-id="${asked.result.message_id}"]`;
     const p = await page('forms-reader', null, true);
     await until(() => quiet(p, `Boolean(document.querySelector(${JSON.stringify(card)}))`), 'the message is drawn');

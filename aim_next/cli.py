@@ -234,7 +234,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| know add|search|supersede|retire|questions|research|link|propose ... | page new|rename|retire|done|show|picture|view|duplicates|kinds ... | fact place ... | task add ... "
-         "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
+         "| pipeline OUTCOME [--section S] | similar OUTCOME TEXT | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
          "| wiki list OUTCOME [--cursor CURSOR] [--limit N] | wiki build WIKI FILE|- [--operation ID] | wiki create|update|guide|mine|show|contents|proposed|ran|tell ... "
          "| pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "

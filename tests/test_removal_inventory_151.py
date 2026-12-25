@@ -20,7 +20,7 @@ REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_re
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
     'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
-    'outcome_live', 'people', 'pipeline_row', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
+    'outcome_live', 'people', 'pipeline_row', 'pipeline_similar', 'reactions', 'releases', 'tool', 'tools', 'topic_tools', 'topic_unread',
     'wakes', 'workspace_counts', 'workspace', 'workspace_members', 'workspaces', 'topic', 'outcome_light'}
 
 
