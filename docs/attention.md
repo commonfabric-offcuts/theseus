@@ -163,6 +163,20 @@ count follows the number of pending messages that name the reader.
 `latest_addressed` reads the newest five of them in index order, passing over
 any in archived topics of outcomes the reader owns or belongs to.
 
+Topic rows, folder rollups and outcome counts include `rail_badges`. Its
+`asks` is the sum of the row's current `wait_counts`. Its `replies` counts
+pending direct replies to the reader's own messages, excluding Asks already
+counted and replies at or before the reader's dossier archive boundary.
+`oldest_reply_id` and `oldest_reply_topic_id` name the first eligible reply
+in message order, or are both null. The original topic `asks` records,
+`unread`, `addressed` and `needs_you` keep their meanings.
+
+The outline paints the Ask count in yellow, or the direct reply count in gray
+when there is no Ask. The gray badge opens the oldest matching reply. An
+unread item without an Ask or a direct reply shows the left half-dot alone.
+The additional read uses the pending group and topic index and resolves
+dossier roots only for candidate direct replies.
+
 Each waiting row keeps a copy of its topic's state time and archive flag, so
 what waits on a reader is read from one index on (reader, archived, state
 time). `waiting_on_me` counts topics with a visible Ask or an explicit topic

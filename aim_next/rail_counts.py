@@ -3,6 +3,10 @@ from __future__ import annotations
 """Reader counts shared by topic rows, folder and Build sums, and outcome refreshes."""
 
 from . import message_edit, snoozes
+from .contract import Refusal, _json
+from .delivery import NAMED_OUTSIDE_LISTS
+from .stacks import StackRoots
+from .topic_reading import ADDRESSED, LISTENING, SUBSCRIBED
 from .unfollow import Routes
 
 
@@ -37,6 +41,7 @@ class RailCounts:
         self.overlap = {}
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
                                     counted_asks=asks, overlap=self.overlap, timers=self.timers)
+        self.replies = _pending_replies(db, actor, self.timers.human, topics, workspaces, asks)
         if workspaces is not None:
             for topic, (_, _, workspace) in self.unread.items():
                 self.by_workspace[workspace].add(topic)
@@ -44,9 +49,12 @@ class RailCounts:
     def topic(self, topic):
         unread, addressed, _ = self.unread.get(topic, (0, 0, None))
         waits = self.waits.get(topic, {"questions": 0, "to_accept": 0})
+        asks = sum(waits.values())
         # Several pending Asks can supply a single actionable dossier.
-        needs = sum(waits.values()) + addressed - self.overlap.get(topic, 0)
-        return {"unread": unread, "addressed": addressed, "needs_you": needs, "wait_counts": waits}
+        needs = asks + addressed - self.overlap.get(topic, 0)
+        count, oldest = self.replies.get(topic, (0, None))
+        return {"unread": unread, "addressed": addressed, "needs_you": needs, "wait_counts": waits,
+                "rail_badges": _badges(asks, count, (oldest, topic) if oldest else None)}
 
     def totals(self, topics):
         result = {"unread": 0, "addressed": 0, "needs_you": 0}
@@ -63,10 +71,91 @@ class RailCounts:
 
     def outcome(self, workspace, build):
         topics = self.by_workspace[workspace]
+        return {**self.outline_totals(topics), "build": build, **self.uncovered[workspace]}
+
+    def outline_totals(self, topics):
+        result = self.totals(topics)
         waits = {"questions": 0, "to_accept": 0}
+        replies = 0
+        oldest = None
         for topic in topics:
             if topic in self.waits:
                 for kind in waits:
                     waits[kind] += self.waits[topic][kind]
-        return {**self.totals(topics), "build": build,
-                "wait_counts": waits, **self.uncovered[workspace]}
+            count, first = self.replies.get(topic, (0, None))
+            replies += count
+            if first is not None and (oldest is None or first < oldest[0]):
+                oldest = (first, topic)
+        return {**result, "wait_counts": waits, "rail_badges": _badges(sum(waits.values()), replies, oldest)}
+
+
+def _badges(asks, replies, oldest):
+    return {"asks": asks, "replies": replies,
+            "oldest_reply_id": oldest[0][1] if oldest else None,
+            "oldest_reply_topic_id": oldest[1] if oldest else None}
+
+
+def _pending_replies(db, actor, human, topics, workspaces, counted_asks):
+    """Read pending rows from active unread groups. Only direct replies need a dossier root."""
+    if topics == [] or workspaces == []:
+        return {}
+    subscribed = SUBSCRIBED if human else LISTENING
+    params = {"actor": actor}
+    if topics is not None:
+        params["scope"] = _json(topics)
+        group_index = "sqlite_autoindex_delivery_groups_1"
+        group_topics = topics_join = ""
+        group_scope = " AND g.topic_id IN (SELECT value FROM json_each(:scope))"
+        delivery_scope = " AND d.topic_id IN (SELECT value FROM json_each(:scope))"
+        topic_scope = ""
+    else:
+        params["scope"] = _json(workspaces)
+        group_index = "eligible_groups"
+        group_topics = " CROSS JOIN topics listed ON listed.id=g.topic_id"
+        group_scope = " AND listed.workspace_id IN (SELECT value FROM json_each(:scope)) AND listed.archived=0"
+        delivery_scope = ""
+        topics_join = " CROSS JOIN topics t ON t.id=m.topic_id"
+        topic_scope = (" AND t.workspace_id IN (SELECT value FROM json_each(:scope))"
+                       " AND (CASE WHEN g.kind='direct' THEN " + NAMED_OUTSIDE_LISTS + " ELSE t.archived=0 END)")
+    candidates = {
+        row["id"]: row for row in db.execute(
+            "WITH groups AS ("
+            "SELECT g.id,g.kind FROM delivery_groups g INDEXED BY " + group_index + group_topics + " WHERE "
+            + subscribed.replace("?", ":actor") + " AND g.pending_count>0" + group_scope
+            + " UNION ALL SELECT g.id,g.kind FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 WHERE "
+            + ADDRESSED.replace("?", ":actor") + " AND g.pending_count>0)"
+            " SELECT m.id,m.topic_id,m.seq FROM groups g"
+            " CROSS JOIN deliveries d INDEXED BY pending_group_topic_deliveries ON d.group_id=g.id AND d.state='pending'"
+            + delivery_scope + " CROSS JOIN messages m ON m.id=d.message_id"
+            " CROSS JOIN messages parent ON parent.id=m.reply_to" + topics_join +
+            " WHERE parent.author_id=:actor AND m.author_id<>:actor" + topic_scope, params)
+        if row["id"] not in counted_asks
+    }
+    if not candidates:
+        return {}
+    roots = StackRoots(db, actor)
+    roots.prefetch(candidates)
+    resolved = {}
+    for message in candidates:
+        try:
+            resolved[message] = roots.root(message)
+        except Refusal:
+            # An unresolvable dossier cannot give the badge a reliable destination.
+            continue
+    archived = dict(db.execute(
+        "SELECT roots.value,(SELECT CASE WHEN json_extract(a.value,'$.until_ms') IS NULL"
+        " THEN json_extract(a.value,'$.through') END FROM message_acts a"
+        " WHERE a.message_id=roots.value AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1)"
+        " FROM json_each(:roots) roots",
+        {"actor": actor, "roots": _json(sorted(set(resolved.values())))}))
+    result = {}
+    for message, root in resolved.items():
+        row = candidates[message]
+        through = archived[root]
+        if through is not None and through >= row["seq"]:
+            continue
+        topic = row["topic_id"]
+        match = (row["seq"], message)
+        count, oldest = result.get(topic, (0, match))
+        result[topic] = (count + 1, min(oldest, match))
+    return result

@@ -217,6 +217,10 @@ dialog.question-handover{width:min(26rem,calc(100vw - 2rem));height:fit-content;
 .ol-folder:has(>.ol-folder-name[aria-selected=true]){--folder-create-fill:#164b48}
 @media(hover:hover) and (pointer:fine) and (min-width:761px){
   .ol-folder-actions{inset-inline-end:var(--rail-mark-end)}
+  /* A reply badge is a destination, so keep it clear of the hovering pencils. */
+  .ol-folder-name:has(>.ol-folder-marks>.rail-reply){
+    padding-inline-end:calc(var(--rail-mark-end) + 2 * var(--folder-action-width))
+  }
   /* Continue the selected row's edge across the creation controls' fill. */
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons{position:relative}
   .ol-folder:has(>.ol-folder-name[aria-selected=true])>.ol-folder-actions>.ol-folder-create-buttons::after{
@@ -678,9 +682,9 @@ html body .message-menu-list.dock-join-menu{z-index:96}
 #outline .ol-outcome{--dim-ink:color-mix(in srgb,var(--ink) 15%,var(--paper))}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.ol-name,.ol-title,.ol-disclosure){color:var(--dim-ink)}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) .ol-title{font-weight:500}
-#outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state,.rail-pip,.ol-conversation-waiting){visibility:hidden}
+#outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state,.rail-pip,.rail-need,.rail-reply,.ol-conversation-waiting){visibility:hidden}
 #rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
-#rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work,.rail-pip,.rail-need){visibility:hidden}
+#rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work,.rail-pip,.rail-need,.rail-reply){visibility:hidden}
 /* Apply dim ink only once when a saved choice and Waiting overlap. */
 #outline[data-only=waiting] .ol-folder:not([data-folder-waiting])>.ol-folder-name[aria-expanded=false]:not(:hover,[aria-selected=true],[data-current-topic]),
 #outline .ol-folder-name[data-dimmed=true]:not(:hover,[aria-selected=true],[data-current-topic]){
@@ -1216,11 +1220,14 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline .rail-pip{right:calc(100cqw + var(--rail-inset,1rem) - 4px)}
 :root[data-rail-roomy] #outline :is(.nav-item,.ol-folder-name) .rail-pip{right:calc(100cqw + var(--rail-inset,1rem) - 5px)}
 #outline .rail-pip[data-lands]{pointer-events:auto}
-#outline .rail-need{
+#outline :is(.rail-need,.rail-reply){
   flex:none;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
   min-width:22px;height:22px;padding:0 6px;border-radius:99px;font:700 12px/1 system-ui,sans-serif;
-  font-variant-numeric:tabular-nums;background:var(--highlight);color:var(--highlight-ink)
+  font-variant-numeric:tabular-nums
 }
+#outline .rail-need{background:var(--highlight);color:var(--highlight-ink)}
+#outline .rail-reply{background:color-mix(in srgb,var(--ink) 18%,transparent);color:var(--ink)}
+.ol-outcome-unread>:is(.rail-need,.rail-reply){margin-inline-start:.35rem}
 /* Keep selected and dimmed rows in their existing colors. */
 #outline :is(.ol-row,.ol-folder-name,a.nav-item){
   --title-ink:var(--muted);--title-weight:450
@@ -1233,11 +1240,12 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 #outline :where(.ol-row,.ol-folder-name,a.nav-item):where(:not([aria-selected=true],[aria-current=page],[data-current-topic],[data-dimmed=true],:has(>[aria-current=page])))
   :is(.topic-rail-title,.ol-folder-title,.ol-title){color:var(--title-ink)}
 @media(pointer:coarse),(max-width:760px){
-  #outline .rail-need[data-lands]{position:relative}
-  #outline .rail-need[data-lands]::after{content:"";position:absolute;inset:-10px -3px}
+  #outline :is(.rail-need,.rail-reply)[data-lands]{position:relative}
+  #outline :is(.rail-need,.rail-reply)[data-lands]::after{content:"";position:absolute;inset:-10px -3px}
 }
 @media(forced-colors:active){
   #outline .rail-need,.ol-tile>span[data-needs]::after{forced-color-adjust:none;background:Highlight;color:HighlightText}
+  #outline .rail-reply{forced-color-adjust:none;background:Canvas;color:CanvasText;border:1px solid CanvasText}
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
 

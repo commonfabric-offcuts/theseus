@@ -1,5 +1,5 @@
 import { linkHref, railLink } from './rail-links.mjs';
-import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
+import { waitTotal, validWaitCounts, needsYou, waitWords } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -254,7 +254,7 @@ function topicListTitle(title, limit) {
 // The open topic owns the title and placement. Only a strictly newer
 // attention update can supersede the list's reader-specific fields.
 const readerFields = ['wait_counts', 'waiting_roots', 'waiting_on', 'asks', 'cover_waiting',
-  'unread', 'addressed', 'needs_you'];
+  'unread', 'addressed', 'needs_you', 'rail_badges'];
 function currentRow(retained, current) {
   const row = { ...retained, ...current };
   if (!retained) return row;
@@ -330,6 +330,7 @@ export class TopicPages {
     for (const item of answer.items) {
       if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) || item.workspace_id !== this.workspaceId ||
           typeof item.title !== 'string' || !Number.isSafeInteger(item.list_position) || item.list_position < 0 || listOf(item, this.apart) !== this.list ||
+          !validRailBadges(item.rail_badges) ||
           previous !== null && compare(previous, listKey(item)) >= 0) fail();
       previous = listKey(item); ids.add(item.id);
     }
@@ -816,11 +817,11 @@ export class TopicRail {
     const showWaitBadge = hasReaderWait(item, this.reader);
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     const fallback = Number.isSafeInteger(waiting) && waiting > 0 ? waiting : Number(showWaitBadge);
-    const need = needsYou(item, fallback);
+    const badges = this.outline ? railBadges(item, fallback) : null;
     // The outline does not draw work or state descriptions. A newer version
     // of those facts must not replace its title or badges.
     const labels = [alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
-    const shows = JSON.stringify(this.outline ? [...labels, need, showWaitBadge] : [
+    const shows = JSON.stringify(this.outline ? [...labels, badges, showWaitBadge] : [
       ...labels, item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts,
       waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null,
       item.work?.by ? this.nameOf?.(item.work.by) : null,
@@ -843,7 +844,7 @@ export class TopicRail {
           title.append(more);
         }
       } else link.textContent = item.title;
-      if (this.outline) paintRailMarks(link, item, need, showWaitBadge);
+      if (this.outline) paintRailMarks(link, item, badges, showWaitBadge);
       else paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       if (alias) link.setAttribute('data-folder-alias', '');
       else if (this.aliasOf) link.removeAttribute('data-folder-alias');
@@ -887,8 +888,10 @@ export class TopicRail {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const badge = landsOnWaiting(event.target), unread = landsOnUnread(event.target, event);
+    const reply = landsOnReply(event.target);
     const open = () => {
       const now = this.rowItems.get(link);
+      if (reply && now?.rail_badges?.oldest_reply_id) return this.open(id, this.title(id), now.rail_badges.oldest_reply_id);
       if (!badge && (hasUnread(now) || unread)) return this.open(id, this.title(id), null, 'unread');
       const message = this.question(id, true);
       if (badge || message || hasReaderWait(now, this.reader)) return this.open(id, this.title(id), message, 'waiting');
@@ -1274,10 +1277,25 @@ export const landsOnUnread = (target, event = null) => Boolean(
   event?.detail === 0 && target?.querySelector?.('.rail-pip[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.rail-need[data-lands]') || target?.closest?.('.topic-state[data-lands]'));
+export const landsOnReply = target => Boolean(target?.closest?.('.rail-reply[data-lands]'));
 export const hasReaderWait = (item, reader) => validWaitCounts(item?.wait_counts)
   ? waitTotal(item.wait_counts) > 0 : waitsOn(item).includes(reader);
-// Only the left outline uses the three states. Keep the unread destination
-// separate from the question destination, even when they share one row.
+export function validRailBadges(badges) {
+  if (badges === undefined) return true; // Retained pages can predate the split.
+  if (!badges || ![badges.asks, badges.replies].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  const destination = [badges.oldest_reply_id, badges.oldest_reply_topic_id];
+  return badges.replies ? destination.every(id => typeof id === 'string' && id.length > 0)
+    : destination.every(id => id === null);
+}
+
+export function railBadges(item, fallback = 0) {
+  // A fresh wait count can arrive before the corresponding topic list.
+  const known = validRailBadges(item?.rail_badges) ? item?.rail_badges : null;
+  return { ...known, asks: validWaitCounts(item?.wait_counts) ? waitTotal(item.wait_counts) : known?.asks ?? fallback,
+    replies: known?.replies ?? 0 };
+}
+
+// Keep the unread, direct reply and question destinations independent.
 export function paintRailPip(host, item) {
   const doc = host.ownerDocument, pip = doc.createElement('span');
   pip.className = 'rail-pip';
@@ -1292,21 +1310,28 @@ export function paintRailPip(host, item) {
   }
 }
 
-export function paintRailMarks(host, item, number, waiting = false) {
-  if (number || hasUnread(item)) paintRailPip(host, item);
+export function paintRailMarks(host, item, badges = railBadges(item), waiting = false) {
+  const { asks, replies } = badges;
+  if (asks || replies || hasUnread(item)) paintRailPip(host, item);
   if (hasUnread(item) && host.tagName === 'A') {
     const keys = host.ownerDocument.createElement('span');
     keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message';
     host.append(keys);
   }
-  if (!number) return;
+  if (!asks && !replies) return;
   const badge = host.ownerDocument.createElement('span');
-  badge.className = 'rail-need';
-  badge.textContent = String(number);
+  badge.className = asks ? 'rail-need' : 'rail-reply';
+  badge.textContent = String(asks || replies);
   badge.setAttribute('role', 'img');
-  badge.setAttribute('aria-label', needWords(number));
-  if (waiting) badge.dataset.lands = 'waiting';
+  const questions = asks && (waitWords(item.wait_counts) || `${asks} question${asks === 1 ? '' : 's'}`);
+  const answers = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
+  badge.setAttribute('aria-label', [questions, answers].filter(Boolean).join(' · '));
+  if (asks && waiting) badge.dataset.lands = 'waiting';
+  else if (!asks && badges.oldest_reply_id) {
+    badge.dataset.lands = 'reply';
+    badge.title = 'Show the oldest unread reply to you';
+  }
   host.append(badge);
 }
 
