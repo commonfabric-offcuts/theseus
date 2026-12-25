@@ -519,16 +519,34 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.upcoming("other-reader")["total"], 0)
 
     def test_dossier_with_a_wake_time_keeps_its_snoozed_ask(self):
-        ask = questions.QuestionResolution932.ask(self)
-        self.snooze(ask, NOW + HOUR)
-        # The persisted timed-aside shape is independent of the command
-        # that sets the wake time. It must not act as a manual archive.
-        with closing(storage._connect(self.path)[0]) as db, db:
-            db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
-                       "SELECT 'aside',id,topic_id,seq,'owner','owner',json_object('through',seq,'until_ms',?),?,1 "
-                       "FROM messages WHERE id=?", (NOW + HOUR, NOW, ask))
-        self.assertEqual([i["target"]["message_id"] for i in self.upcoming()["items"]], [ask])
-        self.assertEqual([i["next_ms"] for i in self.rail()], [NOW + HOUR])
+        due, confirmation = self.pending_once()
+        wake = due + 15 * MINUTE
+        ask = questions.QuestionResolution932.ask(self, body="Time to leave?")
+        research = self.wiki("learns", "07:30", "Currents")
+        wiki = self.wiki(at="08:00")
+        # The placement check has its own clock. Keep the aside unexpired
+        # while creating the snooze and reading both views.
+        with patch("aim_next.dossier_feed._now_ms", return_value=due):
+            self.snooze(ask, wake, now=due)
+            self.assertEqual(self.sql(
+                "SELECT json_extract(value,'$.until_ms') FROM message_acts "
+                "WHERE kind='aside' AND message_id=? AND owner='owner'", (ask,)), [(wake,)])
+
+            with self.subTest(view="coming_up"):
+                page = self.upcoming(now=due)
+                self.assertEqual(page["total"], 4)
+                self.assertEqual([(item["kind"], item["target"]) for item in page["items"]], [
+                    ("action", dict(root_id=self.root, action_id="check", cover_revision=1)),
+                    ("snooze", dict(message_id=ask, until_ms=wake, snooze_kind="ask")),
+                    ("research", dict(wiki_id=research)),
+                    ("wiki", dict(wiki_id=wiki)),
+                ])
+            with self.subTest(view="rail"):
+                self.assertEqual(self.rail(now=due), [
+                    dict(kind="action", what=CHECK["text"], next_ms=due, waiting=True, ask_id=confirmation),
+                    dict(kind="snooze", snooze_kind="ask", what="agent-a: Time to leave?", next_ms=wake, waiting=False),
+                    dict(kind="research", what="Currents", next_ms=due + 30 * MINUTE, waiting=False),
+                ])
 
     def test_hidden_wait_sources_do_not_leave_a_clock(self):
         ask = questions.QuestionResolution932.ask(self)
