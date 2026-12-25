@@ -11524,7 +11524,6 @@ function start() {
   if (!startup) startup = initialize().then(() => {
     notebookDeleting?.start();
     if (!retired && document.body.dataset.ready === 'true') {
-      if (reactions?.current()) void reactions.refreshSuggestions();
       const route = shell.route();
       if (['topic', 'conversation', 'team', 'workspace'].includes(route?.kind))
         window.requestAnimationFrame(() => {
@@ -13372,6 +13371,14 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
+  // Keep both the dynamic catalog import and the personal read behind
+  // the first card. Outcome pages with answer controls have no picker.
+  const pickerOwner = reactions;
+  void (openingBackground?.waiting ?? Promise.resolve(true)).then(allowed => {
+    if (allowed && pickerOwner.current()) afterPaint(window, () => {
+      if (pickerOwner.current()) void pickerOwner.refreshSuggestions();
+    });
+  });
   if (!views.directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
