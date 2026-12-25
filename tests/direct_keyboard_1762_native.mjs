@@ -14,10 +14,11 @@ const build = pencilBuild(['direct-messages.mjs','compose-bar.mjs','person-pages
 const driver = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const browser = await driver.launch(engine === 'chromium' ? {executablePath:process.env.AIM_CHROME} : {});
 const errors = [];
-async function check(tall) {
-  const name = [engine,look,tall?'tall':'empty'].join('-');
+async function check(kind) {
+  const tall = kind === 'tall', short = kind === 'short';
+  const name = [engine, look, kind].join('-');
   const script = fileURLToPath(new URL('fixtures/person_pages.py',import.meta.url));
-  const child = spawn('/usr/bin/python3',['-IB',script,'--bubbles']);
+  const child = spawn('/usr/bin/python3',['-IB',script,...(short ? [] : ['--bubbles'])]);
   const fixture = fixtureControl(child);
   const page = await browser.newPage({viewport:{width:390,height:844}, isMobile:true, hasTouch:true,
     colorScheme:'dark', reducedMotion:'reduce'});
@@ -32,8 +33,9 @@ async function check(tall) {
     await page.goto(data.origin+'/?topic='+data.dm);
     await page.locator('body[data-ready=true] #inline-writing-body').waitFor();
     const bubbles = page.locator('#messages > .dm-bubble');
-    await bubbles.nth(29).waitFor();
-    assert.equal(await bubbles.count(),30);
+    const count = short ? 2 : 30;
+    await bubbles.nth(count-1).waitFor();
+    assert.equal(await bubbles.count(),count);
     await page.evaluate(() => document.fonts.ready);
     report.assets = await verifyPencilBuild(page,build);
     await page.waitForTimeout(500);
@@ -62,6 +64,8 @@ async function check(tall) {
           last:box(last), composer:Math.round(dock.getBoundingClientRect().top), foot:box(dock), send:box(send),
           hit:send.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)),
           field:Math.round(field.getBoundingClientRect().top), end:box(field), focused:field===document.activeElement,
+          margin:document.querySelector('#messages').style.marginBlockStart,
+          listTop:Math.round(document.querySelector('#messages').getBoundingClientRect().top),
           length:field.value.length, caret:field.selectionEnd,
           below:field.scrollHeight - field.clientHeight - field.scrollTop,
           saves:window.saves.splice(0), status:document.querySelector('#inline-save-state').dataset.save};
@@ -70,7 +74,7 @@ async function check(tall) {
       return sample;
     };
     const viewport = async (height,top = 0) => {
-      if (tall) await page.setViewportSize({width:390,height});
+      if (tall || short) await page.setViewportSize({width:390,height});
       else await page.evaluate(({height,top}) => {
         Object.defineProperties(visualViewport, {height:{configurable:true,value:height},offsetTop:{configurable:true,value:top}});
         visualViewport.dispatchEvent(new Event('resize'));
@@ -102,45 +106,80 @@ async function check(tall) {
     await viewport(500,tall ? 0 : 49);
     const reopened = await state('reopen',400);
     assert.equal(await field.inputValue(),draft);
-    const incoming = async body => {
-      const id = await fixture.control({method:'incoming_dm',body});
-      await page.locator('.dm-bubble[data-id="'+id+'"]').waitFor();
+    if (!tall) {
+      // Reopen a two-line draft. Delete the whole second line and then
+      // add and delete a newline twice without dismissing the keyboard.
+      await field.evaluate(el => el.setSelectionRange(el.value.indexOf('\n'), el.value.length));
+      await field.press('Backspace');
+      assert.equal(await field.inputValue(),'x');
+      const deleted = await state('deleted',200);
+      await shot('deleted');
+      assert.equal(deleted.margin,'');
+      assert.deepEqual(deleted.moves,[]);
+      for (let n=0; n<2; n++) {
+        await field.press('Shift+Enter');
+        const grown = await state('grow-'+n);
+        await field.press('Backspace');
+        const shrunk = await state('shrink-'+n);
+        assert.deepEqual([...grown.moves,...shrunk.moves],[]);
+        assert.equal(shrunk.margin,'');
+        assert.equal(shrunk.last,deleted.last);
+      }
+      await field.press('Shift+Enter');
+      await page.keyboard.insertText('Next line');
+      assert.equal(await field.inputValue(),draft);
+    }
+    const send = async action => {
+      const [sent] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+          response.request().postDataJSON().kind === 'message.send'),
+        action(),
+      ]);
+      const receipt = await sent.json();
+      report.sent = receipt.status;
+      assert.equal(report.sent,'committed');
+      await page.locator('.dm-bubble[data-id="'+receipt.result.message_id+'"]').waitFor();
+      assert.equal(await field.inputValue(),'');
     };
-    await incoming('Just arrived at the end.');
-    const follow = await state('follow',350);
-    await page.evaluate(() => {
-      document.querySelector('.dm-bubble').dispatchEvent(new Event('touchmove',{bubbles:true}));
-      scrollBy({top:-240,behavior:'instant'});
-    });
-    const history = await state('history',200);
-    assert.ok(history.y < follow.y-100, 'scroll reached older messages');
-    await incoming('Arrived while reading.');
-    const reading = await state('reading',300);
-    assert.equal(await field.inputValue(),draft);
-    const [sent] = await Promise.all([
-      page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
-        response.request().postDataJSON().kind === 'message.send'),
-      page.locator('#inline-send:enabled').tap(),
-    ]);
-    const receipt = await sent.json();
-    report.sent = receipt.status;
-    assert.equal(report.sent,'committed');
-    await page.locator('.dm-bubble[data-id="'+receipt.result.message_id+'"]').waitFor();
-    assert.equal(await field.inputValue(),'');
+    if (short) {
+      await send(() => field.press('Meta+Enter'));
+      const cleared = await state('sent',450);
+      assert.equal(cleared.margin,'');
+      assert.deepEqual(cleared.moves,[]);
+      assert.ok(Math.abs(cleared.composer-cleared.last-16)<=1);
+      await shot('sent');
+    } else {
+      const incoming = async body => {
+        const id = await fixture.control({method:'incoming_dm',body});
+        await page.locator('.dm-bubble[data-id="'+id+'"]').waitFor();
+      };
+      await incoming('Just arrived at the end.');
+      const follow = await state('follow',350);
+      await page.evaluate(() => {
+        document.querySelector('.dm-bubble').dispatchEvent(new Event('touchmove',{bubbles:true}));
+        scrollBy({top:-240,behavior:'instant'});
+      });
+      const history = await state('history',200);
+      assert.ok(history.y < follow.y-100, 'scroll reached older messages');
+      await incoming('Arrived while reading.');
+      const reading = await state('reading',300);
+      assert.equal(await field.inputValue(),draft);
+      assert.equal(reading.y,history.y,'incoming message moved history');
+      await send(() => page.locator('#inline-send:enabled').tap());
+    }
     assert.deepEqual(report.faults,[]);
     assert.ok(report.states.some(s => s.label === 'first' && s.saves.includes('saving')));
     assert.equal(saved.status,'saved');
     assert.ok(Math.abs(saved.last-reopened.last)<=1 && Math.abs(saved.composer-reopened.composer)<=1);
-    assert.equal(reading.y,history.y,'incoming message moved history');
     for (const s of report.states) {
-      if (['before','closed','history','reading'].includes(s.label)) continue;
+      if (['before','closed','history','reading','sent'].includes(s.label)) continue;
       assert.ok(s.moves.every(d => d>=0), 'scroll reversal '+JSON.stringify(s));
       if (['first','line','saved','settled'].includes(s.label)) {
         assert.deepEqual(s.moves,[],s.label+' moved the window');
         assert.equal(s.caret,s.length);
         assert.ok(s.below<=10,'caret below the visible field '+JSON.stringify(s));
       }
-      assert.ok(s.last<=s.composer && s.composer-s.last<55,'last message clearance '+JSON.stringify(s));
+      assert.ok(Math.abs(s.composer-s.last-16)<=1,'last message clearance '+JSON.stringify(s));
       assert.ok(s.focused && s.field>=s.top && s.end<=s.bottom && s.send<=s.bottom && s.hit,'writing or Send obscured '+JSON.stringify(s));
     }
     report.passed = true;
@@ -156,6 +195,6 @@ async function check(tall) {
     console.log(name,report.passed?'PASS':report.error?.slice(0,325),report.states.map(s=>[s.label,s.moves,s.last,s.composer,s.send]));
   }
 }
-try { for (const tall of [true,false]) await check(tall); }
+try { for (const kind of ['short','empty','tall']) await check(kind); }
 finally { await browser.close(); }
 assert.deepEqual(errors,[]);

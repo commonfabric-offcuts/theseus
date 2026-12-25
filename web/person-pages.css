@@ -357,14 +357,19 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-send > span { display:none }
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {
-  #messages[data-direct] { --dm-width:80% }
+  /* Put a short transcript's spare room above its first row. Focusing or
+     clearing the dock must not open a gap above the writing field. */
+  #messages[data-direct] { --dm-width:80%; justify-content:flex-end }
+  #messages[data-direct] .dm-dock { margin-top:0; bottom:var(--dm-inset,0px) }
   /* Safari can move and shrink only the visual viewport. Reserve the
      obscured part once, so the last bubble ends above the sticky dock. */
   #messages[data-direct]:has(.dm-dock #inline-writing-body:focus) {
     --dm-inset:max(0px, 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px));
+    /* Keep one spare line for the temporary Sending status when a
+       short conversation fills the space above the keyboard. */
+    min-height:calc(100dvh + 1lh);
     padding-bottom:var(--dm-inset);
   }
-  #messages[data-direct] .dm-dock { bottom:var(--dm-inset,0px) }
   /* Keep the transient saving indicator in the dock's gutter. Problems
      and local-only drafts retain their own row. */
   #messages[data-direct] #inline-composer .save-status:has([data-save=saving]) {

@@ -99,10 +99,11 @@ export class DirectMessages {
       const added = Math.min(height - beforeEdit, Math.max(0, -top));
       beforeEdit = null;
       if (!added) return;
-      this.draftOffset += added;
-      list.style.marginBlockStart = -this.draftOffset + 'px';
+      // A deletion can only return space this draft actually borrowed.
+      this.draftOffset = Math.max(0, this.draftOffset + added);
+      list.style.marginBlockStart = this.draftOffset ? -this.draftOffset + 'px' : '';
     });
-    on('focusout', ({target}) => { if (target.id === 'inline-writing-body') this.restoreStart(); });
+    // Keep the same baseline through keyboard dismissal and refocus.
     // WebKit can deliver an old scroll offset after the person header grows.
     // During opening, only a reader gesture or a targeted jump releases the end.
     const release = () => {
@@ -123,10 +124,10 @@ export class DirectMessages {
     });
     // A resizing layout viewport may leave the transcript's size unchanged.
     on('resize', () => {
-      if (!this.pinned || !phoneField(doc.activeElement)) return;
-      // A different viewport also changes the field's height cap. Start
-      // measuring edits again from the new layout.
-      this.restoreStart(false);
+      const field = doc.activeElement;
+      if (!this.pinned || !phoneField(field)) return;
+      // An overflowing draft is capped by the viewport, not its line count.
+      if (field.scrollHeight > field.clientHeight) this.restoreStart(false);
       this.latest();
     });
     on('scroll', () => {
@@ -196,6 +197,7 @@ export class DirectMessages {
     this.lastY = this.win.scrollY;
   }
   show() {
+    this.restoreStart(false);
     const navigation = ++this.navigation;
     this.opening = this.pinned = true;
     this.win.requestAnimationFrame(() => {
