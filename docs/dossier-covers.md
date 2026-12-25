@@ -216,7 +216,8 @@ the same status. Collapsed pills stay compact.
 Each question shows the author, time, question and answers. When the Ask
 includes its message, the cover, **For you** and **Waiting on you** show
 the opening paragraph in bold. It ends at a word within three lines, with
-an ellipsis if it was shortened. The question appears beneath it only when
+an ellipsis if it was shortened. If the very first word, code span or link
+alone takes more than three lines, it stays whole. The question appears beneath it only when
 the visible opening does not already say it. The remaining context skips
 a repeated question paragraph. Code stays copyable and different link
 destinations stay accessible.

@@ -8,6 +8,11 @@ function preview(body, caption, truncated = false) {
   return askPreview(miniDocument(), Object.freeze({ body, revision: 2, truncated }), caption);
 }
 
+test('1727 a revision without projected prose leaves the original question intact', () => {
+  for (const context of [undefined, { revision: 1 }, { body: '  ', revision: 1 }])
+    assert.equal(askPreview(miniDocument(), context, 'Collect the posters?'), null);
+});
+
 test('1727 compares visible words across paragraphs and leaves the following context intact', () => {
   const decision = preview('**The bridge is ready.**\r\n\r\nUse   `blue`?\r\n\r\nMeet at noon.', 'Use blue?');
   assert.equal(decision.opening, '**The bridge is ready.**');

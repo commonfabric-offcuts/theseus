@@ -14,12 +14,14 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit } = fixtureControl(fixture);
 const results = [], topic = 'trails';
 const code = 'survey --west\n  check "café"';
+const command = 'survey --west --check-crossings --include-bridges --show-all-trails --require-permit';
 const long = 'The north approach remains closed until the survey team finishes inspecting the upper reaches of the river. '.repeat(4).trim();
 const examples = [
   ['river', 'Both routes cross `river`.', 'Survey the `west` bank?', 'Survey the **west** bank?', '~~~sh\n' + code + '\n~~~'],
   ['bridge', 'The bridge is open. Use the east trail?', 'Use the east trail?', 'Use the east trail?', 'Check [the map](https://example.test/map).'],
   ['north', long, 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
   ['shore', 'The water is rising.', 'Put signs by the shore?', 'Consider the tide.', 'Meet at the pier.'],
+  ['command', '`' + command + '` lists safe routes.', 'Run the survey?', 'Run the survey?', 'Check the report.'],
 ];
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
@@ -91,6 +93,16 @@ try {
           return;
         }
         assert.equal(count, 1, words);
+        if (s.name === 'command') {
+          const opening = host.locator('.ask-opening').first();
+          await opening.evaluate(node => { node.style.inlineSize = '6em'; });
+          await page.waitForFunction(([node, text]) => node.textContent === text + '…', [await opening.elementHandle(), command]);
+          const token = opening.locator('code.md-code');
+          if (!phone) await token.hover();
+          await press(token);
+          assert.equal(await page.evaluate(() => window.writes.at(-1)), command);
+          await opening.evaluate(node => { node.style.inlineSize = ''; });
+        }
         if (s.name === 'shore') assert.ok(words.startsWith('The water') || words.includes('The water is rising.'), words);
         if (s.name === 'north') {
           const [opening] = lines;

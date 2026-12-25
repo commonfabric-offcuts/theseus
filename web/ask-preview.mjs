@@ -30,6 +30,7 @@ const preserves = (a, b) => ['links', 'code'].every(key => b[key].every(value =>
 // Only whole prose paragraphs are candidates. A quote, table, list or
 // fenced example that happens to say the same thing is still evidence.
 export function askPreview(doc, context, prompt) {
+  if (!context?.body?.trim()) return null;
   const { body, truncated } = context;
   if (prompt && !truncated && body.trim() === prompt.trim())
     return { caption: prompt, opening: '', repeated: false, rest: null };
@@ -93,7 +94,7 @@ function boundaries(element) {
     } else for (const child of node.childNodes) visit(child);
   }
   visit(element);
-  const ends = [null];
+  const ends = [];
   let index = 0;
   for (const match of text.matchAll(/\S(?=\s)/gu)) {
     while (runs[index + 1]?.start <= match.index) index++;
@@ -107,18 +108,18 @@ function boundaries(element) {
 // Markdown source maps, link targets, focus keys and wired Copy buttons.
 function shorten(element, end) {
   const restore = [];
-  let node = end?.node;
-  const at = node ? sourcePosition(node, end.offset, true, false) : 0;
-  if (node?.nodeType === 3) {
+  let node = end.node;
+  const at = sourcePosition(node, end.offset, true, false);
+  if (node.nodeType === 3) {
     const original = node.data;
     node.data = original.slice(0, end.offset);
     restore.push(() => { end.node.data = original; });
   }
-  if (node?.nextSibling?.classList?.contains('linked-code-controls')) node = node.nextSibling;
+  if (node.nextSibling?.classList?.contains('linked-code-controls')) node = node.nextSibling;
   do {
-    const parent = node?.parentNode ?? element;
+    const parent = node.parentNode;
     const tail = [];
-    while (parent.lastChild !== (node ?? null)) tail.push(parent.removeChild(parent.lastChild));
+    while (parent.lastChild !== node) tail.push(parent.removeChild(parent.lastChild));
     if (tail.length) restore.push(() => parent.append(...tail.reverse()));
     node = parent;
   } while (node !== element);
@@ -145,6 +146,8 @@ export function fitAskOpening(element, repeatedPrompt = null) {
     const fits = () => element.scrollHeight <= parseFloat(style.lineHeight) * 3 + 1;
     if (!fits()) {
       const ends = boundaries(element);
+      // An indivisible first link or command can itself exceed three lines.
+      // Keep it whole, and add an ellipsis only if there is a tail to drop.
       let low = 0, high = ends.length;
       while (high - low > 1) {
         const mid = (low + high) >> 1;
@@ -153,7 +156,7 @@ export function fitAskOpening(element, repeatedPrompt = null) {
         else high = mid;
         restore();
       }
-      undo = shorten(element, ends[low]);
+      if (ends.length) undo = shorten(element, ends[low]);
     }
     if (repeatedPrompt) repeatedPrompt.hidden = !undo ||
       includesQuestion(normalized(element.textContent.slice(0, -1)), normalized(repeatedPrompt.textContent));

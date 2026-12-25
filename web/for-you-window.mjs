@@ -2408,9 +2408,10 @@ export class ForYouWindow {
     const href = routeHref(target);
     const dossierName = node(doc, 'a', 'agent-card-wait-dossier', title);
     dossierName.href = href;
+    const body = wait.ask_context?.body;
     const excerpt = wait.edited_ms != null || (!wait.options?.length && !wait.go_ahead &&
-      wait.ask_context?.body.trim().replace(/\s+/gu, ' ').startsWith(wait.text) && wait.text !== wait.ask_context.body);
-    const preview = wait.ask_context && askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
+      body && body !== wait.text && body.trim().replace(/\s+/gu, ' ').startsWith(wait.text));
+    const preview = askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
     const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : preview?.caption ?? wait.text },
       null, place, dossierName);
     const element = node(doc, 'div', 'for-you-list-row');
