@@ -188,8 +188,12 @@ The left rail requests the root tree and unfiled topics in the same
 truncated. Opening a folder reads its `folder_id` directly. Unavailable
 placement metadata cannot place a row at the root. Folder changes refresh
 the outcome's list, and the folder totals are read after the primary outline
-paint. The outcome home's card grid also reads unfiled topics, with the same
-flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
+paint. Navigation and reconnect refresh retained open folders. Reading or
+archiving updates root and open-folder topic badges in the affected outcome.
+Open lists start with the current topic's folder and can refresh while sibling
+lists and closed-folder totals are still loading. The outcome home's card grid
+also reads unfiled topics, with the same flat fallback when Core truncates
+the tree. See [the list and count contracts](topic-list.md#workspace_topics).
 
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds. Every topic that waits on the reader, has unread
@@ -718,8 +722,18 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    the served build first, below), the guard's last look is asked again just
    before it is made. The shell's existing registered writing guards also hold
    this move, including Notebook device writes on pages without an editor registry.
-2. The address changes with `pushState`. Each entry the page makes carries
-   its place in the page's history (`aimPlace`).
+2. On a matching build, an ordinary topic switch checks its combined opening
+   before replacing the current page. The rail highlights the selected topic
+   while the authorized page stays readable. After half a second, an Opening
+   notice appears over the feed without moving it. Sending stays paused until
+   the selected topic owns its editor. A send attempt reveals the notice at once.
+   A newer choice cancels the older opening and takes its own guard. An
+   unavailable combined view takes the separate-read path for the current
+   choice. A destination access refusal stays on the authorized page. An
+   expired session or a changed reader conceals that page as soon as either
+   current opening read reports it, even while the build check is pending.
+   The address changes with `pushState` when the move is admitted. Each entry
+   the page makes carries its place in the page's history (`aimPlace`).
    A build read that cannot reach the server keeps the current page visible
    and names the destination in the Reconnecting notice when its title is
    available. The read retries with a growing delay. The move goes through

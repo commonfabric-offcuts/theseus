@@ -66,11 +66,11 @@ def _actions(db, actor, now, end, page, active):
                 continue
             due = now
         elif (not due or row["due_key"] != action_schedules._queue_key(due, root, key)
-              or plan["kind"] == "after_activity" or (action.get("risky") and not plan["confirm_first"])
+              or plan["kind"] == "after_activity"
               or plan.get("skip_next_ms") in (due, plan["slot_ms"])):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],
-                    target=target, waiting=bool(ask), can_pause="kind" in plan)
+                    target=target, waiting=bool(ask), risky=bool(action.get("risky")), can_pause="kind" in plan)
         if ask:
             item["ask_id"] = ask
             result[root, key] = item
@@ -187,6 +187,8 @@ def _items(store, db, actor, timers, now, *, topics=None, workspace=None, end=No
         else:
             if actor != topic["owner_id"] and not topic["member"]:
                 continue
+            if item["kind"] == "wiki" and delegation.writer_for(actor):
+                manager = False
             item.update(can_run=manager, can_skip=False, can_pause=manager)
         item.update(topic_title=topic["title"], workspace_id=outcome, workspace_title=topic["workspace_title"])
         items.append(item)
@@ -229,7 +231,13 @@ def read(store, db, actor, args):
     now = _now()
     timers = snoozes.read(db, actor, now=now)
     items = _items(store, db, actor, timers, now, topics=topics, workspace=workspace)
-    return dict(instance_id=store.instance_id, items=items[:limit], total=len(items))
+    page = items[:limit]
+    records = [item for item in page if item["kind"] == "wiki"]
+    managed = [item["target"]["wiki_id"] for item in records if item["can_run"]]
+    repeatable = store._repeatable_record_wikis(db, actor, managed)
+    for item in records:
+        item["can_run"] = item["can_ask_again"] = item["target"]["wiki_id"] in repeatable
+    return dict(instance_id=store.instance_id, items=page, total=len(items))
 
 
 def attach(store, db, actor, rows, timers):
@@ -240,6 +248,9 @@ def attach(store, db, actor, rows, timers):
     for item in _items(store, db, actor, timers, now, topics={row["id"] for row in rows}, end=now + DAY):
         clock = clocks[item["topic_id"]]
         if len(clock) < 3:
-            clock.append({key: item[key] for key in ("what", "next_ms", "waiting", "ask_id") if key in item})
+            entry = {key: item[key] for key in ("kind", "what", "next_ms", "waiting", "ask_id") if key in item}
+            if item["kind"] == "snooze":
+                entry["snooze_kind"] = item["target"]["snooze_kind"]
+            clock.append(entry)
     for row in rows:
         row["coming_up"] = clocks[row["id"]]

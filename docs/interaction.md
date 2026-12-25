@@ -108,11 +108,14 @@ the usual marks and waits. Follow restores the global counts immediately.
   and their bar, or focusing another pane, clears the feed's light. Its last
   message is still remembered for returning with the keys. A rail's old DOM
   focus never draws a second ring while the pointer selects a message;
-  using the rail keys gives the light back to that rail. A click on a lit message opens
-  it in the Reader.
+  using the rail keys gives the light back to that rail. Press another sender’s
+  message text to open an inline reply. Press the text again to open the Reader.
+  The excerpt link opens the full message in the Reader. Links and controls
+  keep their own actions. Card padding and gaps between Ask
+  buttons or reactions leave the reply closed.
   In the message foot, Reply sits between the reaction chips and the tools.
-  Press the pill, its surrounding strip, the Reply tool, or R with focus in
-  the card to open the inline reply. Escape and × fold it and keep drafts.
+  Press the pill, the Reply tool, or R with focus in the card to open the
+  inline reply. Escape and × fold it and keep drafts.
   A closed draft shows as Draft and the add panel offers Clear reply.
   In Single Dossier the centered card’s pill and strip offer the same
   pencil and Edit action as ⋯ when you can edit your message.

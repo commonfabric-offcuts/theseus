@@ -1823,7 +1823,10 @@ export class InlineComposer {
     // A saved current draft and a different recoverable version can coexist.
     // Keep a real warning with its action, never an unexplained link by a green dot.
     const compact = state.sign === 'saved' || state.sign === 'saving';
-    const warning = !this.cardReply && compact && !review?.hidden && review?.warning;
+    // The device sign also carries access loss. Keep that warning and any
+    // recovery action, but leave routine saves out of the DM live region.
+    const quietSave = this.direct && (compact || (state.sign === 'device' && !editor.unavailable));
+    const warning = !this.cardReply && (compact || quietSave) && !review?.hidden && review?.warning;
     const receipt = this.routedReceipt;
     if (receipt && (holdsWriting(editor.draft) || !this.destinationMode() || !active)) this.clearRoutedReceipt();
     const showingReceipt = this.routedReceipt && compact && !unconfirmed;
@@ -1838,10 +1841,11 @@ export class InlineComposer {
     else if (this.conversation?.checking || this.postingSelected) paintSaveStatus(status,
       this.conversation?.checking ? 'Checking send…' : 'Sending…', '');
     else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
+    else if (quietSave && !unconfirmed) paintSaveStatus(status, '', '');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ||
-      warning || showingReceipt
+      this.direct || warning || showingReceipt
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
@@ -2027,6 +2031,7 @@ export class InlineComposer {
   }
 
   async send(pencilCurrent = null, coverHistory = null) {
+    if (this.callbacks.sendPaused?.(this.$('notice'))) return;
     this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
