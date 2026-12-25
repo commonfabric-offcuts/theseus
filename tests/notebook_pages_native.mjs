@@ -1425,24 +1425,28 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await p.close();
   });
 
+  // Safari uses Option-Tab to navigate controls. The deck's indentation
+  // command requires Tab itself, including when a list line is being edited.
+  const indentKey = (p, outdent = false) => p.key('Tab', outdent ? 8 : 0, { plainTab: true });
+
   await check('notebook writing Tab nests the current list line and Shift-Tab restores it without moving the card (866)', async () => {
     const id = 'notebook-cards-tab', body = '## Plan\n\n- first\n- second\n\n## Notes\n\nDan reviews.\n', p = await cards(id, body);
     await p.key('Enter', 4);
     const original = 'Plan\n- first\n- second', at = original.length;
     await writing(p, { words: original, at: [at, at], depth: '0', above: null, focused: true }, 'Plan opens for writing');
-    await p.key('Tab');
+    await indentKey(p);
     const nested = 'Plan\n- first\n  - second';
     await writing(p, { words: nested, at: [at + 2, at + 2], depth: '0', above: null, focused: true }, 'Tab nests the line inside Plan');
     await saved(id, body.replace('- second', '  - second'), 'unfinished line indentation autosaves');
-    await p.key('Tab', 8);
+    await indentKey(p, true);
     await writing(p, { words: original, at: [at, at], depth: '0', above: null, focused: true }, 'Shift-Tab restores the line');
     await saved(id, body, 'outdent autosaves');
-    await p.key('Tab', 8);
+    await indentKey(p, true);
     await writing(p, { words: original, at: [at, at], depth: '0', above: null, focused: true }, 'outdent at the left edge keeps writing focus');
     await p.key('Escape');
-    await p.key('ArrowDown'); await p.key('Tab');
+    await p.key('ArrowDown'); await indentKey(p);
     await saved(id, body.replace('## Notes', '### Notes'), 'picked-card Tab still moves Notes under Plan');
-    await p.key('Tab', 8);
+    await indentKey(p, true);
     await saved(id, body, 'picked-card Shift-Tab restores Notes');
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -1735,11 +1739,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await edge('top', '⌘↑'); await p.key('ArrowUp', 4); await roomy(mid, '⌘↑ from the window\'s top edge');
     await edge('bottom', '⇧⌘↓'); await p.key('ArrowDown', 12); await roomy(null, '⇧⌘↓ merges, from the window\'s bottom edge');
     await edge('bottom', '⌘Z'); await p.key('z', 4); await roomy(null, '⌘Z puts the merge back, from the window\'s bottom edge');
-    // Safari's engine presses a check's Tab as ⌥Tab (webkit_native.mjs), which a picked card leaves to the browser.
-    if (!p.pw) {
-      await edge('bottom', 'Tab'); await p.key('Tab'); const tabbed = await roomy(null, 'Tab puts the card under the one above, from the window\'s bottom edge');
-      await edge('bottom', '⇧Tab'); await p.key('Tab', 8); await roomy(tabbed.title, '⇧Tab takes it out, from the window\'s bottom edge');
-    }
+    await edge('bottom', 'Tab'); await indentKey(p); const tabbed = await roomy(null, 'Tab puts the card under the one above, from the window\'s bottom edge');
+    await edge('bottom', '⇧Tab'); await indentKey(p, true); await roomy(tabbed.title, '⇧Tab takes it out, from the window\'s bottom edge');
     await p.key('ArrowDown', 8); const extended = await roomy(null, '⇧↓ selects the card below with it');
     assert.equal(await p.evaluate("document.querySelectorAll('#deck-page .deck-selected').length"), 2, '⇧↓ selects two cards');
     await edge('bottom', 'Escape'); await p.key('Escape'); await roomy(extended.title, 'Escape ends the selection, from the window\'s bottom edge');
