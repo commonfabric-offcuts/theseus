@@ -21,11 +21,14 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at.x,y:at.y}]});
     await p.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    };
-   const openMenu=async draft=>{
+   const openMenu=async (draft,initial=false)=>{
     await until(()=>p.evaluate(`(b=>b&&!b.disabled&&b.getClientRects().length)(document.querySelector(${JSON.stringify(more)}))`),'page menu available');
     await press(more);
     await until(()=>p.evaluate(`document.querySelector('${pageAction('draft')}')?.getClientRects().length`),'page menu opens');
-    const selected=await p.evaluate(`document.querySelector('${host} .notebook-text').checkVisibility()?'text':'cards'`);
+    const [text,cards]=await p.evaluate(`['.notebook-text','.deck-card'].map(s=>Boolean(document.querySelector('${host} '+s)?.checkVisibility()))`);
+    assert.notEqual(text,cards,'exactly one Notebook view is visible');
+    const selected=text?'text':'cards';
+    if(!initial)assert.equal(selected,mode,'menu actions preserve the chosen view');
     const controls=await p.evaluate(`['draft','text','cards'].map(key=>{
       const b=document.querySelector('.message-menu-list.notebook-palette [data-notebook-action='+key+']');
       return [b.getAttribute('aria-label')??b.textContent.trim(),b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'),b.disabled,b.checkVisibility()];
@@ -61,7 +64,7 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     }});
     await until(()=>p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector(${JSON.stringify(more)})?.getClientRects().length`),'Notebook surface opens');
     await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(host+' .notebook-text')})?.value.includes('Exact private words')`),'saved Notebook content finishes loading before the first menu tap');
-    await openMenu(false);await choose(mode,mode==='text'?'Text':'Cards');
+    await openMenu(false,true);await choose(mode,mode==='text'?'Text':'Cards');
     await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(host+(mode==='text'?' .notebook-text':' .deck-card'))})?.getClientRects().length`),'chosen view is visible');phase='initial-view';await exact(false);
     for(const draft of [false,true]) {
      phase='open-close-'+draft;await openMenu(draft);await closeMenu();await exact(draft);

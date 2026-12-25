@@ -42,7 +42,9 @@ export async function showKnowledge(p, until) {
 }
 
 export async function showWorkspace(p, until) {
-  await selectTab(p, until, '#outcome-tab-notes', '#outcome-references');
+  if (await p.evaluate("matchMedia('(min-width:1100px)').matches")) {
+    await until(() => p.evaluate("document.body.dataset.ready==='true' && document.querySelector('#outcome-references')?.checkVisibility()"), 'workspace Notebook beside topics');
+  } else await selectTab(p, until, '#outcome-tab-notes', '#outcome-references');
 }
 
 export async function revealTile(p, until, id) {
@@ -56,4 +58,25 @@ export async function revealTile(p, until, id) {
   }
   await until(() => p.evaluate(`document.querySelector('${selector}')?.checkVisibility()`),'the topic lists its Notebook page');
   return selector;
+}
+
+export async function showFeed(p, until) {
+  await until(() => p.evaluate("document.body.dataset.ready==='true'"), 'topic ready');
+  if (await p.evaluate("document.body.hasAttribute('data-topic-knowledge')")) {
+    await selectTab(p, until, '[role=tab][aria-controls=messages]', '#messages');
+  }
+}
+
+export const notebookRail = '#things .things-sec[data-key="notebook"]';
+export const topicRow = id => `${notebookRail} a[data-page-id="${id}"]`;
+
+export async function showTopicRail(p, until) {
+  await showFeed(p, until);
+  if (await p.evaluate("!matchMedia('(min-width:1181px)').matches && !document.documentElement.hasAttribute('data-things-open')")) {
+    await until(() => p.evaluate("document.querySelector('#things-open')?.checkVisibility()"), 'the topic rail control shows');
+    await p.point('#things-open');
+  }
+  await until(() => p.evaluate(`document.querySelector('${notebookRail}')?.checkVisibility()`), 'the topic rail lists its Notebook');
+  if (!await p.evaluate(`document.querySelector('${notebookRail}').open`)) await p.point(notebookRail + ' > summary');
+  assert.equal(await p.evaluate("document.querySelectorAll('#things .things-scope').length"), 0, 'the rail is scoped to the topic');
 }

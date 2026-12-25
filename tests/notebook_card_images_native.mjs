@@ -1,4 +1,4 @@
-import { chooseSheetAction, showSheetCards, pageAction } from './notebook_view_native.mjs';
+import { revealTile, knowledge, chooseSheetAction, showSheetCards, pageAction } from './notebook_view_native.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { sheetHead } from './notebook_sheet_native.mjs';
@@ -374,10 +374,14 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     const id = 'nb-card-excerpt', body = ELSEWHERE(id), room = await control({ method: 'agent_topic', operation_id: id + '-topic', title: 'Excerpts', body: 'A topic with a page.', team: true });
     assert.equal((await control({ method: 'agent_page', operation_id: id, item_id: id, topic_id: room.topic_id, title: 'Excerpt images', body, attachments: WIDE })).status, 'committed');
     for (const size of ['laptop', 390]) for (const scheme of ['light', 'dark']) {
-      const label = `${size}-${scheme}`, CARD = `#memory-items .memory-card[data-id="${id}"]`;
+      const label = `${size}-${scheme}`;
       const p = await sized(`nb-card-excerpt-${label}`, `/?topic=${room.topic_id}`, size, scheme);
-      await until(() => p.evaluate(`document.body.dataset.ready==='true' && Boolean(document.querySelector(${JSON.stringify(CARD)}))`), `${label}: the topic's Notebook shows the page's card`);
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(CARD + ' > span')}).textContent`),
+      const CARD = await revealTile(p, until, id);
+      await p.evaluate(`document.querySelector('${CARD}').scrollIntoView({block:'center',behavior:'instant'})`);
+      await p.point(CARD + ' .topic-pin-title');
+      const preview = knowledge + ' .topic-pin-panel:not([hidden]) .topic-pin-preview';
+      await until(() => p.evaluate(`document.querySelector('${preview}')?.checkVisibility()`), 'the page excerpt opens');
+      assert.equal(await p.evaluate(`document.querySelector('${preview}').textContent`),
         `## Shown\n\nAn image from the page.\n🖼 wide.png\n\n## Gone\n\n🖼 gone.png\n\n## Words\n\n\`![code.png](attachment:${id}-media-0)\`\n![web.png](https://example.invalid/web.png)\n`,
         `${label}: each image line reads as its name after the glyph, and the lines that are words stay words`);
       await p.evaluate(`document.querySelector(${JSON.stringify(CARD)}).scrollIntoView({block:'center',behavior:'instant'})`);

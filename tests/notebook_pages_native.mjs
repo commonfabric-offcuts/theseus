@@ -1,8 +1,8 @@
-import { knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
+import { showTopicRail, topicRow, knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
 import { notebookDraft827Checks } from './notebook_menu_draft_827_native.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ROWS, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
+import { ROWS, approved, misdrawn, misglyphed, misplaced } from './menu_glyphs.mjs';
 import { notebookSheetChecks, sheetHead } from './notebook_sheet_native.mjs';
 import { notebookImages653 } from './notebook_images_653_native.mjs';
 import { cardImageChecks } from './notebook_card_images_native.mjs';
@@ -175,7 +175,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
   });
   // The outcome's page on the right rail (its Notebook section, with All of this outcome on a topic), and on the outcome's own page.
   const NOTES = '#outcome-references', NEW_PAGE = NOTES + ' .notebook-window-create';
-  const ADD = knowledge + ' .knowledge-add', TITLE = '.notebook-window .notebook-window-heading input[aria-label="Page title"]';
+  const ADD = '#topic-knowledge .knowledge-materials-head .knowledge-add', TITLE = '.notebook-window .notebook-window-heading input[aria-label="Page title"]';
   const id = 'notebook-release-plan', row = workspaceRow(id), pageRow = row;
   const light = p => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(row + ' .unread-count')});return b?{text:b.textContent,className:b.className,said:document.querySelector(${JSON.stringify(row + ' .sr-only')})?.textContent}:null})()`);
   const listed = async () => (await view('memory_items', { owner_scope: { kind: 'workspace', id: 'w1' } })).items.find(item => item.id === id);
@@ -379,10 +379,10 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         assert.equal(await p.evaluate(`document.activeElement===document.querySelector('${MORE}')`),true,'Tab from the last page reaches More');
         await p.key('Enter');
         await until(async () => (await section(p)).rows===all,'Return on More brings the rest');
-        await p.evaluate(`document.querySelectorAll('${ROWS}')[19].focus()`);
+        assert.equal(await p.evaluate(`document.activeElement===document.querySelectorAll('${ROWS}')[20]`),true,'More moves focus to the first new page');
         const walk = [];
         for (let n=0;n<3;n++) {
-          await p.key('Tab');
+          if (n) await p.key('Tab');
           walk.push(await p.evaluate("document.activeElement.querySelector('.notebook-document-title')?.textContent"));
         }
         assert.deepEqual(walk,['Rail page 21','Rail page 22','Rail page 23'],'the new pages follow the first twenty');
@@ -459,6 +459,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     for(let index=0;index<count;index++){
       const menu=SHEET_PAGE + ` .deck-card[data-index="${index}"] .deck-menu`;
       await p.evaluate(`document.querySelector('${menu}').scrollIntoView({block:'center',behavior:'instant'})`);
+      if (!phone) await p.evaluate(`document.querySelector('${menu}').focus({preventScroll:true})`);
       await press(p,menu,phone);
       await until(()=>visible(p,pageAction('chat')),'the card menu shows Chat');
       assert.equal(await p.evaluate(`document.querySelector('${pageAction('chat')}').disabled`),disabled,'Chat permission on card '+index);
@@ -513,7 +514,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#reader-title').textContent==='Their page'`), 'the Reader shows the page');
       await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'the Reader settled');
       await press(p, '#reader-menu', phone);
-      await until(async () => (await menuItems(p)).includes('Copy Link to Revision 1'), 'the ⋯ opens');
+      await until(async () => (await menuItems(p)).includes('Copy link to revision 1'), 'the ⋯ opens');
       assert.equal((await menuItems(p)).includes('Edit page'), false, 'no Edit page for a reader Core does not let write');
       assert.deepEqual(p.errors, []); await p.close();
 
@@ -609,7 +610,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await shot(p, 'notebook-draft-full-' + label);
       assert.deepEqual(p.errors, []); await p.close();
       p = await opened('nb-draft-listed-' + label, `${facts.origin}/?topic=t1`, phone);
-      const listing=await revealTile(p,until,id);
+      await showTopicRail(p,until);
+      const listing=topicRow(id);
       await until(() => visible(p,listing+' .draft-mark'),'the listing marks it');
       assert.equal(await p.evaluate(`document.querySelector('${listing} .draft-mark').getAttribute('title')`),null);
       await p.evaluate(`document.querySelector('${listing}').scrollIntoView({block:'center'})`);
@@ -731,20 +733,17 @@ export async function notebookChecks({ check, page, until, control, view, facts,
 
   await check('notebook a page in the topic\'s own Notebook wears the same light, live, and opening it puts the light out', async () => {
     const seeded = await control({ method: 'seed', memory_items: 1 }), topicPage = seeded.item_ids[0];
-    const card = tileFor(topicPage);
+    const card = topicRow(topicPage);
     const cardLight = p => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(card + ' .unread-count')});return b?{text:b.textContent,className:b.className,said:document.querySelector(${JSON.stringify(card + ' .sr-only')})?.textContent}:null})()`);
     const read = async () => (await view('memory_items', { owner_scope: { kind: 'topic', id: 't1' } })).items.find(item => item.id === topicPage)?.read_revision;
     const p = await page('notebook-topic-light', null, true);
-    await revealTile(p,until,topicPage);
-    assert.equal(await p.evaluate(`document.querySelectorAll('${knowledge} [data-page-id="${id}"]').length`),0,'a topic excludes workspace pages');
+    await showTopicRail(p,until);
+    await until(() => visible(p,card), 'the topic rail lists the new page');
+    assert.equal(await p.evaluate(`document.querySelectorAll('${topicRow(id)}').length`),0,'a topic excludes workspace pages');
     assert.equal(await cardLight(p), null, 'a page never read wears no light');
     const openCard = async () => {
-      await p.evaluate(`document.querySelector(${JSON.stringify(card)}).scrollIntoView({block:'center'})`);
-      if (await p.evaluate(`document.querySelector('${card}').getAttribute('aria-expanded')==='false'`)) await p.point(card+' .topic-pin-title');
-      const open=knowledge+' .topic-pin-panel:not([hidden]) .topic-pin-page-foot button';
-      await until(()=>visible(p,open),'the page preview offers Open page');
-      await p.evaluate(`document.querySelector('${open}').scrollIntoView({block:'center',behavior:'instant'})`);
-      await p.point(open);
+      await p.evaluate(`document.querySelector('${card}').scrollIntoView({block:'center',behavior:'instant'})`);
+      await p.point(card);
       await sheetShows(p, 'Fixture item 0');
     };
     await openCard();
@@ -834,12 +833,13 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     const shows = (p, title, body) => until(() => p.evaluate(`(()=>{const s=document.querySelector('#source-body'),b=${JSON.stringify(body)};
       return document.querySelector('#reader').open && document.querySelector('#reader-title').textContent === ${JSON.stringify(title)}
         && s.textContent.trimEnd() === b.trimEnd() && s.firstElementChild?.dataset.start === '0' && s.lastElementChild?.dataset.end === String(b.length)})()`), `the Reader shows ${title}`);
-    const items = p => p.evaluate(`[...document.querySelectorAll('.message-menu-list [role=menuitem]')].map(b=>b.textContent)`);
-    const choose = async (p, label) => {
+    const choose = async (p, key, label) => {
       await p.point('#reader-menu');
-      await until(async () => (await items(p)).includes(label), 'the Reader\'s ⋯ offers ' + label);
-      await p.point(`.message-menu-list [role=menuitem]:nth-child(${(await items(p)).indexOf(label) + 1})`);
-      await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'the menu closed');
+      const selector = pageAction(key);
+      await until(() => p.evaluate(`document.querySelector('${selector}')?.checkVisibility()`), 'the Reader offers ' + label);
+      assert.equal(await p.evaluate(`(b=>!b.disabled && (b.getAttribute('aria-label') ?? b.textContent.trim()))(document.querySelector('${selector}'))`),label);
+      await p.point(selector);
+      await until(() => p.evaluate("!document.querySelector('.message-menu-list')"), 'the menu closed');
     };
     // As it stands, in the composer over its topic's page; the address then names the topic alone.
     let p = await page('notebook-link-latest', null, true, { url: `${facts.origin}/?topic=t1&page=${linked}` });
@@ -854,14 +854,11 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'the Reader settled');
     // The page's own clipboard, never the Mac's.
     await p.evaluate(`(()=>{window.copied=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copied.push(text)}});return true})()`);
-    await p.point('#reader-menu');
-    await until(async () => JSON.stringify((await items(p)).slice(0, 3)) === JSON.stringify(['Copy Link', 'Copy Link to Revision 1', 'Edit page']), 'the ⋯ offers the page\'s two links and Edit page');
-    await p.point('.message-menu-list [role=menuitem]:nth-child(1)');
-    await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'the menu closed');
-    await choose(p, 'Copy Link to Revision 1');
+    await choose(p, 'copy', 'Copy link');
+    await choose(p, 'revision', 'Copy link to revision 1');
     assert.deepEqual(await p.evaluate('window.copied'), [`${facts.origin}/?topic=t1&page=${linked}`, `${facts.origin}/?topic=t1&page=${linked}&revision=1`]);
     await shot(p, 'notebook-link-reader');
-    await choose(p, 'Edit page');
+    await choose(p, 'edit', 'Edit page');
     await sheetShows(p, 'Linked page');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(SHEET_PAGE + ' .notebook-text')}).value`), 'The linked page, revised.', 'Edit page opens the page as it stands in the composer, in the Reader\'s place');
     assert.deepEqual(p.errors, []);
@@ -974,16 +971,37 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         assert.equal(control.applied, 350, 'B1: the 350px mutation applied to the sheet scroll owner');
         assert.equal(cardScrollHeld(control.trail), false, 'B1: the every-frame predicate must reject the transient sheet-page jump');
       }
-      // Preparation only: put the card's title just outside the viewport, its words still under the pointer.
-      await evaluate(`(()=>{const c=document.querySelector('#deck-page .deck-card');scrollTo({top:scrollY+c.getBoundingClientRect().top+${state === 'empty' ? -60 : 40},behavior:'instant'});return true})()`);
+      // Expand the real card before placing its title above the scroll port.
+      if (state !== 'empty') {
+        const toggle = host + ' .deck-card .deck-disclosure';
+        await until(() => p.evaluate(`document.querySelector('${toggle}')?.checkVisibility()`), 'Show all is available');
+        await p.evaluate(`document.querySelector('${toggle}').scrollIntoView({block:'center',behavior:'instant'})`);
+        await p.point(toggle);
+        await until(() => evaluate("document.querySelector('#deck-page .deck-card .deck-words')?.classList.contains('deck-expanded')"), 'the entire long card is shown');
+      }
+      await evaluate(`(async()=>{
+        const c=document.querySelector('#deck-page .deck-card'), port=${surface==='page'?'document.scrollingElement':"document.querySelector('#deck-page')"};
+        const top=port===document.scrollingElement?0:port.getBoundingClientRect().top;
+        port.scrollTo({top:port.scrollTop+c.getBoundingClientRect().top-top+${state === 'empty' ? -60 : 40},behavior:'instant'});
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        return true;
+      })()`);
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
-      await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true}),true)");
-      const at = await evaluate("(()=>{const r=document.querySelector('#deck-page .deck-card').getBoundingClientRect();return {x:r.left+30,y:Math.max(60,r.top+Math.min(80,r.height/2))}})()");
+      await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true,capture:true}),true)");
+      const at = await evaluate(`(()=>{
+        const c=document.querySelector('#deck-page .deck-card'),r=c.getBoundingClientRect();
+        const top=${surface==='page'?'0':"document.querySelector('#deck-page').getBoundingClientRect().top"};
+        const x=r.left+30,y=Math.max(top+60,r.top+Math.min(80,r.height/2));
+        return {x,y,offset:r.top-top,onCard:document.elementFromPoint(x,y)?.closest('.deck-card')===c};
+      })()`);
+      assert.equal(at.onCard,true,'the native pointer is over the measured card');
+      if (state!=='empty') assert.ok(at.offset<0,'the long card starts above the scroll port');
+      const point = {x:at.x,y:at.y};
       if (width < 760) {
-        await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[at]});
+        await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
         await p.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
-      } else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', {type,...at,button:'left',clickCount:1});
+      } else for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
       await until(() => evaluate('window.item644Pressed===true'), 'the native press arrived');
       if (state === 'read-only') {
         assert.equal(await evaluate("Boolean(document.querySelector('#deck-page .deck-writing'))"), false, 'a read-only card opens no composer');
@@ -1004,10 +1022,12 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-busy`);
         await evaluate('(item644Release(),true)');
       }
+      let retained;
       if (state === 'refused' || state === 'error') {
         await until(() => evaluate("Boolean(document.querySelector('#deck-page .deck-status .deck-again'))"), 'the refusal offers recovery');
         assert.equal((await view('memory_current', {item_id:id})).body, body, 'refused writing never becomes a recorded revision');
-        assert.ok(await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value.includes('Kept words')"), 'refusal keeps the words');
+        retained = await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value");
+        assert.ok(retained.includes('Kept words'), 'refusal keeps the words');
         if (state === 'refused') assert.equal(await evaluate("document.querySelectorAll('#deck-page .deck-status button').length"), 2, 'both recovery controls show');
       } else await until(async () => (await view('memory_current', {item_id:id})).body.includes('Kept words'), 'the words save without leaving the card');
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-saved`);
@@ -1018,8 +1038,16 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       const trail = await evaluate('(item644.running=false,item644)');
       assert.ok(cardScrollHeld(trail), `the page holds on every frame: ${JSON.stringify(trail)}`);
       const after = await view('memory_current', {item_id:id});
-      if (state === 'refused' || state === 'error') assert.equal(after.body,body,'Done never records refused writing');
-      else assert.ok(after.body.includes('Kept words'),'Done keeps the saved words');
+      if (state === 'refused' || state === 'error') {
+        assert.equal(after.body,body,'Done never records refused writing');
+        assert.equal(await evaluate("document.querySelector('#deck-page .deck-status .deck-again')?.checkVisibility()"),true,'recovery survives Done');
+        if (state === 'refused') assert.equal(await evaluate("document.querySelectorAll('#deck-page .deck-status button').length"),2,'both recovery choices remain');
+        const title = host + ' .deck-card .deck-title';
+        await p.evaluate(`document.querySelector('${title}').scrollIntoView({block:'center',behavior:'instant'})`);
+        await p.point(title);
+        await until(() => evaluate("document.querySelector('#deck-page .deck-writing .deck-editor')?.checkVisibility()"), 'refused work can be reopened');
+        assert.equal(await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value"),retained,'all refused words survive Done and reopen');
+      } else assert.ok(after.body.includes('Kept words'),'Done keeps the saved words');
       if (state !== 'empty') assert.ok(after.body.includes('Untouched.'), 'another card never changes');
       assert.deepEqual(p.errors, []); await p.close();
     });
@@ -1039,7 +1067,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     assert.equal(agent.status, 'committed', JSON.stringify(agent));
     await until(async () => await panel(p) || await p.evaluate("[...document.querySelectorAll('#deck-page .deck-words')].some(n=>n.textContent.includes('Two risks.'))"), 'the page hears of the agent’s change');
     assert.equal(await panel(p), false, 'a choice between whole versions is asked for, though only another card changed');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await saved(id, '## Plan\n\nShip it. Soon.\n\n## Notes\n\nDan reviews.\n\n## Risks\n\nTwo risks.\n', 'finishing Plan keeps the agent’s change to Risks and the writing on Plan');
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -1080,7 +1108,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     assert.equal(agent.status, 'committed', JSON.stringify(agent));
     await until(async () => await wPanel(p) || await p.evaluate("[...document.querySelectorAll('#deck-page .deck-words')].some(n=>n.textContent.includes('Two risks.'))"), 'the page hears of the agent’s change');
     assert.equal(await wPanel(p), false, 'a choice between whole versions is asked for, though only another card changed');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await saved(id, '## Plan\n\nShip it. Soon.\n\n## Notes\n\nDan reviews.\n\n## Risks\n\nTwo risks.\n', 'finishing Plan keeps the agent’s change to Risks and the writing on Plan');
     const statusLine = () => p.evaluate("document.querySelector('#deck-page .deck-status > span')?.textContent ?? ''");
     await until(async () => (await statusLine()) === 'Saved to Theseus' && (await wRecords(p)) === 0, 'the page settles as saved', 5000).catch(() => {});
@@ -1611,8 +1639,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await edge('bottom', 'Return'); await p.key('Enter'); await roomy('', 'Return opens a new card under it, from the window\'s bottom edge');
     await p.send('Input.insertText', { text: 'Written' });
     await edge('bottom', '⌘↓ in writing'); await p.key('ArrowDown', 4); await roomy('Written', '⌘↓ moves the card being written, from the window\'s bottom edge');
-    await p.key('Escape');
-    await until(async () => (await at()).title === 'Written' && !await p.evaluate("Boolean(document.querySelector('#deck-page .deck-writing'))"), 'Escape makes the card written');
+    await p.key('Enter', 4);
+    await until(async () => (await at()).title === 'Written' && !await p.evaluate("Boolean(document.querySelector('#deck-page .deck-writing'))"), 'Done keeps the written card');
     // A click on a card standing in the window's bottom tenth opens it for writing where it is: the page stays.
     await p.key('ArrowUp');
     const clicked = await at();
@@ -1657,15 +1685,45 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await until(() => p.evaluate(`[...document.querySelectorAll('.message-menu-list [role=menuitem]')].some(b=>b.textContent==='Edit page')`), `${width} ${theme}: the ⋯ opens`);
       const rows = await p.evaluate(ROWS);
       await shot(p, `nb-glyphs-${width}-${theme}`);
-      seen.push(...rows.map(row => ({ ...row, at: `${width} ${theme}` })));
-      const lefts = rows.map(row => row.words?.left ?? NaN);
+      const labels = rows.map(row => row.label || row.ariaLabel);
+      assert.deepEqual(labels.filter(label => label !== 'Wide layout'),
+        ['Pin to top', 'Star', 'Copy link', 'Copy text', 'Edit page', 'Copy link to revision 1', 'Topic', 'Dossier', 'Rename'],
+        `${width} ${theme}: actions in reading order`);
+      const lefts = [];
+      for (const [i, row] of rows.entries()) {
+        const label = labels[i], target = row.row, g = row.glyph;
+        if (label === 'Topic' || label === 'Dossier') {
+          assert.equal(row.ariaLabel, label === 'Topic' ? 'Start a topic from this page' : 'Start a new dossier from this page');
+          assert.equal(row.seen,false,'Start new has text captions');
+          assert.ok(target.width > 0 && target.height >= (row.coarse ? 44 : 1),'Start new target');
+          continue;
+        }
+        if (label === 'Pin to top') {
+          assert.deepEqual(row.glyphs,['pin']);
+          assert.equal(row.drawing,approved('pin'));
+          assert.equal(row.draws,true);
+        } else {
+          const named = { ...row, label:label === 'Copy link to revision 1' ? 'Copy Link to Revision 1' : label };
+          assert.deepEqual(misglyphed([named]),[]);
+          assert.deepEqual(misdrawn([named]),[]);
+        }
+        if (label === 'Star' || label === 'Copy link') {
+          assert.equal(row.ariaLabel,label);
+          if (label === 'Star') assert.equal(row.pressed,'false');
+          assert.ok(row.seen && row.hidden==='true' && row.colour===row.ink,'silent mark has visible ink in its row colour');
+          assert.ok(Math.abs(g.width-18)<=0.5 && Math.abs(g.height-18)<=0.5,'18px mark');
+          assert.ok(Math.abs(g.left+g.right-target.left-target.right)<=4 && Math.abs(g.top+g.bottom-target.top-target.bottom)<=4,'mark centred within 2px');
+          assert.ok(g.left>=target.left && g.right<=target.right && g.top>=target.top-0.5 && g.bottom<=target.bottom+0.5,'mark within its target');
+          if (row.coarse) assert.ok(target.height>=44,'touch target');
+        } else {
+          seen.push(row);
+          lefts.push(row.words.left);
+        }
+      }
       aligned.push([`${width} ${theme}`, Math.max(...lefts) - Math.min(...lefts)]);
-      assert.deepEqual(rows.map(row => row.label).filter(label => label !== 'Wide layout'), ['Copy Link', 'Copy Link to Revision 1', 'Edit page'], `${width} ${theme}: the same items, in the same order (and Wide layout where the window can choose)`);
       assert.deepEqual(p.errors, []); await p.close();
     }
     // Every width and theme is drawn and pictured before any is judged, so one run keeps each picture.
-    assert.deepEqual(misglyphed(seen), [], 'each item carries exactly the glyph of its meaning');
-    assert.deepEqual(misdrawn(seen), [], 'each glyph draws the approved design\'s drawing and leaves ink; the pencil and the tray are the New message and Reader\'s archive buttons\' own drawings');
     assert.deepEqual(misplaced(seen), [], 'each glyph is drawn before its words, 18px, on their middle, in the row\'s colour');
     assert.deepEqual(aligned.filter(([, spread]) => !(spread < 0.5)), [], 'in each menu every item\'s words start at one edge');
   });

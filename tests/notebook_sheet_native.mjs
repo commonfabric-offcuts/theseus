@@ -1,4 +1,4 @@
-import { showSheetCards, chooseSheetAction, pageAction, sheet, sheetPage } from './notebook_view_native.mjs';
+import { showTopicRail, topicRow, showFeed, showWorkspace, showSheetCards, chooseSheetAction, pageAction, sheet, sheetPage } from './notebook_view_native.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { sameNotebookButtons } from './notebook_button_geometry.mjs';
@@ -117,16 +117,15 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const RAIL_NOTEBOOK = '#things .things-sec[data-key="notebook"]';
   const shelf = '#topic-knowledge .knowledge-resources';
   const card = id => `${shelf} a[data-page-id="${id}"]`, row = id => `#outcome-references-list .reference[data-id="${id}"]`;
-  const outcomeLink = async id => {
+  const outcomeLink = async (id, scope = 'workspace=w1') => {
     const posted = await control({method:'agent_message',operation_id:'link-'+id,topic_id:'t1',
-      reply_without_quote:'This is the whole page.',body:`The plan: ${facts.origin}/?workspace=w1&page=${id} as it stands.`});
+      reply_without_quote:'This is the whole page.',body:`The plan: ${facts.origin}/?${scope}&page=${id} as it stands.`});
     assert.equal(posted.status,'committed',JSON.stringify(posted));
-    return `#messages [data-id="${posted.result.message_id}"] a.words-link[href="?workspace=w1&page=${id}"]`;
+    return `#messages [data-id="${posted.result.message_id}"] a.words-link[href="?${scope}&page=${id}"]`;
   };
   const prepareLink = async (p, selector) => {
-    await until(() => p.evaluate("document.body.dataset.ready==='true'"), 'topic ready');
-    if (await p.evaluate("document.querySelector('[role=tab][aria-controls=messages]')?.getAttribute('aria-selected')==='false'")) await p.point('[role=tab][aria-controls=messages]');
-    await until(() => p.evaluate(`document.querySelector('${selector}')?.getClientRects().length`), 'the feed shows the workspace page link');
+    await showFeed(p, until);
+    await until(() => p.evaluate(`document.querySelector('${selector}')?.getClientRects().length`), 'the feed shows the page link');
     await p.evaluate(`document.querySelector('${selector}').scrollIntoView({block:'center',behavior:'instant'})`);
     return rested(p);
   };
@@ -561,9 +560,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.key('Escape');
     await closed(p);
     // The right rail's Notebook, which lists the topic's own pages.
-    const rail = `#things .things-sec[data-key="notebook"]`, link = `${rail} a.row[href*="page=${notes}"]`;
+    await showTopicRail(p, until);
+    const link = topicRow(notes);
     await listed(p, link, 'the right rail lists the page');
-    if (!await p.evaluate(`document.querySelector(${JSON.stringify(rail)}).open`)) await p.point(`${rail} > summary`);
+    assert.equal(await p.evaluate(`document.querySelector('${topicRow(plan)}')===null`),true,'the rail excludes workspace pages');
     await press(p, link);
     await opened(p, 'Sheet notes', ['First', 'Second']);
     assert.equal(await p.evaluate('location.search'), '?topic=t1', 'opened over the topic, which stays where it is');
@@ -573,6 +573,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.close();
     // The outcome's own page, which lists its pages after its topics.
     p = await page('notebook-sheet-outcome-entry', null, true, { url: `${facts.origin}/?workspace=w1` });
+    await showWorkspace(p, until);
     await listed(p, row(plan), 'the outcome page lists the page');
     await press(p, row(plan));
     await opened(p, 'Sheet plan', ['Plan', 'Steps', 'Notes']);
@@ -1124,14 +1125,15 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
 
   await check('notebook in the composer: a page opened from the keys right after ✕ closed another stays open, and its ✕ gives the focus back to its own card', async () => {
     const first = await topicPage('Sheet keyed one', cardsBody), second = await topicPage('Sheet keyed two', '## Other\n\nAnother page.\n');
+    const firstLink = await outcomeLink(first, 'topic=t1'), nextLink = await outcomeLink(second, 'topic=t1');
     const p = await page('notebook-sheet-keyed', null, true, laptop);
-    await listed(p, card(second), 'the topic\'s Notebook lists both pages');
-    await openTile(p, card(first));
+    await prepareLink(p, firstLink);
+    await p.point(firstLink);
     await opened(p, 'Sheet keyed one', ['Plan', 'Steps', 'Notes']);
-    // ✕, then at once Tab to the next card and Return: the browser's close event for the first page comes after the
-    // second has opened, and must not put the second away.
+    // Open the next page by keyboard immediately, before waiting for close.
     await p.point(`${SHEET} .notebook-sheet-close`);
-    await p.key('Tab'); await p.key('Enter');
+    await p.evaluate(`document.querySelector('${nextLink}').focus({preventScroll:true})`);
+    await p.key('Enter');
     await opened(p, 'Sheet keyed two', ['Other']);
     await settle(p); await settle(p);
     const still = await state(p);
@@ -1139,7 +1141,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.point(`${SHEET} .notebook-sheet-close`);
     await closed(p);
     await settle(p);
-    assert.equal(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(card(second))})`), true, 'its ✕ gives the focus back to the card that opened it');
+    assert.equal(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(nextLink)})`), true, 'its ✕ gives focus to the link that opened it');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
@@ -1178,8 +1180,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   await check('notebook in the composer: a revision made elsewhere shows in the sheet while it is open, and a closed sheet\'s page is not read again until it opens', async () => {
     const id = await topicPage('Sheet live', '## One\n\nFirst words.\n');
     const p = await page('notebook-sheet-live', null, true);
-    await listed(p, card(id), 'the topic\'s Notebook lists its page');
-    await openTile(p, card(id));
+    await showTopicRail(p, until);
+    const entry = topicRow(id);
+    await listed(p, entry, 'the rail lists the live page');
+    await press(p, entry);
     await opened(p, 'Sheet live', ['One']);
     let revision = (await view('memory_current', { item_id: id })).source_ref.revision;
     // What Core holds the person has read of the page.
@@ -1202,7 +1206,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // Watched as it arrived, the revision is read: Core holds it read, and the page's card wears no light.
     await until(async () => (await readOf()) === revision, 'the revision that reached the page while it showed is read')
       .catch(async error => { assert.equal(await readOf(), revision, 'the revision that reached the page while it showed is read'); throw error; });
-    await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(card(id) + ' .unread-count')})`), 'the topic\'s Notebook card wears no light for it');
+    await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(entry + ' .unread-count')})`), 'the topic\'s Notebook card wears no light for it');
     // The person's own revision Core counts as read already: a card they write sends no read of it.
     const marked = () => p.calls.filter(call => call.payload?.kind === 'memory.read' && call.payload.target?.item_id === id).length, readBefore = marked();
     assert.ok(readBefore > 0, 'the reads so far are counted');
@@ -1222,12 +1226,12 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const before = reads();
     await revise('## One\n\nFirst words.\n\n## Two\n\nAn agent added this.\n\n## Three\n\nWhile it was closed.\n');
     // The commit reached the page: the card in the topic's Notebook lights, and a message after it shows.
-    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(card(id) + ' .unread-count')})?.textContent==='1'`), 'the topic\'s Notebook card lights for the new revision');
+    await until(() => p.evaluate(`document.querySelector(${JSON.stringify(entry + ' .unread-count')})?.textContent==='1'`), 'the topic\'s Notebook card lights for the new revision');
     const after = (await control({ method: 'agent_message', operation_id: 'notebook-sheet-live-after', topic_id: 't1', reply_without_quote: 'This is a timeline marker after the next revision.', body: 'A message after the revision.' })).result.message_id;
     await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${after}"]'))`), 'a later message reaches the feed');
     await settle(p);
     assert.equal(reads() - before, 0, 'a page whose sheet is closed is not read again on a commit');
-    await openTile(p, card(id));
+    await press(p, entry);
     await opened(p, 'Sheet live', ['One', 'Two', 'Three']);
     assert.ok(reads() > before, 'opening it again reads it');
     await p.point(`${SHEET} .notebook-sheet-close`);
@@ -1393,11 +1397,11 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         const words = 'Notes\nDan reviews. Kept. And outside.';
         await waitFor(p, s => s.open && s.box?.focused && s.box.words === words && s.box.at[0] === words.length && s.box.at[1] === words.length,
           { open: true, box: { words, at: [words.length, words.length], focused: true } }, 'reopened, the card is open to write with the cursor where it was, at the end of what was written');
-        await p.send('Input.insertText', { text: ' Done by Escape.' });
-        await p.key('Escape');
-        await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Escape finishes the card');
-        await step(p, 'after Escape');
-        await saved(id, '## Notes\n\nDan reviews. Kept. And outside. Done by Escape.\n', 'the words typed before Done are in Core after it, where the cursor was');
+        await p.send('Input.insertText', { text: ' Done.' });
+        await p.key('Enter', 4);
+        await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Done finishes the card');
+        await step(p, 'after Done');
+        await saved(id, '## Notes\n\nDan reviews. Kept. And outside. Done.\n', 'the words typed before Done are in Core after it, where the cursor was');
         // Written once: one Notes card, saved once.
         assert.deepEqual((await state(p)).cards, ['Plan', 'Steps', 'Notes'], 'the card written is one card');
         assert.equal(((await view('memory_current', { item_id: id })).body.match(/^## Notes$/gm) ?? []).length, 1, 'Core holds the card once');
