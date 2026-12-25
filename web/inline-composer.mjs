@@ -2027,6 +2027,7 @@ export class InlineComposer {
   }
 
   async send(pencilCurrent = null, coverHistory = null) {
+    if (this.callbacks.sendPaused?.(this.$('notice'))) return;
     this.input?.mentions?.close();
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || this.mode === 'dossier-reply' || editor?.peopleSignedOut || !this.admits(p, editor)) return;

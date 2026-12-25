@@ -1780,8 +1780,8 @@ test('the page begins its run of the shell as it starts, with its own way to ope
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
   assert.equal(begun[0].connectionNotice('Opening'), false, 'startup retains its own notice until the dot exists');
-  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'updated']);
-  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
+  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated']);
+  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated'].every(name => typeof page[name] === 'function')));
 });
 
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
@@ -5828,7 +5828,7 @@ test('880 all four startup reads are already asked while messages are held, with
   assert.deepEqual(JSON.parse(JSON.stringify(one('memory_items').args)), { owner_scope: { kind: 'topic', id: 't1' }, limit: 20 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').args)), { limit: 100 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').options)), { readClass: 'foreground' });
-  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person' });
+  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person', topicId: 't1' });
   for (const name of ['topic_messages', 'memory_items']) assert.deepEqual(one(name).baselines, ['feed', 'actor']);
   s.unpublished();
   for (const name of ['memory_items', 'colors', 'journal']) s.release(name);
