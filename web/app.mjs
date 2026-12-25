@@ -42,7 +42,7 @@ import { ReadNotices, displayRead, displayView } from './read-notices.mjs';
 import { CommandChecks } from './command-checks.mjs';
 import { panes } from './panes.mjs';
 import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierCloseMenuLabel, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
@@ -5502,7 +5502,7 @@ function openTopicDossierMenu(item, anchor, first = [], at = null, closeFloating
     return [choice];
   });
   if (putAway || stackFeed?.canKeepDossier(stack)) {
-    choices.push({ key: 'keep-dossier', label: putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
+    choices.push({ key: 'keep-dossier', label: dossierCloseMenuLabel(putAway),
       glyph: 'close', keys: '⌘→', act: () => putAway ? stackFeed.putDossierAway(stack.dossier) : stackFeed.keepDossier(stack) });
   }
   if (refresh) choices.push(refresh);
@@ -7700,7 +7700,7 @@ function openMessageMore(item, more, anchor = more, at = null) {
   if (bubble?.querySelector?.('.emoji-add')) choices.unshift({ label:'React', glyph:'add',
     act: () => bubble.querySelector('.emoji-add')?.click() });
   const keep = !bubble && menu?.keepChoice?.(item);
-  if (keep) choices.push({ key: 'keep-dossier', label: keep.putAway ? 'Put away · stays in Dossiers' : 'Close · stays in Dossiers',
+  if (keep) choices.push({ key: 'keep-dossier', label: dossierCloseMenuLabel(keep.putAway),
     glyph: 'close', keys: '⌘→', act: () => menu?.keepChoice?.(item)?.act() });
   // A floating card keeps its keyboard action even after the feed unloads its dossier.
   const floating = anchor?.closest('.message-window');

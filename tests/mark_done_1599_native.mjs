@@ -116,7 +116,7 @@ async function check(label, width, look) {
         return;
       }
       assert.equal(await done.count(), 1, rows.join(' | '));
-      if (card) assert.equal(rows.indexOf('mark-done'), rows.indexOf('keep-dossier') + 1);
+      if (card) assert.equal(rows.indexOf('keep-dossier'), rows.indexOf('mark-done') + 1);
       if (name === 'cover') assert.equal(rows.at(-4), 'Ask for update');
       if (name === 'cover' || name === 'dossier') assert.deepEqual(rows.slice(-3), ['mark-done', 'Copy link', 'Unpin']);
       assert.match(await done.innerText(), /Mark done/);

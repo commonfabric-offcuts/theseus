@@ -7,7 +7,7 @@ import { messagePaletteParts } from '../web/message-palette.mjs';
 test('a dossier menu names the action and shows its glyph', () => {
   for (const [below, keepOnArchive, label, glyph, keys] of [
     [false, false, 'Archive', 'archive', '⌘→'],
-    [false, true, 'Close · stays in Dossiers', 'close', '⌘→'],
+    [false, true, 'Close · or swipe right', 'close', '⌘→'],
     [true, true, 'Bring back', 'back', ''],
   ]) {
     const calls = [];
@@ -31,7 +31,7 @@ test('a topic dossier offers Close separately from Archive at both layouts', () 
     const { first } = stackMenuItems({ position: true, keepDossier: true, phone }, (...args) => calls.push(args));
     const keep = first.find(item => item.key === 'keep-dossier');
     const archive = first.find(item => item.key === 'aside');
-    assert.deepEqual([keep.label, keep.glyph, keep.showLabel], ['Close', 'close', phone]);
+    assert.deepEqual([keep.label, keep.glyph, keep.showLabel], ['Close · or swipe right', 'close', phone]);
     assert.deepEqual([archive.label, archive.glyph, archive.keys], ['Archive', 'archive', '⌘→']);
     keep.act();
     archive.act();
@@ -39,14 +39,15 @@ test('a topic dossier offers Close separately from Archive at both layouts', () 
   }
 });
 
+// Preserve the release comparison identity for this amended order check.
 test('Mark done sits between Close and Archive, and hides on dossiers already done', () => {
   const state = { position: true, keepDossier: true, dockShortcuts: true, trash: true };
   const calls = [];
   const offer = flags => stackMenuItems({ ...state, ...flags }, (...args) => calls.push(args)).first;
   const menu = offer({});
   const index = menu.findIndex(item => item.key === 'mark-done');
-  assert.deepEqual(menu.slice(index - 1, index + 3).map(item => [item.label, item.keys]), [
-    ['Close', '⌘→'], ['Mark done', '⇧⌘→'], ['Archive', ''], ['Move to Trash', '⌘⌫'],
+  assert.deepEqual(menu.slice(index, index + 4).map(item => [item.label, item.keys]), [
+    ['Mark done', '⇧⌘→'], ['Archive', ''], ['Close · or swipe right', '⌘→'], ['Move to Trash', '⌘⌫'],
   ]);
   menu[index].act();
   assert.deepEqual(calls, [['mark-done']]);

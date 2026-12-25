@@ -183,7 +183,7 @@ try {
           await press(more);
           const menu = page.getByRole('menu', { name: 'This dossier' });
           await menu.getByRole('menuitemcheckbox', { name: 'Star for me', exact: true }).waitFor();
-          for (const label of ['Rename', 'Tab', 'Ask for a cover', 'Close · stays in Dossiers']) {
+          for (const label of ['Rename', 'Tab', 'Ask for a cover', 'Close · or swipe right']) {
             await menu.getByRole('menuitem', { name: label, exact: true }).waitFor();
           }
           if (capture) {

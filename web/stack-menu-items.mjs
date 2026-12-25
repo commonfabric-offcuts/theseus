@@ -6,8 +6,11 @@ export const PUT_AWAY = 'Put away';
 export const ARCHIVE_KEYS = '⌃⌘→';
 export const FILE_TO_WIKI_KEYS = '⌥K';
 export const COVER_REQUEST_KEY = 'cover-refresh';
+export function dossierCloseMenuLabel(putAway = false) {
+  return (putAway ? PUT_AWAY : 'Close') + ' · or swipe right';
+}
 export function dossierArchiveLabel(below, keepOnArchive) {
-  return below ? 'Bring back' : keepOnArchive ? CLOSE_IN_DOCK : 'Archive';
+  return below ? 'Bring back' : keepOnArchive ? dossierCloseMenuLabel() : 'Archive';
 }
 export function markDoneMenuItem(act) {
   return { key: 'mark-done', label: 'Mark done', glyph: 'seat-done', keys: '⇧⌘→', showLabel: true, act };
@@ -28,13 +31,13 @@ export function stackMenuItems(s, act) {
   }
   if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
-  if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
   const canMarkDone = s.position && !s.trashed && !(s.below && s.asideDone);
   if (canMarkDone) items.push(markDoneMenuItem(() => act('mark-done')));
   if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes),
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
     { keys: !s.below && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
+  if (s.keepDossier) items.push(choice('keep-dossier', dossierCloseMenuLabel(), 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: '⌘⌫' }));
   if (!s.single) items.push(fold());
   if (!s.found) return { first: items, last: [] };

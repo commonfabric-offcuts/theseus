@@ -294,8 +294,13 @@ in the filing sheet before confirmation. Other message actions include
   outcome is not reached. The message opens for editing in place. Everyone
   sees the new words marked "Edited" (docs/message-edit.md).
 
-For an unfinished dossier, Mark done (⇧⌘→) follows Close or Put away
-in the card menu. It applies to the whole dossier, even on a reply. A
+Dossier and card menus start with Reply and the icon row. When available,
+Mark done (⇧⌘→), Archive and Close or Put away come next, followed by Snooze
+or Withdraw question. Quote in and Open in precede Pin to top, Tags…,
+File to wiki…, Move dossier to and Update cover. Other actions follow, and
+Move to Trash and Retract or Unsend finish the menu. Close and Put away
+display “· or swipe right” in the menu. Mark done applies to the whole
+dossier, even on a reply. A
 floating card keeps Mark done when its dossier leaves the feed. A
 right-click on a floating dossier window’s header opens the dossier menu,
 including Archive, Trash, Tags, moves and the picker for joined sources.
@@ -324,8 +329,7 @@ Every item of every menu shows a small glyph before its words: a message's ⋯,
 a right-click, a dossier's menu, the phone's two sheets, the Reader's ⋯ and a
 pipeline item's ⋯ (items 602 and 601). The glyph is a line drawing 18px square
 in the words' own colour, on their middle, and is silent to a screen reader,
-which hears the item's words; the item's words, order, keys and acts are as
-they were. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
+which hears the item's words. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
 that does what a button on the page does takes that button's own drawing, so
 Move below More shows the Reader's archive tray, and Edit, Edit page and Rename
 the pencil of the topic's New message, Open its record the box with an
