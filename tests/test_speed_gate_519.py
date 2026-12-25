@@ -178,7 +178,7 @@ class SpeedGateCase(unittest.TestCase):
                             patch.object(host_work, "TEST_TEMP", root / "owned"), \
                             patch.object(release_speed.release_check, "chrome_path", return_value="chrome"), \
                             patch.object(release_speed.release_check, "playwright_path", return_value=str(playwright)), \
-                            patch.object(release_speed, "archive", return_value="archive"), \
+                            patch.object(release_speed, "archive_digests", return_value=("archive", "seed")), \
                             patch.object(release_speed, "steps", return_value={"base": {}, "candidate": {}}), \
                             patch.object(release_speed.subprocess, "check_output", return_value="node"), \
                             patch.object(release_speed.subprocess, "run", side_effect=run), \
@@ -356,8 +356,8 @@ class SpeedGateCase(unittest.TestCase):
             self.assertNotEqual(release_speed.runtime_trees(repo, tools), live_trees)
 
             def archive(commit_id):
-                return release_speed.archive(repo, commit_id, repo / ("src-" + commit_id),
-                                             repo / (commit_id + ".tar"))
+                return release_speed.archive_digests(repo, commit_id, repo / ("src-" + commit_id),
+                                                     repo / (commit_id + ".tar"))
 
             docs_archive = archive(docs)
             self.assertEqual(archive(live), docs_archive)
@@ -368,10 +368,54 @@ class SpeedGateCase(unittest.TestCase):
             git("commit", "-qm", "Filter a file at archive time")
             filtered = git("rev-parse", "HEAD")
             self.assertEqual(release_speed.runtime_trees(repo, filtered), live_trees)
-            self.assertNotEqual(archive(filtered), docs_archive)
+            filtered_archive, filtered_seed = archive(filtered)
+            self.assertNotEqual(filtered_archive, docs_archive[0])
+            self.assertEqual(filtered_seed, docs_archive[1])
+            (repo / ".gitattributes").write_text("aim_next/fixture export-ignore\n")
+            git("add", ".gitattributes")
+            git("commit", "-qm", "Filter a seed input")
+            seed_filtered = git("rev-parse", "HEAD")
+            self.assertEqual(release_speed.runtime_trees(repo, seed_filtered), live_trees)
+            self.assertNotEqual(archive(seed_filtered)[1], docs_archive[1])
 
 
 class SpeedSeedCase(unittest.TestCase):
+    def test_seed_only_imports_and_reads_only_core_and_recipe_sources(self):
+        with TemporaryDirectory(prefix="speed-seed-closure-") as folder:
+            root = Path(folder).resolve()
+            proof = """
+import os
+from pathlib import Path
+import runpy
+import sys
+from urllib.parse import unquote, urlsplit
+
+script, checkout, board = map(Path, sys.argv[1:])
+sys.pycache_prefix = str(board.parent / "bytecode")
+recipe = {script, checkout / "tests/fixtures/scale_1250.py", checkout / "tests/fixtures/scale_history.py"}
+
+def require_seed_input(path):
+    if isinstance(path, (str, bytes, os.PathLike)):
+        name = os.fsdecode(path)
+        actual = Path(unquote(urlsplit(name).path) if name.startswith("file:") else name).resolve()
+        if actual.is_relative_to(checkout) and not (actual.is_relative_to(checkout / "aim_next") or actual in recipe):
+            raise AssertionError(f"Seed-only used a non-seed input {actual}")
+
+def track(event, arguments):
+    if event in ("open", "sqlite3.connect"):
+        require_seed_input(arguments[0])
+
+sys.addaudithook(track)
+sys.argv = [str(script), str(checkout), str(board), "--seed-only", "--routine", "--quick"]
+runpy.run_path(str(script), run_name="__main__")
+for module in tuple(sys.modules.values()):
+    require_seed_input(getattr(module, "__file__", None))
+"""
+            run = subprocess.run([sys.executable, "-I", "-B", "-c", proof, str(release_speed.FIXTURE),
+                                  str(release_speed.HARNESS), str(root / "seed")], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(run.stdout)["messages"], 402)
+
     def test_only_the_pristine_snapshot_reaches_independent_copies(self):
         with TemporaryDirectory(prefix="speed-seed-test-") as folder:
             root = Path(folder).resolve()
@@ -380,16 +424,37 @@ class SpeedSeedCase(unittest.TestCase):
             board = root / "original"
 
             def fixture(target, *args):
+                freeze_time = """
+from itertools import count
+import runpy
+import sys
+import time
+import uuid
+time.time = lambda: 1797032200.0
+if "--copy-from" not in sys.argv:
+    identifiers = count(1 << 120)
+    uuid.uuid4 = lambda: uuid.UUID(int=next(identifiers))
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
                 return json.loads(subprocess.check_output(
-                    [sys.executable, "-B", str(release_speed.FIXTURE), str(release_speed.HARNESS),
-                     str(target), "--quick", "--routine", "--seed-only", *map(str, args)], text=True))
+                    [sys.executable, "-I", "-B", "-c", freeze_time, str(release_speed.FIXTURE),
+                     str(release_speed.HARNESS), str(target), "--quick", "--routine", "--seed-only", *map(str, args)],
+                    text=True))
 
             def metadata(board):
                 with closing(sqlite3.connect((board / "instance.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
                     return dict(db.execute("SELECT key,value FROM metadata"))
 
+            def contents(board):
+                with closing(sqlite3.connect((board / "instance.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+                    authority = ("authority_id", "authority_epoch", "authority_path")
+                    lines = tuple(f"INSERT INTO \"metadata\" VALUES('{field}'," for field in authority)
+                    return sorted(row for row in db.iterdump() if not row.startswith(lines))
+
             shape = fixture(board)
-            key = {"commit": "a" * 40, "recipe": "b" * 64, "archive": "c" * 64}
+            self.assertEqual(fixture(root / "fresh"), shape)
+            key = {"commit": "a" * 40, "recipe": "b" * 64, "seed_archive": "c" * 64}
             with release_speed_seed.for_deploy(cache) as seeds:
                 seeds.save(board, key, 51000)
                 self.assertFalse(seeds.latest.exists())
@@ -403,8 +468,8 @@ class SpeedSeedCase(unittest.TestCase):
                 raw = root / "unpacked"
                 raw.mkdir()
                 self.assertEqual(seeds.unpack(seeds.latest, raw, key), 51000)
-                for field in key:
-                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "checkout or recipe"):
+                for field in ("seed_archive", "recipe"):
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "different seed inputs or recipe"):
                         seeds.unpack(seeds.latest, raw, dict(key, **{field: "wrong"}))
                 for side in ("base", "candidate"):
                     target = root / side
@@ -413,8 +478,75 @@ class SpeedSeedCase(unittest.TestCase):
                     self.assertNotIn("tab_performance:reader:test", copied)
                     self.assertEqual(copied["authority_path"], str(target / "control/authority.json"))
                     self.assertNotEqual(copied["authority_id"], metadata(board)["authority_id"])
+                    self.assertEqual(contents(target), contents(root / "fresh"))
                 self.assertNotEqual(metadata(root / "base")["authority_id"], metadata(root / "candidate")["authority_id"])
             self.assertEqual(list(cache.glob("speed-seed-*")), [])
+
+    def test_matching_inputs_copy_the_retained_seed_on_both_sides(self):
+        with TemporaryDirectory(prefix="speed-seed-reuse-") as folder:
+            root = Path(folder)
+            runs = []
+
+            def board(checkout, destination, source=None):
+                runs.append((checkout, source is not None))
+                destination.mkdir()
+                for name in release_speed_seed.FILES:
+                    (destination / name).write_bytes((source / name).read_bytes() if source else b"pristine")
+
+            with release_speed_seed.for_deploy(root) as seeds:
+                base, candidate = "a" * 40, "b" * 40
+                live, next_ = root / "live", root / "next"
+                core = {"live": "c" * 64, "candidate": "c" * 64}
+                check = dict(base=base, candidate=candidate, recipe="recipe", seed_board=board)
+                cold = release_speed.prepare_seeds(seeds, root / "cold", live, next_, core, **check, reuse=True)
+                self.assertEqual(runs, [(live, False), (next_, True)])
+                self.assertEqual(cold["boards"]["candidate"]["source"], "paired")
+                seeds.publish(candidate, cold["candidate_key"], {"recipe": "recipe"})
+                before = seeds.latest.read_bytes()
+                runs.clear()
+
+                warm = release_speed.prepare_seeds(seeds, root / "warm", live, next_, core, **check, reuse=True)
+                self.assertEqual(runs, [(live, True), (next_, True)])
+                self.assertEqual([side["source"] for side in warm["boards"].values()], ["retained", "retained"])
+                self.assertFalse(seeds.candidate.exists())
+                self.assertEqual(seeds.latest.read_bytes(), before)
+
+                core["candidate"] = "d" * 64
+                runs.clear()
+                changed = release_speed.prepare_seeds(seeds, root / "changed", live, next_, core, **check, reuse=True)
+                self.assertEqual(runs, [(live, True), (next_, False)])
+                self.assertEqual(changed["boards"]["candidate"]["action"], "seeded")
+                runs.clear()
+                repeat = release_speed.prepare_seeds(seeds, root / "repeat", live, next_, core, **check,
+                                                     reuse=True, retain=False)
+                self.assertEqual(runs, [(live, True), (next_, True)])
+                self.assertEqual(repeat["boards"]["candidate"]["source"], "captured")
+                runs.clear()
+                trial = release_speed.prepare_seeds(seeds, root / "unqualified", live, next_, core, **check,
+                                                    reuse=False, retain=False)
+                self.assertEqual(runs, [(live, False), (next_, False)])
+                self.assertEqual([side["action"] for side in trial["boards"].values()], ["seeded", "seeded"])
+
+    def test_an_optional_qualification_failure_keeps_the_completed_first_pair(self):
+        check = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
+        reading = {"name": speed_checks.STEP, "passed": True, "series": {check["source"]: [1, 1, 1]}}
+        tools = {"speed": "same"}
+        first = {"commit": "candidate", "tools": tools, "steps": [reading], "finished_at": "finish",
+                 "archives": {"live": "a" * 64, "candidate": "a" * 64},
+                 "base": {"commit": "base", "tools": tools, "steps": [reading]},
+                 "speed_seed": {"boards": {side: {"action": "seeded", "ms": 4, "capture_ms": 1}
+                                           for side in ("base", "candidate")}}}
+        seeds = mock.Mock()
+        seeds.proof.return_value = None
+        failures = (subprocess.TimeoutExpired("probe", 1), release_speed.release_check.Refused("Browser unavailable"))
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__), \
+                    patch.object(release_speed, "measure", side_effect=[deepcopy(first), failure]) as measure, \
+                    patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
+                result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check], seeds=seeds)
+            self.assertEqual(measure.call_count, 2)
+            self.assertEqual(result["speed_seed"]["qualification"]["status"], "unavailable")
+            self.assertNotIn("qualification_proof", result["speed_seed"])
 
     def test_a_damaged_retained_seed_falls_back_to_fresh_boards(self):
         with TemporaryDirectory(prefix="speed-seed-miss-") as folder:

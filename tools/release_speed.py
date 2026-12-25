@@ -48,26 +48,33 @@ def seed_fixture(checkout, board, source=None, *, env=None, lease=()):
         raise ValueError("The speed fixture could not be prepared: %s" % result.stderr.strip()[-1200:])
 
 
-def prepare_seeds(seeds, browser, live, next_, archives, *, base, candidate, recipe,
+def prepare_seeds(seeds, browser, live, next_, seed_archives, *, base, candidate, recipe,
                   reuse, qualify=False, retain=True, seed_board=None):
     seed_board = seed_fixture if seed_board is None else seed_board
     browser.mkdir()
-    keys = {"base": {"commit": base, "archive": archives["live"], "recipe": recipe},
-            "candidate": {"commit": candidate, "archive": archives["candidate"], "recipe": recipe}}
+    keys = {"base": {"commit": base, "seed_archive": seed_archives["live"], "recipe": recipe},
+            "candidate": {"commit": candidate, "seed_archive": seed_archives["candidate"], "recipe": recipe}}
+    same_inputs = seed_archives["live"] == seed_archives["candidate"]
     actions = {}
     for side, checkout in (("base", live), ("candidate", next_)):
         board = browser / (side + "-fixture")
+        capture = seeds.base if side == "base" else seeds.candidate
         started = monotonic()
-        bundle = (seeds.latest if reuse and side == "base" else
-                  seeds.candidate if qualify and side == "candidate" else None)
+        bundle = None
+        # A timing confirmation can decide the release. Until the recipe
+        # qualifies, only the separate observational comparison may copy.
+        if qualify or (reuse and not retain and capture.is_file()):
+            bundle = capture
+        elif reuse and (side == "base" or same_inputs):
+            bundle = seeds.latest
         miss = None
         if bundle is not None:
             try:
                 with TemporaryDirectory(prefix="read-", dir=browser) as directory:
                     seeded = seeds.unpack(bundle, Path(directory), keys[side])
                     seed_board(checkout, board, Path(directory))
-                copied = elapsed_ms(started)
-                actions[side] = {"action": "copied", "ms": copied, "original_seed_ms": seeded}
+                actions[side] = {"action": "copied", "ms": elapsed_ms(started), "original_seed_ms": seeded,
+                                 "source": "captured" if bundle == capture else "retained"}
                 continue
             except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
                 if qualify:
@@ -75,16 +82,28 @@ def prepare_seeds(seeds, browser, live, next_, archives, *, base, candidate, rec
                 miss = str(error)
                 if board.exists():
                     shutil.rmtree(board)
-        started = monotonic()
-        seed_board(checkout, board)
-        actions[side] = {"action": "seeded", "ms": elapsed_ms(started)}
+        if side == "candidate" and reuse and same_inputs:
+            started = monotonic()
+            try:
+                seed_board(checkout, board, browser / "base-fixture")
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                miss = str(error)
+                if board.exists():
+                    shutil.rmtree(board)
+            else:
+                actions[side] = {"action": "copied", "ms": elapsed_ms(started), "source": "paired",
+                                 "original_seed_ms": actions["base"].get("original_seed_ms", actions["base"]["ms"])}
+        if side not in actions:
+            started = monotonic()
+            seed_board(checkout, board)
+            actions[side] = {"action": "seeded", "ms": elapsed_ms(started)}
         if miss is not None:
             actions[side]["cache_miss"] = miss
-        if side == "candidate" and retain:
-            capture = monotonic()
+        if retain:
+            started = monotonic()
             try:
-                seeds.save(board, keys[side], actions[side]["ms"])
-                actions[side]["capture_ms"] = elapsed_ms(capture)
+                seeds.save(board, keys[side], actions[side].get("original_seed_ms", actions[side]["ms"]), capture=capture)
+                actions[side]["capture_ms"] = elapsed_ms(started)
             except (OSError, ValueError, tarfile.TarError) as error:
                 actions[side]["capture_error"] = str(error)
     return {"boards": actions, "candidate_key": keys["candidate"]}
@@ -178,24 +197,34 @@ def steps(report):
 
 
 def archive(repo, commit, destination, tarball):
+    return archive_digests(repo, commit, destination, tarball)[0]
+
+
+def archive_digests(repo, commit, destination, tarball):
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Speed compares two full commit ids")
     destination.mkdir()
     with tarball.open("wb") as out:
         subprocess.run(["git", "-C", str(repo), "archive", commit, *RUNTIME_TREES], stdout=out, check=True)
-    fingerprint = sha256()
+    fingerprint, seed = sha256(), sha256()
     # Git's tar headers carry commit-specific times and the commit ID. The
     # comparison uses the paths, modes, link targets and bytes the fixture reads.
     with tarfile.open(tarball, "r") as snapshot:
         for member in snapshot:
-            fingerprint.update(json.dumps([member.name, member.type.decode("ascii"), member.mode,
-                                           member.linkname, member.size]).encode("ascii") + b"\0")
+            seed_input = member.name == "aim_next" or member.name.startswith("aim_next/")
+            header = json.dumps([member.name, member.type.decode("ascii"), member.mode,
+                                 member.linkname, member.size]).encode("ascii") + b"\0"
+            fingerprint.update(header)
+            if seed_input:
+                seed.update(header)
             if member.isfile():
                 with snapshot.extractfile(member) as source:
                     for block in iter(lambda: source.read(64 * 1024), b""):
                         fingerprint.update(block)
+                        if seed_input:
+                            seed.update(block)
     subprocess.run(["/usr/bin/tar", "-xf", str(tarball), "-C", str(destination)], check=True)
-    return fingerprint.hexdigest()
+    return fingerprint.hexdigest(), seed.hexdigest()
 
 
 @host_work.comparison()
@@ -216,14 +245,16 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
         try:
             (scratch / host_work.SPEED_SCRATCH).touch(mode=0o600, exist_ok=False)
             live, next_ = scratch / "live", scratch / "candidate"
-            archives = {"live": archive(repo, base, live, scratch / "live.tar"),
-                        "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
+            digests = {"live": archive_digests(repo, base, live, scratch / "live.tar"),
+                       "candidate": archive_digests(repo, candidate, next_, scratch / "candidate.tar")}
+            archives = {side: digest[0] for side, digest in digests.items()}
+            seed_archives = {side: digest[1] for side, digest in digests.items()}
             harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
             browser_evidence = scratch / "browser"
             receipt = browser_evidence / "speed.json"
             # Preparation and the browser hold the same owned-temp lease.
             seed_board = partial(seed_fixture, env=test_env, lease=lease)
-            seeded = prepare(browser_evidence, live, next_, archives, seed_board=seed_board) if prepare is not None else None
+            seeded = prepare(browser_evidence, live, next_, seed_archives, seed_board=seed_board) if prepare is not None else None
             try:
                 with (evidence / "browser.log").open("w") as log:
                     cleanup = False
@@ -362,13 +393,12 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
         detail = first["speed_seed"]
         detail["qualification"] = {"status": "previously-qualified" if qualified else "awaiting-comparison"}
         detail["saved_ms"] = sum(
-            pair["speed_seed"]["boards"]["base"].get("original_seed_ms", 0)
-            - pair["speed_seed"]["boards"]["base"]["ms"]
+            board["original_seed_ms"] - board["ms"]
             for pair in (first, replay) if pair is not None
-            and pair["speed_seed"]["boards"]["base"]["action"] == "copied")
+            for board in pair["speed_seed"]["boards"].values() if board["action"] == "copied")
         if replay is not None:
             detail["confirmation"] = {key: replay["speed_seed"][key] for key in ("boards", "pair_ms")}
-        if not qualified and seeds.latest.is_file() and "capture_ms" in detail["boards"]["candidate"]:
+        if not qualified and all("capture_ms" in board for board in detail["boards"].values()):
             try:
                 copied = measure(repo, base, candidate, evidence / "seed-qualification", instance=instance,
                                  prepare=partial(prepare, reuse=True, qualify=True))
@@ -378,7 +408,8 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
                                            **{key: copied["speed_seed"][key] for key in ("boards", "pair_ms")}}
                 if not differences:
                     detail["qualification_proof"] = proof
-            except SeedUnavailable as error:
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+                    release_check.Refused) as error:
                 detail["qualification"] = {"status": "unavailable", "reason": str(error)}
         detail["elapsed_ms"] = elapsed_ms(started)
     return result
