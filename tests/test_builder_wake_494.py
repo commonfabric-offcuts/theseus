@@ -57,8 +57,8 @@ class BuilderWakeCase(QueueWakeFixture):
         args = {"body": "Is the fixture ready?", "intent": "ask", "addressees": [actor]}
         if actor == "owner":
             args["ask_wait"] = {"root_id": None, "cover_revision": 0, "questions": [{
-                "actor_id": actor, "text": args["body"], "options": [], "default": None,
-                "reason": "This fixture requests a factual answer.",
+                "actor_id": actor, "text": args["body"], "options": ["Proceed", "Wait"], "default": "Wait",
+                "reason": None,
             }]}
         self.committed(self.command("message.post", args, {"topic_id": "t-queue"}, actor=BUILDER))
 

@@ -2966,7 +2966,8 @@ test('an outcome page does not list what waits on the reader, even as attention 
 });
 
 test('the Outcomes home lists what waits on the reader, and follows each new attention answer', async () => {
-  const f = fixture('https://fixture/');
+  let now = 0;
+  const f = fixture('https://fixture/', { performance: { now: () => now } });
   f.inject({ api: f.api, bootstrap: f.bootstrap });
   pickerApi(f);
   let waiting = [{ id: 't7', title: 'First', title_truncated: false, note: '', state_by: 'fable', state_ms: null }];
@@ -2985,6 +2986,7 @@ test('the Outcomes home lists what waits on the reader, and follows each new att
   await settle();
   assert.deepEqual(titles(), ['Second', 'First'], 'a commit brings the new list');
   assert.equal(f.get('waiting-on-you').hidden, false);
+  now += 1000;
   waiting = [];
   for (const listener of live.listeners) listener({ kind: 'commit', seq: 10 });
   await settle();
@@ -10293,4 +10295,59 @@ test('1609 Conversation cover menus offer only the recipient timer and drop stal
   pressBoth();
   assert.equal(menus.length, 2);
   assert.deepEqual(writes, [['start', 'ask'], ['wake', 'ask', 9000]]);
+});
+
+test('1743 personal marks leave the change pass immediately, retry quietly and let visibility take the foreground', async () => {
+  let at = 0;
+  const jobs = new Map(), reads = [], first = defer();
+  const f = fixture('https://fixture/?topic=t1', {
+    performance: { now: () => at },
+    setTimeout(fn, delay) { jobs.set(fn, at + delay); return fn; }, clearTimeout(fn) { jobs.delete(fn); },
+  });
+  const page = { instance_id: 'fixture', topic_id: f.topic.id, items: [], next_cursor: null };
+  f.api.view = async (name, args, options) => {
+    reads.push([name, at, options.readClass]);
+    if (reads.length === 2) return first.promise;
+    if (reads.length === 3) return { error: { code: 'SERVER_BUSY' } };
+    return page;
+  };
+  const load = cause => f.runObservation("loadMarks('" + cause + "')");
+  const advance = async ms => {
+    at += ms;
+    for (const [fn, when] of [...jobs]) if (when <= at) { jobs.delete(fn); fn(); }
+    await drain();
+  };
+  await load('initial');
+  for (let n = 0; n < 30; n++) load(n % 2 ? 'commit' : 'recorded');
+  await drain();
+  assert.deepEqual(reads, [['marks', 0, 'foreground'], ['marks', 0, 'background']]);
+  assert.equal(await load('commit'), true);
+  first.resolve(page); await advance(999);
+  assert.equal(reads.length, 2);
+  await advance(1); await advance(999); assert.equal(reads.length, 3);
+  await advance(1);
+  assert.deepEqual(reads.slice(2), [['marks', 1000, 'background'], ['marks', 2000, 'background']]);
+  load('commit'); await load('visibility');
+  assert.deepEqual(reads.at(-1), ['marks', 2000, 'foreground']);
+  await advance(2000); assert.equal(reads.length, 5);
+  load('commit'); await drain(); load('recorded');
+  f.runObservation('retired = new Map()');
+  await advance(2000); assert.equal(reads.length, 6);
+});
+
+test('1743 a topic without a live stream still restores marks immediately when it becomes visible', async () => {
+  const f = fixture(), base = f.api.view, reads = [];
+  f.api.view = async (name, args, options) => {
+    if (name !== 'marks') return base(name, args, options);
+    reads.push([options.openingTrigger, options.readClass]);
+    return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
+  };
+  await f.initialize(); await drain();
+  assert.equal(f.runObservation('Boolean(live)'), false);
+  const listeners = f.events.filter(([kind, name]) => kind === 'document-handler' && name === 'visibilitychange').map(([, , fn]) => fn);
+  assert.ok(listeners.length);
+  const before = reads.length;
+  for (const listener of listeners) listener({ type: 'visibilitychange' });
+  await drain();
+  assert.deepEqual(reads.slice(before), [['visibility', 'foreground']]);
 });

@@ -396,6 +396,48 @@ Check the tool catalog in Kalyan’s normal turn and verify that his Gmail
 draft tool still creates a draft. Verify one live send only after the
 operator authorizes the message and its recipients.
 
+### Private iMessage replies
+
+This route ships unconfigured. It needs the separately consented
+[dedicated reader](../tools/dedicated-replies/README.md) and its two-login
+spool. Deployment supplies no enrollment, permissions, profile or running
+receiver. The following describes the interface for authorized provisioning.
+
+* The local operator calls `aim_next.imessage_intake.configure(store,
+  relay=..., assistant=..., topic=...)` with a new relay ID and an active
+  internal agent who can read the open topic. This binds one route in
+  instance metadata. Repeating the same binding is safe. A different binding
+  is refused. No agent command or web route sets it.
+* The operator provisions a private v2 profile for that disabled relay with
+  `profile_bytes` and the instance's pinned authority. Ordinary profile
+  validation intentionally refuses it. The hosted receiver runs
+  `/usr/bin/python3 -I -B tools/imessage_replies.py --profile RELAY_PROFILE watch`.
+  It registers a directory watch before scanning on startup and rechecks at
+  least once a minute. It reads the consent lease and event file metadata
+  only. An enabled lease and a safe file allow one private ID notice.
+* Only the bound assistant uses
+  `/usr/bin/python3 -I -B tools/imessage_replies.py --profile ASSISTANT_PROFILE read GUID`.
+  Fix the executable, mode and profile in the operator's tool definition.
+  The sole input is an uppercase event UUID from a private wake. Successful
+  stdout is the private, untrusted JSON event. Never log it or treat its text
+  as authority. There is no path, search, send, skip or proposal option.
+  The tool checks the lease generation against the wake before opening the
+  event, then checks the embedded generation, schema, file identity and lease
+  again. A changed file or digest is quarantined. A refusal returns no text.
+* The trusted consumer uses `Intake.fetch(guid)` before `Intake.process(guid)`
+  for a deliberate durable skip, or passes `destination` and a trusted
+  `propose(db, destination, event)` writer to `process`. The writer must record
+  the private proposal in that transaction and return its ID. It must perform
+  no external effects. Intake itself provides no proposal writer. The
+  assistant and source GUID identify the operation. Changing the destination
+  or digest conflicts with that operation. The receipt writer reads back the
+  committed decision before publishing the bare ASCII ID. A restart repairs
+  a missing receipt without fetching text. Only the reader removes events.
+  The receiver cleans up their receipts once the corresponding files are gone.
+
+These checks scope the tools. As with other local profiles, they cannot
+isolate programs with unrestricted access to the same login's files.
+
 ### Approved iMessage sender
 
 The hosted account runs `tools/imessage_send_mcp.py` on `/usr/bin/python3`.

@@ -102,8 +102,8 @@ class OwnerWaitNoticeCase(Fixture):
                                            "kind": "preview"})
         question = "Can you also check the title?"
         ask_wait = {"root_id": root, "cover_revision": self.shown(root)["cover_revision"],
-                    "questions": [{"actor_id": "owner", "text": question, "options": [], "default": None,
-                                   "reason": "The title needs a free-text answer"}]}
+                    "questions": [{"actor_id": "owner", "text": question, "options": ["Proceed", "Wait"], "default": "Wait",
+                                   "reason": None}]}
         with mock.patch("aim_next.conversation._now_ms", return_value=start + owner_wait_notices.DAY_MS):
             ask = self.post(question, actor="agent-a", reply_to=root, intent="ask",
                             addressees=["owner"], ask_wait=ask_wait)

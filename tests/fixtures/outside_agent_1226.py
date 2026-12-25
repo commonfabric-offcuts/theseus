@@ -132,8 +132,7 @@ class OutsideFixture:
                 "body": body, "intent": "ask", "addressees": [OWNER],
                 "divergence_reason": "Isolated browser fixture",
                 "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
-                    {"actor_id": OWNER, "text": body, "options": [], "default": None,
-                     "reason": "Needs the topic owner’s answer."},
+                    {"actor_id": OWNER, "text": body, "options": ["Proceed", "Wait"], "default": "Wait", "reason": None},
                 ]},
             }, {"topic_id": TOPIC}, sender=self.agent, scoped=external)
             shown = self.store().view(OWNER, "dossier_cover", {"message_id": answer["message_id"]})

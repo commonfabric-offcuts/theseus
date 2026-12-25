@@ -9,6 +9,7 @@ import time
 
 sys.path.insert(0, str(Path.cwd() / "tests" / "fixtures"))
 from team_page import TeamPreview, server_for_profile, write_profile
+from tests.historical_fixture import legacy_open_ask
 
 
 def seed(case):
@@ -29,8 +30,10 @@ def seed(case):
                              {"actor_id": "owner", "text": words, "options": options or [],
                               "default": options[0] if options else None, "reason": None if options else "Please confirm."}]})
 
+    with legacy_open_ask(case.store):
+        plain = agent("Can you record the final attendance?", -5 * 3600000)
     return {
-        "plain": agent("Can you record the final attendance?", -5 * 3600000),
+        "plain": plain,
         "options": agent("Which poster should we use?", 1, ["Oak", "Elm"]),
         "go": agent("Can I publish the opening hours?", 2, go=True),
         "short": case.post("Please collect the posters.", ms=now + 3, actor="artist", intent="ask",
