@@ -169,10 +169,17 @@ try {
         page = await context.newPage();
         await page.goto(new URL(savedLink, origin).href);
         const answered = page.locator('#messages [data-dossier="' + second + '"][data-fold="folded"]');
-        await answered.locator('.stack-head:focus.waiting-landing').waitFor();
+        const header = answered.locator('.stack-head:focus.waiting-landing');
+        await header.waitFor();
         assert.equal(await page.locator('#reader[open]').count(), 0);
+        const gap = await header.evaluate(async node => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const tabs = document.querySelector('.topic-header-bar');
+          return node.getBoundingClientRect().top - tabs.getBoundingClientRect().bottom;
+        });
         await shot('answered');
-        results.push({ width, gesture: 'answered', id: second, target: 'header' });
+        results.push({ width, gesture: 'answered', id: second, target: 'header', gap });
+        assert.ok(gap >= -1 && gap <= 24, 'answered header should be just below the pinned tabs, gap ' + gap);
       }
       assert.deepEqual(writes, []);
       results.push({ width, inline: map, subtitle: name, answered: phone, writes });

@@ -44,6 +44,8 @@ function fixture({ row = true, visible = true, height = 330, projected = 'ask', 
     dossierSection: root => root === 'root' ? section : null,
     stackFeed: { landingEntry: () => card, foldForCover: id => calls.push(['fold', id]) },
     dossierHandle: node => node === section ? target('header', true) : null,
+    roomy: null, $: id => id,
+    landDossierAnchor: (list, node, top, saved) => calls.push([list, node.name, top, saved]),
     releaseTopArrivals() {}, anchorHold: null,
     opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
     revealLanding: node => calls.push('reveal ' + node.name),
@@ -64,7 +66,8 @@ test('1719 a folded visit targets the cover, an uncovered visible Ask, or the he
     [{ row: false, visible: false }, 'header'], [{ row: false, projected: 'other' }, 'header']]) {
     const f = fixture(options);
     assert.equal(await f.jump(true), true);
-    assert.deepEqual(f.calls, [['fold', 'ask'], 'focus ' + name, 'reveal ' + name, ['anchor', true], 'light ' + name]);
+    const reveal = name === 'header' ? ['messages', 'header', 64, false] : 'reveal ' + name;
+    assert.deepEqual(f.calls, [['fold', 'ask'], 'focus ' + name, reveal, ['anchor', true], 'light ' + name]);
   }
 });
 

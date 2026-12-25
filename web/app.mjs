@@ -5866,12 +5866,14 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     if (foldCover) stackFeed.foldForCover(id);
     const section = covered ? null : dossierSection(root);
     let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let atHeader = false;
     if (foldCover && !target?.getClientRects().length) {
       // An unframed Ask can already be visible in the folded view. Never
       // expand the Record or substitute another reply for a missing Ask.
       const entry = stackFeed.landingEntry(id);
       // A folded opening can keep a zero-height box after it is answered.
-      target = entry?.dataset.id === id && entry.getBoundingClientRect().height > 0 ? entry : dossierHandle(section);
+      atHeader = entry?.dataset.id !== id || entry.getBoundingClientRect().height <= 0;
+      target = atHeader ? dossierHandle(section) : entry;
       if (!target?.getClientRects().length) return false;
     }
     if (!target?.getClientRects().length) {
@@ -5883,7 +5885,11 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     feedAddresses.set(target, { serial, windowRequest });
-    revealLanding(target);
+    if (atHeader) {
+      // A short header at the bottom leaves the previous dossier in view.
+      if (roomy) { roomy(); roomy = null; }
+      landDossierAnchor($('messages'), target, feedViewportTop() + 16, false);
+    } else revealLanding(target);
     rememberListAnchor(true);
     lightWaitingCard(target);
     return true;
