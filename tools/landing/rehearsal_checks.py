@@ -150,3 +150,14 @@ def migrate(db_path, instance_id, binding, target, original_tables):
     finally:
         store._connect = connect
     return result, sorted(written), sorted(replaced)
+
+
+if __name__ == "__main__":
+    # Match the isolated rehearsal launchers without importing the kit's
+    # Core into land.py, which must load the verified deploy guard.
+    import sys
+
+    worktree, guard = sys.argv[1:]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    check_runtime(Path(worktree))
+    check_runtime(Path(guard))
