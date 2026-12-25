@@ -519,12 +519,101 @@ def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, iden
                    options["revision"], identity=identity)
 
 
-def clear_restored_gate(folder, spec, recorder, archive_ref):
-    """Release the admitted reservation of a preserved merge stopped before Combine."""
+def _recovery_receipt(path, *fields, first=False):
+    """A worker still writing its evidence must leave recovery closed."""
+    if not path.is_file():
+        raise Refused(f"Missing recovery evidence at {path}")
+    try:
+        text = path.read_text()
+        value = json.JSONDecoder().raw_decode(text)[0] if first else json.loads(text)
+    except (OSError, ValueError) as error:
+        raise Refused(f"Cannot read recovery evidence at {path}") from error
+    if path.suffix == ".exit":
+        if type(value) is not int or not 0 <= value <= 255:
+            raise Refused(f"Invalid worker exit at {path}")
+    elif not isinstance(value, dict) or any(key not in value for key in fields):
+        raise Refused(f"Incomplete recovery evidence at {path}")
+    return value
+
+
+def _stopped_checks(folder, spec, recorder, merge, offer):
+    """Identify the failed deployment and the exact release that entered it."""
+    start = _recovery_receipt(folder / "DEPLOY-START.json", "attempt")
+    if not isinstance(start["attempt"], str):
+        raise Refused("Missing deployment attempt")
+    attempt = Path(start["attempt"]).resolve()
+    if (attempt.parent != folder / "attempts" or str(attempt) != start["attempt"]
+            or any(start.get(k) != spec[k] for k in ("release", "base", "source", "tree"))
+            or start.get("merge") != merge or _recovery_receipt(attempt / "node-suite.exit") != 0
+            or _recovery_receipt(attempt / "land.exit") == 0):
+        raise Refused("The failed worker did not exit on this group's deployment")
+    deploy = folder / "deploy"
+    before_reading = {"00-train.json", "00-release-check.json", "00-admission.json", "00-plan.json",
+                      "01-live.json", "02-checkout.json", "02-admission.json", "02-speed.json", "release-speed"}
+    if (not (folder / "MERGED.json").is_file() or (folder / "DEPLOY-END.json").exists()
+            or not deploy.is_dir() or any(p.name not in before_reading for p in deploy.iterdir())):
+        raise Refused("The saved evidence does not stop before readings and cutover")
+    checkout = _recovery_receipt(deploy / "02-checkout.json", "head", "target", "tracked_changes", "fast_forward")
+    speed = _recovery_receipt(deploy / "02-speed.json", "live", "candidate")
+    stop = _recovery_receipt(folder / "STOP.json", "phase", "error")
+    reason = speed.get("refused")
+    if ((checkout["head"], checkout["target"], checkout["tracked_changes"]) != (spec["base"], merge, "")
+            or checkout["fast_forward"] is not True or (speed["live"], speed["candidate"]) != (spec["base"], merge)
+            or not isinstance(reason, str) or not reason or "held" in speed or "gate" in speed
+            or stop["phase"] != "deploy"
+            or stop["error"] != f"the release speed check could not compare the candidate: {reason}; nothing was stopped"[:4000]):
+        raise Refused("Expected a speed comparison failure before cutover on this merge")
+    observed = _recovery_receipt(folder / "ITEM-STAGE-PREDEPLOY.json", "item", first=True)["item"]
+    proof = _recovery_receipt(folder / "ORDINARY-GROUP.json")
+    if (proof != dict(offer_message_id=offer["message_id"], parents=[spec["base"], spec["source"]],
+                      merge_commit=merge, plan_revision=offer["plan_revision"])
+            or decisions.ordinary_group_transfer_refusal(observed, spec, merge, offer)
+            or observed["piece"]["source_piece_ids"] != spec["source_piece_ids"]
+            or observed["piece"]["landing_offer"]["recipient"] != recorder.settings["seat"]
+            or (observed.get("stage") or {}).get("stage_id") != "checks"):
+        raise Refused("The deployment must name the admitted release in Checks")
+    workspace = recorder.settings["workspace"]
+    readings = recorder.view("check_readings", {"workspace_id": workspace, "limit": 1})
+    if readings["workspace_id"] != workspace or any(
+            reading["commit"] == merge for check in readings["checks"] for reading in check["readings"]):
+        raise Refused("Cannot confirm that the stopped merge has no recorded reading")
+    piece = observed["piece"]
+    return dict(attempt=str(attempt), release=spec["release"], piece_id=piece["id"], started_ms=piece["started"]["ms"],
+                checks_ms=observed["stage"]["entered_ms"], refused=reason, placements=[])
+
+
+def _restored_placement(item, number, spec, merge, stopped):
+    pieces = item["pieces"]
+    release = pieces[-1] if pieces else {}
+    history = release.get("stages_so_far") or []
+    last = history[-1] if history else {}
+    if (item["number"] != number or item["section"] != "now" or item["piece"] or item["stage"] or item["shipped"]
+            or release.get("id") != stopped["piece_id"] or release["kind"] != "release"
+            or release["commit"] != merge or release["topic"]["id"] != spec["topic"]
+            or release["source_piece_ids"] != spec["source_piece_ids"] or release["items"] != []
+            or release["release_number"] is not None or release["stage"] is not None
+            or (last.get("stage_id"), last.get("entered_ms"), last.get("left_outcome"))
+            != ("checks", stopped["checks_ms"], "dropped")):
+        raise Refused(f"Item {number} must be unbound in Now after the same release closed as dropped in Checks")
+    placed = item["placed"]
+    moves = [event for event in item["events"] if event["kind"] == "moved"]
+    if len(moves) < 2:
+        raise Refused(f"Missing Drop and Undo for item {number}")
+    drop, undo = moves[-2:]
+    if ((placed["from_section"], placed["section"], placed["undo_of"], placed["event"])
+            != ("dropped", "now", drop["seq"], undo["seq"]) or undo["payload"].get("undo_of") != drop["seq"]
+            or (drop["payload"]["before"]["section"], drop["payload"]["after"]["section"]) != ("now", "dropped")
+            or not stopped["checks_ms"] <= drop["ms"] <= last["left_ms"] or undo["ms"] < drop["ms"]):
+        raise Refused(f"Item {number} must still be at the Undo of its release Drop")
+    return {"item": number, "drop": drop["seq"], "undo": undo["seq"]}
+
+
+def clear_restored_gate(folder, spec, recorder, archive_ref, *, after_checks=False):
+    """Release the admitted reservation of a preserved merge after a verified stop."""
     settings = recorder.settings
     if folder != group_folder(settings["work"], spec):
         raise Refused("Use the landing folder named by both ordered items")
-    if any((folder / name).exists() for name in ("COMBINE.json", "COMBINE-RECOVERED.json", "COMBINE-READBACK.json",
+    if not after_checks and any((folder / name).exists() for name in ("COMBINE.json", "COMBINE-RECOVERED.json", "COMBINE-READBACK.json",
                                                   "CHECKS-STAGE.json", "DEPLOY-START.json", "DEPLOY-END.json")):
         raise Refused("This group reached Combine or deploy. Read the existing receipts before recovery.")
     repo, remote, branch = settings["clone"], settings["remote"], settings["release_branch"]
@@ -549,7 +638,7 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
         raise Refused(str(error)) from error
     recorded = folder / "MERGED.json"
     if recorded.exists():
-        saved = json.loads(recorded.read_text())
+        saved = _recovery_receipt(recorded)
         if any(saved.get(key) != pr[key] for key in pr):
             raise Refused("The saved merge receipt disagrees with GitHub")
     offer, comparison = premerge_packet(folder, spec)
@@ -559,9 +648,12 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
             != list(zip(spec["items"], spec["source_piece_ids"]))):
         raise Refused("The saved admission does not name these two ordered sources")
     workspace = recorder.settings["workspace"]
+    stopped = _stopped_checks(folder, spec, recorder, merge, offer) if after_checks else None
     for number, piece_id in zip(spec["items"], spec["source_piece_ids"]):
         item = recorder.view("pipeline_item", {"workspace_id": workspace, "number": number})["item"]
-        if ((item.get("piece") or {}).get("id") != piece_id
+        if stopped:
+            stopped["placements"].append(_restored_placement(item, number, spec, merge, stopped))
+        elif ((item.get("piece") or {}).get("id") != piece_id
                 or (item.get("stage") or {}).get("stage_id") != "wait"):
             raise Refused(f"Item {number} no longer has its source piece in Wait")
     latest = recorder.view("releases", {"limit": 1})["items"]
@@ -576,10 +668,15 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
     proof = folder / f"GROUP-RESTORED-{merge}.json"
     seen = {"merge": merge, "parents": [spec["base"], spec["source"]], "tree": spec["tree"], "pr": pr,
             "refs": {archive_ref: merge, release_ref: spec["base"]}, "live": latest[0]["commit"], "items": spec["items"]}
+    if stopped:
+        seen["stopped_checks"] = stopped
     if not gate and not proof.exists():
+        if stopped:
+            raise Refused("No open reservation or saved proof of this recovery")
         return {"merge": merge, "changed": False}
-    saved = json.loads(proof.read_text()) if not gate else None
-    if saved is not None and any(saved[key] != value for key, value in seen.items()):
+    saved = _recovery_receipt(proof, "gate", "plan_revision") if not gate else None
+    if saved is not None and (("stopped_checks" in saved) != after_checks
+                              or any(saved.get(key) != value for key, value in seen.items())):
         raise Refused("The saved restored merge proof differs from the current evidence")
     reservation, revision = (saved["gate"], saved["plan_revision"]) if saved is not None else (gate, options["revision"])
     if (reservation["message_id"], reservation["base"], reservation["by"], revision) != (
@@ -588,6 +685,15 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
     command = "pipeline.release_group_merge_gate"
     args = {"action": "clear", "message_id": reservation["message_id"], "at_ms": reservation["at_ms"]}
     identity = f"restored-group:{merge}"
+    if stopped:
+        if (offer["recipient"] != settings["seat"] or type(reservation["at_ms"]) is not int
+                or not 0 < reservation["at_ms"] <= stopped["started_ms"]):
+            raise Refused("The reservation does not match the worker and time of the stopped release")
+        if gate:
+            _keep(proof, _json_bytes(dict(seen, gate=gate, plan_revision=revision)))
+        answer = recorder.recover_group_clear(args, revision, identity=identity, reserved=bool(gate))
+        _keep(folder / f"GROUP-RESTORED-{merge}.receipt.json", _json_bytes(answer))
+        return {"merge": merge, "changed": bool(gate)}
     if not gate:
         recorder.reconcile_group(command, args, revision, identity=identity)
         return {"merge": merge, "changed": False}
@@ -1511,6 +1617,8 @@ def main():
     recover_args = verbs.add_parser("recover-restored")
     recover_args.add_argument("folder", type=Path)
     recover_args.add_argument("--archive-ref", required=True)
+    recover_args.add_argument("--after-checks", action="store_true",
+                              help="verify a failed speed comparison and the dropped release's restored placements")
     pack_args = verbs.add_parser("pack")
     pack_args.add_argument("--repo", type=Path, required=True)
     pack_args.add_argument("--base", required=True)
@@ -1530,7 +1638,7 @@ def main():
             settings = config.load()
             spec = json.loads((folder / "SPEC.json").read_text())
             with landing_lock(f"recover group release {spec['release']}"):
-                result = clear_restored_gate(folder, spec, Recorder(settings), args.archive_ref)
+                result = clear_restored_gate(folder, spec, Recorder(settings), args.archive_ref, after_checks=args.after_checks)
             print(json.dumps(result))
             return 0
         if args.verb == "publish-recorded":

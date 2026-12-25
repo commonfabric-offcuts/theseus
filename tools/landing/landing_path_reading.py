@@ -347,6 +347,29 @@ class Recorder:
                               only_operation=request["command"]["operation_id"]):
             pass
 
+    def recover_group_clear(self, args, revision, *, identity, reserved):
+        """Only submit this clear while reserved. After an interruption recover its exact receipt."""
+        workspace = self.settings["workspace"]
+        target = {"workspace_id": workspace}
+        kind = "pipeline.release_group_merge_gate"
+        expected = {"release_plan_revision": revision}
+        request = self._request(kind, args, target, expected, identity)
+        operation = request["command"]["operation_id"]
+        with self._write_slot("release-group:" + workspace, target=target, only_operation=operation) as pending:
+            if pending.exists() and json.loads(pending.read_bytes()) != request:
+                raise Refused("Resolve the other pending release group operation first")
+            receipt = pending.with_name(operation + ".receipt.json")
+            if reserved:
+                if receipt.exists():
+                    raise Refused("A clear receipt already exists for this open reservation")
+                self._write(pending, kind, None, args, target=target, expected=expected, identity=identity)
+            answer = (json.loads(receipt.read_bytes()) if receipt.exists()
+                      else self.view("operation", {"operation_id": operation}))
+            if (answer.get("operation_id") != operation or answer.get("status") != "committed"
+                    or answer.get("recorded") is not True or answer.get("result") != {"changed": True, "merge_gate": None}):
+                raise Refused("No committed clear receipt for the stopped group")
+            return answer
+
     def _request(self, kind, args, target, expected, identity):
         authority = {key: self.binding[key] for key in ("authority_id", "authority_epoch")}
         command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind, "target": target, "args": args,
