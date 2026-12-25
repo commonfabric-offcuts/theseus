@@ -687,6 +687,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       padding: .1rem var(--shelf-wall) .3rem;
       border-radius: .9rem;
       background: var(--dock-shelf);
+      --dossier-calendar-surface: var(--dock-shelf);
       box-shadow: var(--dock-inset);
     }
     /* Paper's light Notebook pages keep their own ink inside the shelf.
