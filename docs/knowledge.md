@@ -1861,6 +1861,14 @@ navigation. Only readers who can open the Wiki see the receipt. It can link
 across topics without adding a discussion subject. The chip displays pages,
 section facts and any pending proposals as counted when sent.
 
+To open **See what changed**, pass `run_ask_id` with `wiki_id` to
+`knowledge_wiki`. Core verifies the reader received the scheduled Ask for that Wiki
+and returns `run` with its timestamp, readable pages created or updated
+with facts during the run, and a count of pending proposals at completion.
+Only the first 50 pages are listed. An older receipt without a start time
+shows the recorded totals. A link to a previous revision of a recurring
+Ask must not silently open the next run.
+
 ### Messages about data
 
 `message.post` accepts `subjects` with up to 16 `{kind, ref}` entries in

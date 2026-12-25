@@ -64,12 +64,12 @@ def seed(case):
     return ids
 
 
-def main():
+def main(prepare=seed):
     case = ScheduleCase("runTest")
     case.setUp()
     with ExitStack() as stack:
         stack.callback(case.doCleanups)
-        ids = seed(case)
+        ids = prepare(case)
         profile = case.path.parent / "preview.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
         server = stack.enter_context(server_for_profile(profile, 0, Path.cwd() / "web"))

@@ -206,6 +206,14 @@
   border-radius: inherit;
   background: var(--knowledge-accent);
 }
+.wiki-run-detail { color:var(--knowledge-muted); margin:.25rem 0 .75rem; overflow-wrap:anywhere; }
+.wiki-run-actions { display:flex; gap:.5rem; flex-wrap:wrap; }
+.wiki-run-pages { padding-inline-start:1.25rem; overflow-wrap:anywhere; }
+@media (max-width:760px), (pointer:coarse) {
+  .wiki-run-pages a, .wiki-run-actions button {
+    display:inline-flex; align-items:center; min-block-size:44px; min-inline-size:44px;
+  }
+}
 .wiki-page-subtitle {
   contain: inline-size;
   color: var(--knowledge-muted);

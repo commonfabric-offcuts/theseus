@@ -44,7 +44,7 @@ import { panes } from './panes.mjs';
 import { fileDossierKey, readerMessageKey } from './pane-keys.mjs';
 import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, PUT_AWAY, dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
-import { consumeMenuRoute, contestedWikiTarget } from './menu-route.mjs';
+import { consumeMenuRoute, contestedWikiTarget, wikiRunTarget } from './menu-route.mjs';
 import { completionChoice, completionTarget, readCompletion } from './wiki-completion.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
@@ -13585,6 +13585,24 @@ async function initialize() {
     const current = () => topic?.id === route.id && landingSerial === landing && readingGesture === gesture &&
       !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
     if (ids && current()) await (await wikiCompletionFollowUp(route.id, ids, current))?.();
+  });
+  if (route.act === 'wiki-run' && consumeMenuRoute(route)) run(async () => {
+    const ids = wikiRunTarget(route.choice), landing = landingSerial, gesture = readingGesture;
+    const current = () => topic?.id === route.id && landingSerial === landing && readingGesture === gesture &&
+      !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending();
+    if (!ids || !current()) return;
+    const [wiki_id, run_ask_id, stamp] = ids;
+    const { wiki, run: changes } = await knowledgeControls(current).read('knowledge_wiki', { wiki_id, run_ask_id });
+    if (!current()) return;
+    if (wiki.id !== wiki_id || wiki.topic_id !== route.id || changes?.at_ms !== stamp) {
+      return stayedWhy('This review changed. Open the latest Ask in For you.');
+    }
+    await showTopicKnowledge();
+    if (!current() || !topicKnowledge) return;
+    const frame = await topicKnowledge.openWiki(wiki, null, false, current, false);
+    if (current() && frame?.active() && await frame.showRun(changes, current) && current()) {
+      rememberTopicView(topicWikiTarget(wiki.topic_id, wiki.id), true);
+    }
   });
   if (route.act === 'wiki-tonight' && consumeMenuRoute(route)) run(async () => {
     const { wiki } = await knowledgeControls(() => topic?.id === route.id && !retired)

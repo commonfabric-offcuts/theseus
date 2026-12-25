@@ -13,7 +13,7 @@ from itertools import islice
 from secrets import token_urlsafe
 from threading import Lock
 
-from . import action_notices, reply_passages, snoozes, stale_asks
+from . import action_notices, reply_passages, scheduled_asks, snoozes, stale_asks
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
@@ -933,6 +933,12 @@ class Team(TeamOutputs):
         if answer_cursor is not None:
             return finish(answers())
         wait_count = len(rows)
+        scheduled = scheduled_asks.project(db, actor, {
+            row["source"][1]["ask_id"]: row["root_id"] for row in rows if row["source"][1].get("ask_id")
+        })
+        if scheduled and answer_topic:
+            scheduled_here = sum(row["topic_id"] == answer_topic and row["source"][1].get("ask_id") in scheduled
+                                 for row in rows)
         elsewhere_releases = 0
         elsewhere_deadlines = 0
         deadline_count = 0
@@ -970,6 +976,8 @@ class Team(TeamOutputs):
 
         def describe(item, row, source):
             wait = item["wait"]
+            if wait.get("ask_id") in scheduled:
+                wait["scheduled"] = scheduled[wait["ask_id"]]
             if wait.get("message_id") in woken:
                 wait["snooze"] = woken[wait["message_id"]]
             if row.get("confirmed_ms") is not None:
@@ -999,6 +1007,10 @@ class Team(TeamOutputs):
                         wait["link"] = payload["link"]
 
         page = self._team_agent_wait_page(db, actor, rows, cursor, describe, for_you=True)
+        if scheduled:
+            page["scheduled_count"] = len(scheduled)
+            if answer_topic:
+                page["scheduled_topic_count"] = scheduled_here
         if releases:
             page["count"] = wait_count
             if deadlines:

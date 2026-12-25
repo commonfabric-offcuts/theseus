@@ -447,7 +447,7 @@ VIEWS = {
     "wiki_dossier_wikis": {"message_id", "done_only", "include_named_pages", "cursor", "limit"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
-    "knowledge_wiki": {"wiki_id"},
+    "knowledge_wiki": {"wiki_id", "run_ask_id"},
     "wiki_totals": {"wiki_id"},
     "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
@@ -668,6 +668,8 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "knowledge_wiki" and "run_ask_id" in args:
+        _identifier(args["run_ask_id"], "run_ask_id")
     if name == "for_you" and "workspace_ids" in args:
         ids = args["workspace_ids"]
         if args.keys() & {"workspace_id", "exclude_workspace_id"}:

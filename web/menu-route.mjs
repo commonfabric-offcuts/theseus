@@ -14,6 +14,8 @@ export function menuRouteValid(route) {
     Boolean(route.message && route.choice) && route.land === 'dossier' && !route.at && !route.page;
   if (route.act === 'discussion-answer') return route.kind === 'topic' && Boolean(route.message) &&
     /^(fact|file):.+$/u.test(route.choice ?? '') && !route.land && !route.at && !route.page;
+  if (route.act === 'wiki-run') return route.kind === 'topic' && !route.message && !route.page &&
+    !route.at && !route.land && !route.wiki && !route.knowledge && Boolean(wikiRunTarget(route.choice));
   if (route.act === 'wiki-completion') return route.kind === 'topic' && !route.message && !route.page &&
     !route.at && !route.land && Boolean(completionTarget(route.choice));
   if (route.act === 'wiki-contested') return route.kind === 'topic' && !route.message && !route.page &&
@@ -21,6 +23,15 @@ export function menuRouteValid(route) {
   if (['onboarding', 'outcome-rename'].includes(route.act)) return route.kind === 'workspace' && !route.page && !route.choice;
   if (route.kind !== 'topic' || !route.message || route.land !== true) return false;
   return route.act === 'rename' && !route.choice || route.act === 'ui' && UI_MENU_KEYS.has(route.choice) || route.act === 'menu' && typeof route.choice === 'string' && route.choice.length > 0 && route.choice.length <= 200;
+}
+
+export function wikiRunTarget(choice) {
+  try {
+    const ids = JSON.parse(choice);
+    if (Array.isArray(ids) && ids.length === 3 && Number.isSafeInteger(ids[2]) && ids[2] > 0 &&
+        ids.slice(0, 2).every(id => typeof id === 'string' && /^[-a-zA-Z0-9_]+$/.test(id))) return ids;
+  } catch { /* Invalid or partial link. */ }
+  return null;
 }
 
 export function contestedWikiTarget(choice) {

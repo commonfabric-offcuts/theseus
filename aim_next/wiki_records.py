@@ -618,6 +618,8 @@ class WikiRecords:
                 'keeper_tell': self._wiki_keeper_tell_projection(db, wiki),
             },
             'topic_revision': topic['version'],
+            **({'run': wiki_done.run_changes(self, db, actor, wiki, args['run_ask_id'])}
+               if 'run_ask_id' in args else {}),
             'can_update': self._wiki_may_create(db, topic, actor),
             'reachable_keeper_name': keeper['name'] if keeper else None,
         }

@@ -412,10 +412,10 @@ export class WikiPageFrame {
       }
       this.setProposedCount(result.proposed_count, result.has_set_aside);
       this.paintOverviewKeeper?.(this.wiki.keeper?.name);
-      if (!this.pageId && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
+      if (!this.pageId && !this.showingRun && !this.proposalOpening && !this.pageBody.querySelector('.wiki-keeps[data-editing=true]') &&
           (!this.overviewDrawn || previous.name !== this.wiki.name ||
             this.overviewKeeps !== (this.wiki.keeps ?? '')) &&
-          await this.canPaintWikiList(this.pageBody, current) && !this.pageId && !this.proposalOpening &&
+          await this.canPaintWikiList(this.pageBody, current) && !this.pageId && !this.showingRun && !this.proposalOpening &&
           !this.pageBody.querySelector('.wiki-keeps[data-editing=true]')) {
         if (this.researchOpening || this.headerActions.form) {
           const heading = this.pageBody.querySelector('.wiki-page-title');
@@ -597,6 +597,7 @@ export class WikiPageFrame {
   }
 
   closePage() {
+    this.showingRun = false;
     this.openingRecordsFront = false;
     this.firstTabPreviews.clear();
     this.headerActions.reset();
@@ -669,6 +670,47 @@ export class WikiPageFrame {
     this.proposalQueue = null;
     this.proposed.removeAttribute('aria-current');
     this.setProposedCount(this.proposedCount);
+  }
+
+  async showRun(run, current) {
+    if (this.discussions && !await this.discussions.fold(false)) return false;
+    if (!this.active() || !current()) return false;
+    this.search.cancelOpen();
+    this.closePhoneContents();
+    this.closePage();
+    this.showingRun = true;
+    this.search.close();
+    this.paintContents();
+    const heading = this.node('h2', 'wiki-page-title', this.wiki.name + ' · What changed');
+    heading.tabIndex = -1;
+    const when = new Date(run.at_ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const totals = [run.page_count === 1 ? '1 page' : run.page_count + ' pages',
+      run.facts === 1 ? '1 fact' : run.facts + ' facts', run.proposed + ' proposed'];
+    this.pageBody.replaceChildren(heading, this.node('p', 'wiki-run-detail', when + ' · ' + totals.join(' · ')));
+    if (run.pages?.length) {
+      const list = this.node('ul', 'wiki-run-pages');
+      for (const page of run.pages) {
+        const entry = this.node('li');
+        const link = this.node('a', 'words-link', page.name);
+        link.href = routeHref(topicWikiTarget(this.wiki.topic_id, this.wiki.id, page.id));
+        link.onclick = event => followPlainLink(event, () => this.openPage(page.id, true));
+        entry.append(link, page.added ? ' · New page' : page.additions === 1 ? ' · 1 new fact' : ' · ' + page.additions + ' new facts');
+        list.append(entry);
+      }
+      this.pageBody.append(list);
+      if (run.more) this.pageBody.append(this.node('p', 'wiki-run-detail', 'Showing the first 50 pages.'));
+    } else {
+      this.pageBody.append(this.node('p', 'wiki-run-detail', run.pages
+        ? 'No new pages or facts from this run are visible.' : 'This earlier review saved totals only.'));
+    }
+    const actions = this.node('div', 'wiki-run-actions');
+    if (run.proposed && this.proposals) {
+      actions.append(this.button('Review proposals', () => this.openProposed({ tonight: false })));
+    }
+    actions.append(this.button('Open the wiki', () => this.openOverview()));
+    this.pageBody.append(actions);
+    heading.focus();
+    return true;
   }
 
   async openProposed({ tonight, focus = null } = {}) {

@@ -1,3 +1,4 @@
+import { scheduledHero } from './scheduled-asks.mjs';
 import { outsideMark } from './outside-agent.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 import { prepareCoverVisuals } from './cover-visuals.mjs';
@@ -1032,6 +1033,11 @@ export function coverSheet(doc, cover, context, previous = null) {
   const sections = writtenSections(cover);
   const askQuote = coverAskQuote(cover, sections, quote);
   const view = structured ? presentation(cover, sections, doc) : null;
+  for (const [index, wait] of waits.entries()) {
+    if (wait.scheduled && isReaderWait(wait) && !wait.met && !waitState.settled.has(waitSource(wait, index))) {
+      line('cover-scheduled', [wait.ask_id, wait.scheduled], sheet).append(scheduledHero(doc, wait.scheduled));
+    }
+  }
   if (view) {
     sheet.dataset.coverLayout = view.nature;
     if (view.label || view.phase !== null) {
