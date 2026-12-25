@@ -21,7 +21,8 @@ try {
     attachments: [{ name: 'map.png', png: [240, 480] }] });
   assert.equal(image.status, 'committed');
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [1280, 390, 320]) {
+  // Give each route a fresh page so navigating away cannot cancel live reads in WebKit.
+  async function checkPage(width, scope) {
     const phone = width < 761;
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone,
       colorScheme: width === 390 ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -44,35 +45,37 @@ try {
       await page.screenshot({ path: join(output, label + '.png') });
     };
     try {
-      if (!phone) {
-        await page.goto(origin + '/?topic=t1&page=garden');
+      await page.goto(origin + '/?' + scope);
+      await page.locator('body[data-ready=true]').waitFor();
+      if (scope === 'topic=t1&page=garden') {
         await press(page.locator('#notebook-sheet-dialog[open] .notebook-menu'));
         await press(page.locator('.notebook-palette [data-notebook-action=cards]'));
         await page.locator('.notebook-sheet-page .image-thumb:visible').first().waitFor();
         await sheet(width + '-image');
+        return;
       }
-      for (const scope of ['workspace=w1', 'topic=t1', 'topic=empty']) {
-        await page.goto(origin + '/?' + scope);
-        await page.locator('body[data-ready=true]').waitFor();
-        const workspace = scope === 'workspace=w1';
-        if (!workspace) await press(page.locator('[role=tab][aria-controls=topic-knowledge]'));
-        else if (phone) await press(page.locator('#outcome-tab-notes'));
-        const opener = page.locator(workspace ? '#outcome-references .notebook-window-create' :
-          '#topic-knowledge .knowledge-materials-head .knowledge-add');
-        await measure(width + '-' + scope, opener);
-        if (workspace) {
-          await press(opener);
-          const title = page.locator('.notebook-window input[aria-label="Page title"]');
-          await title.waitFor();
-          // The open draft changes the desktop grid behind it. The label must still fit there.
-          if (!phone) await measure(width + '-draft', opener);
-          await title.fill('Garden plans ' + width);
-          await title.press('Enter');
-          await page.locator('#notebook-sheet-dialog[open] .notebook-text:visible').first().waitFor();
-          await sheet(width + '-created');
-        }
+      const workspace = scope === 'workspace=w1';
+      if (!workspace) await press(page.locator('[role=tab][aria-controls=topic-knowledge]'));
+      else if (phone) await press(page.locator('#outcome-tab-notes'));
+      const opener = page.locator(workspace ? '#outcome-references .notebook-window-create' :
+        '#topic-knowledge .knowledge-materials-head .knowledge-add');
+      await measure(width + '-' + scope, opener);
+      if (workspace) {
+        await press(opener);
+        const title = page.locator('.notebook-window input[aria-label="Page title"]');
+        await title.waitFor();
+        // The open draft changes the desktop grid behind it. The label must still fit there.
+        if (!phone) await measure(width + '-draft', opener);
+        await title.fill('Garden plans ' + width);
+        await title.press('Enter');
+        await page.locator('#notebook-sheet-dialog[open] .notebook-text:visible').first().waitFor();
+        await sheet(width + '-created');
       }
     } finally { await page.close(); }
+  }
+  await checkPage(1280, 'topic=t1&page=garden');
+  for (const width of [1280, 390, 320]) {
+    for (const scope of ['workspace=w1', 'topic=t1', 'topic=empty']) await checkPage(width, scope);
   }
 } finally {
   await browser?.close();
