@@ -336,6 +336,23 @@ the complete list again. Only an explicit expansion loads continuation
 pages for Moving. The footer opens Dossiers and counts
 the other open dossiers, excluding closed stars and the Notices group.
 
+### Coming up in the rail and Wheelhouse
+
+A muted clock beside a topic lists up to three things due in the next
+24 hours. Hover over the clock or focus the row with the keyboard to see
+the times. A confirmation that needs your answer says “waiting on you”.
+The clock uses the [topic list’s entries](dossier-covers.md#coming-up)
+without loading each topic separately. The Wheelhouse shows the
+first line of each Ask beside its type label.
+
+The topic Wheelhouse shows the next three entries after Moving. The outcome
+Wheelhouse includes the topic names and the total for the outcome. Each uses
+one scoped `coming_up` read with a limit of three. These lists can look
+further ahead than the rail. **N more in For you ›** opens the reader’s list.
+Follow a row to its Wiki, snoozed Ask, deliverable or cover action. On a
+cover the link focuses the schedule chip, or the action row if the chip
+is unavailable. Opening the link leaves the action idle.
+
 ### Outcome Wheelhouse
 
 Read `outcome_pulse {workspace_id}` as the owner or a member of the outcome.

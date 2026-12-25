@@ -159,6 +159,8 @@ def main():
                 if request["method"] == "ready":
                     answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
+                elif request["method"] == "incoming_dm":
+                    answer = post(dm, request["body"])
                 elif request["method"] in ("edit", "edit_again"):
                     first = request["method"] == "edit"
                     hour = 11 if first else 12
