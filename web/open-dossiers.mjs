@@ -18,6 +18,7 @@ import { glyph } from './glyphs.mjs';
 import { clock, dayStart, nextDayStart } from './times.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { attachmentTitle } from './message-preview.mjs';
+import { dossierCalendarRows, DOSSIER_CALENDAR_THRESHOLD } from './dossier-calendar.mjs';
 
 const PAGE = 40;
 const rowCursors = new WeakMap();
@@ -108,10 +109,17 @@ export class OpenDossiers {
   constructor({ title, newMessage, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed,
     mayMove, planMove, writeMove, prepareJoin,
     focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, openLink, inWindow, chooseView, rowsChanged, feedInvalidated, openNotices,
-    doc = title.ownerDocument, win = doc.defaultView }) {
+    calendarKey = null, doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, snoozeMenu, trash, undo, failed, mayMove, planMove, writeMove, prepareJoin, focusKept, headerVisible, quietDossier, centeredDossier, currentChanged, tearLayer, openWindow, inWindow, chooseView, rowsChanged, doc, win });
     this.unfiltered = dossierPage();
     this.openNotices = openNotices;
+    this.calendarKey = calendarKey;
+    if (calendarKey) {
+      try {
+        const saved = win.localStorage.getItem(calendarKey);
+        if (saved === 'calendar' || saved === 'list') this.calendarChoice = saved === 'calendar';
+      } catch { /* The view still works when browser storage is unavailable. */ }
+    }
     this.feedInvalidated = feedInvalidated;
     this.openLink = openLink;
     this.archivedFromRail = new Set();
@@ -153,7 +161,8 @@ export class OpenDossiers {
     this.said = this.speech();
     this.popupSaid = this.speech();
     this.popupHead = element(doc, 'div', 'open-dossiers-head');
-    this.popupHead.append(heading);
+    this.popupControls = element(doc, 'span', 'dossier-dock-controls');
+    this.popupHead.append(heading, this.popupControls);
     if (newMessage) {
       // Keep the original composer trigger (and its two borrowed drawings)
       // with this page while the rail itself survives navigation.
@@ -167,7 +176,11 @@ export class OpenDossiers {
       create.setAttribute('aria-haspopup', 'dialog');
       create.setAttribute('aria-controls', 'new-message-sheet');
       create.append(glyph('new-dossier', doc));
-      this.popupHead.append(create);
+      this.popupControls.append(create);
+    }
+    if (this.calendarKey) {
+      this.popupCalendar = this.calendarButton();
+      this.popupControls.append(this.popupCalendar);
     }
     this.popup.append(this.popupHead, this.popList.box, this.popupSaid);
     title.after(this.button, this.popup, this.said);
@@ -316,6 +329,28 @@ export class OpenDossiers {
     this.hideFeedbackButton = null;
   }
 
+  get calendarEnabled() {
+    return Boolean(this.calendarKey && (this.calendarChoice ?? this.calendarDefault));
+  }
+
+  calendarButton() {
+    const button = element(this.doc, 'button', 'open-dossiers-calendar');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Calendar');
+    button.append(glyph('calendar', this.doc, 16));
+    button.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!this.readCurrent()) return;
+      const enabled = this.calendarChoice = !this.calendarEnabled;
+      try {
+        this.win.localStorage.setItem(this.calendarKey, enabled ? 'calendar' : 'list');
+      } catch { /* Keep the choice in this view. */ }
+      this.paint();
+    };
+    return button;
+  }
+
   list(rail = false) {
     const box = element(this.doc, 'div', 'open-dossiers-list');
     const list = element(this.doc, 'ul', 'open-dossiers-rows');
@@ -329,7 +364,12 @@ export class OpenDossiers {
       const page = this.pageFor(list);
       if (!page.error) page.moreRequest = { offset: page.items.size, focus: null };
       else page.fullRetries = 0;
-      if (page.moreRequest) page.moreRequest.focus = this.doc.activeElement === more ? { list, more } : null;
+      if (page.moreRequest) {
+        view.calendarMore = this.calendarEnabled;
+        page.moreRequest.focus = this.doc.activeElement === more ? {
+          list, more, prior: this.calendarEnabled ? new Set(page.items.keys()) : null,
+        } : null;
+      }
       if (page.busy) this.paint();
       else this.load(page);
     };
@@ -363,18 +403,24 @@ export class OpenDossiers {
     this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
     this.rail?.viewSwitch?.remove();
+    this.rail?.controls?.remove();
     const view = this.list(true);
     view.below = this.watchRowsBelow(view, part.disclosure, true);
-    this.rail = { part, visible, list: view };
-    if (this.newMessage) part.sum.before(this.newMessage);
+    const controls = element(this.doc, 'span', 'dossier-dock-controls');
+    this.rail = { part, visible, list: view, controls };
+    if (this.newMessage) controls.append(this.newMessage);
+    if (this.calendarKey) {
+      this.rail.calendar = this.calendarButton();
+      controls.append(this.rail.calendar);
+    }
+    part.sum.before(controls);
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
-        if (this.popCount) this.popCount.before(this.popupHide);
-        else this.popupHead.append(this.popupHide);
+        this.popupControls.append(this.popupHide);
       }
       this.rail.hideQuiet = this.hideQuietButton();
-      part.summary.append(this.rail.hideQuiet);
+      controls.append(this.rail.hideQuiet);
     }
     part.body.append(view.box, view.below.button);
     part.details.hidden = false;
@@ -395,7 +441,8 @@ export class OpenDossiers {
       if (!box.clientHeight) return null;
       const top = box.getBoundingClientRect().top + box.clientTop;
       const edge = top + box.clientHeight + .5;
-      rows ??= [...list.children, ...(box.querySelector('.snoozed-dossier-rows')?.children ?? [])].filter(row => !row.hidden);
+      rows ??= [...list.children, ...(box.querySelector('.snoozed-dossier-rows')?.children ?? [])]
+        .filter(row => !row.hidden && !row.matches('.dossier-calendar-heading'));
       // Search ordered row bottoms, including any row clipped at the edge.
       let first = 0, last = rows.length;
       while (first < last) {
@@ -435,7 +482,9 @@ export class OpenDossiers {
     button.onclick = () => {
       const next = measure();
       if (!next) return;
-      box.scrollBy({ top: next.target.getBoundingClientRect().top - next.top, behavior: 'instant' });
+      const heading = list.querySelector('.dossier-calendar-heading');
+      const inset = next.target === more ? 0 : (heading?.offsetHeight ?? 0);
+      box.scrollBy({ top: next.target.getBoundingClientRect().top - next.top - inset, behavior: 'instant' });
       next.focus?.focus({ preventScroll: true });
     };
     const size = new this.win.ResizeObserver(schedule);
@@ -814,6 +863,10 @@ export class OpenDossiers {
   }
 
   paintViewMode() {
+    for (const button of [this.popupCalendar, this.rail?.calendar]) {
+      if (button && button.getAttribute('aria-pressed') !== String(this.calendarEnabled))
+        button.setAttribute('aria-pressed', String(this.calendarEnabled));
+    }
     // A switchable Dock waits for the reader's preference. A Feed-only
     // Dock has no switch and never receives a mode change.
     const feed = !this.singleDossier && (!this.chooseView || this.viewSwitchAvailable);
@@ -824,11 +877,12 @@ export class OpenDossiers {
     if (this.viewSwitchAvailable && !this.popViewSwitch) {
       this.popViewSwitch = this.makeViewSwitch();
       this.popCount = element(this.doc, 'span', 'dock-popup-count');
-      this.popupHead.append(this.popViewSwitch, ...(this.popupHide ? [this.popupHide] : []), this.popCount);
+      this.popupControls.insertBefore(this.popViewSwitch, this.popupCalendar ?? this.popupHide ?? null);
+      this.popupHead.append(this.popCount);
     }
     if (this.viewSwitchAvailable && this.rail && !this.rail.viewSwitch) {
       this.rail.viewSwitch = this.makeViewSwitch();
-      this.rail.part.sum.before(this.rail.viewSwitch);
+      this.rail.controls.insertBefore(this.rail.viewSwitch, this.rail.calendar ?? this.rail.hideQuiet ?? null);
     }
     for (const group of [this.popViewSwitch, this.rail?.viewSwitch]) {
       if (!group) continue;
@@ -935,6 +989,7 @@ export class OpenDossiers {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
+    if (this.calendarKey && count >= DOSSIER_CALENDAR_THRESHOLD) this.calendarDefault = true;
     if (this.button.hidden) this.button.hidden = false;
     const display = this.displayCount(count);
     const words = `(${display})`, label = dockLabel(display);
@@ -1176,8 +1231,11 @@ export class OpenDossiers {
           if (full && (this.noticesOpen || this.singleDossier)) this.rowsChanged?.();
         }
         const focus = request?.focus;
-        if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
-          focus.list.children[request.offset]?.firstElementChild?.focus();
+        if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body)) {
+          const next = focus.prior ? [...focus.list.querySelectorAll(ROW)]
+            .find(row => !focus.prior.has(row.dataset.openDossier)) : focus.list.children[request.offset]?.firstElementChild;
+          next?.focus();
+        }
       }
     } catch (error) {
       if (current()) {
@@ -1220,6 +1278,7 @@ export class OpenDossiers {
     if (selected) return { reason: 'Move one dossier at a time' };
     if (this.moving) return { reason: 'A move is still saving' };
     if (this.joining) return { reason: 'A join is still saving' };
+    if (this.calendarEnabled) return { reason: 'Turn off Calendar to move dossiers' };
 
     const page = this.pageFor(row), root = row.dataset.openDossier, step = way === 'up' ? -1 : 1;
     const neighbors = () => {
@@ -1918,6 +1977,74 @@ export class OpenDossiers {
       list.contains(active) && active.matches(ROW_CONTROL) && active.matches(':focus-visible');
   }
 
+  calendarLayout(view, page, shown, releaseOrder) {
+    const sorted = dossierCalendarRows(shown.values(), clock.now());
+    const previous = view.calendarLayout;
+    if (!releaseOrder && !view.calendarMore && previous?.page === page && previous.rows.length &&
+        this.holdsRowOrder(view)) {
+      const held = previous.rows.filter(({ row }) => shown.has(row.root_id));
+      view.orderDeferred = sorted.length !== held.length || sorted.some(({ row, ms, group }, index) => {
+        const kept = held[index];
+        return row.root_id !== kept.row.root_id || ms !== kept.ms || group !== kept.group;
+      });
+      if (view.orderDeferred) {
+        const rows = held.map(record => ({ ...record, row: shown.get(record.row.root_id) }));
+        view.calendarLayout = { page, rows };
+        return rows;
+      }
+    }
+    view.calendarLayout = { page, rows: sorted };
+    if (!page.busy) view.calendarMore = false;
+    return sorted;
+  }
+
+  calendarHeadings(view, dates) {
+    const headings = view.calendarHeadings ??= new Map();
+    const counts = new Map();
+    for (const { row, group } of dates) {
+      if (this.archiveFolds.has(row.root_id)) continue;
+      counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+    for (const [group, item] of headings) {
+      if (counts.has(group)) continue;
+      item.remove();
+      headings.delete(group);
+    }
+    for (const [group, count] of counts) {
+      let item = headings.get(group);
+      if (!item) {
+        item = element(this.doc, 'li', 'dossier-calendar-heading');
+        const heading = element(this.doc, 'h3');
+        heading.append(group, element(this.doc, 'span', 'dossier-calendar-count'));
+        item.append(heading);
+        headings.set(group, item);
+      }
+      const badge = item.firstElementChild.lastElementChild;
+      if (badge.textContent !== String(count)) badge.textContent = count;
+    }
+    return headings;
+  }
+
+  paintCalendarTime(controls, date) {
+    const { button } = controls;
+    if (!date?.label) {
+      if (controls.calendarTime?.isConnected) {
+        controls.calendarTime.remove();
+        button.removeAttribute('data-dated');
+        button.removeAttribute('aria-description');
+      }
+      return;
+    }
+    const node = controls.calendarTime ??= element(this.doc, 'time', 'dossier-calendar-time');
+    node.setAttribute('aria-hidden', 'true');
+    if (node.parentElement !== button) button.append(node);
+    button.toggleAttribute('data-dated', true);
+    if (node.textContent !== date.label) node.textContent = date.label;
+    const iso = new Date(date.ms).toISOString();
+    if (node.dateTime !== iso) node.dateTime = iso;
+    if (button.getAttribute('aria-description') !== date.spoken) button.setAttribute('aria-description', date.spoken);
+  }
+
   paintList(view, { releaseOrder = false } = {}) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
@@ -1949,10 +2076,14 @@ export class OpenDossiers {
     const focused = list.contains(active) && active?.matches(ROW_CONTROL) ? active : null;
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
-    let next = list.firstElementChild;
     let displayed = shown.values(), heldRanks;
     view.orderDeferred = false;
-    if (!this.singleDossier && !releaseOrder && rows.size && this.holdsRowOrder(view)) {
+    const calendar = this.calendarEnabled;
+    const dates = calendar ? this.calendarLayout(view, page, shown, releaseOrder) : [];
+    if (!calendar) view.calendarLayout = null;
+    const headings = calendar || view.calendarHeadings ? this.calendarHeadings(view, dates) : null;
+    if (calendar) displayed = dates.map(date => date.row);
+    if (!calendar && !this.singleDossier && !releaseOrder && rows.size && this.holdsRowOrder(view)) {
       const pending = new Map(shown), held = [];
       for (const item of list.children) {
         const id = item.querySelector(ROW)?.dataset.openDossier;
@@ -1991,6 +2122,8 @@ export class OpenDossiers {
       view.orderDeferred = [...shown.keys()].some((id, index) => id !== held[index].root_id);
       displayed = held;
     }
+    let next = list.firstElementChild;
+    let dateIndex = 0, lastHeading = null;
     for (const saved of displayed) {
       const row = this.projectPlacement(saved);
       const id = row.root_id;
@@ -2000,6 +2133,14 @@ export class OpenDossiers {
       controls.orderKey = heldRanks?.get(id) ?? saved.placement?.order_key;
       const folded = this.archiveFolds.has(id);
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
+      const date = calendar ? dates[dateIndex++] : null;
+      const heading = !folded && headings?.get(date?.group);
+      if (heading && heading !== lastHeading) {
+        if (heading !== next) list.insertBefore(heading, next);
+        next = heading.nextElementSibling;
+        lastHeading = heading;
+      }
+      this.paintCalendarTime(controls, date);
       controls.button.toggleAttribute('data-kept', row.kept === true);
       const paint = () => this.paintRow(controls, row);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
@@ -2276,6 +2417,7 @@ export class OpenDossiers {
     this.pinnedButton?.remove();
     this.newMessage?.remove();
     this.rail?.viewSwitch?.remove();
+    this.rail?.controls?.remove();
     this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
     this.rail?.list.cancelMenu();

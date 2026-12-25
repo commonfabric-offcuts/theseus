@@ -552,7 +552,8 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(older_row["title"], "Older trail")
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
-        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage", "wait_counts", "placement"})
+        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
+                                         "wait_counts", "placement", "activity_ms"})
         self.assertIsNone(older_row["placement"]["through"])
         self.assertEqual(older_row["placement"]["aside_revision"], 0)
         self.post("Another reader brings it back", reply_to=archived, addressees=["owner"], intent="tell")

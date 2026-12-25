@@ -554,6 +554,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
     delivery = unread_delivery(":actor", root=":root")
     return db.execute(MEMBERS + """
         SELECT m.seq,
+          m.sent_ms,
           (""" + returns + """) AS returns,
           CASE WHEN m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
@@ -703,6 +704,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         unread = newest_other = 0
         unread_through = None
         observed = row["seq"]
+        activity_ms = source["sent_ms"]
         lone_notice = not hidden and source["notice_author"]
         wait_kind = wait_kinds.get(root)
         waits = wait_kind in ("questions", "to_accept")
@@ -713,8 +715,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
             unread += signals
             if newest_unread and signals:
                 unread_through = max(unread_through or 0, member["seq"])
-            if include_placement:
-                observed = max(observed, member["seq"])
+            if include_placement and member["seq"] > observed:
+                observed, activity_ms = member["seq"], member["sent_ms"]
             starred = starred or bool(member["starred"])
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
@@ -749,6 +751,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, wakes, *, include_archiv
         elif lone_notice and not wait_kind and not (cover or {}).get("waiting"):
             item["notice"] = {"seq": row["seq"], "aside_revision": current.get("aside_revision", 0)}
         if include_placement and not hidden:
+            item["activity_ms"] = activity_ms
             item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
                                  "aside_revision": current.get("aside_revision", 0),
                                  "place_revision": current.get("place_revision", 0),
