@@ -905,7 +905,7 @@ export class ForYouWindow {
         continue;
       }
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
-        this.keepRow(old, !itemSame);
+        this.keepRow(old, !itemSame, item);
         next.set(id, old);
       } else {
         const savedFocus = this.captureRowFocus(old);
@@ -1464,7 +1464,10 @@ export class ForYouWindow {
     };
   }
 
-  keepRow(row, superseded) {
+  keepRow(row, superseded, current) {
+    // The editor stays bound to the old Ask. Only the latest read can
+    // tell whether this dossier still contributes a scheduled wait.
+    row.scheduledWaitGone = Boolean(row.item.wait?.scheduled && !current?.wait?.scheduled);
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
@@ -2050,7 +2053,7 @@ export class ForYouWindow {
     const counts = { ...this.outcomeCounts };
     let here = this.topic?.count ?? 0;
     for (const row of visible) {
-      if (!row.item.wait?.scheduled) continue;
+      if (!row.item.wait?.scheduled || row.scheduledWaitGone) continue;
       if (counts[row.listWorkspace]) counts[row.listWorkspace]--;
       if (this.topic && this.inTopic(row)) here--;
     }

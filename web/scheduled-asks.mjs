@@ -45,7 +45,7 @@ export function scheduleGroup(host, rows, ordered) {
     if (action_notice) results++;
     else {
       titles.add(wait.scheduled.source_title);
-      if (!row.result && !host.answeredRow(row.item)) count++;
+      if (!row.scheduledWaitGone && !row.result && !host.answeredRow(row.item)) count++;
     }
   }
   if (!titles.size && !results) {

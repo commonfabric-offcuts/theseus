@@ -823,6 +823,56 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
   }
 });
 
+test('an answered cross-topic scheduled Ask leaves the count while its draft stays mounted', async () => {
+  const [manual, remote] = sampleItems();
+  const scheduled = { ...remote, wait: { ...manual.wait, ask_id: 'review', message_id: 'review',
+    scheduled: { kind: 'action', source_title: 'Post the watch list', what_ran: 'Cover action',
+      source_target: { topic_id: 't2', root_id: 'r2', action_id: 'post' },
+      changes_target: { topic_id: 't2', root_id: 'r2', action_id: 'post' } } } };
+  const { fy, doc, setAnswer } = makeEnv([manual, scheduled]);
+  try {
+    await fy.load();
+    const { element, actions, status } = fy.rows.get('r2');
+    const editor = doc.createElement('textarea');
+    editor.className = 'card-reply-composer';
+    editor.value = 'Keep this reply';
+    element.append(editor);
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 1');
+    setAnswer({ count: 1, items: [manual], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 0');
+    assert.equal(fy.count, 1);
+    assert.equal(element.hidden, false);
+    assert.equal(actions.inert, true);
+    assert.equal(status.textContent, 'Close this reply to update the wait.');
+    fy.schedules.toggle.onclick();
+    assert.equal(element.hidden, true);
+    fy.schedules.toggle.onclick();
+    assert.equal(element.hidden, false);
+    assert.equal(fy.rows.get('r2').element.querySelector('.card-reply-composer'), editor);
+    assert.equal(editor.value, 'Keep this reply');
+
+    // The draft still owns its row while a revision or a manual successor
+    // takes the same dossier slot, including during a paged refresh.
+    const revised = { ...scheduled, wait: { ...scheduled.wait, revision: 2 } };
+    setAnswer({ count: 3, items: [manual, revised], scheduled_count: 2, next_cursor: [500, 0, 1] });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 2');
+    setAnswer({ count: 2, items: [manual, revised], scheduled_count: 1, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 1');
+    setAnswer({ count: 2, items: [manual, remote], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.schedules.toggle.textContent, 'From schedules · 0');
+    assert.equal(fy.rows.get('r2').element, element);
+    editor.remove();
+    setAnswer({ count: 1, items: [manual], scheduled_count: 0, next_cursor: null });
+    await fy.load();
+    assert.equal(fy.rows.has('r2'), false);
+    assert.equal(fy.list.contains(fy.schedules.heading), false);
+  } finally { fy.dispose(); }
+});
+
 test('peeling the last wait leaves an open draft for an answered wait visible', async () => {
   const [first, other] = sampleItems();
   const second = { ...other, topic_id: first.topic_id };
