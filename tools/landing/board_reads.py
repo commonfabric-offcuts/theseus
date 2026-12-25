@@ -73,7 +73,8 @@ def read_json(cli, args, instance_id):
     if result.returncode:
         raise ValueError(f"{args[0]} exited {result.returncode}: {result.stdout}{result.stderr}")
     try:
-        rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        # Only LF separates records. Unicode line separators can occur in JSON strings.
+        rows = [json.loads(line) for line in result.stdout.split("\n") if line.strip()]
         if not rows or any(not isinstance(row, dict) or row.get("error") for row in rows):
             raise ValueError(f"{args[0]} returned no usable board response")
         # The CLI can append a work-context record after the actual view(s).

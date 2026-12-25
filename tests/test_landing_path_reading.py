@@ -143,6 +143,22 @@ class BoardReadCase(unittest.TestCase):
                 run.assert_called_once()
                 sleep.assert_not_called()
 
+    def test_busy_item_keeps_unicode_separators_inside_the_json_record(self):
+        cli = self.cli + ["--json"]
+        args = ["item", "first", "8"]
+        busy = subprocess.CompletedProcess([], 75, "", "DATABASE_BUSY: unavailable")
+        for separator in ("\u2028", "\u2029", "\u0085"):
+            item = {"instance_id": "i", "item": {"number": 8, "description": "before" + separator + "after"}}
+            context = {"work_context": {"instance_id": "i"}}
+            raw = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in (item, context))
+            success = subprocess.CompletedProcess([], 0, raw, "")
+            with self.subTest(separator=separator), patch("subprocess.run", side_effect=[busy, success]) as run, \
+                    patch("time.sleep") as sleep:
+                self.assertEqual(tool.board_reads.read_json(cli, args, "i"), (raw, [item]))
+                sleep.assert_called_once()
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+
     def test_direct_read_requires_each_view_and_its_optional_context_to_confirm_identity(self):
         item = {"instance_id": "i", "item": {"number": 8}}
         context = {"work_context": {"instance_id": "i"}}
