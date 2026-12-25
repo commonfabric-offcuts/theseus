@@ -117,6 +117,15 @@ try {
     });
     assert.ok(rowFits);
     await capture('minimum');
+    const exact = await drag(title, -120, 4 - smallest.top);
+    near(exact.top, 4, 'row fits exactly at top limit');
+    await grip.focus();
+    await page.keyboard.press('ArrowDown');
+    near((await box()).height, smallest.height, 'one-row window cannot shrink at the top limit');
+    near((await box()).bottom, exact.bottom, 'one-row floating bottom');
+    await capture('exact');
+    await page.reload();
+    await title.click();
     const largest = await drag(grip, 0, -900);
     near(largest.height, 884, 'maximum');
     near(largest.bottom, initial.bottom, 'maximum bottom');
@@ -143,7 +152,7 @@ try {
     await title.click();
     near((await box()).height, corner.height, 'corner reload');
     assert.deepEqual(errors, []);
-    results.push({ look, idle, hover, before, initial, taller, restored, smallest, largest, floating, corner });
+    results.push({ look, idle, hover, before, initial, taller, restored, smallest, exact, largest, floating, corner });
     await page.close();
   }
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));

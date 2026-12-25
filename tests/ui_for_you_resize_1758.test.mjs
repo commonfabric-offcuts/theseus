@@ -17,7 +17,7 @@ function windowAt({ y = 584, height = 300, rowHeight = 126, scoped = false, stor
   const list = doc.createElement('div');
   const row = doc.createElement('div');
   row.className = 'for-you-list-row';
-  row.getBoundingClientRect = () => ({ bottom: 30 + rowHeight - frame.body.scrollTop });
+  row.getBoundingClientRect = () => ({ height: rowHeight, bottom: 30 + rowHeight - frame.body.scrollTop });
   list.append(row);
   const window = Object.assign(Object.create(ForYouWindow.prototype), {
     doc, win, list, heightKey: 'device', windowHeight: height,
@@ -30,6 +30,7 @@ function windowAt({ y = 584, height = 300, rowHeight = 126, scoped = false, stor
   frame.panel.style = {};
   frame.header.offsetHeight = 42;
   frame.footer.hidden = true;
+  frame.body.append(list);
   frame.body.scrollTop = 70;
   frame.body.getBoundingClientRect = () => ({ top: 30 });
   window.addTopGrip(frame);
@@ -133,4 +134,57 @@ test('a reload while full keeps the last chosen height until either grip sets a 
   window.loadHeight();
   assert.equal(window.windowHeight, 380);
   assert.equal(window.restoreHeight, null);
+});
+
+test('a floating row fitting exactly against the top edge cannot be clipped by ArrowDown', () => {
+  const { frame, grip, key } = windowAt({ y: 0, height: 310, rowHeight: 254 });
+  assert.equal(grip.getAttribute('aria-valuemin'), '310');
+  key('ArrowDown');
+  assert.equal(frame.state.height, 310);
+  grip.listeners.dblclick();
+  assert.equal(frame.state.height, 310);
+  assert.equal(frame.state.y, 0);
+});
+
+// The bottom offset includes headings and other content before the row.
+// A collapsed section has no layout box, even when its rows stay mounted.
+function addSection({ window, frame }, className, bottom) {
+  const group = window.doc.createElement('div');
+  const row = window.doc.createElement('div');
+  row.className = className;
+  row.getBoundingClientRect = () => group.hidden ? { height: 0, bottom: 0 } :
+    { height: 70, bottom: 30 + bottom - frame.body.scrollTop };
+  group.append(row);
+  frame.body.append(group);
+  return group;
+}
+
+test('an answer-only outcome keeps the heading and the complete first answer above the footer', () => {
+  const view = windowAt({ height: 420, y: 464 });
+  view.window.list.replaceChildren();
+  addSection(view, 'for-you-answer', 264);
+  addSection(view, 'for-you-answer', 400);
+  for (let i = 0; i < 6; i++) view.key('ArrowDown');
+  assert.equal(view.frame.state.height, 320);
+  assert.equal(view.frame.state.y, 564);
+});
+
+test('expanded Coming up counts its first row and ignores folded rows in other groups', () => {
+  const view = windowAt();
+  view.window.list.replaceChildren();
+  addSection(view, 'for-you-answer', 95).hidden = true;
+  const timers = addSection(view, 'snoozed-row', 178);
+  for (let i = 0; i < 4; i++) view.key('ArrowDown');
+  assert.equal(view.frame.state.height, 234);
+  timers.hidden = true;
+  view.key('ArrowDown');
+  assert.equal(view.frame.state.height, 210);
+});
+
+test('a folded schedule summary remains visible when every wait is hidden', () => {
+  const view = windowAt();
+  view.window.list.children[0].setAttribute('hidden', '');
+  addSection(view, 'for-you-schedule-summary', 75);
+  for (let i = 0; i < 10; i++) view.key('ArrowDown');
+  assert.equal(view.frame.state.height, 131);
 });
