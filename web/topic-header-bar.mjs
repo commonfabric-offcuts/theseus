@@ -638,7 +638,16 @@ export class TopicHeaderBar {
   }
 
   pickerChanged(open) {
-    if (open) this.closeMore(false);
+    if (open) {
+      this.closeMore(false);
+      // Add person can come from the Agents shelf below the sticky tabs.
+      // Reveal the picker before PeoplePanel focuses its field, even if the
+      // pin observer hasn't delivered the latest scroll yet.
+      if (this.bar.hasAttribute('data-pinned') || this.pinEdge.getBoundingClientRect().top < 0) {
+        this.header.scrollIntoView({ block: 'start', behavior: 'instant' });
+        this.setPinned(false);
+      }
+    }
     // Opening or closing the picker adds or removes the pill's remove button.
     this.heldWidths = null;
     this.needsLayout = true;
