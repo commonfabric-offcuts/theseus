@@ -439,7 +439,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const waitingBefore = parseInt((await outline(p)).waiting.text, 10);
     const before = await loaded(p);
     // An agent on its team asks the reader there, through its CLI.
-    await seedAsk(control, { operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t' }, facts.actor, ['Short deck', 'Full deck']);
+    const deckAsk = await seedAsk(control, { operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t' }, facts.actor, ['Short deck', 'Full deck']);
     const lit = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-ask-o'].lit && seen; }, 'the ask lights that outcome\'s row, live');
     assert.match(lit.outcomes['rail-ask-o'].standing, /Waiting on you/, 'its standing line says it waits on the reader');
     assert.equal(parseInt(lit.waiting.text, 10), waitingBefore + 1, 'and the waiting total counts it: ' + lit.waiting.text);
@@ -449,13 +449,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // An ask in an outcome the reader is not on the team of cannot be listed:
     // the outcome page's ← Outcomes says it in words.
     const asked = await control({ method: 'elsewhere_ask', operation_id: 'rail-ask-elsewhere', body: 'And the cover?' });
+    // Read the opening Ask from the new topic returned by elsewhere_ask.
+    const coverAsk = (await view('topic', { topic_id: asked.topic_id })).topic.asks.find(ask => ask.actor_id === facts.actor);
+    assert.ok(coverAsk?.message_id, 'the other outcome has an Ask for this reader');
     const o = await open('rail-light-outcome', '/?workspace=w1');
     const there = await until(async () => { const h = await home(o); return h.lit && h.words && h; }, 'the outcome page lights ← Outcomes, with its words');
     assert.match(there.words, /^\d+ other outcomes? (is|are) waiting on you$/);
     await shot(o, 'rail-light-outcome');
     // The reader answers both: the lights go, live.
-    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true, body: 'The short one.' });
-    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true,
+      post_args: { reply_to: deckAsk.result.message_id }, body: 'The short one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true,
+      post_args: { reply_to: coverAsk.message_id }, body: 'The blue one.' });
     await until(async () => (await home(o)).lit === false, 'answered, ← Outcomes goes dark on the outcome page');
     await p.send('Page.bringToFront');
     await until(async () => !(await outline(p)).outcomes['rail-ask-o'].lit, 'and the row goes dark on the topic page');
@@ -465,7 +470,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail on a phone, waited on only in the outcome being read, the line under the header never says so; a wait in another outcome shows there', async () => {
     // An agent asks the reader in t1, in this outcome w1: only this outcome waits.
-    await seedAsk(control, { operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1' }, facts.actor, ['Yes', 'No']);
+    const hereAsk = await seedAsk(control, { operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1' }, facts.actor, ['Yes', 'No']);
     // Every state the line under the header is drawn in, from the page's first script on.
     const watch = `(()=>{window.lineSeen=[];const seen=()=>{const l=document.getElementById('outline-elsewhere');
       const now=l?{shown:!l.hidden,words:l.textContent}:null,last=lineSeen.at(-1);
@@ -478,7 +483,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => (await outline(p)).outcomes.w1?.lit, 'the outline has read that this outcome waits');
     const loading = await p.evaluate('lineSeen.length');
     await control({ method: 'light_outcome', outcome: 'rail-here-o', title: 'Waiting elsewhere', topic: { id: 'rail-here-t', title: 'Elsewhere topic' } });
-    await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
+    const elsewhereAsk = await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
     const line = await until(async () => { const seen = await p.evaluate('lineSeen.at(-1)'); return seen?.shown && /waiting on you/.test(seen.words) && seen; }, 'the wait elsewhere shows under the header, live');
     assert.match(line.words, /^\d+ new in \d+ other outcomes? · \d+ waiting on you›$/, 'how much is new elsewhere and what waits there: ' + line.words);
     const seen = await p.evaluate('lineSeen');
@@ -487,8 +492,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await tap(p, '#outline-elsewhere');
     await until(async () => (await drawer(p)).open, 'the line opens the outline over the topic');
     // Both answered, so the checks after this one start with nothing waiting.
-    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true, body: 'Yes.' });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true,
+      post_args: { reply_to: hereAsk.result.message_id }, body: 'Yes.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true,
+      post_args: { reply_to: elsewhereAsk.result.message_id }, body: 'The blue one.' });
     await until(async () => !(await outline(p)).outcomes['rail-here-o'].lit && !(await outline(p)).outcomes.w1.lit, 'answered, the lights go');
     assert.deepEqual(p.errors, []); await p.close();
   });
@@ -1205,7 +1212,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail the chips show only the outcomes with something new or waiting on the reader, ⇧⌘→ and ⇧⌘← open and fold every outcome until the next place tidies them, and the pencil beside another outcome starts a topic there', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-chip-ask', title: 'Asking for the chips', topic: { id: 'rail-chip-ask-t', title: 'Chip ask topic' } });
-    await seedAsk(control, { operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t' }, facts.actor, ['First', 'Second']);
+    const chipAsk = await seedAsk(control, { operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t' }, facts.actor, ['First', 'Second']);
     const p = await page('rail-chips', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); } });
     await settled(p, 'the topic is up');
     // What Core says each outcome holds as the outline is read, and what the outline shows.
@@ -1265,7 +1272,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'up');
     const seen = await rails(p);
     assert.deepEqual([seen.holder, seen.currentTopics], ['rail-chip-ask', ['rail-chip-ask/' + id]], 'and the outline shows it under that outcome, marked as the page');
-    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true, body: 'This one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true,
+      post_args: { reply_to: chipAsk.result.message_id }, body: 'This one.' });
     assert.deepEqual(p.errors, []); await p.close();
   });
 

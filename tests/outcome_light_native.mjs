@@ -267,8 +267,9 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     const o = await page('light-block-outcome', null, true, { url: facts.origin + '/?workspace=' + outcome });
     const card = () => o.evaluate(`(()=>{const s=document.querySelector('#outcome-standing');return s&&!s.hidden?s.textContent:''})()`);
     await until(async () => (await card()).includes('Blocking a piece: waiting on you'), 'the card says Blocking');
-    // The person answers in the topic: every surface returns to normal, live.
-    await control({ method: 'agent_message', operation_id: 'light-block-answer', sender: 'person', topic_id: topic, whole_topic: true, body: 'Restarted.' });
+    // The person replies to the blocking Ask. Every surface returns to normal, live.
+    await control({ method: 'agent_message', operation_id: 'light-block-answer', sender: 'person', topic_id: topic, whole_topic: true,
+      post_args: { reply_to: asked.result.message_id }, body: 'Restarted.' });
     await until(async () => !(await card()).includes('Blocking'), 'the card no longer says Blocking');
     assert.doesNotMatch(await card(), /Waiting on you/, 'nor waits on the person');
     const h = await page('light-block-home-after', null, true, { url: facts.origin + '/' });

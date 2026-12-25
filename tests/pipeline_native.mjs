@@ -720,8 +720,9 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     assert.ok(await p.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'no sideways scroll');
     await p.evaluate(`document.querySelector('${card} .pl-held').scrollIntoView({block:'center'})`);
     await shot(p, 'pipeline-held');
-    // The person answers in the topic: the row is as it was, live.
-    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer', sender: 'person', whole_topic: true, body: 'Restarted.' });
+    // A direct answer clears the blocking Ask while the plain Ask stays open.
+    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer', sender: 'person', whole_topic: true,
+      post_args: { reply_to: message }, body: 'Restarted.' });
     await until(async () => (await held()).length === 0, 'the answer clears it, live');
     assert.equal(await loaded(p), before, 'with no reload');
     // Asked again, its link opens the ask in its topic.
@@ -731,7 +732,8 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await until(() => p.evaluate(`(()=>{const u=new URL(location.href).searchParams;return u.get('topic')==='t1'})()`), 'the link opens the topic');
     assert.deepEqual(p.errors, []); await p.close();
     // The person answers, and the piece finishes, leaving no open piece for the cases after.
-    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer-2', sender: 'person', whole_topic: true, body: 'Done.' });
+    await control({ method: 'agent_message', operation_id: 'pipeline-held-answer-2', sender: 'person', whole_topic: true,
+      post_args: { reply_to: again.result.message_id }, body: 'Done.' });
     assert.equal(again.status, 'committed');
     assert.equal((await pipeline('pipeline.piece_finish', { piece_id: piece }, {})).status, 'committed');
   });
