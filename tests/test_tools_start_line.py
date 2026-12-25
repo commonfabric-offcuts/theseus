@@ -178,11 +178,13 @@ class StartLineCase(AgentVerbCase):
         return self.sql("SELECT count(*) FROM messages")[0][0]
 
     def reply(self, message_id, words, actor="owner"):
-        self.ok("post", "t1", "--reply-to", message_id, "-", actor=actor, stdin=words.encode("utf-8"))
+        passage = ("--without-quote", "Responding to the entire start line.") if actor == "agent-b" else ()
+        self.ok("post", "t1", "--reply-to", message_id, *passage, "-", actor=actor, stdin=words.encode("utf-8"))
         return self.sql("SELECT id FROM messages ORDER BY seq DESC LIMIT 1")[0][0]
 
     def post(self, words, actor="agent-b"):
-        self.ok("post", "t1", "-", actor=actor, stdin=words.encode("utf-8"))
+        reason = ("--divergence-reason", "Separate item source") if actor == "agent-b" else ()
+        self.ok("post", "t1", *reason, "-", actor=actor, stdin=words.encode("utf-8"))
         return self.sql("SELECT id FROM messages ORDER BY seq DESC LIMIT 1")[0][0]
 
     def hold(self, message_id, actor="owner"):

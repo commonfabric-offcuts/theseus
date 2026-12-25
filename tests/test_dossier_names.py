@@ -27,6 +27,8 @@ class NamesCase(AgentVerbCase):
         self.committed(self.command("participation.set", {"actor_id": "agent-b", "present": True}, target={"topic_id": "t1"}))
 
     def post(self, body="Words", actor="owner", **args):
+        if actor in ("agent-a", "agent-b") and args.get("reply_to"):
+            args["reply_without_quote"] = "This reply concerns the whole plan."
         return self.committed(self.command("message.post", dict({"body": body}, **args), target={"topic_id": "t1"}, actor=actor))["message_id"]
 
     def mint(self, message, words, revision=0, actor="agent-a", op=None):
@@ -184,7 +186,7 @@ class ReachCase(NamesCase):
     def first_agent_names_it(self, root, coordinator_refused="NOT_THE_NAMER"):
         """agent-b replies through the CLI, is told it names the dossier, and mints it; agent-a, who coordinates, is
         refused (a disabled actor acts on nothing at all)."""
-        code, out, err = self.run_cli("reply", root, "Friday works.", actor="agent-b")
+        code, out, err = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "Friday works.", actor="agent-b")
         self.assertEqual((code, err), (0, ""))
         self.assertIn('you name it:  [you name its dossier: mint %s --expected 0 "two to five words"]' % root, out)
         found = self.store.view("agent-b", "stack_namer", {"message_id": root})
@@ -229,7 +231,7 @@ class ReachCase(NamesCase):
     def test_a_coordinator_that_takes_part_names_it_and_the_first_agent_is_not_told(self):
         """The negative: an agent coordinator Core sends the replies to still names the dossier."""
         root = self.post("Can we lock the cabin for July 12?")
-        code, out, err = self.run_cli("reply", root, "Friday works.", actor="agent-b")
+        code, out, err = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "Friday works.", actor="agent-b")
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("mint", out)
         reply = self.latest()[0]
@@ -315,7 +317,7 @@ class HarnessCase(NamesCase):
         is told by its reply and by the next reply delivered to it, and a fake agent reading that notice mints."""
         self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
         root = self.post("Can we lock the cabin?")
-        code, out, err = self.run_cli("reply", root, "Friday works.", actor="agent-b")
+        code, out, err = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "Friday works.", actor="agent-b")
         self.assertEqual((code, err), (0, ""))
         self.assertIn('you name it:  [you name its dossier: mint %s --expected 0 "two to five words"]' % root, out)
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.recipient_id='agent-a' "
@@ -341,17 +343,17 @@ class HarnessCase(NamesCase):
         root = self.post("Root", addressees=["agent-b"], intent="tell")
         reply = self.post("Reply", reply_to=root, addressees=["agent-b"], intent="tell")
         self.assertNotIn("name_it", self.deliveries("agent-b")[reply], "agent-a coordinates: agent-b never names it")
-        code, out, _ = self.run_cli("reply", root, "I replied too", actor="agent-b")
+        code, out, _ = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "I replied too", actor="agent-b")
         self.assertEqual(code, 0)
         self.assertNotIn("mint", out)
 
     def test_a_reply_that_makes_its_agent_the_namer_says_the_mint_to_run(self):
         self.no_coordinator()
         root = self.post("Root")
-        code, out, err = self.run_cli("reply", root, "First agent reply", actor="agent-b")
+        code, out, err = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "First agent reply", actor="agent-b")
         self.assertEqual((code, err), (0, ""))
         self.assertIn('its dossier has no name, and you name it:  [you name its dossier: mint %s --expected 0 "two to five words"]' % root, out)
-        code, out, err = self.run_cli("reply", root, "Second agent reply", actor="agent-a")
+        code, out, err = self.run_cli("reply", root, "--without-quote", "This reply concerns the whole plan.", "Second agent reply", actor="agent-a")
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("mint", out, "the second agent to reply is not its namer")
 

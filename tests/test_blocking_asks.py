@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 from aim_next.blocking import first_line
+from test_posting_fixtures import choices
 import test_pipeline_stages
 import test_pipeline_steering
 import test_targets
@@ -25,6 +26,7 @@ import test_targets
 class BlockingCase(test_pipeline_steering.PipelineCase):
     # StagesCase's pipeline and its helpers, without running its own cases again here (a module name for
     # that class would be discovered and run).
+    create_topic = test_pipeline_stages.StagesCase.create_topic
     start, topic = test_pipeline_stages.StagesCase.start, test_pipeline_stages.StagesCase.topic
     release_stages, combine = test_pipeline_stages.StagesCase.release_stages, test_pipeline_stages.StagesCase.combine
     CHECKS = test_pipeline_stages.StagesCase.CHECKS
@@ -38,6 +40,8 @@ class BlockingCase(test_pipeline_steering.PipelineCase):
             self.add("Now %d" % n, section="now", size=("small", "large", "medium")[n - 1])
 
     def ask(self, body="Shall I restart it?", blocks=None, to=("owner",), actor="agent-a", topic="t1", **args):
+        if actor == "agent-a" and args.get("intent", "ask") == "ask":
+            args.setdefault("ask_wait", choices(body.splitlines()[0], to))
         if blocks is not None:
             args["blocks"] = blocks
         return self.command("message.post", dict({"body": body, "addressees": list(to), "intent": "ask"}, **args),
@@ -260,10 +264,8 @@ class RefusingCase(BlockingCase):
             self.refused(self.ask(blocks=shape), "INVALID_ARGUMENT")
         # A piece being built in another outcome is not this outcome's.
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Elsewhere", "purpose": "Another outcome", "team": ["agent-a"]}))
-        source = {"kind": "new_topic", "id": "opening-t9", "workspace_id": "w2"}
-        self.committed(self.save_draft("draft-t9", source, "t9", "Opening", opening={"workspace_id": "w2", "title": "There", "participants": ["agent-a"]}))
-        self.committed(self.prepare("draft-t9", "t9", submission="sub-t9", send_op="open-t9"))
-        self.committed(self.command("topic.create_and_send", {"submission_id": "sub-t9"}, target={"topic_id": "t9"}, op="open-t9"))
+        from test_build_topics import BuildTopicsCase
+        BuildTopicsCase.topic(self, "t9", "There", workspace_id="w2")
         self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w2"}, {"pipeline_revision": 0}))
         self.committed(self.command("pipeline.item_add", {"title": "There", "section": "now", "sources": [{"note": "a test"}]}, {"workspace_id": "w2"}))
         number = self.store.view("owner", "pipeline", {"workspace_id": "w2", "section": "now"})["items"][0]["number"]
@@ -380,10 +382,10 @@ class ClearingCase(BlockingCase):
         # A newer held ask (a target wording proposed to the owner, D8) can take over the topic's wait from an older one
         # while the blocking ask between them is still unanswered; that ask still holds the piece in all three places.
         self.committed(self.propose("First words."))
-        self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "Use these words?"}))
+        self.committed(self.propose("Other words.", ask_message_id=self.asked("Use these words?")))
         held = self.asked("Please restart fseventsd.", blocks={"kind": "piece", "ref": self.piece})
         self.agree(self.piece, [held])
-        newer = self.committed(self.propose("Third words.", ask={"topic_id": "t1", "body": "Or these?"}))["ask_message_id"]
+        newer = self.committed(self.propose("Third words.", ask_message_id=self.asked("Or these?")))["ask_message_id"]
         self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"), [(newer,)],
                          "the wait moved on to the newer wording's ask")
         self.agree(self.piece, [held])

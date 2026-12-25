@@ -36,6 +36,10 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
                         stdin=io.BytesIO(stdin), stdout=stdout, stderr=stderr)
         return code, stdout.getvalue(), stderr.getvalue()
 
+    def watch_post(self, body, **kwargs):
+        return self.run_cli("post", "t1", "--divergence-reason", "Separate watch delivery",
+                            "--tells", "agent-b", body, **kwargs)
+
     def outbox(self, actor="agent-a"):
         return Path(self.temp.name).resolve() / (actor + ".outbox")
 
@@ -229,7 +233,7 @@ class PostAndOutboxCase(AgentVerbCase):
                          "Should the label be ``Use `ready?` now?`` or `Continue`?"):
             with self.subTest(question=question):
                 code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
-                                            "--option", "Ready", "--option", "Continue", "--default", "Continue",
+                                            "--exchange", "Wording", "--option", "Ready", "--option", "Continue", "--default", "Continue",
                                             question + "\n\nThe footer stays as written.")
                 self.assertEqual(code, 0, err)
                 ask = self.latest()[0]
@@ -323,7 +327,7 @@ class PostAndOutboxCase(AgentVerbCase):
             seen.append(self.saved())
             return original(store, actor, envelope)
         with mock.patch.object(Store, "command", command):
-            code, out, err = self.run_cli("post", "t1", "--tells", "owner", "Hello from the CLI")
+            code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Independent greeting", "--tells", "owner", "Hello from the CLI")
         self.assertEqual((code, err), (0, ""))
         message = self.latest()
         self.assertEqual(message[2:5], ("agent-a", "Hello from the CLI", '["owner"]'))
@@ -336,7 +340,8 @@ class PostAndOutboxCase(AgentVerbCase):
         saved = json.loads((self.outbox() / request).read_text())
         self.assertEqual(saved["binding"], self.captured)
         self.assertEqual(saved["command"]["kind"], "message.post")
-        self.assertEqual(saved["command"]["args"], {"body": "Hello from the CLI", "addressees": ["owner"], "intent": "tell"})
+        self.assertEqual(saved["command"]["args"], {"body": "Hello from the CLI", "addressees": ["owner"],
+                                                   "intent": "tell", "divergence_reason": "Independent greeting"})
         receipt = json.loads((self.outbox() / (operation + ".receipt.json")).read_text())
         self.assertEqual(receipt, self.store.view("agent-a", "operation", {"operation_id": operation}))
         # The saved request is also a valid legacy command request.
@@ -346,7 +351,7 @@ class PostAndOutboxCase(AgentVerbCase):
         blocker = sqlite3.connect(str(self.path), isolation_level=None)
         self.addCleanup(blocker.close)
         blocker.execute("BEGIN IMMEDIATE")
-        code, out, err = self.run_cli("post", "t1", "-", stdin="Through stdin é\n".encode("utf-8"))
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Independent input", "-", stdin="Through stdin é\n".encode("utf-8"))
         self.assertEqual(code, 75)
         self.assertIn("DATABASE_BUSY", err)
         [request] = self.saved()
@@ -365,7 +370,7 @@ class PostAndOutboxCase(AgentVerbCase):
         self.assertEqual(self.saved(), [operation + ".receipt.json", request])
 
     def test_refusals_are_recorded_and_reported_with_their_exit(self):
-        code, out, err = self.run_cli("post", "t1", "--tells", "outsider", "Nobody can reply")
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Check a new recipient", "--tells", "outsider", "Nobody can reply")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("rejected REPLY_PATH_UNAVAILABLE", err)
         self.assertEqual(len(self.saved()), 2)
@@ -427,7 +432,7 @@ class PostAndOutboxCase(AgentVerbCase):
                     raise failure
                 body = "Hello once " + prefix
                 with mock.patch.object(Store, "command", command):
-                    code, out, err = self.run_cli("post", "t1", body)
+                    code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Unconfirmed delivery", body)
                 self.assertEqual((code, out), (exit_code, ""))
                 [operation] = [name[:-len(".request.json")] for name in self.saved() if name.endswith(".request.json")
                                and json.loads((self.outbox() / name).read_text())["command"]["args"]["body"] == body]
@@ -442,7 +447,7 @@ class PostAndOutboxCase(AgentVerbCase):
             def write(self, text):
                 raise OSError("closed")
         stderr = io.StringIO()
-        code = cli.main(["--profile", str(self.profiles["agent-a"]), "post", "t1", "Printed nowhere"],
+        code = cli.main(["--profile", str(self.profiles["agent-a"]), "post", "t1", "--divergence-reason", "Test output delivery", "Printed nowhere"],
                         stdin=io.BytesIO(b""), stdout=Broken(), stderr=stderr)
         self.assertEqual(code, 1)
         [receipt] = [name for name in self.saved() if name.endswith(".receipt.json")]
@@ -589,13 +594,13 @@ class ReadingVerbCase(AgentVerbCase):
         self.assertEqual(topics(), before + 1)
         [(topic,)] = self.sql("SELECT id FROM topics WHERE title='Fix it'")
         self.assertIn(topic, first[1])
-        post = ("--json", "post", topic, "--tells", "agent-b", "--operation", "fix-post-units-abc", "Worse again")
+        post = ("--json", "post", topic, "--divergence-reason", "New failure", "--tells", "agent-b", "--operation", "fix-post-units-abc", "Worse again")
         sent = self.run_cli(*post)
         self.assertEqual(sent[0], 0, sent[2])
         self.assertEqual(answers(self.run_cli(*post)), answers(sent))
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(2,)])
         # The same name for different words is refused, and sends nothing.
-        code, out, _ = self.run_cli("--json", "post", topic, "--tells", "agent-b", "--operation", "fix-post-units-abc", "Other words")
+        code, out, _ = self.run_cli("--json", "post", topic, "--divergence-reason", "New failure", "--tells", "agent-b", "--operation", "fix-post-units-abc", "Other words")
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "OPERATION_PAYLOAD_MISMATCH"))
         code, out, _ = self.run_cli("--json", "start", "w1", "--title", "Fix it now", "--operation", "fix-units-abc", "It got worse")
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "OPERATION_PAYLOAD_MISMATCH"))
@@ -717,8 +722,8 @@ class ReadingVerbCase(AgentVerbCase):
         self.assertEqual(self.sql("SELECT actor_id FROM topic_participants WHERE topic_id=? ORDER BY actor_id", (topic,)),
                          [("agent-a",), ("agent-b",), ("owner",)])
         self.assertEqual(len(self.saved()), 4)
-        first = self.post("agent-b", "One", topic=topic)
-        self.post("agent-b", "Two", topic=topic)
+        first = self.post("agent-b", "One", topic=topic, divergence_reason="Independent delivery one")
+        self.post("agent-b", "Two", topic=topic, divergence_reason="Independent delivery two")
         pending = sorted(self.store.view("owner", "deliveries", {})["items"], key=lambda item: item["seq"])
         in_topic = [item for item in pending if item["message"]["topic_id"] == topic]
         self.assertEqual(len(in_topic), 3)
@@ -795,12 +800,12 @@ class WatchReadingCase(AgentVerbCase):
             "agent-b", "changes", {"scope": {"kind": "actor", "id": "agent-b"}})["checkpoint"]["after_seq"])
 
     def test_a_restarted_watch_names_what_is_pending_before_it_reports_watching(self):
-        self.run_cli("post", "t1", "--tells", "agent-b", "Sent while the watch was down")
+        self.watch_post("Sent while the watch was down")
         first = self.latest()
-        self.run_cli("post", "t1", "--tells", "agent-b", "Also sent while it was down")
+        self.watch_post("Also sent while it was down")
         second = self.latest()
         settled = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (first[0],))[0][0]
-        self.run_cli("post", "t1", "--tells", "agent-b", "Read before the watch started")
+        self.watch_post("Read before the watch started")
         read = self.latest()
         self.assertEqual(self.run_cli("ack", self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b'",
                                                       (read[0],))[0][0], actor="agent-b")[0], 0)
@@ -840,7 +845,7 @@ class WatchReadingCase(AgentVerbCase):
         def view(actor, name, args):
             if name == "deliveries" and not posted:
                 # Made after the baseline was read and before the pending read.
-                posted.append(self.run_cli("post", "t1", "--tells", "agent-b", "Between the two reads"))
+                posted.append(self.watch_post("Between the two reads"))
             return original(actor, name, args)
         agent.store.view = view
         watch = FakeWatch(dict(dirty=True, stop=False), dict(dirty=False, stop=True))
@@ -860,7 +865,7 @@ class WatchReadingCase(AgentVerbCase):
 
     def delivery_change(self, agent, body, **args):
         cursor = agent.changes(FakeWatch(), None)["checkpoint"]
-        self.run_cli("post", "t1", "--tells", "agent-b", body, **args)
+        self.watch_post(body, **args)
         [change] = [item for item in agent.changes(FakeWatch(), cursor)["items"] if item["resource_kind"] == "delivery"]
         return change
 
@@ -1033,7 +1038,7 @@ class WatchVerbCase(AgentVerbCase):
             self.addCleanup(selector.close)
             selector.register(process.stdout, selectors.EVENT_READ)
             self.assertTrue(self.readline(process, selector).startswith("watching agent-b from change "))
-            code, out, _ = self.run_cli("post", "t1", "--tells", "agent-b", "Watch for this\nsecond line")
+            code, out, _ = self.watch_post("Watch for this\nsecond line")
             self.assertEqual(code, 0, out)
             message = self.latest()
             delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (message[0],))[0][0]
@@ -1041,7 +1046,7 @@ class WatchVerbCase(AgentVerbCase):
                              'delivery "Topic" #%s agent-a: Watch for this second line  [%s in t1]\n' % (message[1], delivery))
             # A write that is not this actor's change prints nothing; the next
             # line is the acknowledgment that follows it.
-            self.run_cli("post", "t1", "Not for agent-b")
+            self.run_cli("post", "t1", "--divergence-reason", "Unrelated message", "Not for agent-b")
             self.assertEqual(self.run_cli("ack", delivery, actor="agent-b")[0], 0)
             self.assertEqual(self.readline(process, selector), "acknowledged %s\n" % delivery)
             process.send_signal(signal.SIGTERM)
@@ -1090,7 +1095,8 @@ class WatchVerbCase(AgentVerbCase):
                     # pipe is filled to 100 bytes short of full.
                     process.send_signal(signal.SIGSTOP)
                     self.committed(self.store.command("agent-a", self.envelope("message.post", {"topic_id": "t1"},
-                                                                                {"body": "w" * 600, "addressees": ["agent-b"], "intent": "tell"})))
+                                                                                {"body": "w" * 600, "addressees": ["agent-b"], "intent": "tell",
+                                                                                "divergence_reason": "Test watch back pressure"})))
                     os.set_blocking(write_fd, False)
                     filled = 0
                     for size in (4096, 512, 64, 1):

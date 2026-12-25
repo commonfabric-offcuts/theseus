@@ -16,6 +16,7 @@ from aim_next.contract import Refusal
 from aim_next.outcome_rules import check_status, reach_offered, streak, target_failing, target_word
 from aim_next.profile import write_profile
 from tools import checks as deploy_checks
+from test_posting_fixtures import choices
 import reader_fixture
 
 
@@ -159,7 +160,8 @@ class WritingTheTargetCase(TargetCase):
         self.rejected(self.propose("Every topic keeps its place, and loads fast."), "ASK_REQUIRED")
         tell = self.post("New words coming", addressees=["owner"], intent="tell")
         self.rejected(self.propose("Every topic keeps its place, and loads fast.", ask_message_id=tell), "ASK_REQUIRED")
-        ask = self.post("May I change the target?", addressees=["owner"], intent="ask")
+        ask = self.post("May I change the target?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("May I change the target?"))
         second = self.committed(self.propose("Every topic keeps its place, and loads fast.", ask_message_id=ask))
         self.assertFalse(second["current"])
         view = self.checks_view()
@@ -178,7 +180,8 @@ class WritingTheTargetCase(TargetCase):
 
     def test_the_owner_declines_and_the_current_words_stay_and_his_own_count_at_once(self):
         self.committed(self.propose("First words."))
-        proposed = self.committed(self.propose("Other words.", ask={"topic_id": "t1", "body": "New words?"}))
+        ask = self.post("New words?", addressees=["owner"], intent="ask", ask_wait=choices("New words?"))
+        proposed = self.committed(self.propose("Other words.", ask_message_id=ask))
         self.committed(self.command("target.settle", {"revision": proposed["revision"], "outcome": "declined"}, {"workspace_id": "w1"},
                                     {"target_revision": self.revision()}))
         self.assertEqual(self.checks_view()["target"]["text"], "First words.")
@@ -217,7 +220,8 @@ class WritingTheTargetCase(TargetCase):
     def test_only_the_owner_and_the_coordinator_write_and_only_the_owner_settles(self):
         self.rejected(self.propose("A member's words.", actor="agent-b"), "FORBIDDEN")
         self.committed(self.propose("First words."))
-        proposed = self.committed(self.propose("Second.", ask={"topic_id": "t1", "body": "?"}))
+        ask = self.post("Use the new wording?", addressees=["owner"], intent="ask", ask_wait=choices("Use the new wording?"))
+        proposed = self.committed(self.propose("Second.", ask_message_id=ask))
         self.rejected(self.command("target.settle", {"revision": proposed["revision"], "outcome": "accepted"}, {"workspace_id": "w1"},
                                    {"target_revision": self.revision()}, actor="agent-a"), "FORBIDDEN")
 
@@ -326,7 +330,8 @@ class ReadingsCase(TargetCase):
 
     def test_an_ask_to_the_owner_about_a_check_waits_on_him_and_opens_its_group(self):
         self.committed(self.report([measured("wake", 8)]))
-        self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask", subjects=[{"kind": "check", "ref": "wake"}])
+        self.post("Is 8 s good enough for the wake time?", addressees=["owner"], intent="ask",
+                  ask_wait=choices("Is 8 s good enough for the wake time?"), subjects=[{"kind": "check", "ref": "wake"}])
         self.assertEqual(self.check("wake")["status"], "waiting")
         self.assertEqual([group["open"] for group in self.checks_view()["groups"]], [False, True])
         self.post("Yes", actor="owner")
@@ -479,7 +484,8 @@ class ProblemsCase(TargetCase):
         # The whole outcome reads its problems, with who found each and when (docs/whispers.md): a person's whisper counts as
         # their Tell, so the agent it went to may file from it; an agent's whisper is refused by its id and by its number.
         whisper = self.post("Between us: the New line jumped", actor="owner", addressees=["agent-a"], whisper=True)
-        answer = self.post("It jumps on scroll too", actor="agent-a", addressees=["owner"], whisper=True, reply_to=whisper)
+        answer = self.post("It jumps on scroll too", actor="agent-a", addressees=["owner"], whisper=True, reply_to=whisper,
+                           reply_without_quote="The whole report describes this issue.")
         seq, = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0]
         whispered, = self.sql("SELECT seq FROM messages WHERE id=?", (whisper,))[0]
         # The operator's import of problems found refuses an agent's whisper by its number too, and a person's whisper for

@@ -294,7 +294,8 @@ class UnreadAgainWhereItCountsCase(AgentEditCase):
         # owner asks; agent-a answers owner's message while telling agent-b. owner's delivery counts (it answers theirs),
         # so once read, the edit makes it unread for owner again; other-reader's was settled when it was sent.
         asked = self.post("Which glossary build is out?")
-        message = self.posted(self.LAMPS, addressees=["agent-b"], intent="tell", reply_to=asked)
+        message = self.posted(self.LAMPS, addressees=["agent-b"], intent="tell", reply_to=asked,
+                              reply_without_quote="Reporting the full build status.")
         self.assertEqual((self.state("owner", message), self.state("other-reader", message)), ("pending", "acknowledged"))
         self.read_through("owner", message)
         result = self.committed(self.edit(message, self.LAMPS_FIXED, actor="agent-a"))

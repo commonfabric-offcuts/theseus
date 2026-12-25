@@ -114,7 +114,7 @@ class CoverRuns(CoverCase):
         ids = []
         for n in range(12):
             run = self.committed(self.press())["run_message_id"]
-            reply = self.post("Result %s" % n, actor="agent-a", reply_to=run)
+            reply = self.post("Result %s" % n, actor="agent-a", reply_to=run, exchange="Results")
             ids.append((run, reply))
             self.committed(self.finish(run, reply, "failed" if n % 2 else "done"))
         check, other = self.view()["cover"]["actions"]

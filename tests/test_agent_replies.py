@@ -25,10 +25,10 @@ class ReplyVerbCase(AgentVerbCase):
         self.new_topic()
         newest = self.post("Newest request in another topic", topic="t2")
         for body in ("Working on the first request", "The first request is complete"):
-            code, out, err = self.run_cli("reply", request, "--tells", "owner", body)
+            code, out, err = self.run_cli("reply", request, "--quote", "First request", "--tells", "owner", body)
             self.assertEqual((code, err), (0, ""))
             message = self.latest("t1")
-            self.assertEqual(message[3:], (body, '["owner"]', request))
+            self.assertEqual(message[3:], ('> First request\n\n' + body, '["owner"]', request))
             self.assertIn(message[0], out)
             self.assertEqual(self.latest("t2")[0], newest)
             self.assertNotEqual(message[5], other)
@@ -38,14 +38,14 @@ class ReplyVerbCase(AgentVerbCase):
     def test_follow_up_is_the_target_and_stdin_is_preserved_without_inferred_recipients(self):
         follow_up = self.post("A correction", reply_to=self.opening["id"])
         body = "  Working on the correction\n$literal `words` é 🪴\n"
-        code, out, err = self.run_cli("reply", follow_up, "-", stdin=body.encode("utf-8"))
+        code, out, err = self.run_cli("reply", follow_up, "--quote", "A correction", "-", stdin=body.encode("utf-8"))
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(self.latest()[3:], (body, "[]", follow_up))
+        self.assertEqual(self.latest()[3:], ("> A correction\n\n" + body, "[]", follow_up))
 
     def test_same_operation_repeats_once_and_changed_target_is_refused(self):
         first = self.post("First request")
         second = self.post("Second request")
-        args = ("--operation", "explicit-reply", "Done")
+        args = ("--operation", "explicit-reply", "--without-quote", "The complete request is done.", "Done")
         self.assertEqual(self.run_cli("reply", first, *args)[0], 0)
         message = self.latest()[0]
         before = self.records_beside_exposures()
@@ -66,7 +66,8 @@ class ReplyVerbCase(AgentVerbCase):
         blocker = sqlite3.connect(str(self.path), isolation_level=None)
         self.addCleanup(blocker.close)
         blocker.execute("BEGIN IMMEDIATE")
-        code, _, err = self.run_cli("reply", request, "--asks", "owner", "Which colour?")
+        code, _, err = self.run_cli("reply", request, "--asks", "owner", "--without-quote", "The whole request needs a colour.",
+                                    "--option", "Blue", "--option", "Green", "--default", "Blue", "Which colour?")
         self.assertEqual(code, 75)
         self.assertIn("DATABASE_BUSY", err)
         [filename] = self.saved()
@@ -74,25 +75,29 @@ class ReplyVerbCase(AgentVerbCase):
         saved = json.loads((self.outbox() / filename).read_text())["command"]
         self.assertEqual(saved["target"], {"topic_id": "t1"})
         self.assertEqual(saved["args"], {"body": "Which colour?", "addressees": ["owner"],
-                                        "intent": "ask", "reply_to": request})
+                                        "intent": "ask", "reply_to": request, "go_ahead": False,
+                                         "reply_without_quote": "The whole request needs a colour.",
+                                         "ask_wait": {"root_id": request, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": "Which colour?", "options": ["Blue", "Green"],
+                                             "default": "Blue", "reason": None}]}})
         blocker.rollback()
         self.assertEqual(self.run_cli("retry", operation)[0], 0)
-        self.assertEqual(self.latest()[3:], ("Which colour?", '["owner"]', request))
+        self.assertEqual(self.latest()[3:], ("> The whole request needs a colour.\n\nWhich colour?", '["owner"]', request))
 
     def test_a_busy_first_read_of_the_target_saves_and_sends_nothing_and_running_it_again_sends_it(self):
         request = self.post("Request never read")
         blocker = sqlite3.connect(str(self.path), isolation_level=None)
         self.addCleanup(blocker.close)
         blocker.execute("BEGIN IMMEDIATE")
-        code, _, err = self.run_cli("reply", request, "--tells", "owner", "Seen it")
+        code, _, err = self.run_cli("reply", request, "--quote", "Request never read", "--tells", "owner", "Seen it")
         self.assertEqual(code, 75)
         self.assertIn("DATABASE_BUSY", err)
         self.assertEqual(self.saved(), [])
         blocker.rollback()
         self.assertNotIn(request, self.exposures())
         self.assertEqual(self.latest()[0], request)
-        self.assertEqual(self.run_cli("reply", request, "--tells", "owner", "Seen it")[0], 0)
-        self.assertEqual(self.latest()[3:], ("Seen it", '["owner"]', request))
+        self.assertEqual(self.run_cli("reply", request, "--quote", "Request never read", "--tells", "owner", "Seen it")[0], 0)
+        self.assertEqual(self.latest()[3:], ("> Request never read\n\nSeen it", '["owner"]', request))
         self.assertIn(request, self.exposures())
 
     def test_missing_and_inaccessible_targets_send_nothing(self):
@@ -132,7 +137,7 @@ class ReplyVerbCase(AgentVerbCase):
         self.assertEqual(self.saved(), [])
 
     def test_json_reply_receipt_names_actual_threaded_message(self):
-        code, out, err = self.run_cli("--json", "reply", self.opening["id"], "Done")
+        code, out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message", "Done")
         self.assertEqual((code, err), (0, ""))
         receipt = json.loads(out.splitlines()[-1])
         self.assertEqual(receipt["result"]["message_id"], self.latest()[0])
@@ -141,15 +146,15 @@ class ReplyVerbCase(AgentVerbCase):
     def test_conversation_progress_stays_new_and_answerer_rules_still_hold(self):
         topic = self.store.view("agent-a", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
         request = self.post("Build and verify", topic=topic, addressees=["agent-a"], intent="tell")
-        code, _, err = self.run_cli("reply", request, "--part", "Building")
+        code, _, err = self.run_cli("reply", request, "--quote", "Build and verify", "--part", "Building")
         self.assertEqual((code, err), (0, ""))
         items = self.store.view("agent-a", "topic_messages", {"topic_id": topic})["items"]
         self.assertEqual(next(item for item in items if item["id"] == request)["item"]["state"], "new")
         before = self.sql("SELECT count(*) FROM messages")
-        code, _, err = self.run_cli("reply", request, "Not my job", actor="agent-b")
+        code, _, err = self.run_cli("reply", request, "--quote", "Build and verify", "Not my job", actor="agent-b")
         self.assertEqual(code, 2)
         self.assertIn("NOT_THE_ANSWERER", err)
         self.assertEqual(self.sql("SELECT count(*) FROM messages"), before)
-        self.assertEqual(self.run_cli("reply", request, "Built and verified")[0], 0)
+        self.assertEqual(self.run_cli("reply", request, "--quote", "Build and verify", "Built and verified")[0], 0)
         items = self.store.view("agent-a", "topic_messages", {"topic_id": topic})["items"]
         self.assertEqual(next(item for item in items if item["id"] == request)["item"]["state"], "settled")
