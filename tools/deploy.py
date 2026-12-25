@@ -256,7 +256,9 @@ def identity(pid):
 def processes():
     """(pid, parent pid, command line) of every process, from one listing."""
     rows = []
-    for line in run(["ps", "-axo", "pid=,ppid=,command="]).stdout.splitlines():
+    listing = run(["ps", "-axo", "pid=,ppid=,command="])
+    require(listing.returncode == 0, "the live process listing could not be read")
+    for line in listing.stdout.splitlines():
         pid, parent, command = line.split(None, 2)
         rows.append((int(pid), int(parent), command))
     return rows
@@ -267,30 +269,50 @@ def find(rows, argv_tail):
     return [pid for pid, _, command in rows if command.endswith(" ".join(argv_tail)) and "deploy.py" not in command]
 
 
+def recorded_server_argv(config):
+    recorded_launch = run_dirs(config, "server")[-1] / "launch.json"
+    if not recorded_launch.is_file():
+        return None
+    try:
+        launch = json.loads(recorded_launch.read_text())
+    except (OSError, ValueError) as error:
+        if config.people_port is not None:
+            raise Refused("the recorded server launch could not be read") from error
+        return None
+    if isinstance(launch, dict) and "argv" in launch:
+        argv = launch["argv"]
+        base = local_server_argv(config)[1:]
+        require(isinstance(argv, list) and all(isinstance(part, str) for part in argv)
+                and argv[1:1 + len(base)] == base, "the recorded server launch belongs to a different local listener")
+        return argv
+    require(isinstance(launch, dict) or config.people_port is None, "the recorded server launch could not be read")
+    return None
+
+
+def local_server_pattern(config):
+    tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
+    return re.compile(re.escape(" ".join(local_server_argv(config)[1:])) + "(" + tail + r")\Z")
+
+
 def running_servers(config, rows):
     """Find the same bound local listener even when the desired people route changes."""
-    base = local_server_argv(config)[1:]
-    recorded_launch = run_dirs(config, "server")[-1] / "launch.json"
-    if recorded_launch.is_file():
-        try:
-            launch = json.loads(recorded_launch.read_text())
-        except (OSError, ValueError) as error:
-            if config.people_port is not None:
-                raise Refused("the recorded server launch could not be read") from error
-            return find(rows, server_argv(config)[1:])
-        if isinstance(launch, dict) and "argv" in launch:
-            argv = launch["argv"]
-            require(isinstance(argv, list) and all(isinstance(part, str) for part in argv)
-                    and argv[1:1 + len(base)] == base, "the recorded server launch belongs to a different local listener")
-            return find(rows, argv[1:])
-        require(isinstance(launch, dict) or config.people_port is None, "the recorded server launch could not be read")
+    argv = recorded_server_argv(config)
+    if argv is not None:
+        return find(rows, argv[1:])
     if config.people_port is None:
         return find(rows, server_argv(config)[1:])
     # Older runs may record a PID without argv. Only known launch forms
     # qualify, and the caller verifies the observed PID against the record.
-    tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
-    expected = re.compile(re.escape(" ".join(base)) + tail + r"\Z")
+    expected = local_server_pattern(config)
     return [pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command)]
+
+
+def previous_server_argv(config, command):
+    argv = recorded_server_argv(config)
+    if argv is not None:
+        return argv
+    match = local_server_pattern(config).search(command)
+    return local_server_argv(config) + match[1].split() if match else server_argv(config)
 
 
 def live_processes(config, supervisor_args, runner_args):
@@ -318,7 +340,7 @@ def wait_exit(pid):
     return "exited"
 
 
-def wait_line(path, proc):
+def wait_line(path, proc, timeout=None):
     """Wait for the first complete line in a file the child writes, by vnode events."""
     fd = os.open(str(path), os.O_RDONLY)
     kq = select.kqueue()
@@ -326,15 +348,19 @@ def wait_line(path, proc):
                             select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND),
               select.kevent(proc.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                             select.KQ_NOTE_EXIT)]
-    kq.control(events, 0)
+    deadline = None if timeout is None else time.monotonic() + timeout
     try:
+        kq.control(events, 0)
         while True:
             text = path.read_text()
             if "\n" in text:
                 return text.splitlines()[0]
             if proc.poll() is not None:
                 return None
-            kq.control(None, 1, None)
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return None
+            kq.control(None, 1, remaining)
     finally:
         kq.close()
         os.close(fd)
@@ -905,11 +931,55 @@ def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, 
             'the live processes or their run records changed before stop')
 
 
-def backup_database(config):
+def backup_profile(config):
     try:
-        return read_binding(config.server_profile).db_path
+        return read_binding(config.server_profile)
     except ProfileError as error:
         raise Refused('the server profile database binding could not be read: %s' % error) from error
+
+
+def recover_stopped_server(config, evidence, head, profile, argv, previous, original):
+    """Restore the previous listener after a refusal before the checkout moves."""
+    result = {"head": head, "refusal": str(original), "previous_pid": previous["pid"], "outcome": "failed"}
+    try:
+        current = run(["git", "-C", str(config.live), "rev-parse", "HEAD"])
+        dirty = run(["git", "-C", str(config.live), "status", "--porcelain", "--untracked-files=no"])
+        require(current.returncode == 0 and current.stdout.strip() == head
+                and dirty.returncode == 0 and not dirty.stdout.strip(),
+                "the live checkout moved or became dirty before server recovery")
+        require(backup_profile(config) == profile, "the server profile binding changed before server recovery")
+        latest = run_dirs(config, "server")[-1]
+        rows = processes()
+        expected = local_server_pattern(config)
+        running = set(find(rows, argv[1:])) | set(running_servers(config, rows))
+        running.update(pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command))
+        if running:
+            result.update(outcome="already_running", pids=sorted(running))
+        else:
+            server_dir = config.instance / ("run-server-%02d" % (int(latest.name.rsplit("-", 1)[1]) + 1))
+            result["run"] = str(server_dir)
+            server = start(config, head, argv, server_dir, previous)
+            result["pid"] = server.pid
+            ready = wait_line(server_dir / "stdout.log", server, timeout=20)
+            result["ready"] = ready
+            require(ready and json.loads(ready).get("status") == "ready",
+                    "the restarted server did not report ready")
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:%d/" % config.port, timeout=5) as response:
+                    result["root_status"] = response.status
+            except urllib.error.HTTPError as error:
+                result["root_status"] = error.code
+                error.close()
+            result["server_alive"] = server.poll() is None
+            require(result["root_status"] == 200 and result["server_alive"],
+                    "the restarted server failed its HTTP check or exited")
+            result["outcome"] = "restored"
+    except Exception as error:
+        result["error"] = str(error)
+    try:
+        record(evidence, "04-server-recovery", result)
+    except OSError as error:
+        print("04-server-recovery evidence could not be written: %s (%s)" % (error, result), file=sys.stderr)
 
 
 def take_backup(config, destination, verify, candidate=None, *, database=None):
@@ -1355,7 +1425,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     # 2. Take the last slow step while HTTP still serves a compatible schema.
     verify_backup = planned is not None and config.release_branch
     try:
-        database = backup_database(config)
+        profile = backup_profile(config)
+        database = profile.db_path
         disk = backup_space.guard(config.instance, database=database, backup_root=config.backup_root, create=True)
     except backup_space.InsufficientSpace as error:
         record(evidence, '04-backup-admission', error.reading)
@@ -1388,7 +1459,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             if fallback_reason:
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
-        require(backup_database(config) == database, 'the server profile database changed after backup admission; nothing was stopped')
+        require(backup_profile(config) == profile, 'the server profile binding changed after backup admission; nothing was stopped')
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
@@ -1399,13 +1470,33 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             for pid in pids:
                 require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
                 if name == 'server':
+                    recovery_argv = previous_server_argv(config, captured[pid])
                     server_stop_ms = time.time_ns() // 1_000_000
                     server_stop = time.monotonic()
                 os.kill(pid, 15)
                 if name == 'server':
                     server_signaled = True
                 stopped[name] = (pid, wait_exit(pid))
-    except BaseException:
+        if online:
+            online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - receipt['snapshot_at_ms']) / 1000
+            record(evidence, "04-backup", online_evidence)
+        old_runner_dir = run_dirs(config, "runner")[-1]
+        final = (old_runner_dir / "stdout.log").read_text().splitlines()[-1:] if runner_pids else []
+        stopped["runner_final"] = final
+        record(evidence, "03-stopped", stopped)
+        # A paused runner needs a deliberate --resume-version; stop here rather than guess.
+        require(keep_host or not runner_pids or (final and json.loads(final[0]).get("status") == "stopped"),
+                "the runner did not stop cleanly; its last line: %s" % final)
+
+        if not online:
+            recheck_backup_volume(config, disk)
+            probe = take_backup(config, backup_dir, verify_backup, database=database)
+            record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
+                                                          snapshot_to_stop_seconds=None))
+            require(probe.returncode == 0, "the backup failed")
+        if keep_host:
+            kept_runner(config, host_policy, held_owner, runner_pids)
+    except BaseException as original:
         if online and not server_signaled:
             try:
                 backup.discard(backup_dir, receipt['bundle_identity'])
@@ -1413,26 +1504,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, discard_error=str(error)))
             else:
                 record(evidence, "04-backup", dict(online_evidence, discarded=True))
+        if server_signaled:
+            previous = {"pid": server_pids[0], "identity": captured[server_pids[0]]}
+            recover_stopped_server(config, evidence, head, profile, recovery_argv, previous, original)
         raise
-    if online:
-        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - receipt['snapshot_at_ms']) / 1000
-        record(evidence, "04-backup", online_evidence)
-    old_runner_dir = run_dirs(config, "runner")[-1]
-    final = (old_runner_dir / "stdout.log").read_text().splitlines()[-1:] if runner_pids else []
-    stopped["runner_final"] = final
-    record(evidence, "03-stopped", stopped)
-    # A paused runner needs a deliberate --resume-version; stop here rather than guess.
-    require(keep_host or not runner_pids or (final and json.loads(final[0]).get("status") == "stopped"),
-            "the runner did not stop cleanly; its last line: %s" % final)
-
-    if not online:
-        recheck_backup_volume(config, disk)
-        probe = take_backup(config, backup_dir, verify_backup, database=database)
-        record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
-                                                      snapshot_to_stop_seconds=None))
-        require(probe.returncode == 0, "the backup failed")
-    if keep_host:
-        kept_runner(config, host_policy, held_owner, runner_pids)
 
     # 4. Fast-forward the live checkout.
     merge = run(["git", "-C", str(config.live), "merge", "--ff-only", sha])

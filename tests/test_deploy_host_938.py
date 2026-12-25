@@ -337,6 +337,113 @@ class DeployHost938Case(HostCase):
         self.assertIsNone(self.host.poll())
         self.assertIsNone(self.server.poll())
         self.assertFalse((self.evidence / '05-fast-forward.json').exists())
+        self.assertFalse((self.evidence / '04-server-recovery.json').exists())
+
+    def assert_refused_before_cutover(self):
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+        self.assertIsNone(self.host.poll())
+        self.assertIsNotNone(self.server.poll())
+        for stage in ('05-fast-forward', '06-migrate', '11-release'):
+            self.assertFalse((self.evidence / (stage + '.json')).exists(), stage)
+
+    def busy_stopped_backup(self, real, argv, kwargs):
+        if '-c' in argv and 'recovery.backup' in argv[-1]:
+            if self.server.poll() is None:
+                return subprocess.CompletedProcess(argv, 0, '{"skip":"DATABASE_BUSY"}', '')
+            return subprocess.CompletedProcess(argv, 1, '', 'DATABASE_BUSY: injected stopped backup failure')
+        return real(argv, **kwargs)
+
+    def test_busy_stopped_backup_restores_the_unchanged_http_server(self):
+        target = self.candidate()
+        with self.assertRaisesRegex(deploy.Refused, '^the backup failed$'):
+            self.perform(target, self.busy_stopped_backup)
+
+        self.assert_refused_before_cutover()
+        backup = self.read_record('04-backup')
+        self.assertEqual((backup['mode'], backup['fallback_reason'], backup['exit']), ('stopped', 'DATABASE_BUSY', 1))
+        self.assertIn('DATABASE_BUSY', backup['stderr'])
+        old, host, restored = self.started
+        self.assertNotEqual(restored.pid, old.pid)
+        self.assertIsNone(restored.poll())
+        recovery = self.read_record('04-server-recovery')
+        self.assertEqual((recovery['outcome'], recovery['root_status'], recovery['head'], recovery['pid']),
+                         ('restored', 200, self.base, restored.pid))
+        launch = json.loads((Path(recovery['run']) / 'launch.json').read_text())
+        self.assertEqual(launch['revision'], self.base)
+        self.assertEqual(launch['previous']['pid'], old.pid)
+        self.assertEqual(host.pid, self.host.pid)
+
+    def test_stopped_backup_does_not_start_a_second_server_after_manual_restore(self):
+        target = self.candidate()
+        prior_start = deploy.start
+
+        def restore_then_fail(real, argv, kwargs):
+            if '-c' in argv and 'recovery.backup' in argv[-1] and self.server.poll() is not None:
+                directory = self.instance / 'run-server-02'
+                process = prior_start(self.deploy_config, self.base, deploy.server_argv(self.deploy_config),
+                                      directory, {'pid': self.server.pid})
+                self.started.append(process)
+                ready = deploy.wait_line(directory / 'stdout.log', process, timeout=10)
+                self.assertEqual(json.loads(ready)['status'], 'ready')
+            return self.busy_stopped_backup(real, argv, kwargs)
+
+        with self.assertRaisesRegex(deploy.Refused, '^the backup failed$'):
+            self.perform(target, restore_then_fail)
+
+        self.assert_refused_before_cutover()
+        self.assertEqual(len(self.started), 3)
+        recovery = self.read_record('04-server-recovery')
+        self.assertEqual((recovery['outcome'], recovery['pids']), ('already_running', [self.started[-1].pid]))
+
+    def test_other_pre_cutover_refusal_also_restores_the_server(self):
+        target = self.candidate()
+        check_volume = deploy.recheck_backup_volume
+
+        def unavailable_after_stop(config, reading):
+            if self.server.poll() is not None:
+                raise deploy.Refused('injected backup volume loss after stop')
+            return check_volume(config, reading)
+
+        with mock.patch.object(deploy, 'recheck_backup_volume', unavailable_after_stop):
+            with self.assertRaisesRegex(deploy.Refused, '^injected backup volume loss after stop$'):
+                self.perform(target, self.busy_stopped_backup)
+
+        self.assert_refused_before_cutover()
+        self.assertEqual(len(self.started), 3)
+        recovery = self.read_record('04-server-recovery')
+        self.assertEqual((recovery['outcome'], recovery['root_status']), ('restored', 200))
+
+    def test_stopped_backup_does_not_start_from_a_changed_checkout(self):
+        target = self.candidate()
+
+        def change_then_fail(real, argv, kwargs):
+            if '-c' in argv and 'recovery.backup' in argv[-1] and self.server.poll() is not None:
+                with (self.repo / 'web/index.html').open('a') as handle:
+                    handle.write('<!-- checkout changed after stop -->')
+            return self.busy_stopped_backup(real, argv, kwargs)
+
+        with self.assertRaisesRegex(deploy.Refused, '^the backup failed$'):
+            self.perform(target, change_then_fail)
+
+        self.assert_refused_before_cutover()
+        self.assertEqual(len(self.started), 2)
+        recovery = self.read_record('04-server-recovery')
+        self.assertEqual(recovery['outcome'], 'failed')
+        self.assertIn('checkout moved or became dirty', recovery['error'])
+
+    def test_bad_http_after_restart_preserves_the_original_refusal(self):
+        target = self.candidate()
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 503
+        with mock.patch.object(deploy.urllib.request, 'urlopen', return_value=response) as probe:
+            with self.assertRaisesRegex(deploy.Refused, '^the backup failed$'):
+                self.perform(target, self.busy_stopped_backup)
+        probe.assert_called_once_with('http://127.0.0.1:%d/' % self.deploy_config.port, timeout=5)
+        self.assert_refused_before_cutover()
+        self.assertEqual(len(self.started), 3)
+        recovery = self.read_record('04-server-recovery')
+        self.assertEqual((recovery['outcome'], recovery['root_status']), ('failed', 503))
+        self.assertIn('HTTP check', recovery['error'])
 
     def test_moved_checkout_after_online_backup_discards_only_this_deploy_bundle(self):
         target = self.candidate()
