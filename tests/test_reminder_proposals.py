@@ -143,6 +143,9 @@ class ReviewCase(IntakeFixture):
         self.assertEqual(self.state()["once_at"], MOVE)
         self.assertEqual(self.state()["next_due_ms"], MOVE)
         self.assertEqual(self.moves(), [("reminder-move-" + answer["choice"]["reply_id"],)])
+        saved = json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (proposals.ASK + second,))[0][0])
+        moved = self.sql("SELECT value FROM metadata WHERE key=?", (proposals.MOVED + saved["matches"][0]["revision"],))
+        self.assertEqual(moved, [(json.dumps(answer["choice"]["reply_id"]),)])
         self.assertIn("Saved. Groceries moved to 2026-12-24 10:15", self.messages()[-1][1])
 
     def test_select_then_confirm_exact_target(self):
@@ -222,6 +225,20 @@ class ReviewCase(IntakeFixture):
         self.assertTrue(self.messages()[-1][1].endswith(proposals.STALE))
         self.assertEqual(self.state()["once_at"], OLD)
 
+    def test_target_expiring_during_the_schedule_command_is_reported_privately(self):
+        ask = self.offer()
+        self.now = MOVE - 1
+
+        def tick():
+            self.now = MOVE
+            return self.now
+
+        with patch("aim_next.cover_runs._now_ms", side_effect=tick):
+            self.committed(self.choose(ask))
+        self.assertTrue(self.messages()[-1][1].endswith(proposals.STALE))
+        self.assertFalse(self.moves())
+        self.assertEqual(self.state()["once_at"], OLD)
+
     def test_elapsed_target_and_elapsed_reminder_are_both_rechecked_at_confirmation(self):
         first = self.offer()
         second = self.offer(OTHER, text="in 8 hours")
@@ -284,6 +301,13 @@ class ReviewCase(IntakeFixture):
         self.assertEqual(self.sql("SELECT version FROM workspaces WHERE id='review'"), [(1,)])
         self.assertFalse(self.sql("SELECT 1 FROM dm_pairs"))
 
+    def test_private_outcome_refuses_agent_invitation_without_creating_a_seat(self):
+        args = {"name": "Extra reviewer", "harness": "codex"}
+        self.rejected(self.command("workspace.agent_invite", args, {"workspace_id": "review"},
+                                   {"workspace_revision": 1}), "FORBIDDEN")
+        self.assertFalse(self.sql("SELECT 1 FROM actors WHERE name='Extra reviewer'"))
+        self.assertEqual(self.sql("SELECT version FROM workspaces WHERE id='review'"), [(1,)])
+
     def test_new_topics_cannot_open_the_dedicated_outcome_to_another_agent(self):
         source = {"kind": "new_topic", "id": "review-extra", "workspace_id": "review"}
         self.committed(self.save_draft("extra-draft", source, "extra", "Unrelated",
@@ -324,7 +348,7 @@ class ReviewCase(IntakeFixture):
         self.now = second_sent + MINUTE
         self.offer(OTHER, text="in 5 hours", sent_ms=second_sent)
         for mid, body in self.messages():
-            self.assertIn("Nothing moved", body)
+            self.assertIn("already set for that time. Nothing moved", body)
             self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE ask_id=?", (mid,)))
         self.assertEqual(len(self.messages()), 2)
         self.assertFalse(self.moves())

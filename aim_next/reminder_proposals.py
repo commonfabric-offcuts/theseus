@@ -128,9 +128,10 @@ def _candidates(store, db, route, event, now):
                 "AND revision=? AND at_ms>?", (root, candidate["cover"], sent)).fetchone():
             continue
         target = suggested_time(event["text"], sent, candidate["tz"])
-        if target is None or target == candidate["old"] or not now < target < 253402214400000:
-            # A no-op, invalid or ambiguous time must not silently select
-            # another reminder, including one in a different timezone.
+        # Never silently select another reminder, including across zones.
+        if target == candidate["old"]:
+            return None
+        if target is None or not now < target < 253402214400000:
             return []
         matches.append(dict(candidate, target=target))
     return matches
@@ -175,6 +176,8 @@ def _publish(store, db, route, body, *, parent=None, matches=None):
 
 
 def _offer(store, db, route, matches, parent=None):
+    if matches is None:
+        return _publish(store, db, route, "An active reminder is already set for that time. Nothing moved.")
     if not matches:
         return _publish(store, db, route, "I couldn’t match a clear future time to an active reminder. Nothing moved.")
     if len(matches) == 1:
@@ -221,6 +224,10 @@ def _move(store, db, person, reply, item, now):
     except Refusal as error:
         # An old schedule may predate a newly added warning. Only the
         # normal human scheduling command may decide if it can still move.
+        # The target can pass between the revision check and the writer's
+        # own clock read. Its validation happens before any schedule write.
+        if error.code == "INVALID_ARGUMENT" and item["target"] <= delivery._now_ms():
+            return None
         if error.code == "SCHEDULE_REFUSED_RISKY":
             return None
         raise
