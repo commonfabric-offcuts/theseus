@@ -1030,7 +1030,7 @@ export function paintEdges(box) {
   box.classList.toggle('md-more-left', more > 1 && box.scrollLeft > 1);
   box.classList.toggle('md-more-right', more > 1 && box.scrollLeft < more - 1);
 }
-function edgeFades(box, held) {
+export function edgeFades(box, held) {
   box.addEventListener('scroll', () => paintEdges(box), { passive: true });
   if (typeof globalThis.ResizeObserver !== 'function') return;
   sizes ??= new globalThis.ResizeObserver(entries => {

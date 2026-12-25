@@ -140,5 +140,25 @@ export function watchNotebookCaret(field, host, bar) {
     if (docked(host, bar) && field.isContentEditable && field === field.ownerDocument.activeElement)
       reveal(field, host, bar);
   };
+  // The keyboard can appear after the native tap and before any input.
+  // Follow the browser's automatic pan, but let a finger or wheel take
+  // over until the next edit. Dismissing the keyboard is not a reveal.
+  const viewport = view.visualViewport;
+  if (viewport && docked(host, bar)) {
+    let height = viewport.height, top = viewport.offsetTop, manual = false;
+    const fit = () => {
+      const shrink = viewport.height < height;
+      const pan = viewport.height === height && viewport.offsetTop !== top && height < view.innerHeight;
+      height = viewport.height; top = viewport.offsetTop;
+      if ((shrink || pan) && !manual && frame === null && view.matchMedia('(max-width: 760px)').matches)
+        frame = view.requestAnimationFrame(() => { frame = null; afterMove(); });
+    };
+    for (const type of ['wheel','touchmove'])
+      host.addEventListener(type, () => { manual = true; cancel(); }, {...options, passive:true});
+    for (const type of ['focus','beforeinput'])
+      field.addEventListener(type, () => { manual = false; }, options);
+    viewport.addEventListener('resize', fit, options);
+    viewport.addEventListener('scroll', fit, options);
+  }
   return Object.assign(() => { cancel(); listening.abort(); }, {cancel, afterMove});
 }

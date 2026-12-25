@@ -121,3 +121,37 @@ test('a moved editor clears the upper toolbar even when it exceeds the keyboard 
     assert.equal(owner.scrollTop,868);
   } finally { stop(); }
 });
+
+test('a shrinking visual viewport reveals the active card above the keyboard and ignores dismissal', () => {
+  const viewport = Object.assign(new EventTarget(), {height:800, offsetTop:0});
+  const view = {AbortController, innerHeight:800, visualViewport:viewport, matchMedia:()=>({matches:true}),
+    requestAnimationFrame(fn) { this.frame = fn; return 1; }, cancelAnimationFrame() { this.frame = null; }, getComputedStyle:()=>({})};
+  const owner = {scrollHeight:3000, clientHeight:800, scrollTop:400};
+  const doc = {defaultView:view, scrollingElement:owner, getSelection:()=>({rangeCount:1}),
+    createRange:()=>({setStart(){}, getBoundingClientRect:()=>({top:508,bottom:526,height:18})})};
+  const field = doc.activeElement = Object.assign(new EventTarget(), {
+    ownerDocument:doc, isContentEditable:true, contains:()=>true,
+  });
+  const host = new EventTarget();
+  const bar = {parentElement:host, classList:{contains:()=>false}, getBoundingClientRect:()=>({top:348,bottom:430})};
+  const stop = watchNotebookCaret(field, host, bar);
+  try {
+    viewport.height = 430;
+    viewport.dispatchEvent(new Event('resize'));
+    assert.equal(typeof view.frame, 'function');
+    view.frame();
+    assert.equal(owner.scrollTop, 578);
+    view.frame = null;
+    viewport.offsetTop = 65;
+    viewport.dispatchEvent(new Event('scroll'));
+    assert.equal(typeof view.frame, 'function');
+    host.dispatchEvent(new Event('touchmove'));
+    viewport.offsetTop = 90;
+    viewport.dispatchEvent(new Event('scroll'));
+    assert.equal(view.frame, null, 'deliberate panning takes over');
+    field.dispatchEvent(new Event('focus'));
+    viewport.height = 800;
+    viewport.dispatchEvent(new Event('resize'));
+    assert.equal(view.frame, null);
+  } finally { stop(); }
+});

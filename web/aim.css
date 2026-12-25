@@ -1792,10 +1792,15 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 }
 .notebook-editor-slot{display:contents}
 @media(max-width:760px){
+  /* The on-screen keyboard can shrink and pan the visual viewport
+     without resizing the layout viewport. Keep both docks in sight. */
+  .deck-page>.notebook-editor-bar:not([hidden]){
+    bottom:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)))
+  }
   /* Phones have no shortcut row. Share the existing New card row,
      letting the formatting tools scroll between the fixed actions. */
   .notebook-editor-slot:has(.above:not([hidden])){
-    position:sticky;top:0;z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr);
+    position:sticky;top:var(--vv-top,0px);z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr);
     align-items:center;gap:.5rem;width:100vw;justify-self:center;padding-inline:.5rem;background:var(--panel)
   }
   .notebook-editor-slot:has(.above:not([hidden]))>.deck-bar,.notebook-editor-dock{display:contents}
@@ -1805,7 +1810,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
     grid-column:2;position:static;flex-wrap:nowrap;padding:0;border:0
   }
   .notebook-editor-dock .message-edit-toolbar{flex:1}
-  .notebook-editor-dock .message-edit-tools{padding:0;border:0;overflow-x:auto;flex-wrap:nowrap}
+  .notebook-editor-dock .message-edit-tools{--md-edge-fade:min(3.5rem,42%);padding:0;border:0;overflow-x:auto;flex-wrap:nowrap}
   .notebook-editor-dock .message-edit-text-tools{flex-wrap:nowrap;max-width:none}
   .notebook-editor-slot:has(.message-edit-link:not([hidden])) :is(.deck-bar button,.notebook-editor-actions){display:none}
   .notebook-editor-dock>.notebook-editor-bar.above:has(.message-edit-link:not([hidden])){grid-column:1/-1}
