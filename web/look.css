@@ -25,7 +25,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
       --rail-ink-2:#c3ccc9;--rail-hair:#1e2426;--rail-hover:#111617;
       color:var(--ink);background:#000;
       /* Black shares these surfaces but keeps its neutral warning palette. */
-      &:not([data-look=black] *){--warn:#e8c67f;--warn-bg:#3d3420;--alert:#ff8a80}}
+      &:not([data-look=black] *){--warn:#e8c67f;--warn-bg:#3d3420;--alert:#ff8a80;--stack-star:#e8c67f}}
     .rail{border-right-color:transparent}
     #things{border-left-color:transparent}
     /* The bench. */
