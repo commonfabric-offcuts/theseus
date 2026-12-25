@@ -135,6 +135,7 @@ export class PeopleRail {
     this.job = null;
     this.items = [];
     this.dmWaiting = 0;
+    this.privateVersion = null;
     this.buttons.clear();
     this.wide.replaceChildren();
     this.wide.hidden = this.column.hidden = true;
@@ -158,7 +159,10 @@ export class PeopleRail {
         if (answer.next_cursor != null || this.items.length >= 50 ||
             this.items.some(person => person.dm_topic_id && person.asks_waiting))
           this.refreshPrivateWaiting(handles, current);
-        else this.dmWaiting = 0;
+        else {
+          this.dmWaiting = 0;
+          this.privateVersion = null;
+        }
         const page = handles.personPage;
         page?.update(this.items.find(p => p.id === page.id));
         this.outline.paint();
@@ -166,17 +170,24 @@ export class PeopleRail {
         if (!current()) return;
         this.items = [];
         this.dmWaiting = 0;
+        this.privateVersion = null;
         handles.personPage?.unavailable();
         this.outline.paint();
       });
     });
   }
   async refreshPrivateWaiting(handles, current) {
+    // A private total belongs to one reader and one live version. An
+    // unchanged badge alone cannot distinguish a private Ask from a shared one.
+    const version = handles.live?.forYouVersion;
+    if (version && this.privateVersion === version) return;
+    this.privateVersion = null;
     let answer;
     try { answer = await handles.view('for_you', { workspace_id:'w-people' }, 'background', current); }
     catch { return; } // Keep the last total until the next background refresh.
     if (!current() || answer.instance_id !== handles.bootstrap.instance_id ||
         !Number.isSafeInteger(answer.count) || answer.count < 0) return;
+    this.privateVersion = version;
     const crossedZero = Boolean(this.dmWaiting) !== Boolean(answer.count);
     this.dmWaiting = answer.count;
     // With no listed outcomes the last private question also controls the
