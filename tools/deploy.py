@@ -282,16 +282,19 @@ def recorded_server_argv(config):
     if isinstance(launch, dict) and "argv" in launch:
         argv = launch["argv"]
         base = local_server_argv(config)[1:]
+        with_no_bytecode = [base[0], "-B", *base[1:]]
         require(isinstance(argv, list) and all(isinstance(part, str) for part in argv)
-                and argv[1:1 + len(base)] == base, "the recorded server launch belongs to a different local listener")
+                and (argv[1:1 + len(base)] == base or argv[1:1 + len(with_no_bytecode)] == with_no_bytecode),
+                "the recorded server launch belongs to a different local listener")
         return argv
     require(isinstance(launch, dict) or config.people_port is None, "the recorded server launch could not be read")
     return None
 
 
 def local_server_pattern(config):
-    tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
-    return re.compile(re.escape(" ".join(local_server_argv(config)[1:])) + "(" + tail + r")\Z")
+    listener = re.escape(" ".join(local_server_argv(config)[2:]))
+    flags = r"(?: --people-port [0-9]+| --tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?| --agents-port(?: [0-9]+)?)*"
+    return re.compile(r" -I( -B)? " + listener + "(" + flags + r")\Z")
 
 
 def running_servers(config, rows):
@@ -312,7 +315,10 @@ def previous_server_argv(config, command):
     if argv is not None:
         return argv
     match = local_server_pattern(config).search(command)
-    return local_server_argv(config) + match[1].split() if match else server_argv(config)
+    if not match:
+        return server_argv(config)
+    local = local_server_argv(config)
+    return local[:2] + (match[1] or "").split() + local[2:] + match[2].split()
 
 
 def live_processes(config, supervisor_args, runner_args):
@@ -327,17 +333,18 @@ def live_processes(config, supervisor_args, runner_args):
             "runner": [(p, identity(p)) for p in runners]}, bare
 
 
-def wait_exit(pid):
+def wait_exit(pid, timeout=None):
     """Wait on the kernel's exit event for a process we did not start."""
     kq = select.kqueue()
     try:
-        kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                                  select.KQ_NOTE_EXIT)], 0)
-    except ProcessLookupError:
-        return "already-gone"
-    kq.control(None, 1, None)
-    kq.close()
-    return "exited"
+        try:
+            kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                      select.KQ_NOTE_EXIT)], 0)
+        except ProcessLookupError:
+            return "already-gone"
+        return "exited" if kq.control(None, 1, timeout) else "timed-out"
+    finally:
+        kq.close()
 
 
 def wait_line(path, proc, timeout=None):
@@ -938,10 +945,14 @@ def backup_profile(config):
         raise Refused('the server profile database binding could not be read: %s' % error) from error
 
 
-def recover_stopped_server(config, evidence, head, profile, argv, previous, original):
+def recover_stopped_server(config, evidence, head, profile, argv, previous, stopped, keep_host, original):
     """Restore the previous listener after a refusal before the checkout moves."""
-    result = {"head": head, "refusal": str(original), "previous_pid": previous["pid"], "outcome": "failed"}
+    result = {"head": head, "refusal": str(original), "previous_pid": previous["pid"], "outcome": "failed",
+              "keep_host": keep_host, "runner_stopped": "runner" in stopped}
     try:
+        if "server" not in stopped and identity(previous["pid"]) == previous["identity"]:
+            result["previous_exit"] = wait_exit(previous["pid"], timeout=5)
+            require(result["previous_exit"] != "timed-out", "the original server did not exit after SIGTERM")
         current = run(["git", "-C", str(config.live), "rev-parse", "HEAD"])
         dirty = run(["git", "-C", str(config.live), "status", "--porcelain", "--untracked-files=no"])
         require(current.returncode == 0 and current.stdout.strip() == head
@@ -960,10 +971,28 @@ def recover_stopped_server(config, evidence, head, profile, argv, previous, orig
             result["run"] = str(server_dir)
             server = start(config, head, argv, server_dir, previous)
             result["pid"] = server.pid
-            ready = wait_line(server_dir / "stdout.log", server, timeout=20)
-            result["ready"] = ready
-            require(ready and json.loads(ready).get("status") == "ready",
-                    "the restarted server did not report ready")
+            try:
+                ready = wait_line(server_dir / "stdout.log", server, timeout=20)
+                result["ready"] = ready
+                announcement = json.loads(ready) if ready else {}
+                require(announcement.get("status") == "ready", "the restarted server did not report ready")
+                require(announcement.get("instance_id") == profile.instance_id,
+                        "the restarted server reported a different instance")
+            except Exception:
+                try:
+                    if server.poll() is None:
+                        server.terminate()
+                        try:
+                            server.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            server.kill()
+                            server.wait(timeout=5)
+                    archived = Path(mkdtemp(prefix="failed-server-", dir=config.instance)) / server_dir.name
+                    server_dir.rename(archived)
+                    result["run"] = str(archived)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    result["cleanup_error"] = str(error)
+                raise
             try:
                 with urllib.request.urlopen("http://127.0.0.1:%d/" % config.port, timeout=5) as response:
                     result["root_status"] = response.status
@@ -1452,6 +1481,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     stopped = {}
     captured = dict(entry for entries in live.values() for entry in entries)
     server_signaled = False
+    fast_forwarded = False
     try:
         if online:
             record(evidence, "04-backup", online_evidence)
@@ -1459,7 +1489,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             if fallback_reason:
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
-        require(backup_profile(config) == profile, 'the server profile binding changed after backup admission; nothing was stopped')
+        current_profile = backup_profile(config)
+        require(current_profile.db_path == database,
+                'the server profile database changed after backup admission; nothing was stopped')
+        require(current_profile == profile, 'the server profile binding changed after backup admission; nothing was stopped')
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
@@ -1496,6 +1529,12 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             require(probe.returncode == 0, "the backup failed")
         if keep_host:
             kept_runner(config, host_policy, held_owner, runner_pids)
+        # 4. Fast-forward the live checkout.
+        merge = run(["git", "-C", str(config.live), "merge", "--ff-only", sha])
+        fast_forwarded = merge.returncode == 0
+        record(evidence, "05-fast-forward", {"exit": merge.returncode, "stdout": merge.stdout, "stderr": merge.stderr,
+                                             "head": run(["git", "-C", str(config.live), "rev-parse", "HEAD"]).stdout.strip()})
+        require(fast_forwarded, "the fast-forward failed")
     except BaseException as original:
         if online and not server_signaled:
             try:
@@ -1504,16 +1543,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, discard_error=str(error)))
             else:
                 record(evidence, "04-backup", dict(online_evidence, discarded=True))
-        if server_signaled:
+        if server_signaled and not fast_forwarded:
             previous = {"pid": server_pids[0], "identity": captured[server_pids[0]]}
-            recover_stopped_server(config, evidence, head, profile, recovery_argv, previous, original)
+            recover_stopped_server(config, evidence, head, profile, recovery_argv, previous, stopped, keep_host, original)
         raise
-
-    # 4. Fast-forward the live checkout.
-    merge = run(["git", "-C", str(config.live), "merge", "--ff-only", sha])
-    record(evidence, "05-fast-forward", {"exit": merge.returncode, "stdout": merge.stdout, "stderr": merge.stderr,
-                                         "head": run(["git", "-C", str(config.live), "rev-parse", "HEAD"]).stdout.strip()})
-    require(merge.returncode == 0, "the fast-forward failed")
 
     # 5. Migrate with the new code; the runner guard is free because the runner is stopped.
     db = str(config.instance / "data.sqlite3")
