@@ -74,16 +74,20 @@ async function check(surface) {
         window.fixtureSocket.addEventListener('message', window.holdFrame, true);
       });
       assert.equal(await control({ method: 'read_and_star' }), 0, 'Core has settled the manual wait');
-      await page.waitForFunction(prior => {
-        const next = window.latestFrame && JSON.parse(window.latestFrame).browser_versions;
-        return next && next.content > prior.content && next.reading > prior.reading;
-      }, previous);
-      report.delivered = await page.evaluate(() => {
+      report.delivered = await page.evaluate(async prior => {
+        // WebKit enforces the page's script policy on waitForFunction.
+        const deadline = performance.now() + 7000;
+        for (;;) {
+          const next = window.latestFrame && JSON.parse(window.latestFrame).browser_versions;
+          if (next && next.content > prior.content && next.reading > prior.reading) break;
+          if (performance.now() >= deadline) throw new Error('Missing combined read and star frame');
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
         const socket = window.fixtureSocket;
         socket.removeEventListener('message', window.holdFrame, true);
         socket.dispatchEvent(new MessageEvent('message', { data: window.latestFrame }));
         return JSON.parse(window.latestFrame).browser_versions;
-      });
+      }, previous);
       if (!before) {
         assert.ok(Number.isSafeInteger(previous.for_you));
         assert.equal(report.delivered.for_you, previous.for_you);
