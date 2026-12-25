@@ -20,6 +20,7 @@
 // a case's name starts with its engine ("chromium phone: …", "webkit …").
 // AIM_PLAYWRIGHT_CORE names a playwright-core directory. The release check runs
 // it as native-compose; tools/native.py compose [filter] runs it alone.
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { whisperOutlineCompose, archive704 } from './whisper_outline_native.mjs';
 import { imageButtons653 } from './image_buttons_653.mjs';
@@ -420,7 +421,7 @@ async function run() {
     for (const scheme of ['light', 'dark']) {
       const topic = `compose-menus-${engine}-${shape}-${scheme}`;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Menus ' + shape }] });
-      const say = async (n, more) => (await control({ method: 'agent_message', operation_id: `${topic}-${n}`, topic_id: topic, join: true, source: 'topic', ...more })).result.message_id;
+      const say = async (n, more) => (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${n}`, topic_id: topic, join: true, source: 'topic', ...more })).result.message_id;
       const theirs = await say('theirs', { body: Array.from({ length: 30 }, (_, i) => `Fence passage ${i + 1}, a sentence long enough to wrap on a phone.`).join(' ') });
       await say('mine', { sender: 'person', body: 'Mine to edit: the gate goes on the left.' });
       const p = await page(shape, scheme, `/?topic=${topic}`);

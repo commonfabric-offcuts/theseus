@@ -1418,3 +1418,46 @@ for (const path of ['Show', 'Show more']) {
     });
   }
 }
+
+for (const contentChanged of [false, true]) {
+  test('a linked Tell leaves For you on another device’s read' + (contentChanged ? ' coalesced with a star' : ''), async () => {
+    let notify;
+    const item = { ...sampleItems()[0], wait: { kind: 'message', message_id: 'm1', revision: 1,
+      author_id: 'agent-a', sent_ms: 1000, text: 'Read the update' } };
+    const { fy, timers, setAnswer } = makeEnv([item], { listen(fn) { notify = fn; } });
+    try {
+      await fy.refreshNow();
+      assert.equal(fy.count, 1);
+      assert.ok(!fy.answerCount && !fy.hasActionNotices);
+      notify({ kind: 'commit', contentChanged: true, readingChanged: false, forYouChanged: false });
+      assert.equal(fy.refreshTimer, null, 'the star alone does not change the wait');
+      setAnswer({ count: 0, next_cursor: null, items: [] });
+      notify({ kind: 'commit', contentChanged, readingChanged: true, forYouChanged: false });
+      assert.ok(timers.has(fy.refreshTimer), 'the read can settle the only wait');
+      await timers.get(fy.refreshTimer).fn();
+      assert.equal(fy.count, 0);
+      assert.equal(fy.rows.size, 0);
+    } finally {
+      fy.dispose();
+    }
+  });
+}
+
+test('a read rechecks waits outside the selected outcome and leaves a known empty window alone', async () => {
+  let notify;
+  const { fy, timers, setAnswer } = makeEnv([], { listen(fn) { notify = fn; } });
+  const read = () => notify({ kind: 'commit', contentChanged: false, readingChanged: true, forYouChanged: false });
+  try {
+    setAnswer({ count: 0, elsewhere: 1, next_cursor: null, items: [] });
+    await fy.refreshNow();
+    assert.equal(fy.elsewhere, 1);
+    setAnswer({ count: 0, elsewhere: 0, next_cursor: null, items: [] });
+    read();
+    await timers.get(fy.refreshTimer).fn();
+    assert.equal(fy.elsewhere, 0);
+    read();
+    assert.equal(fy.refreshTimer, null);
+  } finally {
+    fy.dispose();
+  }
+});

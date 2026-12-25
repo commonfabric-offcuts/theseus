@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { teamBarChecks } from './team_bar_native.mjs';
 import { pngPixels, paintedBand } from './png-bands.mjs';
@@ -15,7 +16,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
     // The neutral page (docs/reading-colors.md): never the green that is Fable's card.
     const neutral={light:'rgb(239, 240, 240)',dark:'rgb(37, 43, 46)'};
     for(const theme of ['dark','light']) {
-      const original=await control({method:'agent_message',operation_id:'reading-colors-original-'+theme,body:'Original other author '+theme+'.'});
+      const original=await seedMessage(control, {method:'agent_message',operation_id:'reading-colors-original-'+theme,body:'Original other author '+theme+'.'});
       const p=await page('reading-colors-'+theme,null,true,{beforeNavigate:p=>p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]})});
       // A card in a reply stack has no border of its own: its edge is its box-shadow, the 2px ring when it is the current
       // message (docs/reply-stacks.md, "The look"). edge is that ring's colour in a stack, else the border's.
@@ -38,7 +39,7 @@ export async function readingColorsCheck({ check, page, until, facts, view, cont
       };
       const initialOwn=await style(own),initialOther=await style(`#messages [data-id="${original.result.message_id}"]`);
       expect(initialOwn.background==='rgb(0, 0, 0)'&&initialOther.background!=='rgb(0, 0, 0)',theme+': initial paint distinguishes own and other');
-      const incoming=await control({method:'agent_message',operation_id:'reading-colors-'+theme,body:'Other author for reading colors '+theme+'.'});
+      const incoming=await seedMessage(control, {method:'agent_message',operation_id:'reading-colors-'+theme,body:'Other author for reading colors '+theme+'.'});
       const other=`#messages [data-id="${incoming.result.message_id}"]`;
       await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(other)}))`),'other author arrival rendered');
       await p.evaluate(`document.querySelector(${JSON.stringify(own)}).scrollIntoView({block:'center'})`);
