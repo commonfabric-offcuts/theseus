@@ -673,6 +673,56 @@ cleanup resumes at the next start.
 Run `/usr/bin/python3 -I -B tests/test_imessage_send_mcp.py` to exercise the
 queue with a fake runner. The tests require no account or live send.
 
+#### Optional standing approvals for scheduled actions
+
+Releasing this code leaves the route off. Keep the existing manual consent
+rules for any send without a scheduled Run ID. For an automatic send, pass the
+notice's exact `run_id` alongside the usual send ID, text and one group or
+one recipient. Never remove that field to retry. A refusal requires a fresh
+per-send decision by the person. An uncertain outcome must be reconciled.
+Each run can send at most once to each approved destination, even when the
+caller supplies a new send ID. A failed dispatch can consume that allowance.
+
+To opt in, the operator must enable both sides for one schedule owner and one
+action agent. Use the same reviewed release of the helper, spool and hosted
+tools. Keep the private profile in the hosted account.
+
+1. In the Messages account's private state directory, create a mode 0600
+   `standing-destinations.json`. This is a subset of existing approvals.
+   Use a list of objects like `{"label":"Sailing crew","group":"crew"}` or
+   `{"label":"Marina","recipient":"office@example.test"}`. Use a different
+   display label per destination. Labels are visible to the schedule owner.
+   Keep addresses out of labels. Neither this list nor the Web UI grants
+   access to a new recipient or a new group.
+2. Have the administrator create `$spool/authority` owned by the hosted
+   account, group `theseusmessages`, mode 2750. Keep the existing spool
+   ownership and permissions. Start the following foreground service as
+   the hosted account, substituting the action agent's local v2 profile and
+   the schedule owner's actor ID. Keep it running while the route is active.
+
+   ```sh
+   /usr/bin/python3 -I -B /absolute/live/tools/imessage_authority.py \
+     --spool /Users/Shared/TheseusMessages --profile /absolute/agent.profile.json --person OWNER_ID
+   ```
+
+3. Verify the owner sees the expected labels in the schedule picker before
+   enabling any automatic sends. The helper publishes only labels and opaque
+   route IDs over the local socket. Both sides check the other account's UID.
+   The helper uses only a list that Core accepted. Empty or duplicate
+   labels block all automatic sends. Manual requests keep their own checks.
+   The helper resolves private approvals again after staging. Changing an
+   alias's members changes its route ID. The full list, including labels,
+   must still match the registration after staging and when Core claims
+   the send under the store's write lock. No caller-supplied claim is accepted.
+4. To disable, revoke approvals, empty the list with `[]` and let the helper
+   publish it before stopping the service. An absent socket, missing list
+   or unavailable Core blocks automatic sends. A missing list withdraws the
+   routes. A malformed or unreadable list blocks dispatch while preserving
+   the last published list. After an unclean shutdown,
+   verify the old service is stopped before removing a stale `core.sock`
+   from the authority directory. Preserve the private salt, queue and ledger.
+
+
 ## Route map entry
 
 A hosted route's map entry names its config file directly:

@@ -47,6 +47,12 @@ def check_handles(recipients):
     require(len({r.lower() for r in recipients}) == len(recipients))
 
 
+def scheduled_request(run, request):
+    return (isinstance(run, str) and re.fullmatch(r'm-[0-9a-f]{32}', run)
+            and isinstance(request, dict) and ('group' in request or
+            isinstance(request.get('recipients'), list) and len(request['recipients']) == 1))
+
+
 def fields(request, *, allow_group=False):
     require(isinstance(request, dict) and {'id', 'text'} <= request.keys()
             and not request.keys() - {'id', 'recipients', 'group', 'text', 'attachments'})
@@ -168,3 +174,15 @@ def receipt(path, key, *, private=False):
     require(isinstance(record, dict) and record.keys() == {'key', 'status'}
             and record['key'] == key and record['status'] in STATUSES)
     return record
+
+
+def peer_uid(sock):
+    """The two local accounts authenticate the socket peer using the kernel."""
+    if sys.platform == "darwin":
+        import ctypes
+        user, group = ctypes.c_uint(), ctypes.c_uint()
+        require(ctypes.CDLL(None).getpeereid(sock.fileno(), ctypes.byref(user), ctypes.byref(group)) == 0)
+        return user.value
+    import socket
+    import struct
+    return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]

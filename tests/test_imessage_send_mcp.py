@@ -151,6 +151,22 @@ class IMessageTest(unittest.TestCase):
         with self.assertRaises(spool.Refused):
             spool.local_image(self.file('upload', b'not an image'), 100)
 
+    def test_staging_past_expiry_never_requests_a_scheduled_send(self):
+        path = self.queue(attachments=[self.file('a.png', PNG)])
+        obj = json.loads(path.read_bytes())
+        obj['run_id'] = 'm-' + '1' * 32
+        path.write_text(json.dumps(obj))
+        runner = Mock()
+        registered = [{'to': 'dest'}]
+        with patch.object(helper, 'routes', return_value=registered), \
+                patch.object(helper, '_destination', return_value={'to':'dest'}), \
+                patch.object(helper, '_decision') as claim, \
+                patch.object(helper.time, 'time', side_effect=[obj['expires'] - 1, obj['expires']]):
+            self.assertEqual(helper.process(path, self.state, runner, registered=registered)['status'], 'refused')
+            claim.assert_not_called()
+        self.assertEqual(list((self.state / 'outbox').iterdir()), [])
+        runner.assert_not_called()
+
     def test_queued_images_remain_private_until_pruned_even_after_partial_failure(self):
         image = self.file('a.png', PNG)
         for request_id, status in [('complete', 'sent'), ('interrupted', 'failed')]:

@@ -569,6 +569,7 @@ VIEWS = {
     "outcome_live": {"workspace_id", "commit"},
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
+    "action_run_authority": {"run_id", "destination"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "cover_trial": {"workspace_id", "actor_id"},
     "visual_parts": {"workspace_id", "actor_id"},

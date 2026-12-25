@@ -70,7 +70,9 @@ def _actions(db, actor, now, end, page, active):
               or plan.get("skip_next_ms") in (due, plan["slot_ms"])):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],
-                    target=target, waiting=bool(ask), risky=bool(action.get("risky")), can_pause="kind" in plan)
+                    target=target, waiting=bool(ask), risky=bool(action.get("risky")), can_pause="kind" in plan,
+                    editable=bool(ask) or plan.get("set_by") == actor
+                    or not (action.get("risky") or "approval_revision" in plan))
         if ask:
             item["ask_id"] = ask
             result[root, key] = item
@@ -180,8 +182,8 @@ def _items(store, db, actor, timers, now, *, topics=None, workspace=None, end=No
         manager = manages_topic(db, topic, actor, roles=roles)
         writer = manager or bool(topic["writer"])
         if item["kind"] == "action":
-            item.update(can_run=writer, can_skip=writer and can_schedule,
-                        can_pause=writer and can_schedule and item["can_pause"])
+            edit = item.pop("editable") and writer and can_schedule
+            item.update(can_run=writer, can_skip=edit, can_pause=edit and item["can_pause"])
         elif item["kind"] == "snooze":
             item.update(can_run=False, can_skip=False, can_pause=False)
         else:

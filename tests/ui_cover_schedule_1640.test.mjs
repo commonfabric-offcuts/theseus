@@ -349,3 +349,90 @@ test('1640 activity polls keep an open draft while a real change or lost access 
   draw({ schedule }, { readOnly:true });
   assert.ok(!lost.open);
 });
+
+const crew = { channel:'imessage', to:'a'.repeat(64) };
+const sender = { risky:'The crew receives an iMessage.', send_destinations:[{ ...crew, label:'Sailing crew' }] };
+const standing = { by:'lee', at_ms:when, scope:[crew] };
+const approved = { ...plan, set_by:'lee', standing, approval_revision:'current', confirm_first:false };
+
+test('1759 only selected exact routes enter a grant and no scope enters a one-time schedule', () => {
+  const draft = scheduleDraft(sender);
+  assert.ok(draft.confirm);
+  assert.ok(!('scope' in scheduleArgs(draft)));
+  draft.confirm = false;
+  assert.equal(scheduleArgs(draft).confirm_first, false);
+  assert.ok(!('scope' in scheduleArgs(draft)));
+  const fresh = scheduleDraft({ ...sender, approval_revision:'after-delete' });
+  fresh.confirm = false;
+  fresh.routes = sender.send_destinations;
+  assert.equal(scheduleArgs(fresh).approval_revision, 'after-delete');
+  draft.preset = 'once';
+  assert.ok(!('scope' in scheduleArgs(draft)));
+  const saved = scheduleDraft({ ...sender, schedule:approved });
+  assert.deepEqual(scheduleArgs(saved).scope, [crew]);
+  assert.equal(scheduleArgs(saved).approval_revision, 'current');
+  saved.routes = [];
+  assert.throws(() => scheduleArgs(saved), /approved destination/);
+  saved.confirm = true;
+  assert.ok(!('scope' in scheduleArgs(saved)));
+  assert.ok(!('approval_revision' in scheduleArgs(saved)));
+});
+
+test('1759 prefill filters last-used destinations against current approved options', () => {
+  const draft = scheduleDraft({ ...sender, last_destinations:[crew, { ...crew, to:'absent' }] });
+  assert.deepEqual(draft.routes, sender.send_destinations);
+  draft.confirm = false;
+  assert.deepEqual(scheduleArgs(draft).scope, [crew]);
+});
+
+test('1759 the cover credits the approver and limits Revoke to the direct setter', t => {
+  const { draw } = setup(t);
+  const row = draw({ ...sender, schedule:approved });
+  const line = () => row.querySelector('.cover-approval');
+  assert.match(line().text, /Runs without asking · approved by lee Dec/);
+  assert.equal(line().querySelector('button').text, 'Revoke');
+  draw({ ...sender, schedule:approved }, {viewer:'pat'});
+  assert.match(line().text, /approved by lee/);
+  assert.equal(line().querySelector('button'), null);
+  draw({ ...sender, schedule:approved }, {readOnly:true});
+  assert.equal(line().querySelector('button'), null);
+  draw({ ...sender, schedule:plan });
+  assert.equal(line(), null);
+});
+
+test('1759 history distinguishes standing approval and invalidation from a skipped run', t => {
+  const { draw } = setup(t);
+  const runs = [{ outcome:'approval_cleared', at_ms:when + 2 }, { outcome:'no_result', at_ms:when,
+    started_ms:when - 3600000, run_message_id:'notice', credit:{standing_id:'grant', approved_by:'lee'} }];
+  const row = draw({ ...sender, runs });
+  press(row.querySelector('.cover-history-toggle'));
+  assert.match(row.text, /Approval cleared · the action changed/);
+  assert.match(row.text, /Ran without asking · your standing approval/);
+});
+
+test('1759 a lost Revoke response retries the same operation and a refusal leaves approval visible', async () => {
+  const doc = miniDocument(), host = doc.byId('actions'), sent = [];
+  const services = runServices({ canRun: () => true, changed() {},
+    binding: () => ({ instance_id:'demo', authority:{authority_id:'a',authority_epoch:2} }),
+    api:{ command: async req => {
+      sent.push(req);
+      if (sent.length === 1) throw Error('Offline');
+      if (sent.length === 2) return { ...req, recorded:true, status:'rejected', error:{message:'Still approved'} };
+      return { ...req, recorded:true, status:'committed' };
+    } } });
+  drawCoverActions(doc, host, { revision:7, actions:[{...item, ...sender, schedule:approved}] },
+    {viewer:'lee', topicId:'harbor', rootId:'root', nameOf:id=>id}, services);
+  const line = host.querySelector('.cover-approval'), revoke = line.querySelector('button');
+  await press(revoke);
+  assert.equal(revoke.text, 'Retry');
+  assert.match(line.text, /Revocation unconfirmed/);
+  await press(revoke);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.deepEqual(sent[0].args, {action_id:'forecast', schedule:{confirm_first:true}});
+  assert.equal(sent[0].expected.cover_revision, 7);
+  assert.match(line.text, /Still approved/);
+  assert.equal(revoke.text, 'Revoke');
+  await press(revoke);
+  assert.notEqual(sent[1].operation_id, sent[2].operation_id);
+  assert.match(line.text, /Asking before the next run/);
+});

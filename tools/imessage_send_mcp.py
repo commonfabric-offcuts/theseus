@@ -25,6 +25,9 @@ TOOL = {
         'properties': {
             'id': {'type': 'string', 'pattern': '^' + ID.pattern + '$',
                    'description': 'Opaque request ID. Reuse only to retrieve this same operation.'},
+            'run_id': {'type': 'string', 'pattern': '^m-[0-9a-f]{32}$',
+                       'description': 'For a standing approval, supply the current scheduled Run message ID. '
+                                      'Use one destination per call. On refusal ask the person before sending.'},
             'recipients': {'type': 'array', 'minItems': 1, 'maxItems': 100, 'uniqueItems': True,
                            'items': {'type': 'string', 'description': 'Email or phone number with + and country code.'}},
             'text': {'type': 'string', 'minLength': 1},
@@ -62,6 +65,12 @@ OUTCOMES = {
 def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
     wire_options = {'allow_group': True} if GROUP is not None else {}
     try:
+        run = None
+        if isinstance(arguments, dict) and 'run_id' in arguments:
+            arguments = dict(arguments)
+            run = arguments.pop('run_id')
+            if not wire.scheduled_request(run, arguments):
+                return 'refused'
         key = fields(arguments, **wire_options)
     except (Refused, ValueError):
         return 'refused'
@@ -80,6 +89,9 @@ def send_imessage(arguments, *, spool, timeout=RECEIPT_TIMEOUT):
 
     deadline = time.monotonic() + timeout
     envelope = {'expires': time.time() + timeout, 'request': request}
+    if run:
+        # Old helpers reject this entire envelope before dispatch.
+        envelope['run_id'] = run
     try:
         try:
             publish(spool / 'requests' / (key + '.json'), envelope)
@@ -143,7 +155,10 @@ def serve(input_stream, output_stream, send):
             reply(request_id, result={'tools': [TOOL]})
         elif method == 'tools/call' and params.get('name') == TOOL['name']:
             status = send(params.get('arguments'))
-            reply(request_id, result={'content': [{'type': 'text', 'text': OUTCOMES[status]}],
+            message = OUTCOMES[status]
+            if status == 'refused' and isinstance(params.get('arguments'), dict) and 'run_id' in params['arguments']:
+                message = 'refused — Ask the person for per-send approval. Never retry automatically.'
+            reply(request_id, result={'content': [{'type': 'text', 'text': message}],
                                       'isError': status != 'sent'})
         elif method == 'tools/call':
             error(request_id, -32602, 'Unknown iMessage tool.')

@@ -14,7 +14,7 @@ import test_message_removal_151 as removal_fixture
 CONTENT_VIEWS = {'coming_up', 'workspace_topics', 'changes', 'outcome_pulse', 'topic_pulse', 'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
     'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars', 'image_stars', 'outline_star_pages',
     'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
-REFERENCE_OR_PRIVATE_VIEWS = {'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
+REFERENCE_OR_PRIVATE_VIEWS = {'action_run_authority', 'id_links', 'assessment', 'assessments', 'cover_review', 'dossier_cover', 'dossier_cover_revision', 'dossier_cover_revisions', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'knowledge_page_source_facts', 'knowledge_question_answers', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
     'opening', 'openings', 'workspace_links', 'topic_pages_by_tag', 'topic_links_by_tag', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',

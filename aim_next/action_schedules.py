@@ -8,6 +8,7 @@ import re
 import uuid
 from zoneinfo import ZoneInfo
 
+from . import action_standing, delegation
 from .cadence_plan import HOUR_MS, MINUTE_MS, lead_ms, plan_schedule
 from .contract import Refusal, _json
 from .health import HEALTH_ACTOR
@@ -53,6 +54,11 @@ def _save(db, root, action, prior, state, *, ticking=False):
             _put(db, _queue_key(due, root, action), _json([root, action]))
         if not ticking:
             _next_due(db)
+    # A schedule is independent of the cover revision. Preserve a new
+    # approval revision across deletion, including late result cleanup.
+    if "kind" not in state and "approval_revision" in prior:
+        token = uuid.uuid4().hex if "kind" in prior else prior["approval_revision"]
+        state = dict(state, approval_revision=token)
     key = STATE + root + ":" + action
     if not state:
         db.execute("DELETE FROM metadata WHERE key=?", (key,))
@@ -147,34 +153,45 @@ def _definition_fingerprint(action):
     return operation_fingerprint({key: action.get(key) for key in ("text", "risky", "owner")})
 
 
-def reset_confirmation(state):
+def reset_confirmation(state, now):
+    grant = state.pop("standing", None)
+    if grant:
+        state.pop("sender_version", None)
+        state["approval_revision"] = "cleared-" + grant["id"]
+        _remember(state, dict(outcome="approval_cleared", at_ms=now))
     if "kind" in state and not state["confirm_first"]:
         state.pop("auto_run_fingerprint", None)
         state.update(confirm_first=True, confirmation_reset=True)
 
 
-def _recheck(state, action):
+def _recheck(db, root, state, action, now):
+    if "standing" in state and not action_standing.valid(db, root, action, state):
+        reset_confirmation(state, now)
     # Older, unwarned schedules had no fingerprint. A warning always needs
     # a matching choice, including on a plan written before this change.
     if "kind" not in state or state["confirm_first"]:
         return
     saved = state.get("auto_run_fingerprint")
     if (saved is not None or action.get("risky")) and saved != _definition_fingerprint(action):
-        reset_confirmation(state)
+        reset_confirmation(state, now)
 
 
 def configure(store, db, actor, root, action, value, now):
     prior = read_state(db, root["id"], action["id"])
+    if ("kind" in prior and prior["set_by"] != actor
+            and (action.get("risky") or "approval_revision" in prior or isinstance(value, dict) and "scope" in value)):
+        raise Refusal("FORBIDDEN", "Only the person who set this schedule can change it")
     if value is None:
         state = {}
     else:
         current = dict(prior)
-        _recheck(current, action)
+        _recheck(db, root["id"], current, action, now)
         current.setdefault("confirm_first", bool(action.get("risky")))
-        data = _settings(value, current, now)
+        _check(isinstance(value, dict), "Give a schedule or null to remove it")
+        data = _settings({k: v for k, v in value.items() if k not in ("scope", "approval_revision")}, current, now)
         changed = any(prior.get(k) != data.get(k) for k in TIMING)
         if changed:
-            state = dict(data, durations_ms=prior.get("durations_ms", []), history=prior.get("history", []),
+            state = dict(data, durations_ms=prior.get("durations_ms", []), history=current.get("history", []),
                          activity_seq=_through(db, root["topic_id"]))
             _plan(state, now)
             if "skip_next_ms" not in value:
@@ -192,6 +209,7 @@ def configure(store, db, actor, root, action, value, now):
             state["confirmation_reset"] = True
         else:
             state.pop("confirmation_reset", None)
+        action_standing.configure(db, root["id"], action, current, state, value, now)
         if "skip_next_ms" in value and value["skip_next_ms"] is not None:
             _check(value["skip_next_ms"] in (state.get("slot_ms"), state["next_due_ms"]),
                    "The next run has changed. Read the schedule again")
@@ -207,14 +225,22 @@ def configure(store, db, actor, root, action, value, now):
     if state.get("kind") == "once" and state != prior:
         state.update(configured_ms=now, configuration_id=uuid.uuid4().hex)
     _save(db, root["id"], action["id"], prior, state)
-    return schedule_view(state, now)
+    return schedule_view(state, now, actor)
 
 
-def schedule_view(state, now):
+def schedule_view(state, now, actor=None):
     if "kind" not in state:
         return None
     fields = TIMING | OPTIONS | {"set_by", "slot_ms", "next_due_ms", "ready_by_ms", "confirmation_reset"}
     result = {k: state[k] for k in fields if k in state}
+    if "standing" in state:
+        result["standing"] = {key: state["standing"][key] for key in ("by", "at_ms")}
+        if actor == state["set_by"]:
+            result["standing"]["scope"] = state["standing"]["scope"]
+    if "approval_revision" in state:
+        result["owner_only"] = True
+    if actor == state["set_by"] and "approval_revision" in state:
+        result["approval_revision"] = state["approval_revision"]
     due = state["next_due_ms"]
     if state["paused"]:
         return dict(result, next_ms=None, next_label="Paused")
@@ -238,9 +264,20 @@ def project(db, actor, root, actions, now):
         "SELECT key,value FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + ";"))}
     for action in actions:
         state = states.get(action["id"], {})
+        direct = delegation.writer_for(actor) is None
         if "kind" in state:
-            _recheck(state, action)
-            action["schedule"] = schedule_view(state, now)
+            _recheck(db, root, state, action, now)
+            action["schedule"] = schedule_view(state, now, actor if direct else None)
+        if direct and action.get("risky") and state.get("set_by", actor) == actor:
+            source = action_standing.catalog(db, action["owner"], actor)
+            if source is not None and db.execute(
+                    "SELECT 1 FROM actors WHERE id=? AND kind='human'", (actor,)).fetchone():
+                action["send_destinations"] = source["routes"]
+                if "kind" not in state and "approval_revision" in state:
+                    action["approval_revision"] = state["approval_revision"]
+                used = state.get("last_send", {}).get("destinations", [])
+                if used:
+                    action["last_destinations"] = used
         if "confirmation" in state:
             from .action_confirmations import project_wait
             action.update(project_wait(db, actor, state, now))
@@ -340,7 +377,7 @@ def _launch(store, db, context, state, now, *, confirmed=None):
     envelope = dict(kind="action.run", operation_id=operation, target={"message_id": root["id"]},
                     args={"action_id": action["id"]}, expected={"cover_revision": revision})
     result, affected = store._start_action_run(db, HEALTH_ACTOR, operation, context,
-                                               credit={"confirmed_by": state["set_by"]} if confirmed else "scheduled",
+                                               credit={"confirmed_by": state["set_by"]} if confirmed else action_standing.credit(state),
                                                now=now, schedule=state)
     # Owner replies, withdrawal protection and the Conversation all recognize
     # generated notices by their durable operation, never by matching the body.
@@ -362,21 +399,29 @@ def _advance(state, now):
 
 
 def _fire(store, db, root_id, action_id, state, now):
+    def unavailable():
+        # Never publish an Ask into an inaccessible or private dossier.
+        # Keep a cleared grant for the next eligible slot if access returns.
+        if "standing" in state:
+            reset_confirmation(state, now)
+            return _advance(state, now)
+        return {}
+
     setter = state["set_by"]
     envelope = dict(target={"message_id": root_id}, args={"action_id": action_id}, expected={})
     try:
         if store._actor(db, setter)["kind"] != "human":
-            return {}
+            return unavailable()
         context = store._action_context(db, setter, envelope)
     except Refusal as error:
         # A vanished action, moved root or lost access cannot authorize a run.
-        if error.code in ("INVALID_ARGUMENT", "STACK_CHANGED", "FORBIDDEN", "INVALID_ACTOR"):
-            return {}
+        if error.code in ("INVALID_ARGUMENT", "STACK_CHANGED", "FORBIDDEN", "INVALID_ACTOR", "OUTCOME_ENDED"):
+            return unavailable()
         raise
     root, topic, _, _, action, _ = context
     if root["private_to"] or not store._may_say(db, topic, setter):
-        return {}
-    _recheck(state, action)
+        return unavailable()
+    _recheck(db, root_id, state, action, now)
     if state["kind"] == "after_activity" and not _activity(db, state, root, action):
         _plan(state, now)
         return state

@@ -430,8 +430,37 @@ For example, to run on workdays at 7 AM, send these arguments.
   warning, restores `confirm_first: true`. The read-only schedule field
   `confirmation_reset: true` explains the change until the person saves
   an explicit choice again. Timing edits alone preserve this setting.
-  External senders still apply their own per-send checks.
-  A due slot requiring confirmation posts a linked Ask from the action
+  Only the person in `set_by` may change or remove a warned schedule.
+
+Unchecking alone lets a recurring warned action run. Each external send
+still needs approval. To also approve sends, choose a nonempty
+`schedule.scope` of exact `{channel, to}` pairs from
+`action.send_destinations`. An explicit empty list is refused.
+The picker shows the sender's labels and
+preselects previously used destinations. The list is private to the setter.
+No agent or delegated writer can approve a send. The ordinary checkbox
+still controls run notices on actions without an external route. One-time
+runs never grant standing approval. Existing plans acquire no approval.
+
+Core returns `schedule.standing` with the approver and date. Only the setter
+sees its scope. A grant binds the dossier, action ID, text, warning, agent
+and exact destination set. Send back the displayed `approval_revision`
+when granting again. After deletion the current revision is on the action
+until a schedule exists again. Changing the set clears approval and restores asking.
+Check **Ask me before it runs**, choose **Ask again** or press **Revoke**
+on the cover to send `{confirm_first: true}` immediately. Removal, lost
+access, changes to the action or withdrawal of a destination invalidate
+approval. Only a still-public, writable action can post the next Ask.
+
+The assigned agent's read-only `action_run_authority` view takes
+`{run_id, destination: {channel, to}}` and returns `{authorized}`. The run
+ID is the generated notice ID. A yes applies only to the current open
+run and is never a transferable permission. The bound local sender checks
+again and claims one send per run and destination atomically just before
+dispatch. Any other result requires a separate per-send decision. See
+[the iMessage route](codex-hosting.md#configure-the-hosted-route).
+
+A due slot requiring confirmation posts a linked Ask from the action
   owner quoting the action. The action shows `waiting_on` (the setter)
   and `ask_id` while open, even after a one-time schedule clears.
   For a readable, open confirmation, `confirmation_slot_ms` gives the
