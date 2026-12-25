@@ -23,6 +23,8 @@ def _at(ms):
 
 
 def register(verb):
+    from .cli import self_quote_options
+
     checks = verb("checks")
     checks.add_argument("outcome")
     checks.add_argument("--readings", action="store_true")
@@ -34,8 +36,10 @@ def register(verb):
     asking.add_argument("--ask")
     asking.add_argument("--ask-in", dest="ask_in", metavar="TOPIC")
     target.add_argument("--ask-wait", help="literal ask_wait JSON for --ask-in")
-    target.add_argument("--long", metavar="REASON", help="length exception for the Ask sent by --ask-in")
-    target.add_argument("--no-tldr", metavar="REASON", help="summary exception for the Ask sent by --ask-in")
+    target.add_argument("--divergence-reason")
+    target.add_argument("--reply-to", metavar="MESSAGE")
+    target.add_argument("--exchange", metavar="LABEL")
+    self_quote_options(target)
     target.add_argument("text")
     settle = verb("target-settle")
     settle.add_argument("outcome")
@@ -138,16 +142,15 @@ class TargetVerbs:
                     args["ask"]["ask_wait"] = json.loads(options.ask_wait)
                 except (ValueError, TypeError):
                     self.refuse("INVALID_ARGUMENT", "--ask-wait needs a JSON object; nothing was sent")
-            if options.no_tldr is not None:
-                args["ask"]["no_tldr"] = options.no_tldr
-            if options.long is not None:
-                args["ask"]["long_reason"] = options.long
-        if options.ask_wait is not None and not options.ask_in:
-            self.refuse("INVALID_ARGUMENT", "--ask-wait goes with --ask-in; nothing was sent")
-        if options.long is not None and not options.ask_in:
-            self.refuse("INVALID_ARGUMENT", "--long requires --ask-in")
-        if options.no_tldr is not None and not options.ask_in:
-            self.refuse("INVALID_ARGUMENT", "--no-tldr goes with --ask-in; nothing was sent")
+            for field in ("divergence_reason", "reply_to", "exchange"):
+                if getattr(options, field) is not None:
+                    args["ask"][field] = getattr(options, field)
+            self.reply_choice(args["ask"])
+        if not options.ask_in:
+            for field in ("ask_wait", "long", "no_tldr", "divergence_reason", "reply_to", "exchange",
+                          "quote", "quote_revision", "quote_start", "quote_end", "without_quote"):
+                if getattr(options, field) is not None:
+                    self.refuse("INVALID_ARGUMENT", "--%s goes with --ask-in; nothing was sent" % field.replace("_", "-"))
         result = self.command("target.propose", {"workspace_id": options.outcome}, args,
                               {"target_revision": current["relevant_versions"]["checks"]})
         self.out.plain("target revision %d %s" % (result["revision"], "is current" if result["current"] else "waits on the owner"))
