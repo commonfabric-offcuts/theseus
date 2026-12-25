@@ -1,4 +1,5 @@
 // Local submission presentation. No item here enters the canonical message map.
+import { bigEmoji, bubbleRows, paintBubbleTime } from './direct-messages.mjs';
 import { cardClass } from './author-colors.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
@@ -105,14 +106,36 @@ export function pendingSendVisual(editor, item, { authorKind = 'human', parent =
     reply_to_excerpt: context?.body, reply_to_removal: context?.removal, sent_ms: null };
 }
 
+// A DM keeps the sent bubble's dimensions. The adjoining status line
+// belongs to this local card and leaves with it, including on adoption.
+const directLines = new WeakMap();
+function directLine(card, item) {
+  const line = card.ownerDocument.createElement('div');
+  line.className = 'dm-status dm-mine dm-pending';
+  const entry = { line, attempted: item.attemptedMs ?? Date.now(), timer: setTimeout(() => {
+    entry.timer = null;
+    if (entry.sending) line.hidden = false;
+  }, 1000) };
+  directLines.set(card, entry);
+  return entry;
+}
+function dropDirectLine(card) {
+  const entry = directLines.get(card);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  entry.stamp?.remove();
+  entry.line.remove();
+  directLines.delete(card);
+}
+
 export function clearPendingSends(host) {
   if (!host) return;
-  for (const card of cardsOf(host).values()) { dropCardImages(card); card.remove(); }
+  for (const card of cardsOf(host).values()) { dropDirectLine(card); dropCardImages(card); card.remove(); }
   cardsOf(host).clear();
 }
 
 export function paintPendingSends(host, editors, { topicId, placed = () => false, target = () => null,
-  windowTarget = () => null,
+  windowTarget = () => null, lastBubble = null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   errorOf = (_editor, item) => item.status === 'refused' ? item.receipt?.error ?? null : null,
   failureReason = () => '',
@@ -156,14 +179,25 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       if (!card) {
         card = doc.createElement('div'); card.tabIndex = -1; card.setAttribute('role', 'article');
         card.dataset.pendingSend = id;
-        const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
-        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Show sent reply';
-        card.append(retry); cards.set(id, card);
+        if (host.hasAttribute?.('data-direct') && !floating) directLine(card, item);
+        else {
+          const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
+        }
+        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check';
+        retry.textContent = directLines.has(card) ? 'Show sent message' : 'Show sent reply';
+        (directLines.get(card)?.line ?? card).append(retry); cards.set(id, card);
       }
       const message = visual(editor, item);
       card.className = cardClass(message, editor.context.actor) + ' pending-send';
-      const heading = card.querySelector(':scope > .message-author'); author(heading, message);
-      let status = card.querySelector('.pending-send-state');
+      const direct = directLines.get(card);
+      const details = direct?.line ?? card;
+      const heading = direct?.line ?? card.querySelector(':scope > .message-author');
+      if (direct) {
+        direct.message = { ...message, sent_ms: direct.attempted, seq: Infinity };
+        card.classList.add('dm-bubble');
+        card.toggleAttribute('data-dm-emoji', bigEmoji(message));
+      } else author(heading, message);
+      let status = details.querySelector('.pending-send-state');
       if (!status) { status = doc.createElement('span'); status.className = 'pending-send-state'; status.setAttribute('role', 'status'); heading.append(status); }
       // Match the confirmed card's presentation so adoption keeps its word nodes and their focus.
       paintCardWords(card, message, cardWordOptions(message, { displayRules, copyFences: 'feed', editableCode: editableCode(message) }));
@@ -184,14 +218,17 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const state = item.status === 'confirmed' ? 'Sent — placing…' : refused
         ? notSentLabel(item, folded.length + 1) + (time ? ` · ${time}` : '')
         : item.blocked || !active ? 'Confirmation unknown — writing kept here' : 'Sending…';
-      const words = automatic && !refused ? '' : state;
+      // The DM status row also hosts the recovery action. Silence the
+      // receipt itself so failed placement can reveal only that action.
+      const words = !refused && (automatic || direct && item.status === 'confirmed') ? '' : state;
       if (status.textContent !== words) status.textContent = words;
       card.dataset.sendState = refused ? 'refused' : item.status;
-      let reason = card.querySelector('.pending-send-reason');
+      let reason = details.querySelector('.pending-send-reason');
       if (refused) {
         if (!reason) {
           reason = doc.createElement('p'); reason.className = 'pending-send-reason';
-          card.insertBefore(reason, heading.nextElementSibling);
+          if (direct) details.append(reason);
+          else card.insertBefore(reason, heading.nextElementSibling);
         }
         reason.textContent = failureReason(item, error);
       } else reason?.remove();
@@ -199,8 +236,12 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         restoreFocus = () => card.focus({ preventScroll: true });
       }
       if (item.restoredWriting) restored(editor, item, card);
-      const action = card.querySelector('.pending-send-check');
+      const action = details.querySelector('.pending-send-check');
       action.hidden = active || item.status !== 'confirmed';
+      if (direct) {
+        direct.sending = Boolean(words && active && !refused);
+        details.hidden = action.hidden && (!words || (direct.sending && direct.timer !== null));
+      }
       action.onclick = action.hidden ? null : event => { event?.stopPropagation(); return check(editor, item); };
       // The frozen reply destination resolves a dossier container, never the
       // immediate parent card. Canonical records and local submissions stay apart.
@@ -210,7 +251,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       groups.get(container).push(card);
     }
   }
-  for (const [id, card] of cards) if (!kept.has(id)) { dropCardImages(card); card.remove(); cards.delete(id); }
+  for (const [id, card] of cards) if (!kept.has(id)) { dropDirectLine(card); dropCardImages(card); card.remove(); cards.delete(id); }
   // One reverse cursor per dossier/root group avoids detaching A then B on
   // every unchanged repaint. The root cursor remains before the composer.
   const order = new Map([...cards.values()].map((card, index) => [card, index]));
@@ -219,9 +260,28 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     group.sort((a, b) => order.get(a) - order.get(b));
     let before = container === host && end?.parentElement === host ? end : null;
     for (let index = group.length - 1; index >= 0; index--) {
-      const card = group[index];
+      const card = group[index], direct = directLines.get(card), line = direct?.line;
+      if (line) {
+        if (line.parentElement !== container || line.nextElementSibling !== before) container.insertBefore(line, before);
+        before = line;
+      }
       if (card.parentElement !== container || card.nextElementSibling !== before) container.insertBefore(card, before);
       before = card;
+      if (direct) {
+        // Use the same time break and consecutive-sender spacing as the
+        // transcript. The preceding bubble can itself still be pending.
+        const previous = directLines.get(group[index - 1])?.message ?? lastBubble;
+        const message = direct.message;
+        const row = bubbleRows(previous ? [previous, message] : [message], message.author_id, null).at(-1);
+        card.dataset.group = row.group;
+        if (row.day) {
+          const stamp = direct.stamp ??= doc.createElement('time');
+          stamp.className = 'dm-time';
+          paintBubbleTime(stamp, row.day, row.date);
+          if (stamp.nextElementSibling !== card) container.insertBefore(stamp, card);
+          before = stamp;
+        } else direct.stamp?.remove();
+      }
     }
   }
   restoreFocus?.();
@@ -242,7 +302,8 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
     const card = cards.get(item.id);
     if (!card?.isConnected) return null;
     const active = host.ownerDocument.activeElement;
-    const refocus = card === active || card.contains(active);
+    const refocus = card === active || card.contains(active) || Boolean(directLines.get(card)?.line.contains(active));
+    dropDirectLine(card);
     for (const node of card.querySelectorAll('.pending-send-state, .pending-send-check, .pending-send-reason')) node.remove();
     delete card.dataset.pendingSend; delete card.dataset.sendState; card.classList.remove('pending-send');
     cards.delete(item.id); adopted.add(item);
