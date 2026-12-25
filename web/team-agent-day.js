@@ -2,7 +2,7 @@ import { mixedWaitWords } from './dossier-waits.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { inlineNodes } from './message-format.mjs';
+import { askNodes, wireCodeWords } from './message-format.mjs';
 import { cardActivity, cardDuration } from './team-agent-cards.js';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { AgentDayReplies } from './agent-day-replies.mjs';
@@ -223,10 +223,11 @@ export class TeamAgentDay {
     card.dataset.dossier = root;
     card.dataset.waitSource = source;
     const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
-    heading.append(...inlineNodes(wait.text, { doc: this.doc }));
+    heading.append(...askNodes(wait.text, { doc: this.doc }));
+    wireCodeWords(heading, { doc: this.doc });
     card.append(heading);
     if (wait.ask_context?.body && wait.ask_context.body.trim() !== wait.text)
-      drawChoiceMessage(this.doc, card, wait.ask_context, topic, source);
+      drawChoiceMessage(this.doc, card, wait.ask_context, topic, source, { ask: true });
 
     const context = { viewer: this.viewer, topicId: topic, nameOf: this.nameOf, replyAfterEdit: true,
       current: () => this.current() && card.isConnected };

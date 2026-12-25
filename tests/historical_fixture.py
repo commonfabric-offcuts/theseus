@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 """Test-only reconstruction from independently frozen historical DDL."""
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import sqlite3
+from unittest.mock import patch
 
 
 # Shipped migration boundaries recorded in the archived Core source.
@@ -195,9 +197,26 @@ def post_fields(case, actor, args):
         if people and case.sql('SELECT kind FROM actors WHERE id=?', (actor,))[0][0] == 'agent':
             parent = result.get('reply_to')
             cover = case.store.view(actor, 'dossier_cover', {'message_id': parent}) if parent else None
+            choices = {'options': [], 'default': None, 'reason': 'This question uses Go ahead.'} if result.get('go_ahead') else {
+                'options': ['Proceed', 'Wait'], 'default': 'Wait', 'reason': None}
             result['ask_wait'] = {
                 'root_id': cover['root_id'] if cover else None,
                 'cover_revision': cover['cover_revision'] if cover else 0,
-                'questions': [{'actor_id': who, 'text': result['body'][:300], 'options': [], 'default': None,
-                               'reason': 'The historical fixture supplies no choices or default'} for who in people]}
+                'questions': [dict(actor_id=who, text=result['body'][:300], **choices) for who in people]}
     return result
+
+
+@contextmanager
+def legacy_open_ask(store):
+    """Seed one recorded pre-1735 open Ask, checking its original wait shape."""
+    validate = store._check_ask_wait
+
+    def legacy(db, actor, topic, snapshot, intent, private):
+        rows = snapshot["ask_wait"]["questions"]
+        assert intent == "ask" and private is None and rows and all(not q["options"] for q in rows)
+        # Empty options still go through the existing permission-Ask
+        # validation. The publication itself keeps its original reply mode.
+        return validate(db, actor, topic, dict(snapshot, go_ahead=True), intent, private)
+
+    with patch.object(store, "_check_ask_wait", side_effect=legacy):
+        yield

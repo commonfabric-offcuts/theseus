@@ -801,11 +801,13 @@ its instructions, `aim-next know research WIKI --section open_questions`
 to read its questions, and `aim-next wiki contents WIKI` to list its pages.
 Only the keeper receives pending delivery. Core remembers
 `keeper_tell: {keeper_id, told_ms, message_id}` for the current keeper.
-A repeat returns the existing receipt. A manager pressing Ask on Research
-Home can pass `ask_again: true` to send a new Tell after the keeper has
-read the previous one. An unread Tell keeps its existing receipt, so two
-presses cannot stack pending Tells. Ask again applies to Learns Wikis
-after setup. `knowledge_wiki`,
+A repeat returns the existing receipt. After setup, a manager can pass
+`ask_again: true` for Ask on Research Home or Run now on a Records Wiki.
+Core sends a new Tell only when the current keeper has read the previous
+one or has no Tell. An unread Tell keeps its existing receipt, so two
+presses cannot stack pending Tells. Run now leaves the Records Wiki's
+schedule and next slot intact, including the original weekly weekday.
+It cannot be combined with `finish_setup`. `knowledge_wiki`,
 `knowledge_wiki_contents` and the `knowledge_research` header show
 `keeper_tell: null` when there is no Tell for the current keeper. Otherwise
 they add `read`, which is true once Core has handed the Tell's words to that

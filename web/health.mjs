@@ -229,6 +229,10 @@ function agentLines(agent, now, sending) {
   const state = agent.execution ? ({idle:'idle',working:'working',waiting:'waiting for a reply',stopping:'stopping',stopped:'stopped',failed:'last turn failed',unavailable:'runtime unavailable'}[agent.execution.state] ?? 'state unavailable') : agent.failing ? "can't be woken" : agent.not_answering ? 'not answering' : agent.waking ? 'being woken now'
     : !agent.route ? 'not woken here' : agent.waiting > 0 ? 'wakes going out' : 'all caught up';
   const details = [];
+  const refused = agent.ask_refusals;
+  if (refused) {
+    details.push(`Sends refused: ${plural(refused.question_in_tell, 'question in a Tell', 'questions in Tells')}, ${plural(refused.choices_needed, 'Ask', 'Asks')} without choices or Go ahead.`);
+  }
   const replacement = agent.execution?.replacement;
   const age = (now ?? Date.now()) - replacement?.committed_ms;
   const replaced = Number.isInteger(replacement?.committed_ms) && age >= 0 && age < 24 * 60 * 60 * 1000

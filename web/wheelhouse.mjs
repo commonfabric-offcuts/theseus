@@ -6,7 +6,7 @@ import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-contro
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence } from './message-format.mjs';
+import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
@@ -248,13 +248,14 @@ function firstSummaryWords(data, lightScope) {
 
 export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
   const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
-  // Pulse excerpts can end mid-address. Treat the For You preview boundary
-  // as a possible cut too, counting Unicode characters as Core does.
+  // A bare address at the preview boundary still has no reliable end.
+  // A choice or original cover prompt is complete, even at 280+ characters.
   const partial = !prompt || [...words].length >= 280;
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial });
+  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
   question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
     link.dataset.whFocus = JSON.stringify([ask.message_id, revision, 'link', index, link.href]);
