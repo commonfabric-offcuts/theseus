@@ -773,7 +773,11 @@ endpoint. The fixture restores two resident roots and one older root that
 requires a history read. The trace retains restore start, each window read's
 start and finish, and both endpoints from navigation start. It also records a
 cold outcome's first visible topic card from navigation start alongside its
-opening marks and reads. The timing limits use the 18-sample medians from three
+opening marks, reads and requested grid path. After the window readings,
+the probe checks the loaded router in that tree. It opens `?workspace=w`
+on older trees and `?workspace=w&legacy=1` where a bare link opens
+Conversation. Each grid sample starts in a fresh context and a missing
+card still fails that sample. The timing limits use the 18-sample medians from three
 same-code paired runs on Release 702 (`e393049e`) plus the largest of 15%, 5 ms
 or the widest gap between those runs' medians. The fixture follows one committed
 edit until the new words appear inside a window and counts the resulting views.
