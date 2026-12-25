@@ -292,13 +292,15 @@ class ReviewCase(IntakeFixture):
 
     def test_review_history_cannot_gain_an_extra_reader(self):
         self.offer()
+        target = {"workspace_id": "review"}
+        version = self.store.view("owner", "workspace", target)["workspace"]["version"]
         for member in ("agent-b", "other-reader"):
             self.rejected(self.command("workspace.member_set", dict(actor_id=member, present=True),
-                                       {"workspace_id": "review"}, {"workspace_revision": 1}), "FORBIDDEN")
+                                       target, {"workspace_revision": version}), "FORBIDDEN")
             self.rejected(self.command("participation.set", dict(actor_id=member, present=True),
                                        {"topic_id": self.review_topic}), "FORBIDDEN")
             self.rejected(self.store.view(member, "topic_messages", {"topic_id": self.review_topic}), "FORBIDDEN")
-        self.assertEqual(self.sql("SELECT version FROM workspaces WHERE id='review'"), [(1,)])
+        self.assertEqual(self.store.view("owner", "workspace", target)["workspace"]["version"], version)
         self.assertFalse(self.sql("SELECT 1 FROM dm_pairs"))
 
     def test_private_outcome_refuses_agent_invitation_without_creating_a_seat(self):
