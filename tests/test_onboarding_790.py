@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from aim_next.invite import assignment_text
+from aim_next.invite import assignment_text, prompt as invitation_prompt
 import test_store as fixtures
 
 
@@ -73,6 +74,37 @@ class OnboardingCase(unittest.TestCase):
         self.assertEqual(receipt["status"], "committed", receipt)
         self.assertEqual(self.read()["error"]["code"], "FORBIDDEN")
         self.assertIn("Owner: agent-b", self.read("agent-b")["prompt"])
+
+    def test_terminal_commands_for_people_are_fenced_in_the_guide_and_rendered_prompts(self):
+        guidance = (
+            "When you give a person a terminal command to run, put one command per fenced code block",
+            "Use inline code for short references such as command names and flags.",
+            "which login and Terminal window to use and what prompts to expect, such as a password or confirmation.",
+            "Say when the command runs without a prompt.",
+        )
+        guide = Path(__file__).resolve().parents[1] / "docs" / "agent-guide.md"
+        guide_text = " ".join(guide.read_text(encoding="utf-8").split())
+        for rule in guidance:
+            self.assertIn(rule, guide_text)
+
+        agent = {"id": "agent-example", "name": "Example agent"}
+        ask = "A Tell to a person cannot ask a question. A new Ask needs choices or Go ahead."
+        for harness in ("codex", "claude-code", "carbon"):
+            with self.subTest(source="invitation", harness=harness):
+                rendered = invitation_prompt(
+                    {"agent": agent, "harness": harness, "title": "Example outcome"},
+                    "/fixture/example.profile.json",
+                    "/fixture/record",
+                )
+                self.assertIn(ask + "\n" + guidance[0], rendered)
+                for rule in guidance[1:]:
+                    self.assertIn(rule, rendered)
+        for variant in ("codex", "claude"):
+            with self.subTest(source="owner onboarding", variant=variant):
+                rendered = self.read(variant=variant)["prompt"]
+                self.assertIn(ask + "\n" + guidance[0], rendered)
+                for rule in guidance[1:]:
+                    self.assertIn(rule, rendered)
 
     def test_secret_canaries_refuse_without_echo_and_private_pages_are_never_read(self):
         # Entirely invented canaries. No runtime sign-in file is opened.

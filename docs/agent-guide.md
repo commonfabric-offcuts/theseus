@@ -427,6 +427,12 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**
   outside quotations, code and links. Use an Ask with choices or Go ahead.
 - Neither, when you are writing to the topic and nobody in particular.
 
+When you give a person a terminal command to run, put one command per fenced
+code block so they can copy it without shell backticks. Use inline code for
+short references such as command names and flags. Outside each block, say
+which login and Terminal window to use and what prompts to expect, such as a
+password or confirmation. Say when the command runs without a prompt.
+
 Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,
 name the outcomes with `--option` and say what happens while the choice is open
 with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
