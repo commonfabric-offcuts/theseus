@@ -195,6 +195,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   }
 }
 @media (prefers-color-scheme:light) {
+  :root:not([data-look]) #messages[data-direct] { --dm-chip:#dcdcdf; --dm-chip-text:var(--ink) }
   :root[data-look=paper] #messages[data-direct] {
     --dm-peer:#e2ded5; --dm-chip:#d9d4c9; --dm-chip-text:var(--dm-text);
   }
@@ -240,7 +241,6 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   display:grid; place-items:center; width:1.5rem; height:1.5rem; border-radius:50%;
   font-size:.68rem; color:var(--dm-chip-text); background:var(--dm-chip);
 }
-#messages[data-direct] .dm-bubble.own-message[data-dm-face]::before { left:calc(100% + .35rem); right:auto }
 #messages[data-direct] > .dm-bubble, #messages[data-direct] > .pending-send {
   --pointer-lit-field:color-mix(in srgb, var(--dm-fg) 14%, var(--dm-bg));
   --dm-bg:var(--dm-peer);

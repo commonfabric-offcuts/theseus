@@ -52,11 +52,22 @@ test('hidden, retracted and withheld messages never leak excerpts or enter a thr
   assert.ok(!visible[4].parent && !visible[5].parent);
 });
 
-test('group senders label the first bubble and mark the last, with timestamps only at breaks', () => {
-  const people = {maya:['Maya Chen','MC'], jo:['Jo Lin','JL'], me:['Alex North','AN']};
+test('only incoming group runs have names and faces, with timestamps only at breaks', () => {
+  const people = {maya:['Maya Chen','MC'], jo:['Jo Lin','JL']};
   const group = rows([msg(0),msg(1),msg(2),msg(3,{author_id:'jo'}),msg(63,{author_id:'me'}),msg(64,{author_id:'me'})],
     undefined, id=>({name:people[id][0],face:people[id][1]}));
-  assert.deepEqual(group.map(row=>row.name),['Maya Chen',undefined,undefined,'Jo Lin','Alex North',undefined]);
-  assert.deepEqual(group.map(row=>row.face),[undefined,undefined,'MC','JL',undefined,'AN']);
+  assert.deepEqual(group.map(row=>row.name),['Maya Chen',undefined,undefined,'Jo Lin',undefined,undefined]);
+  assert.deepEqual(group.map(row=>row.face),[undefined,undefined,'MC','JL',undefined,undefined]);
   assert.deepEqual(group.map(row=>row.day),['Today',null,null,null,'Today',null]);
+});
+
+test('a reply count ends the original run even when the same sender continues', () => {
+  const messages = [msg(0),msg(1),msg(2),msg(3),reply(4,{reply_to:'m1'})];
+  const group = rows(messages, undefined, () => ({name:'Maya Chen', face:'MC'}));
+  assert.deepEqual(group[1].thread.map(item=>item.id),['m4']);
+  assert.deepEqual(group.map(row=>row.group),['first','last','first','last','single']);
+  assert.deepEqual(group.map(row=>row.name),['Maya Chen',undefined,'Maya Chen',undefined,undefined]);
+  assert.deepEqual(group.map(row=>row.face),[undefined,'MC',undefined,'MC',undefined]);
+  assert.deepEqual(rows(messages).map(row=>row.group),group.map(row=>row.group));
+  assert.deepEqual(rows(messages.slice(0,4)).map(row=>row.group),['first','middle','middle','last']);
 });

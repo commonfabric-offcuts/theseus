@@ -1,5 +1,6 @@
 // Run this driver from the checkout being measured. The fixture serves that checkout.
 // node tests/direct_threads_1741_native.mjs OUT chromium|webkit [--control]
+// Use --bookends to check the combined result with the item 1765 contrast fix.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,7 +14,10 @@ const control = process.argv.includes('--control');
 const build = pencilBuild(['person-pages.css','direct-messages.mjs']);
 const script = fileURLToPath(new URL('fixtures/person_pages.py', import.meta.url));
 const launcher = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
-const themes = [
+const themes = process.argv.includes('--bookends') ? [
+  ['bookends','light','rgb(233, 233, 235)','rgb(220, 220, 223)','rgb(246, 247, 244)'],
+  ['bookends','dark','rgb(38, 38, 40)','rgb(46, 46, 49)','rgb(29, 38, 41)'],
+] : [
   ['black','dark','rgb(38, 38, 40)','rgb(46, 46, 49)','rgb(16, 16, 16)'],
   ['paper','dark','rgb(43, 50, 54)','rgb(52, 60, 65)','rgb(22, 29, 32)'],
   ['paper','light','rgb(226, 222, 213)','rgb(217, 212, 201)','rgb(244, 244, 241)'],
@@ -34,7 +38,7 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
   try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => report.errors.push(error.message));
-    await page.addInitScript(value => localStorage.setItem('theseus-look',value),look);
+    if (look !== 'bookends') await page.addInitScript(value => localStorage.setItem('theseus-look',value),look);
     const { origin, dm } = await fixture.control({method:'ready'});
     await page.goto(origin+'/?topic='+dm);
     const list = page.locator('body[data-ready=true] #messages[data-direct]');
@@ -51,7 +55,7 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
       const style = node => getComputedStyle(node);
       const incoming = el.querySelector('.dm-bubble:not(.own-message)');
       return {
-        look:document.documentElement.dataset.look, pageWidth:document.scrollingElement.scrollWidth,
+        look:document.documentElement.dataset.look || 'bookends', pageWidth:document.scrollingElement.scrollWidth,
         peer:style(incoming).backgroundColor, text:style(incoming.querySelector('.message-preview')).color,
         mine:style(el.querySelector('.own-message')).backgroundColor,
         names:all('.dm-name,[data-dm-face]').length,
@@ -60,7 +64,7 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
           side:copy.classList.contains('dm-own-parent'), next:copy.nextElementSibling.querySelector('.message-preview').textContent})),
         counts:all('.dm-count').map(toggle => toggle.textContent),
         chips:all('.reaction-count:not(.emoji-add)').map(node => ({
-          mine:node.classList.contains('mine'), fill:style(node).backgroundColor, ring:style(node).borderColor,
+          mine:node.classList.contains('mine'), fill:style(node).backgroundColor, ring:style(node).borderColor, ink:style(node).color,
           width:style(node).borderTopWidth, shadow:style(node).boxShadow,
         })),
       };
@@ -88,9 +92,24 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
       assert.deepEqual(layout.chips.map(c=>c.mine),[true,false]);
       for (const badge of layout.chips) {
         assert.equal(badge.fill,chip);
+        if (look === 'bookends' && scheme === 'light') assert.equal(badge.ink,'rgb(34, 42, 48)');
         assert.equal(badge.ring,floor);
         assert.ok(parseFloat(badge.width) >= 2 && parseFloat(badge.width) <= 2.5);
         assert.notEqual(badge.shadow,'none');
+      }
+      if (!phone && look === 'paper') {
+        const own = find('Do we have enough trowels?');
+        await own.hover();
+        const actions = own.locator('.dm-actions');
+        assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity),'1');
+        report.hover = await actions.locator('button').evaluateAll(buttons => buttons.map(button => {
+          const style = getComputedStyle(button);
+          return {action:button.textContent, ink:style.color, fill:style.backgroundColor};
+        }));
+        assert.equal(report.hover.length,2);
+        for (const button of report.hover) assert.notEqual(button.ink,button.fill);
+        await shot('hover');
+        await page.mouse.move(0,0);
       }
       const thread = list.locator('.dm-thread').first();
       for (const target of ['check with the school','meet at the south']) {

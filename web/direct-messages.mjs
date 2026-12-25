@@ -33,7 +33,7 @@ export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new
     // A hidden ask can still be the boundary of a range we need to load.
     interval = gaps.get(item.seq) ?? interval;
     if (ownWithdrawnQuestion(item, viewer)) {
-      // A newer withdrawal can arrive before its children's excerpts refresh.
+      // A withdrawal can arrive before updated excerpts on the replies.
       seen.set(item.id, {item, index:-1});
       continue;
     }
@@ -60,26 +60,31 @@ export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new
         if (parent) original.row.thread = original.replies;
       }
     }
-    const joined = same && item.id !== unread && !parent && !previous.status && !interval &&
-      gap >= 0 && gap <= 10 * minute && previous.item.author_id === item.author_id;
-    if (joined) previous.group = previous.group === 'last' ? 'middle' : 'first';
     const day = same && gap < 60 * minute ? null : sameDay(date,today) ? 'Today'
       : sameDay(date,yesterday) ? 'Yesterday' : calendar.format(date);
-    const row = {item, date, day, mine: item.author_id === viewer, group: joined ? 'last' : 'single',
+    const row = {item, date, day, mine: item.author_id === viewer,
       unread: item.id === unread, status, interval, parent};
     seen.set(item.id, {index:rows.length, item, row});
     rows.push(row);
     interval = null;
   }
-  if (groupSender) {
-    let sender;
-    for (const row of rows) {
-      if (row.group === 'single' || row.group === 'first') {
+  // A later reply may put a count between two bubbles. Decide the corners
+  // and the sender marks together, after all such breaks are known.
+  let joined = false, sender;
+  for (const [index, row] of rows.entries()) {
+    const next = rows[index + 1];
+    const continues = next && !row.thread && !row.status && !next.day && !next.unread &&
+      !next.parent && !next.interval && row.item.author_id === next.item.author_id &&
+      next.item.sent_ms >= row.item.sent_ms && next.item.sent_ms - row.item.sent_ms <= 10 * minute;
+    row.group = joined ? (continues ? 'middle' : 'last') : (continues ? 'first' : 'single');
+    if (groupSender && !row.mine) {
+      if (!joined) {
         sender = groupSender(row.item.author_id);
         row.name = sender.name;
       }
-      if (row.group === 'single' || row.group === 'last') row.face = sender.face;
+      if (!continues) row.face = sender.face;
     }
+    joined = continues;
   }
   return rows;
 }
@@ -345,7 +350,7 @@ export class DirectMessages {
         stamp.dateTime = date.toISOString();
       }
       if (unread) line('new', 'div', 'dm-unread', 'New messages');
-      if (name) line('name'+item.id, 'div', 'dm-name', name).classList.toggle('dm-mine', mine);
+      if (name) line('name'+item.id, 'div', 'dm-name', name);
       if (parent) {
         const copy = line('reply'+item.id, 'button', 'dm-parent', parent.text);
         copy.classList.toggle('dm-mine', mine);
