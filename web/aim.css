@@ -1792,10 +1792,14 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 }
 .notebook-editor-slot{display:contents}
 @media(max-width:760px){
-  /* The on-screen keyboard can shrink and pan the visual viewport
-     without resizing the layout viewport. Keep both docks in sight. */
+  /* The phone keyboard can shrink and pan the visible window without
+     resizing the page. Give the last card room to clear it too. */
+  .deck-page:has(>.notebook-editor-slot,>.notebook-editor-bar:not([hidden])){
+    --deck-covered:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+    margin-block-end:var(--deck-covered)
+  }
   .deck-page>.notebook-editor-bar:not([hidden]){
-    bottom:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)))
+    bottom:var(--deck-covered)
   }
   /* Phones have no shortcut row. Share the existing New card row,
      letting the formatting tools scroll between the fixed actions. */
@@ -1815,8 +1819,9 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   .notebook-editor-slot:has(.message-edit-link:not([hidden])) :is(.deck-bar button,.notebook-editor-actions){display:none}
   .notebook-editor-dock>.notebook-editor-bar.above:has(.message-edit-link:not([hidden])){grid-column:1/-1}
 }
-/* A changing save message must not anchor the document to the editor. */
-.deck-page:has(.deck-writing>.notebook-rendered){overflow-anchor:none}
+/* A save message or toolbar can move the document's bottom anchor
+   even when the cards themselves keep their exact positions. */
+html:has(.deck-page>.notebook-editor-bar,.deck-page>.notebook-editor-slot){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}

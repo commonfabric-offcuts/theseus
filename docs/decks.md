@@ -788,7 +788,8 @@ bottom unless that would cover the opening caret, when they take the place of
 the keyboard hints and stick to the top as you scroll. Phones have no hints,
 so the upper tools share a full-width row with New card. A faded edge shows where
 more tools are available by swiping. Both rows follow the visible window
-when the keyboard opens. The sheet and pop-out keep the tools
+when the keyboard opens. The page adds room below the list so even the last
+card can scroll clear of the keyboard. The sheet and pop-out keep the tools
 inside the card.
 
 The checks are `tests/notebook_sheet_native.mjs`, in the `notebook` and
