@@ -94,6 +94,7 @@ Store.runner_status = fault
             ("sqlite3.OperationalError('PRIVATE database is busy')", 'SQLITE_ERROR', False),
             ("ProfileError('PRIVATE', code='DATABASE_BUSY', retryable=False)", 'DATABASE_BUSY', False),
             ("Refusal('BINDING_MISMATCH', 'PRIVATE')", 'BINDING_MISMATCH', False),
+            ("Refusal('INSTANCE_MISMATCH', 'PRIVATE')", 'INSTANCE_MISMATCH', False),
             ("Refusal('PRIVATE', 'PRIVATE')", 'STORE_ERROR', False),
             ("ValueError('PRIVATE')", 'PROBE_ERROR', False),
         ]:
@@ -107,7 +108,7 @@ Store.runner_status = fault
     def test_real_invalid_profile_and_changed_binding_disclose_only_safe_diagnostics(self):
         profile = json.loads(self.profile.read_text())
         for content, code in [('private-profile-value', 'PROFILE_INVALID'),
-                              (json.dumps(dict(profile, instance_id='private-profile-value')), 'INSTANCE_MISMATCH')]:
+                              (json.dumps(dict(profile, instance_id='private-profile-value')), 'AUTHORITY_CHANGED')]:
             with self.subTest(code=code), mock.patch.object(deploy, 'run', wraps=deploy.run) as probe:
                 self.profile.write_text(content)
                 with self.assertRaises(deploy.Refused) as error:
