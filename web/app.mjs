@@ -3862,12 +3862,11 @@ const messageCards = {
       // A byline acts separately from the message body.
       // Decide a source drag from its pointer travel, before the browser has
       // created any selection. A return to the starting point is still a drag.
+      const inSource = target => target?.closest?.('.message-preview')?.parentElement === card ||
+        target?.closest?.('[data-designed-words]')?.closest?.('.message-card') === card;
       let sourcePress = null;
       card.addEventListener('pointerdown', event => {
-        const words = event.target.closest?.('.message-preview');
-        const designedWords = event.target.closest?.('[data-designed-words]');
-        const inSource = words?.parentElement === card || designedWords?.closest?.('.message-card') === card;
-        sourcePress = event.button === 0 && inSource ?
+        sourcePress = event.button === 0 && inSource(event.target) ?
           { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
       });
       const sourceTravel = event => {
@@ -3895,6 +3894,9 @@ const messageCards = {
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        // The excerpt cue explicitly opens the full source. Direct messages own their button.
+        if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
+          return run(() => openMessageReader(item.id, card));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
           const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
@@ -3906,6 +3908,8 @@ const messageCards = {
           }
           return;
         }
+        // Space activates the card itself. Pointer shortcuts belong only to its words.
+        if (event?.detail > 0 && (!inSource(event.target) || editClickControl(event.target))) return;
         const opened = open(event, timing);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;

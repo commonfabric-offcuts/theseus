@@ -24,9 +24,12 @@ export function sidebarInvalidation(windows, context) {
     for (const id of ids) if (context.starredTopics.has(id)) { dirty.add('stars'); dirty.starTopics?.add(id); }
     for (const id of context.pictureTopics ?? []) if (!topic || id === topic) { dirty.add('stars'); dirty.pictureTopics?.add(id); }
   };
-  const topic = (id, workspace = context.topics.get(id)) => {
+  const topicRows = workspace => {
     dirty.add('topics'); dirty.add('counts');
     if (workspace) dirty.topicWorkspaces?.add(workspace); else dirty.topicWorkspaces = null;
+  };
+  const topic = (id, workspace = context.topics.get(id)) => {
+    topicRows(workspace);
     stars(id);
   };
   const page = id => {
@@ -41,7 +44,12 @@ export function sidebarInvalidation(windows, context) {
       else if (kind === 'outcome_color') dirty.add('counts');
       else if (kind === 'topic_order') { dirty.add('topics'); dirty.topicWorkspaces?.add(id); }
       else if (['acts', 'dossier_move'].includes(kind)) {
-        dirty.add('stars'); dirty.add('counts'); dirty.starTopics?.add(id);
+        // Shared cover edits also announce acts for topics outside the
+        // outline. Refresh totals without widening unrelated root reads.
+        const workspace = context.topics.get(id);
+        if (workspace || kind === 'dossier_move') topicRows(workspace);
+        else dirty.add('counts');
+        dirty.add('stars'); dirty.starTopics?.add(id);
         if (kind === 'dossier_move') dirty.pictureTopics?.add(id);
       }
       else if (kind === 'image_star') { dirty.add('stars'); dirty.pictureTopics?.add(id); }
