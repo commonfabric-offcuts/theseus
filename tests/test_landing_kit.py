@@ -1606,6 +1606,8 @@ class Publication(Seat):
             "    print(json.dumps({'instance_id': 'landing-fixture', 'item': {'pieces': [{'kind': 'piece', 'id': 'p-source'}]}}))\n"
             "else:\n"
             "    assert sys.argv[-6:] == ['read', 't-proof', '--after', '6', '--limit', '1']\n"
+            "    print(json.dumps({'instance_id': 'landing-fixture', 'topic': {'id': 't-proof', "
+            "'title': 'first' + chr(0x2028) + 'second' + chr(0x2029)}}, ensure_ascii=False))\n"
             "    marker = Path(__file__).with_suffix('.busy')\n"
             "    if not marker.exists():\n"
             "        marker.touch()\n"

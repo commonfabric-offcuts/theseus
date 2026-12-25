@@ -143,6 +143,49 @@ class BoardReadCase(unittest.TestCase):
                 run.assert_called_once()
                 sleep.assert_not_called()
 
+    def test_only_a_matching_topic_header_can_precede_the_busy_refusal(self):
+        header = {"instance_id": "i", "topic": {"id": "t", "title": "a\u2028b\u2029c"}}
+        busy = {"instance_id": "i", "error": {"code": "DATABASE_BUSY", "retryable": True}}
+        page = {"instance_id": "i", "items": []}
+        cli = self.cli + ["--json"]
+        args = ["read", "t", "--after", "6", "--limit", "1"]
+
+        def response(code, *rows):
+            raw = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+            return subprocess.CompletedProcess([], code, raw, "")
+
+        ok = response(0, header, page)
+        with patch("subprocess.run", side_effect=[response(75, header, busy), ok]) as run, patch("time.sleep") as sleep:
+            self.assertEqual(tool.board_reads.read_json(cli, args, "i"), (ok.stdout, [header, page]))
+            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+            sleep.assert_called_once()
+
+        foreign = response(0, dict(header, topic={"id": "other"}), page)
+        with patch("subprocess.run", return_value=foreign) as run:
+            with self.assertRaisesRegex(ValueError, "requested topic"):
+                tool.board_reads.read_json(cli, args, "i")
+            run.assert_called_once()
+
+        for command, prefix, refusal in (
+                (args, [dict(header, topic={"id": "other"})], busy),
+                (args, [dict(header, instance_id="other")], busy),
+                (args, [{"topic": header["topic"]}], busy),
+                (args, [dict(header, items=[])], busy),
+                (args, [dict(header, error={})], busy),
+                (args, [header, page], busy),
+                (args, [header], dict(busy, instance_id="other")),
+                (args, [header], {"error": busy["error"]}),
+                (args, [header], dict(busy, recorded=True)),
+                (args, [header], dict(busy, error={"code": "AUTHORITY_BUSY"})),
+                (["item", "first", "8"], [header], busy)):
+            result = response(75, *prefix, refusal)
+            with self.subTest(command=command, result=result), patch("subprocess.run", return_value=result) as run, \
+                    patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(ValueError, "exited 75"):
+                    tool.board_reads.read_json(cli, command, "i")
+                run.assert_called_once()
+                sleep.assert_not_called()
+
     def test_busy_item_keeps_unicode_separators_inside_the_json_record(self):
         cli = self.cli + ["--json"]
         args = ["item", "first", "8"]

@@ -15,9 +15,19 @@ def report_failure(result):
           file=sys.stderr, flush=True)
 
 
-def _busy(result, instance_id):
-    # Exit 75 also covers other temporary and unconfirmed failures. The CLI
-    # emits either a plain diagnostic or one JSON refusal, never a partial page.
+def _json_records(text):
+    # Only LF separates records. Unicode line separators can occur in JSON strings.
+    return [json.loads(line) for line in text.split("\n") if line.strip(" \t\r")]
+
+
+def _topic_header(row, instance_id, topic_id):
+    return (isinstance(row, dict) and row.get("instance_id") == instance_id
+            and isinstance(row.get("topic"), dict) and row["topic"].get("id") == topic_id
+            and not {"error", "items", "recorded", "source_ref"} & row.keys())
+
+
+def _busy(result, instance_id, topic_id):
+    # Exit 75 also covers other temporary and unconfirmed failures.
     if result.returncode != 75:
         return False
     diagnostic = _text(result.stderr).strip()
@@ -26,7 +36,20 @@ def _busy(result, instance_id):
     if diagnostic:
         return False
     try:
-        answer = json.loads(result.stdout)
+        if topic_id:
+            # CLI read emits a topic header before it queries the message page.
+            # A page or any unrelated output makes the refusal ambiguous.
+            rows = _json_records(result.stdout)
+            if len(rows) == 2:
+                header, refusal = rows
+                if (not _topic_header(header, instance_id, topic_id)
+                        or not isinstance(refusal, dict) or refusal.get("instance_id") != instance_id):
+                    return False
+            elif len(rows) != 1:
+                return False
+            answer = rows[-1]
+        else:
+            answer = json.loads(result.stdout)
     except ValueError:
         return False
     if not isinstance(answer, dict) or answer.keys() - {"error", "recorded", "instance_id", "v"}:
@@ -43,7 +66,7 @@ def _busy(result, instance_id):
             and error.get("retryable", True) is True and isinstance(error.get("message", ""), str))
 
 
-def retry_read(read, *, instance_id=None, delays=(0.25, 0.5, 1, 1.5, 2)):
+def retry_read(read, *, instance_id=None, topic_id=None, delays=(0.25, 0.5, 1, 1.5, 2)):
     """Start no retry after eight seconds, including time spent inside the CLI."""
     deadline = time.monotonic() + 8
     for delay in (*delays, None):
@@ -51,7 +74,7 @@ def retry_read(read, *, instance_id=None, delays=(0.25, 0.5, 1, 1.5, 2)):
         if not result.returncode:
             return result
         report_failure(result)
-        if delay is None or not _busy(result, instance_id) or time.monotonic() + delay >= deadline:
+        if delay is None or not _busy(result, instance_id, topic_id) or time.monotonic() + delay >= deadline:
             return result
         time.sleep(delay)
         if time.monotonic() >= deadline:
@@ -62,7 +85,8 @@ def read_cli(cli, args, instance_id):
     if args[0] not in ("item", "releases", "read") and args[:2] != ["note", "read"]:
         raise ValueError("Only landing board reads can be retried")
     argv = cli + args
-    return retry_read(lambda: subprocess.run(argv, capture_output=True, text=True), instance_id=instance_id)
+    return retry_read(lambda: subprocess.run(argv, capture_output=True, text=True),
+                      instance_id=instance_id, topic_id=args[1] if args[0] == "read" else None)
 
 
 def read_json(cli, args, instance_id):
@@ -73,8 +97,7 @@ def read_json(cli, args, instance_id):
     if result.returncode:
         raise ValueError(f"{args[0]} exited {result.returncode}: {result.stdout}{result.stderr}")
     try:
-        # Only LF separates records. Unicode line separators can occur in JSON strings.
-        rows = [json.loads(line) for line in result.stdout.split("\n") if line.strip()]
+        rows = _json_records(result.stdout)
         if not rows or any(not isinstance(row, dict) or row.get("error") for row in rows):
             raise ValueError(f"{args[0]} returned no usable board response")
         # The CLI can append a work-context record after the actual view(s).
@@ -85,6 +108,8 @@ def read_json(cli, args, instance_id):
                 raise ValueError("The work context did not confirm the selected instance")
         if any(row.get("instance_id") != instance_id for row in rows):
             raise ValueError(f"{args[0]} did not confirm the selected instance")
+        if args[0] == "read" and "topic" in rows[0] and not _topic_header(rows[0], instance_id, args[1]):
+            raise ValueError("The read did not confirm the requested topic")
     except ValueError:
         report_failure(result)
         raise
