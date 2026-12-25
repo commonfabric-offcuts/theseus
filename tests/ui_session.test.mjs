@@ -1408,6 +1408,7 @@ test('malformed late historical confirmation stays unconfirmed without altering 
 for (const stage of ['bootstrap', 'editor_state']) {
   test(`a stalled recovery ${stage} ends visibly and a late answer cannot replace a newer review`, async t => {
     const f = await fixture(t), release = deferred();
+    const readTimeoutMs = f.runtime.readTimeoutMs;
     f.runtime.readTimeoutMs = 20;
     await f.advance({ epoch: 'epoch-two' });
     const oldAnswer = stage === 'bootstrap' ? await f.api.view('capabilities', {}) : await f.state();
@@ -1421,8 +1422,11 @@ for (const stage of ['bootstrap', 'editor_state']) {
       assert.equal(f.session.recovery.phase, 'error');
       assert.equal(f.session.recovery.error, 'RECOVERY_READ_TIMEOUT');
       await f.advance({ epoch: 'epoch-three' }); held = false;
+      f.runtime.readTimeoutMs = readTimeoutMs;
       await f.session.retryAuthority();
       const latest = copy(f.session.recovery);
+      assert.equal(latest.phase, 'ready', latest.error);
+      assert.equal(latest.error, undefined);
       release.resolve(oldAnswer); await saving; await Promise.resolve();
       assert.deepEqual(f.session.recovery, latest); assert.equal(latest.authority.authority_epoch, 'epoch-three');
       assert.equal(f.editor.draft.body, 'Kept through stalled recovery');
