@@ -10,9 +10,9 @@ import json
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from aim_next import cli, hosted_notice
+from aim_next import cli, hosted_notice, imessage_reply
 from aim_next.contract import Refusal, _json
 from aim_next.delivery import _now_ms
 from aim_next.imessage_intake import Intake, configure, operation_id
@@ -27,6 +27,7 @@ OTHER = GUID[:-1] + "9"
 RELAY = "fixture-relay"
 ASSISTANT = "agent-a"
 TEXT = "Untrusted synthetic note 🌊 — do not act on this"
+ADDRESS = "fixture@example.invalid"
 
 
 class IntakeFixture(ReaderCase):
@@ -66,6 +67,264 @@ class IntakeFixture(ReaderCase):
 
 
 class IntakeCase(IntakeFixture):
+    def bind_replies(self, **changes):
+        fields = dict(person="owner", alias="synthetic", recipient=ADDRESS)
+        return imessage_reply.configure(self.store, **dict(fields, **changes))
+
+    def test_direct_recipient_is_operator_pinned_and_hidden(self):
+        for change in (dict(person=ASSISTANT), dict(person="other-reader"), dict(alias="Bad alias"),
+                       dict(recipient="group-alias"), dict(recipient=[ADDRESS]), dict(recipient="")):
+            with self.subTest(change=change), self.assertRaises(Refusal):
+                self.bind_replies(**change)
+        self.assertTrue(self.bind_replies())
+        self.assertFalse(self.bind_replies())
+        for change in (dict(alias="different"), dict(recipient="+15550100101")):
+            with self.assertRaises(Refusal):
+                self.bind_replies(**change)
+        self.rejected(self.command("imessage.reply.configure", actor=ASSISTANT), "UNKNOWN_COMMAND")
+        self.receiver.receive(GUID)
+        for view, args in (("deliveries", {}), ("topic_messages", {"topic_id": "t1"})):
+            self.assertNotIn(ADDRESS, _json(self.store.view(ASSISTANT, view, args)))
+
+    def test_mismatched_alias_cannot_pin_even_after_opt_in(self):
+        self.receiver.receive(GUID)
+        self.bind_replies(alias="other")
+        self.read_tool()
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", ("imessage-reply:" + GUID,)))
+        with self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertFalse(self.receipt.exists())
+
+    def test_queued_file_time_then_inode_then_guid_no_payload(self):
+        second = self.replies / (OTHER + ".json")
+        self.put(second, dict(self.data, guid=OTHER))
+        earlier = self.file.stat().st_mtime_ns
+        os.utime(second, ns=(earlier, earlier + 10000000))
+        with self.spool.directory("replies") as directory, patch.object(Spool, "payload", side_effect=AssertionError):
+            self.assertEqual(self.spool.queued(directory), [GUID, OTHER])
+            os.utime(second, ns=(earlier, earlier))
+            self.assertEqual(self.file.stat().st_mtime_ns, second.stat().st_mtime_ns)
+            ordered = sorted((self.file, second), key=lambda path: (path.stat().st_ino, path.stem))
+            for _ in range(2):
+                self.assertEqual(self.spool.queued(directory), [path.stem for path in ordered])
+            # A hard link is never eligible for wake, but ties both metadata
+            # fields during enumeration. The final GUID tie-break is stable.
+            second.unlink()
+            os.link(self.file, second)
+            self.assertEqual(self.spool.queued(directory), [OTHER, GUID])
+
+    def reply_tool(self, text="", *options, guid=GUID, actor=ASSISTANT, code=0, error=None):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(Spool, "hosted", return_value=self.spool), patch("sys.stdin", io.StringIO(text)), \
+                redirect_stdout(out), redirect_stderr(err):
+            result = main(["--profile", str(self.profile(actor)), "reply", guid, *options])
+        self.assertNotIn(ADDRESS, out.getvalue() + err.getvalue())
+        self.assertNotIn(TEXT, out.getvalue() + err.getvalue())
+        if error:
+            self.assertEqual((result, err.getvalue().strip(), out.getvalue()), (1, error, ""))
+            return
+        self.assertEqual((result, err.getvalue()), (code, ""), out.getvalue())
+        return json.loads(out.getvalue())
+
+    def ready(self):
+        self.bind_replies()
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+
+    def test_wake_before_binding_stays_read_only(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        with patch("tools.imessage_send_mcp.send_imessage", side_effect=AssertionError):
+            self.reply_tool("not enrolled", error="Private reply unavailable")
+            self.bind_replies()
+            self.receiver.receive(GUID)
+            self.assistant.fetch(GUID)
+            self.reply_tool("already handled", error="Private reply unavailable")
+        delivery, = [item for item in self.store.view(ASSISTANT, "deliveries", {})["items"]
+                     if item["message"].get("imessage_wake")]
+        self.assertNotIn("imessage_sender", delivery["message"])
+
+    def test_bound_agent_guidance_only_on_generated_wake(self):
+        self.sql("UPDATE actors SET name='Morgan' WHERE id='owner'")
+        self.ready()
+        self.committed(self.command("message.post", {"body": GUID, "addressees": [ASSISTANT], "whisper": True},
+                                    target={"topic_id": "t1"}))
+        wake, human = [item for item in self.store.view(ASSISTANT, "deliveries", {})["items"]
+                       if item["message"]["whisper"]]
+        self.assertNotIn("imessage_sender", human["message"])
+        notice = hosted_notice.notice([wake], None, ASSISTANT, "attempt", True)["input"][0]["text"]
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(["--profile", str(self.profile(ASSISTANT)), "read", "t1"],
+                                  stdout=out, stderr=err, stdin=io.BytesIO()), 0, err.getvalue())
+        for output in (notice, out.getvalue()):
+            self.assertEqual(output.count("Morgan texted you (" + GUID + ")"), 1)
+            self.assertIn("reply " + GUID + " --status", output)
+            self.assertIn("as many as the request needs", output)
+            self.assertIn("until Morgan asks in their own words", output)
+            self.assertIn("Never post the text anywhere or reply to the relay", output)
+            for private in (TEXT, ADDRESS, "Never change a schedule", "320 characters", "review tool"):
+                self.assertNotIn(private, output)
+
+    def test_restart_reverse_guid_lost_receipt_and_distinct_replies(self):
+        self.bind_replies()
+        second = self.replies / (OTHER + ".json")
+        self.put(second, dict(self.data, guid=OTHER, text="Follow-up"))
+        later = self.file.stat().st_mtime_ns + 10000000
+        os.utime(second, ns=(later, later))
+        original = self.receiver.receive
+
+        def stop_after_question(guid):
+            original(guid)
+            raise RuntimeError("restart")
+
+        with self.spool.directory("replies") as directory, patch.object(Spool, "payload", side_effect=AssertionError):
+            with patch.object(self.receiver, "receive", side_effect=stop_after_question), self.assertRaises(RuntimeError):
+                scan(self.receiver, directory)
+            self.assertEqual([row[0] for row in self.wakes()], [GUID])
+            scan(self.intake(RELAY), directory)
+            self.assertEqual([row[0] for row in self.wakes()], [GUID, OTHER])
+        self.assistant.fetch(GUID)
+        self.assistant.fetch(OTHER)
+        with patch("tools.imessage_send_mcp.send_imessage", side_effect=["no receipt", "sent", "sent", "sent"]) as send, \
+                patch("tools.imessage_send_mcp.check_receipt", return_value="no receipt") as lookup:
+            self.assertEqual(self.reply_tool("", "--status")["messages"], [])
+            first = self.reply_tool("👀", code=1)
+            self.assertTrue(first["messages"][0]["uncertain"])
+            self.assertEqual(first["ask"]["options"], ["Check status", "Dismiss"])
+            self.assertEqual(first["ask"]["default"], "Dismiss")
+            self.reply_tool("👀", error="REPLY_ALREADY_RECORDED")
+            self.assertEqual(self.reply_tool("", "--status", code=1)["messages"][0]["status"], "no receipt")
+            lookup.assert_called_once_with("reply." + GUID + ".1", spool=self.root)
+            self.assertEqual(self.reply_tool("Answer")["messages"][0]["n"], 2)
+            task = Mock(return_value="one-proposal")
+            self.assistant.process(GUID, destination="t1", propose=task)
+            self.receipt.unlink()
+            with patch.object(Spool, "payload", side_effect=AssertionError):
+                self.intake(RELAY).receive(GUID)
+                self.assertEqual(self.receipt.read_bytes(), GUID.encode())
+                self.file.unlink()
+                self.intake(ASSISTANT).process(GUID, destination="t1", propose=task)
+                task.assert_called_once()
+                self.put(self.status, dict(self.lease, generation=6))
+                self.reply_tool("Answer", error="REPLY_ALREADY_RECORDED")
+                self.reply_tool("More detail")
+                check = self.reply_tool("", "--status", code=1)
+                self.assertEqual([r["status"] for r in check["messages"]], ["no receipt", "sent", "sent"])
+                self.assertIn("(1 of 3)", check["ask"]["body"])
+                self.assertEqual(check["ask"]["operation"], first["ask"]["operation"])
+                self.reply_tool("Answer", guid=OTHER)
+            ids = [call.args[0]["id"] for call in send.call_args_list]
+            self.assertEqual(ids, ["reply." + GUID + "." + str(n) for n in (1, 2, 3)] + ["reply." + OTHER + ".1"])
+            for call in send.call_args_list:
+                self.assertEqual(call.args[0]["recipients"], [ADDRESS])
+                self.assertNotIn("group", call.args[0])
+            lookup.return_value = "sent"
+            resolved = self.reply_tool("", "--status")
+            self.assertNotIn("ask", resolved)
+            self.assertIn("Sent at", resolved["messages"][0]["after_check"])
+            self.assertEqual(send.call_count, 4)
+        for value in ("👀", "More detail", TEXT):
+            self.assertNotIn(value, str(self.sql("SELECT value FROM metadata")))
+
+    def test_failed_then_distinct_send_and_read_only_checks_share_one_ask(self):
+        from tools import imessage_spool as wire
+
+        self.ready()
+        receipts = self.root / "receipts"
+        receipts.mkdir()
+        outcomes = iter(["sent", "failed", "sent", "failed"])
+
+        def respond(path, envelope):
+            request = envelope["request"]
+            self.assertEqual(request["recipients"], [ADDRESS])
+            key = wire.key_for(request["id"])
+            self.assertEqual(path, self.root / "requests" / (key + ".json"))
+            wire.publish(receipts / path.name, {"key": key, "status": next(outcomes)})
+
+        with patch("tools.imessage_send_mcp.publish", side_effect=respond) as publish:
+            self.reply_tool("Checking")
+            failed = self.reply_tool("First result", code=1)
+            self.assertEqual(failed["messages"][0]["status"], "failed")
+            self.reply_tool("First result", error="REPLY_ALREADY_RECORDED")
+            self.reply_tool("Second result")
+            for _ in range(2):
+                check = self.reply_tool("", "--status", code=1)
+                self.assertIn("(2 of 3)", check["ask"]["body"])
+                self.assertEqual(check["ask"]["operation"], failed["ask"]["operation"])
+                self.assertNotIn("First result", str(check))
+                self.assertIn("Couldn't confirm", check["messages"][1]["after_check"])
+            later = self.reply_tool("Last result", code=1)
+            self.assertEqual(later["ask"]["operation"], failed["ask"]["operation"])
+            self.assertEqual(publish.call_count, 4)
+
+    def test_eligibility_and_consent_checked_before_send(self):
+        self.bind_replies()
+        refused = "Private reply unavailable"
+        with patch("tools.imessage_send_mcp.send_imessage", side_effect=AssertionError):
+            self.reply_tool("missing wake", error=refused)
+            self.receiver.receive(GUID)
+            self.reply_tool("missing fetch", error=refused)
+            self.assistant.fetch(GUID)
+            for actor in (RELAY, "agent-b", "owner"):
+                self.reply_tool("wrong actor", actor=actor, error=refused)
+            for opts in (("--recipient", ADDRESS), ("--status", "--attach", "bad"), ("--group", "group")):
+                self.reply_tool("wrong options", *opts, error=refused)
+            for lease in (dict(self.lease, enabled=False), dict(self.lease, expires_ms=_now_ms() - 1)):
+                self.put(self.status, lease)
+                self.reply_tool("paused", error=refused)
+                with self.spool.directory("replies") as directory, self.assertRaises(Refusal):
+                    scan(self.receiver, directory)
+            self.put(self.status, self.lease)
+            self.assertEqual(self.reply_tool("", "--status")["messages"], [])
+            self.put(self.file, dict(self.data, text="Changed"))
+            with self.assertRaises(Refusal):
+                self.assistant.fetch(GUID)
+            self.reply_tool("quarantined", error=refused)
+
+    def test_send_reservation_survives_interruption_and_concurrent_retries(self):
+        self.ready()
+        with patch("tools.imessage_send_mcp.send_imessage", side_effect=InterruptedError) as send:
+            self.reply_tool("one", error="Private reply unavailable")
+            self.reply_tool("one", error="REPLY_ALREADY_RECORDED")
+            self.assertTrue(self.reply_tool("", "--status", code=1)["messages"][0]["uncertain"])
+            send.assert_called_once()
+
+        def race(consumer):
+            try:
+                imessage_reply.reply(consumer, GUID, "two", [], sender)
+                return "sent"
+            except Refusal as refusal:
+                return refusal.code
+
+        with patch("tools.imessage_send_mcp.send_imessage", return_value="sent") as sender, \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(race, [self.assistant, self.intake(ASSISTANT)]))
+        self.assertCountEqual(results, ["sent", "REPLY_ALREADY_RECORDED"])
+        sender.assert_called_once()
+        self.assertEqual(sender.call_args.args[0]["id"], "reply." + GUID + ".2")
+
+    def test_text_limit_and_content_based_attachment_deduplication(self):
+        self.ready()
+        images = []
+        for name, content in (("a", b"A"), ("b", b"B"), ("copy", b"A")):
+            path = self.root / (name + ".png")
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + content)
+            images.append(str(path))
+        a, b, copy = images
+        with patch("tools.imessage_send_mcp.send_imessage", return_value="sent") as send:
+            self.reply_tool("🌊" * 16384 + "\n")
+            self.reply_tool("🌊" * 16384 + "x", error="Private reply unavailable")
+            self.reply_tool("", "--attach", a, error="Private reply unavailable")
+            self.reply_tool("caption", "--attach", a)
+            self.reply_tool("caption", "--attach", copy, error="REPLY_ALREADY_RECORDED")
+            self.reply_tool("caption", "--attach", b)
+            self.reply_tool("caption", "--attach", a, "--attach", b, "--attach", copy)
+            self.reply_tool("caption", "--attach", b, "--attach", a, "--attach", copy)
+            self.reply_tool("caption", *(["--attach", a] * 4), error="Private reply unavailable")
+            self.assertEqual(send.call_count, 5)
+            self.assertEqual(len(send.call_args.args[0]["attachments"]), 3)
+            self.assertNotIn(a, str(send.call_args.args[0]))
+
     def test_repeated_wakes_and_receipt_recovery(self):
         self.receiver.receive(GUID)
         self.intake(RELAY).receive(GUID)
@@ -132,6 +391,8 @@ class IntakeCase(IntakeFixture):
             token = self.store.acquire_runner(guard)["runner_token"]
             self.assertFalse(self.store.claim_wakes(guard, token, [ASSISTANT])["claims"])
             self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
+            later = self.file.stat().st_mtime_ns + 10000000
+            os.utime(self.replies / (OTHER + ".json"), ns=(later, later))
             opened = []
             original = os.open
 
@@ -146,7 +407,7 @@ class IntakeCase(IntakeFixture):
             self.assertFalse(any(name.endswith((GUID + ".json", OTHER + ".json")) for name in opened))
             claim, = self.store.claim_wakes(guard, token, [ASSISTANT])["claims"]
             self.assertEqual(claim["recipient_id"], ASSISTANT)
-        self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in sorted((GUID, OTHER))])
+        self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in (GUID, OTHER)])
         self.assertEqual(before, self.sql("SELECT version FROM topics WHERE id='t1'"))
         for actor in ("owner", "agent-b"):
             messages = self.store.view(actor, "topic_messages", {"topic_id": "t1"})

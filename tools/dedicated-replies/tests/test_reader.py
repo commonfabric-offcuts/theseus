@@ -182,6 +182,25 @@ class Intake(unittest.TestCase):
         state = json.loads(self.ledger("SELECT value FROM state")[0][0])
         self.assertEqual((state["boundary"], state["cursor"]), (7, 9))
 
+    def test_tied_timestamps_keep_original_publication_times_after_restart(self):
+        self.activate()
+        first = self.append("Question", guid="FFFFFFFF-2222-4333-8888-AAAAAAAAAAAA")
+        second = self.append("Follow-up", guid="00000000-2222-4333-8888-AAAAAAAAAAAA")
+        self.tick("ready")
+        events = self.records()
+        self.assertEqual(events[first]["sent_ms"], events[second]["sent_ms"])
+
+        def stamps():
+            return [(info.st_mtime_ns, info.st_ino) for info in
+                    ((self.queue / (key + ".json")).stat() for key in (first, second))]
+        original = stamps()
+        self.assertLessEqual(original[0][0], original[1][0])
+        self.tick("ready", metadata=True)
+        self.assertEqual(stamps(), original)
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+
     def test_paused_does_not_open_store(self):
         self.source.unlink()
         self.configure(enabled=False)

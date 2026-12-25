@@ -12,6 +12,7 @@ from .operation_records import committed_result, operation_fingerprint, record_o
 from .outside_agents import record_for as outside_record
 
 BINDING = "imessage-intake:v1"
+REPLIES = "imessage-direct:v1"
 PIN = "imessage-reply:"
 WAKE = "imessage.wake"
 PROCESS = "imessage.process"
@@ -88,6 +89,8 @@ def mark_wake(db, message, guid):
         wake = committed_result(db, author, operation_id(author, guid), WAKE)
         if wake.get("message_id") == message["id"]:
             message["imessage_wake"] = True
+            if wake.get("direct"):
+                message["imessage_sender"] = _metadata(db, REPLIES)["display"]
 
 
 def check_notice(store, db, actor, operation, topic_id, snapshot):
@@ -143,10 +146,11 @@ class Intake:
             return read(db, binding)
         return self.store._passkey_read(query, noun="private reply intake")
 
-    def _checked(self, role, guid, *, publish=False, digest=None):
+    def _checked(self, role, guid, *, publish=False, digest=None, event=None):
         """Compare to the first observation. Commit quarantine even on refusal."""
         check_guid(guid)
-        wake, pin = self._read(role, lambda db, binding: (_wake(db, binding, guid), _metadata(db, PIN + guid)))
+        wake, pin, route = self._read(role, lambda db, binding: (
+            _wake(db, binding, guid), _metadata(db, PIN + guid), _metadata(db, REPLIES) if event else None))
         require(wake or publish)
         if pin and pin["quarantined"]:
             mismatch()
@@ -155,6 +159,8 @@ class Intake:
             if stamp["identity"] == wake["stamp"]["identity"]:
                 require(stamp["generation"] == wake["stamp"]["generation"])
             if stamp == wake["stamp"] and (not digest or pin and digest == pin["digest"]):
+                if route:
+                    require(event["alias"] == route["alias"])
                 return stamp
         prior_receipt = self.spool.receipt_identity(guid) if not wake else None
         conflict = False
@@ -170,16 +176,25 @@ class Intake:
                     db, self.actor, operation_id(self.actor, guid), topic["id"], _notice(binding["assistant"], guid),
                     topic=topic, record_only=True, private_agent_notice=True)
                 require(result["whisper"] and result["delivery"]["queued"] == 1)
-                _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid),
-                        {"stamp": stamp, "prior_receipt": prior_receipt, "message_id": result["message_id"]}, affected)
+                notice = {"stamp": stamp, "prior_receipt": prior_receipt, "message_id": result["message_id"]}
+                # Enrollment and wake commits share the same write lock. Never
+                # upgrade an old wake, even when both commits share a millisecond.
+                if _metadata(db, REPLIES):
+                    notice["direct"] = True
+                _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid), notice, affected)
                 return True
             pin = _metadata(db, PIN + guid)
             if pin and pin["quarantined"]:
                 mismatch()
             conflict = previous["stamp"] != stamp or bool(pin and digest and pin["digest"] != digest)
+            route = _metadata(db, REPLIES) if event else None
+            if route and not conflict:
+                require(event["alias"] == route["alias"])
             if not conflict and (pin or not digest):
                 return False
             value = {"digest": pin["digest"] if pin else digest, "quarantined": conflict}
+            if previous.get("direct") and not conflict:
+                value.update(alias=event["alias"], sent_ms=event["sent_ms"])
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (PIN + guid, _json(value)))
             return True
@@ -200,7 +215,7 @@ class Intake:
     def fetch(self, guid):
         stamp = self._checked("assistant", guid)
         event, digest = self.spool.payload(guid, stamp)
-        require(self._checked("assistant", guid, digest=digest) == stamp)
+        require(self._checked("assistant", guid, digest=digest, event=event) == stamp)
         # The first digest write can wait past revocation or lease expiry.
         # Reopen the lease and check the same file after that transaction.
         require(self.spool.stamp(guid) == stamp)

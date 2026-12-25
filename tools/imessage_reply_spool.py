@@ -133,6 +133,11 @@ class Spool:
             identity = self._file(directory, guid + ".json", self.reader, LIMIT)
             return {"generation": generation, "identity": identity}
 
+    def generation(self):
+        """A committed reply outlives the event file, but never its consent."""
+        with self.directory("replies") as directory:
+            return self._lease(directory)
+
     def queued(self, directory):
         self._lease(directory)
         ids = []
@@ -140,9 +145,13 @@ class Spool:
             for i, entry in enumerate(entries):
                 require(i < 144)
                 if entry.name.endswith(".json") and GUID.fullmatch(entry.name[:-5]):
-                    ids.append(entry.name[:-5])
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue  # The reader consumed a completed receipt.
+                    ids.append((info.st_mtime_ns, info.st_ino, entry.name[:-5]))
         require(len(ids) <= 128)
-        return sorted(ids)
+        return [guid for _, _, guid in sorted(ids)]
 
     def payload(self, guid, stamp):
         check_guid(guid)
