@@ -2205,13 +2205,21 @@ export class OutlineRail {
   }
   startTopicVisit(outcome, id) {
     if (!outcome.fold.host || this.phone) return;
-    this.finishTopicVisit();
     const previous = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    const fold = outcome.fold;
+    // Successive creations share the visit. The original current row can
+    // lie beyond the loaded page. Releasing it even for one paint removes
+    // its link before the next title can take the editor's place.
+    if (this.topicVisit?.fold === fold && this.topicVisit.id === previous?.id) {
+      this.topicVisit.id = id;
+      fold.visitRows = new Set([...(fold.visibleIds ?? []), previous.id, id]);
+      return;
+    }
+    this.finishTopicVisit();
     const oldOutcome = this.outcomes.get(previous?.workspace_id);
     const oldRail = oldOutcome && [oldOutcome.rail, ...[...oldOutcome.folders.rows.values()].map(row => row.rail)]
       .find(rail => rail?.links.get(previous.id)?.getAttribute('aria-current') === 'page');
     if (oldRail) oldRail.visitPrevious = oldRail.rowItems.get(oldRail.links.get(previous.id));
-    const fold = outcome.fold;
     fold.visitRows = new Set([...(fold.visibleIds ?? []), id]);
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
     this.topicVisit = { id, fold, oldRail };

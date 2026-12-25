@@ -14,6 +14,7 @@ function fixture(t, { folds = false, storage = null, current = null } = {}) {
     get textContent() { return (this.words ?? '') + this.children.map(child => child.textContent).join(''); }
     addEventListener(name,fn) { this.handlers[name]=fn; }
     getBoundingClientRect() { return this.box; }
+    getAttribute(k) { return this.attributes[k] ?? null; }
     setAttribute(k,v) { this.attributes[k] = v; } removeAttribute(k) { delete this.attributes[k]; }
     insertBefore(child, before) { child.remove(); const index = before ? this.children.indexOf(before) : this.children.length; this.children.splice(index,0,child); child.parent = this; }
     // As in a browser, a node taken out of the page, even to be put back elsewhere, loses focus.
@@ -801,6 +802,42 @@ test('1336 one creation slot survives early and delayed lists, a rename, then a 
   rail.removePlacements(['b']);
   assert.deepEqual(ids(), ['a']);
   assert.equal(rail.creating.size, 0);
+});
+
+test('1748 consecutive creations keep the earlier off-page row until departure, even with a move pending', async t => {
+  const { OutlineRail } = await import('../web/outline-rail.mjs');
+  const { rail, host, item, page, queue } = fixture(t);
+  const fold = { host, visibleIds: new Set(['b', 'z']), invalidate() {} };
+  const outcome = { rail, fold, folders: { rows: new Map() } };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    outcomes: new Map([['w1', outcome]]), handles: { currentTopic: () => rail.selected },
+    doc: { defaultView: { matchMedia: () => ({ matches: false }) } },
+  });
+  rail.pages.accept(page(['b'], 'b'));
+  rail.updateCurrent(item('z'));
+  const earlier = rail.links.get('z'), moving = rail.links.get('b');
+  moving.setAttribute('data-move-pending', '');
+  moving.setAttribute('aria-disabled', 'true');
+  const cursor = rail.pages.next;
+  const arrivals = [];
+  for (const id of ['a2', 'a1', 'a0']) {
+    outline.startTopicVisit(outcome, id);
+    arrivals.unshift(id);
+    rail.updateCurrent(item(id));
+    queue.push(page([...arrivals, 'b'], 'b'));
+    await rail.load(false, true);
+    assert.deepEqual(shown(host), [...arrivals, 'b', 'z']);
+    assert.equal(rail.links.get('z'), earlier);
+    assert.equal(rail.links.get('b'), moving);
+    assert.equal(moving.getAttribute('aria-disabled'), 'true');
+    assert.equal(rail.pages.loaded.has('z'), false);
+    assert.equal(rail.pages.next, cursor);
+    assert.ok(fold.visitRows.has('z'));
+    fold.visibleIds = new Set(shown(host));
+  }
+  outline.finishTopicVisit();
+  assert.deepEqual(shown(host), [...arrivals, 'b']);
+  assert.equal(fold.visitRows, null);
 });
 
 for (const confirmed of [true, false]) {
