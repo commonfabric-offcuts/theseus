@@ -2,13 +2,30 @@
 
 The outline on the left of a topic or a Conversation (docs/rails.md) lists
 every outcome the reader is on, and under the outcome being read its topics.
-The reader may move an outcome, or a topic within its outcome, up or down
+The reader may move an outcome, or a folder or topic among its siblings, up or down
 with ⌘↑ and ⌘↓ (docs/interaction.md, "Keys across the panes"). The order
 they make is theirs alone: Core keeps it, so it holds on every device they
-sign in on and survives a reload, and nobody else sees it. Nothing else
-moves a row: a new message changes counts and lights, never the order.
-A topic new to the reader appears at the top of its outcome once, and stays
-there until the reader moves it.
+sign in on and survives a reload, and nobody else sees it. A new message
+changes counts and lights without changing a saved position.
+
+Done always lists the most recent completion first. Keyboard moves and
+insertion lines are unavailable within Done. A topic can still move to
+a different folder or the root. Its saved position applies again when
+it reopens. See [Topic lists](topic-list.md) for paging and tie breaks.
+
+At a level with personal folder ranks, a topic new to the reader appears
+first once and stays in the reader's order until they move it. The default
+draws folders in their shared positions and puts new topics first among
+the topic rows. A topic
+created from an outcome's pencil starts at the top level under that outcome.
+A folder created inside a folder starts just below the parent folder's row.
+
+Dragging a folder, topic, or topic selection between siblings uses the same
+personal order. Dropping onto a destination still moves the folder or
+places the topics there. The Undo toast and ⌘Z put back the same drop, once. Undo
+later moves in that list first. The drop can be undone when the saved order
+and revision still match, including when a confirmed local Undo restored
+that exact order.
 
 The code: `aim_next/outline_order.py` (Core), `web/outline-order.mjs` (what
 the page shows, and how a move is sent), `web/outline-rail.mjs` and
@@ -25,11 +42,16 @@ step back drops only this derived index and clock; the retained creation
 changes reconstruct it on upgrade. Existing saved orders and their revisions
 are untouched.
 
-One order for the reader's outcomes, and one for the topics of each outcome
-they can read. An order is a list of ids, at most 500 (`LIMITS.order_ids`)
-and 32768 bytes as JSON (`LIMITS.order_utf8_bytes`, so every list that
-carries it keeps room for its items), with a revision that only grows. Schema version 34 adds the table
-(`outline_orders`, one row per person and scope). Stepping back to 33 is
+One order for the reader's outcomes and one personal order per outline
+level in an outcome they can read. Each is a row in the same table.
+Scoped root rows are keyed by outcome, and folder rows by folder. The
+keys distinguish roots, folders, and the old outcome-wide topic list,
+even if a folder and outcome have the same ID. An order holds at most
+500 entries (`LIMITS.order_ids`) and 32768 bytes for their IDs as a
+JSON list (`LIMITS.order_utf8_bytes`), with a revision that only grows.
+The entry count also bounds the fixed kind tags in a mixed order.
+Schema version 34 adds the table (`outline_orders`,
+one row per person and scope). Stepping back to 33 is
 refused once anyone has placed an order, since the order would be lost.
 
 ## `outline.order_set`
@@ -43,10 +65,18 @@ when its operation is sent again.
  "expected": {"authority": {…}, "order_revision": 3}, "args": {"ids": ["t2", "t9", "t1"]}}
 ```
 
-- `target` names the outcome whose topics these are; `{}` is the reader's
-  outcomes. Nothing else may be named.
-- `args.ids` is the whole order, each id once, within the bounds above
-  (`INVALID_ARGUMENT` otherwise). An empty list places nothing.
+- `target: {}` orders the reader's outcomes. Use
+  `{ "workspace_id": "W", "scope": "root" }` for mixed entries at an
+  outcome's top level or `{ "workspace_id": "W", "folder_id": "F" }` for
+  mixed entries inside a folder. The existing topic-only writer uses
+  `{ "workspace_id": "W" }`.
+- The outcomes and legacy topic-only orders use `args.ids`, each ID once.
+  A mixed order uses `args.entries`. Each entry is
+  `{"kind": "folder", "id": "F"}` or `{"kind": "topic", "id": "T"}`.
+  The pair of kind and ID identifies the row. A folder and a topic can
+  share an ID and be ordered independently. Each pair appears at most
+  once. All lists have the bounds above (`INVALID_ARGUMENT` otherwise).
+  An empty list places nothing.
 - `expected.order_revision` is required: the revision the sender read. A
   different revision is refused (`REVISION_CONFLICT`, with the current
   revision in `current_versions`), so a late request from one device never
@@ -54,11 +84,17 @@ when its operation is sent again.
 - Outcomes: each must be one the reader is on. One they are not on, or one
   that does not exist, is refused with the same words (`FORBIDDEN`, "You can
   only place the outcomes you are on"), so a refusal tells nobody an outcome
-  exists. Topics: the reader must be able to read the outcome (`FORBIDDEN`
-  otherwise), and each id must be one of its topics (`INVALID_ARGUMENT`).
-- Committed: `{"workspace_id": W or null, "ids": […], "order_revision": N,
-  "changed": true}`. The same order again changes nothing (`changed: false`,
-  the revision as it was).
+  exists. Every order within an outcome requires read access to it
+  (`FORBIDDEN` otherwise).
+- A mixed order accepts only entries at its level (`INVALID_ARGUMENT`
+  otherwise). The root holds top-level folders and topics without home
+  folders. A folder holds its child folders and its home and alias topics.
+  A missing folder is refused as `FOLDER_NOT_FOUND`. A topic with an alias
+  appears at the root if it has no home.
+- A committed result contains `workspace_id` (null for the outcomes),
+  the submitted `ids` or `entries`, `order_revision`, and `changed`.
+  A folder result also names `folder_id`. The same order again changes
+  nothing (`changed: false`, the revision as it was).
 - It writes one change in the reader's own scope (`outcome_order` or
   `topic_order`) and nothing to a topic's or outcome's, so no count, light,
   activity time or "new" moves, and no other reader hears of it.
@@ -72,17 +108,34 @@ Every page of the `workspaces` view, and every page of `workspace_topics`
 "order": {"ids": ["w3", "w1"], "revision": 2}
 ```
 
-Read, the order leaves out what the reader can no longer place (an outcome
-they left, a topic gone from the outcome), so what a client reads it may
-send back as it is. With nothing placed it is `{"ids": [], "revision": 0}`.
-The lists themselves keep their own order (outcomes by id, topics latest
-position first); the page places them.
+For the mixed rail, request `order_scope: "level"` on each
+`workspace_topics` page, along with `scope: "root"` or `folder_id` when
+listing that scope. The response uses the revision of that level.
 
-A client reads `order` for its `ids` and `revision` and passes over any
-other field a later Core adds to it. An answer with no `order` (an older
-Core) places nothing. An `order` it cannot read (not an object, ids that
-are not strings, a revision that is not a whole number) is refused as the
-rest of the list would be.
+```json
+"order": {"entries": [{"kind": "topic", "id": "t3"}, {"kind": "folder", "id": "f1"}], "revision": 2}
+```
+
+A saved entry that moved to another level or was deleted drops out of
+the read without changing the stored revision. Until the mixed root has
+a saved order, it uses the top-level topics and revision of the legacy
+order. Each inherited ID can only place a topic, even if a folder has
+that same ID. A later mixed root save keeps its own revision and
+preserves the legacy order for older clients. Foldered topics use
+their stable positions inside their folders until placed there.
+
+Without `order_scope`, existing clients still read the outcome-wide
+topic-only projection on every page and share its revision. The outcomes
+order still leaves out outcomes the reader has left. With nothing placed,
+an order has an empty `ids` or `entries` list and revision 0. Rows
+keep their existing default positions. Folders use `position` and
+topics use `list_position` outside Done. The page applies saved ranks
+to the open and archived lists.
+
+A client reads `order` for its ordered rows and `revision`. The
+outcomes and legacy clients use `ids` strings. The mixed rail matches
+rows by `entries` kind and ID. An answer with no `order` places nothing.
+A malformed order is refused as the rest of the list would be.
 
 ## What the page shows
 
@@ -90,9 +143,10 @@ From what Core lists and what the reader placed (`placeIn`):
 
 - What they placed keeps their order.
 - What they never placed follows whatever Core lists just before it, or
-  goes first when nothing is. A newly created topic has the newest stable
-  position, so enters at the top once; activity cannot move it around saved
-  rows. Loading an older page keeps those topics in their existing places.
+  goes first when nothing is. When a folder has a personal rank, newly
+  arrived topics lead the mixed list in Core's stable topic order.
+  Moving one of them saves its new position with the rest of the level.
+  Loading an older page keeps those topics in their existing places.
 - What Core no longer lists simply drops out; an id the page does not know
   is passed over.
 
@@ -103,7 +157,7 @@ time. Moves made while one is out go together in the next, fenced on the
 revision the one before got. What is saved is everything shown, in its
 order, with what an earlier save placed that this page does not show kept
 after the place it had (`toSave`). A topic moves only within the list that
-holds it (topics, Done, Archived), never into another outcome.
+holds it (open or archived), never into another outcome.
 
 The row moved keeps the focus, and a screen reader hears where it went
 ("Second moved to 3 of 9", or "Second is already first"). ⌘Z right after
@@ -125,6 +179,8 @@ pages.
   out as it is read, and that nothing else changes.
 - The merge, the move, what is saved, reading the shape and the sending:
   `tests/ui_outline_order.test.mjs`.
+- In a browser, mixed siblings, drag, creation, and reload:
+  `tests/mixed_rail_order_1050_native.mjs`.
 - In a browser, by the real keys: `tests/outcome_rail_native.mjs` ("rail ⌘↑
   ⌘↓ move an outcome, and a topic within its outcome, …"), in Chrome for
   Testing and Safari's engine.

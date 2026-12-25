@@ -162,10 +162,12 @@ and the writing. Focus stays visible and follows what the person did.
   the outline keeps it).
 - Touch: see "A phone by touch" below.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): the
-  "rail item 654 …" cases tap a collapsed outcome and then the open one:
-  the first expands its topics with the drawer, page and scroll kept; the
-  second opens its Conversation. Topic taps and laptop clicks keep their way,
-  at 320, 375, 390 and 1280px, in light and dark.
+  "rail item 654 …" cases expand the topics with the chevron, open the
+  Conversation with its balloon and toggle topics with the current name.
+  They check topic navigation at 320, 375, 390 and 1280 px in light and dark.
+  `tests/outcome_balloon_1239_native.mjs` also checks that tapping another
+  outcome's name or pressing Return opens its page and unfolds the topics.
+  Only navigation closes the phone drawer.
 
 ## Dismiss without losing work
 
@@ -533,17 +535,13 @@ nothing scrolls sideways, and nothing depends on hover.
   edge.
 - `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): "rail
   at 320, 375 and 390 the pencil beside the outcome in the open drawer always
-  shows, 44px, …", in both themes; "rail each pencil's title line, at 320, 375
+  shows when the outcome is open, 44px, …", in both themes; "rail each pencil's title line, at 320, 375
   and 390 in the open drawer and on a laptop, …" draws each of its states
   (open, refused, busy, refused by the server) at each width, in both themes.
-- `tests/outcome_rail_native.mjs` (`native-rail`, `native-webkit-rail`): "rail
-  the rail's foot: who you are on which instance, the guide's ? and Health sit
-  below the side rail's last section …", at 320, 375 and 390 in the drawer and
-  on a laptop, light and dark: the three end the rail (or the page with no
-  rail) inside the screen, the guide's ? is 44px to a finger and opens the
-  guide; `tests/health_native.mjs` (`native-health`, `native-webkit-health`):
-  "health lit at the foot of the side rail …", the lit link tapped there opens
-  Health ([rails.md](rails.md), "The rail's foot").
+- `tests/rail_tiles_1559_native.mjs` checks the single monogram, its 44 px
+  phone target, Settings → You and the Help and Keyboard shortcuts pages.
+  `tests/health_native.mjs` checks that the Health dot on this tile matches
+  the one in Settings ([rails.md](rails.md), "The rail's foot").
 - `tests/outcome_rail_native.mjs` (`native-rail`): "rail on a phone, on a Build
   topic's outcome, the drawer's outcome row counts its Build topics' new
   messages and "Pipeline & pages" carries them to their rows; …" and "rail More

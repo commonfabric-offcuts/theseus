@@ -153,6 +153,16 @@ async function page(shape, scheme = 'light', path = '/?topic=t1', at = facts, pr
 // A press as the shape makes it: a finger's tap on the phone, a click on a laptop.
 // force: a control dimmed with aria-disabled is still there to press.
 const press = (p, selector, force = false) => p.touch ? p.locator(selector).first().tap({ force }) : p.locator(selector).first().click({ force });
+async function pressNewDossier(p) {
+  const drawer = await p.locator('#things-open').isVisible();
+  p.dossierOpener = drawer ? 'things-open' : 'new-message';
+  if (drawer) await press(p, '#things-open');
+  const button = '#things [data-key=dossiers] > summary #new-message';
+  await p.locator(button).waitFor();
+  assert.equal(await p.locator(button).getAttribute('aria-label'), 'New dossier');
+  await press(p, button);
+}
+
 async function open(p, id, words = id === first ? 'First agent' : 'Second agent') {
   const card = `#messages [data-id="${id}"]`;
   await until(p, s => Boolean(document.querySelector(s)), 'the message card', card);
@@ -1767,7 +1777,7 @@ async function run() {
     if (where === 'Reader') { await open(p, second); await type(p, 'Hello there.'); }
     else {
       await until(p, () => !document.querySelector('#inline-composer').hidden, 'the topic\'s composer');
-      await press(p, '#new-message');
+      await pressNewDossier(p);
       await until(p, () => document.querySelector('#new-message-sheet')?.open && document.activeElement?.id === 'inline-writing-body', 'the composer, ready to type');
       await p.keyboard.insertText('Hello there.');
     }
@@ -2159,9 +2169,7 @@ async function run() {
     await p.locator('#inline-composer').scrollIntoViewIfNeeded();
     await shot(p, 'topic-composer');
     await p.evaluate(() => scrollTo(0, 0));
-    const control = await p.evaluate(() => { const box = document.querySelector('#new-message')?.getBoundingClientRect(); return box ? { top: Math.round(box.top), shown: box.height > 0, under: document.querySelector('.topic-header').contains(document.querySelector('#new-message')) } : null; });
-    assert.ok(control?.shown && control.under, 'a quiet New message beside the title');
-    await press(p, '#new-message');
+    await pressNewDossier(p);
     await until(p, () => document.querySelector('#new-message-sheet')?.open && document.activeElement?.id === 'inline-writing-body', 'the composer, ready to type');
     const sheet = await p.evaluate(() => ({ reader: document.querySelector('#reader').open, message: Boolean(document.querySelector('#new-message-sheet .reading-pane, #new-message-sheet article')), holds: document.querySelector('#new-message-sheet').contains(document.querySelector('#inline-composer')) }));
     assert.deepEqual(sheet, { reader: false, message: false, holds: true }, 'the composer with no message above it');
@@ -2343,7 +2351,7 @@ async function runSizes() {
           await p.keyboard.insertText(LONG);
         }
         await p.evaluate(() => scrollTo(0, 0));
-        await press(p, '#new-message');
+        await pressNewDossier(p);
         await until(p, () => document.querySelector('#new-message-sheet')?.open && document.activeElement?.id === 'inline-writing-body', 'the composer, ready to type');
         await fill('sheet', '#inline-writing-body', '#inline-plus-button', '#inline-choose-image');
         await until(p, () => document.getAnimations().filter(x => x.effect?.getTiming().iterations !== Infinity).every(a => a.playState !== 'running'), 'a settled sheet');
@@ -2527,7 +2535,7 @@ async function runSending() {
   await check('stacked: in the New message composer, Send pressed with a name typed in To and not named sends nothing, says so and opens To on it', async () => {
     const p = await page('stacked'), at = NAMING['New message sheet'], sends = sendsOf(p);
     await until(p, () => !document.querySelector('#inline-composer').hidden, 'the topic\'s composer');
-    await press(p, '#new-message');
+    await pressNewDossier(p);
     await until(p, () => document.querySelector('#new-message-sheet')?.open && document.activeElement?.id === 'inline-writing-body', 'the composer, ready to type');
     await p.keyboard.insertText('A new message.');
     const chipWas = await p.evaluate(s => document.querySelector(s).textContent, at.chip);
@@ -2554,7 +2562,7 @@ const pencilSmallTargets = (p,targetTolerancePx) => p.evaluate(tolerance => [...
   .filter(([,width,height])=>width < 44-tolerance||height < 44-tolerance),targetTolerancePx);
 const pencilOpen = async p => {
   await until(p, () => !document.querySelector('#inline-composer').hidden, 'the composer loaded');
-  await press(p, '#new-message');
+  await pressNewDossier(p);
   await until(p, () => document.querySelector('#new-message-sheet').open && document.activeElement?.id === 'inline-writing-body', 'the pencil sheet ready to write');
   await until(p, () => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState !== 'running'), 'the sheet settled');
 };
@@ -3002,7 +3010,7 @@ async function runPencil() {
       if (p.touch) assert.deepEqual(await pencilSmallTargets(p,rowTolerance.targetPx), []);
       await p.keyboard.press('Escape');
       await until(p, () => !document.querySelector('#new-message-sheet').open, 'Escape closes the sheet');
-      assert.equal(await p.evaluate(() => document.activeElement.id), 'new-message');
+      assert.equal(await p.evaluate(() => document.activeElement.id), p.dossierOpener);
       await close(p);
     });
     await check(`${name}: starts at one line and grows and shrinks with the writing`, async () => {
@@ -3078,7 +3086,7 @@ async function runPencil() {
       await picture(p, `item-673-${surface}-${way}-sent`);
       await until(p, () => !document.querySelector('#new-message-sheet').open, 'successful send closes the pencil sheet');
       assert.equal(sends.length, 1, 'exactly one publication');
-      await until(p, () => document.activeElement?.id === 'new-message', 'focus returns to the pencil');
+      await until(p, id => document.activeElement?.id === id, 'focus returns to the visible opener', p.dossierOpener);
       await pencilOpen(p);
       assert.equal(await p.locator('#inline-writing-body').inputValue(), '', 'reopening shows the successor, not sent writing');
       await close(p);
@@ -3132,7 +3140,7 @@ async function runPencil() {
           : route.continue());
       });
       await until(p,()=>document.querySelector('#inline-writing-body').disabled&&!document.querySelector('#inline-retry').hidden,'the unavailable composer with Retry',undefined,30000);
-      await press(p,'#new-message');
+      await pressNewDossier(p);
       await until(p,()=>document.querySelector('#new-message-sheet').open,'the unavailable sheet opens');
       await picture(p,`item-673-${surface}-unavailable`);
       const m=await sized(p,'sheet',rowTolerance);assert.deepEqual(m.over,[],'unavailable recovery rows never overlap');assert.deepEqual(m.past,[]);
@@ -3141,7 +3149,7 @@ async function runPencil() {
       await press(p,'#inline-retry');
       await until(p,()=>!document.querySelector('#inline-writing-body').disabled&&document.querySelector('#inline-retry').hidden,'Retry restores writing',undefined,30000);
       await until(p,()=>!document.querySelector('#new-message-sheet').open,'Retry replaces the unavailable presentation');
-      await until(p,()=>document.activeElement?.id==='new-message','the replaced presentation returns focus to its pencil');
+      await until(p, id => document.activeElement?.id === id, 'Retry returns focus to the visible opener', p.dossierOpener);
       await pencilOpen(p);
       await close(p);
     });
@@ -3205,7 +3213,7 @@ async function runPencilMutants() {
     {name:'close-newer-images',file:'web/inline-composer.mjs',from:'!currentImages(editor).length && !imageBarrier(editor)',to:'true',case:'late confirmation keeps newer capturing image',expected:'older confirmation keeps newer image writing open'},
     {name:'close-newer-presentation',file:'web/inline-composer.mjs',from:'!this.imagePicker && !this.images?.open && !this.bar.panel && !this.naming.sheet.open &&',to:'true &&',case:'late confirmation keeps newer agent menu presentation',expected:'older confirmation keeps newer presentation open'},
     {name:'ignore-publication-status',file:'web/inline-composer.mjs',from:"result?.status !== 'confirmed'",to:'false',case:'publication rejected',expected:'sheet stays open'},
-    {name:'stay-after-send',file:'web/inline-composer.mjs',from:'if (!current()) return;',to:'return;',case:'sends once and closes',expected:'successful send closes the pencil sheet'},
+    {name:'stay-after-send',file:'web/inline-composer.mjs',from:'if (!current()) return;\n    if (completion.openSent',to:'return;\n    if (completion.openSent',case:'sends once and closes',expected:'successful send closes the pencil sheet'},
   ];
   for (const rule of rules) {
     const file=path.join(root,rule.file),original=await readFile(file,'utf8');

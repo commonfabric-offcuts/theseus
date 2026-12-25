@@ -48,7 +48,7 @@ try {
     if (width !== 390) await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
-    const fromTopic = page.getByRole('button', { name: 'Agents', exact: true });
+    const fromTopic = page.getByRole('tab', { name: 'Agents', exact: true });
     const memberPill = page.locator('#participants [data-topic-team=agent-a]');
     const visitorPill = page.locator('#participants').getByRole('button', { name: 'Visiting agent', exact: true });
     await fromTopic.waitFor();
@@ -70,7 +70,7 @@ try {
     if (scopeOnly) assert.equal(await removeFromTopic.count(), 0);
     await follow(topicAdd);
     await picker.waitFor();
-    assert.equal(await topicAdd.textContent(), 'Done');
+    assert.equal(await topicAdd.getAttribute('aria-label'), 'Done');
     assert.equal(await picker.locator('input').count(), 0);
     assert.equal(await picker.getByText('On Release work', { exact: true }).count(), 1);
     const openAll = picker.getByRole('button', { name: 'Someone else? All agents ›', exact: true });
@@ -106,7 +106,7 @@ try {
       await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
       await page.screenshot({ path: join(output, `609-scope-${width}-${colorScheme}-${palette}.png`) });
     }
-    await page.getByRole('button', { name: '‹ Feed', exact: true }).click();
+    await page.getByRole('tab', { name: 'Feed', exact: true }).click();
     assert.equal(await topicAdd.evaluate(button => button === document.activeElement), true);
     assert.equal(await picker.isVisible(), false);
     await follow(topicAdd);
@@ -174,9 +174,11 @@ try {
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#messages').isVisible(), false);
     assert.equal(await card.locator('.person-pill button').textContent(), topicOnly ? 'smarter-agent' : 'Builder');
-    assert.equal(await card.locator('.agent-calendar-day').count(), 14);
-    const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
+    assert.equal(await card.locator('[data-calendar-date]').count(), 14);
+    const feed = page.getByRole('tab', { name: 'Feed', exact: true });
     const newAgent = page.getByRole('button', { name: 'New agent…', exact: true });
+    const shelf = page.locator('.topic-roster-toggle');
+    if (await shelf.getAttribute('aria-expanded') === 'false') await follow(shelf);
     await newAgent.waitFor();
     const location = card.locator('.agent-card-location');
     const locationName = 'Prepare the next build with the complete comparison and review evidence carried forward';
@@ -220,9 +222,9 @@ try {
     await follow(memberPill);
     const day = page.locator('[data-agent-view=agent-a]');
     await day.waitFor();
-    const dayBack = day.getByRole('button', { name: '‹ Feed', exact: true });
-    assert.equal(await dayBack.evaluate(node => node === document.activeElement), true);
-    await follow(dayBack);
+    assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+    assert.equal(await fromTopic.evaluate(node => node === document.activeElement), true);
+    await follow(feed);
     assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
     if (topicOnly) {
       const visiting = await fixture.control({ method: 'topic-visitor-post' });
@@ -272,24 +274,24 @@ try {
     await page.getByRole('heading', { name: 'Team', exact: true }).waitFor();
     await page.getByText(`7 agents and Tony · 1 of ${hostedSeatLimit} hosted seats in use`).waitFor();
     await page.screenshot({ path: join(output, `team-${width}-${colorScheme}.png`), fullPage: true });
-    const filter = page.getByRole('group', { name: 'Filter Team' });
-    const hosted = filter.getByRole('button', { name: 'Hosted · 6', exact: true });
-    const mac = filter.getByRole('button', { name: "On Tony's Mac · 1", exact: true });
-    const everyone = filter.getByRole('button', { name: 'Everyone · 8', exact: true });
+    const filter = page.getByRole('tablist', { name: 'Filter Team' });
+    const hosted = filter.getByRole('tab', { name: 'Hosted 6', exact: true });
+    const mac = filter.getByRole('tab', { name: "On Tony's Mac 1", exact: true });
+    const everyone = filter.getByRole('tab', { name: 'Everyone 8', exact: true });
     const beforeFilters = reads.filter(name => name === 'workspace_team').length;
-    assert.equal(await everyone.getAttribute('aria-pressed'), 'true');
+    assert.equal(await everyone.getAttribute('aria-selected'), 'true');
     if (width === 390) await hosted.tap(); else await hosted.press('Space');
-    assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
+    assert.equal(await hosted.getAttribute('aria-selected'), 'true');
     await page.locator('.team-grid').getByRole('heading', { name: 'New seat', exact: true }).waitFor();
     await page.locator('.team-grid').getByRole('heading', { name: 'Ended seat', exact: true }).waitFor();
     assert.equal(await page.locator('.team-card').count(), 6);
     await follow(mac);
     await page.locator('.team-grid').getByRole('heading', { name: 'Relay', exact: true }).waitFor();
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(), ['Relay']);
-    assert.equal(await mac.getAttribute('aria-pressed'), 'true');
+    assert.equal(await mac.getAttribute('aria-selected'), 'true');
     await follow(everyone);
     assert.equal(await page.locator('.team-card').count(), 8);
-    assert.equal(await filter.getByRole('button', { name: 'Retired', exact: true }).getAttribute('aria-pressed'), 'false');
+    assert.equal(await filter.getByRole('tab', { name: 'Retired', exact: true }).getAttribute('aria-selected'), 'false');
     assert.equal(reads.filter(name => name === 'workspace_team').length, beforeFilters);
     assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
@@ -448,7 +450,7 @@ try {
     await follow(fromHealth);
     await page.waitForURL('**/?team=w1');
     await page.getByText(`7 agents and Tony · 1 of ${hostedSeatLimit} hosted seats in use`).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.getByRole('tab', { name: 'Everyone 8', exact: true }).getAttribute('aria-selected'), 'true');
     const outside = page.locator('.team-additions');
     assert.equal(await outside.evaluate(panel => Boolean(
       document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);

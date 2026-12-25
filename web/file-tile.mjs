@@ -19,7 +19,6 @@ export function fileSize(bytes) {
 
 export function paintFileTile(doc, link, { name, kind, words = name, time }) {
   link.className = 'thumb file-tile';
-  link.title = name;
   link.setAttribute('aria-label', name);
   const type = doc.createElement('span'), label = doc.createElement('span');
   type.className = 'file-kind';

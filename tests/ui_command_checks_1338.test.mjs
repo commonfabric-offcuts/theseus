@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Api, AttemptError } from '../web/api.mjs';
+import { CommandChecks, commandAction } from '../web/command-checks.mjs';
+import { lineText, showLine } from '../web/lines.mjs';
+import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
+import { configureCoverRefresh, refreshRequest } from '../web/cover-refresh.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+
+const wire = { code: 'REQUEST_UNCONFIRMED', message: 'The request could not be confirmed; reconcile its operation.' };
+const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const missing = () => response({ error: wire }, 500);
+const request = (kind, operation_id = 'original') => ({ instance_id: 'home', operation_id, kind, args: { marked: true } });
+const unknown = ({ instance_id, operation_id }) => ({ instance_id, operation_id, status: 'unknown', recorded: false });
+const receipt = ({ instance_id, operation_id, kind }) =>
+  ({ instance_id, operation_id, kind, status: 'committed', recorded: true, result: { changed: true } });
+
+function fixture(fetcher) {
+  const doc = miniDocument(), create = doc.createElement;
+  doc.createElement = tag => {
+    const el = create(tag);
+    let text = '';
+    Object.defineProperties(el, {
+      ownerDocument: { value: doc }, parentElement: { get() { return this.parent; } },
+      textContent: { get() { return text; }, set(value) { this.replaceChildren(); text = value; } },
+    });
+    return el;
+  };
+  doc.getElementById = id => doc.byId(id);
+  const host = doc.byId('page-notices'), calls = [], stale = { value: false };
+  const api = new Api('session', (url, options) => {
+    const data = JSON.parse(options.body);
+    calls.push(data);
+    return fetcher(data, calls.length);
+  });
+  api.commandChecks = new CommandChecks(api, host, () => !stale.value);
+  return { api, host, calls, stale, doc };
+}
+
+test('1402 the connection gate never replays a journaled send behind the editor', async () => {
+  const f = fixture(async () => { throw TypeError('Interrupted'); });
+  const sending = request('message.send');
+  let openings = 0;
+  f.api.connectionGate = () => ++openings === 1 ? null : Promise.resolve();
+  await assert.rejects(f.api.command(sending, { journaledSend: true }), AttemptError);
+  assert.deepEqual(f.calls, [sending]);
+  assert.equal(f.host.children.length, 0);
+});
+
+test('1338 the internal explanation never reaches an inline error, retained details or a page line', async () => {
+  const api = new Api('session', missing);
+  for (const call of [api.command(request('topic.update')), api.view('topic'), api.upload(request('media.publish'), new Blob())]) {
+    await assert.rejects(call, error => {
+      assert.equal(error.details.error.code, wire.code);
+      assert.equal(error.message, error.details.error.message);
+      assert.doesNotMatch(error.message, /REQUEST_UNCONFIRMED|reconcile/i);
+      return true;
+    });
+  }
+  assert.doesNotMatch(lineText([wire, new AttemptError(wire.message, 500, { error: wire })]), /reconcile/i);
+});
+
+test('1338 a lost reply gets its receipt back through the original caller and clicks share the read', async () => {
+  const sending = request('message.send'), saved = receipt(sending);
+  const gate = Promise.withResolvers(), read = Promise.withResolvers();
+  const { api, host, calls } = fixture(data => {
+    if (data.kind) throw new TypeError('offline');
+    read.resolve();
+    return gate.promise;
+  });
+  const published = api.command(sending);
+  await read.promise;
+  const button = host.querySelector('button');
+  assert.equal(button.textContent, 'Check again');
+  assert.match(host.text, /sending your reply.*checking/i);
+  button.onclick(); button.onclick();
+  gate.resolve(response(saved));
+  assert.deepEqual(await published, saved);
+  assert.deepEqual(calls, [sending, { name: 'operation', args: { operation_id: 'original' } }]);
+  assert.equal(host.children.length, 0);
+});
+
+test('1338 an unconfirmed JSON command result uses the same check even with HTTP 200', async () => {
+  const change = request('stack.name');
+  const { api, host, calls } = fixture(data => data.kind ? response({ error: wire }) : response(receipt(change)));
+  assert.deepEqual(await api.command(change), receipt(change));
+  assert.equal(calls.length, 2);
+  assert.equal(host.children.length, 0);
+});
+
+test('1338 dismissal releases the notice but not the editor’s in-flight receipt', async () => {
+  const sending = request('message.send'), saved = receipt(sending);
+  const gate = Promise.withResolvers(), read = Promise.withResolvers();
+  const { api, host } = fixture(data => {
+    if (data.kind) return missing();
+    read.resolve();
+    return gate.promise;
+  });
+  const published = api.command(sending);
+  await read.promise;
+  host.querySelector('.page-notice-close').onclick();
+  assert.equal(api.commandChecks.pending.size, 0);
+  assert.equal(host.children.length, 0);
+  gate.resolve(response(saved));
+  assert.deepEqual(await published, saved);
+});
+
+test('1338 closing Check again during the third read still delivers the refusal once', async () => {
+  const change = request('message.refresh'), checked = [];
+  const saved = { ...receipt(change), status: 'rejected', error: { code: 'REVISION_CONFLICT' } };
+  const gate = Promise.withResolvers(), read = Promise.withResolvers();
+  const { api, host, calls } = fixture((data, index) => {
+    if (index <= 3) return missing();
+    read.resolve();
+    return gate.promise;
+  });
+  await assert.rejects(api.command(change, { onChecked: answer => checked.push(answer) }));
+  host.querySelector('button').onclick();
+  await read.promise;
+  host.querySelector('.page-notice-close').onclick();
+  gate.resolve(response(saved));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(checked, [saved]);
+  assert.equal(host.children.length, 0);
+  assert.equal(calls.length, 4);
+});
+
+test('1338 operator posts ask only under the saved principal, outcome and exact request', async () => {
+  const sending = { ...request('message.post'), v: 1, args: { body: 'Olá!' }, target: { topic_id: 't' },
+    expected: { authority: { authority_id: 'a', authority_epoch: 'e' } }, for_actor: 'owner', for_workspace: 'outcome' };
+  const { api, host, calls } = fixture(data => data.kind ? missing() : response(unknown(sending)));
+  await assert.rejects(api.command(sending));
+  assert.deepEqual(calls[1], { name: 'operation', args: { operation_id: 'original', for_actor: 'owner',
+    for_workspace: 'outcome', expected_fingerprint: '7bd4ef9123a5e1825a68f677f0f03e4bc6fb4aa7b668c59be20621195e0686b5' } });
+  api.commandChecks.observe('original', receipt(sending));
+  assert.equal(host.children.length, 1);
+  api.commandChecks.observe('original', receipt(sending), sending);
+  assert.equal(host.children.length, 0);
+});
+
+test('1338 checking from a modal Reader retires a saved rail boundary before the next Mark all read', async () => {
+  const rail = new RailMenuCommands();
+  let original, last = 1;
+  const { api, host, doc, calls } = fixture(data => {
+    if (data.kind && last === 1) { original ??= data; return missing(); }
+    if (data.kind) return response(receipt(data));
+    return response(last === 1 ? unknown(original) : receipt(original));
+  });
+  const handles = { api, bootstrap: { instance_id: 'home', actor: 'person', authority: {} },
+    view: async () => ({ instance_id: 'home', items: [{ topic_id: 't', seq: last }] }) };
+  const read = () => rail.readTopic(handles, 't', () => true);
+  // Let the saved mark and its one allowed replay both lose their answers.
+  await assert.rejects(read());
+  const button = host.querySelector('button'), reader = doc.byId('reader-updates');
+  api.commandChecks.place(reader);
+  assert.equal(reader.querySelector('button'), button);
+  assert.equal(host.children.length, 0);
+  last = 2;
+  button.focus();
+  button.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reader.children.length, 0);
+  assert.equal(doc.activeElement, doc.byId('source-body'));
+  assert.equal(rail.pending.size, 0);
+  assert.equal(await read(), true);
+  assert.equal(original.args.seq, 1);
+  assert.equal(calls.at(-1).args.seq, 2);
+  assert.notEqual(calls.at(-1).operation_id, original.operation_id);
+});
+
+for (const type of ['message', 'cover']) for (const outcome of ['refused', 'coalesced']) {
+  test(`1338 Check again settles a ${outcome} ${type} update before a fresh ask`, async t => {
+    const writes = [], kept = new Map();
+    const refresh = { state: 'pending', operation_id: 'previous', observed_revision: 1 };
+    let reads = 0, changes = 0, paints = 0;
+    const { api, doc, host } = fixture(data => {
+      if (data.kind) {
+        writes.push(data);
+        return writes.length === 1 ? missing() : response({ ...receipt(data), status: 'rejected',
+          error: { code: 'REVISION_CONFLICT', message: 'Reopen this item.' } });
+      }
+      if (++reads <= 2) return missing();
+      return response(outcome === 'refused'
+        ? { ...receipt(writes[0]), status: 'rejected', error: { code: 'REVISION_CONFLICT', message: 'Read it again.' } }
+        : { ...receipt(writes[0]), result: { refresh, refresh_revision: 1, coalesced: true } });
+    });
+    doc.defaultView = { localStorage: { getItem: key => kept.get(key) ?? null,
+      setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) } };
+    doc.querySelectorAll = () => [];
+    configureCoverRefresh(() => ({ api, bootstrap: { instance_id: 'home', actor: 'reader',
+      authority: { authority_id: 'a', authority_epoch: 'e' } },
+      changed: () => changes++, paintWindowUpdate: () => paints++ }));
+    t.after(() => configureCoverRefresh(null));
+    const target = { id: type + '-' + outcome, type, revision: 1, refresh_revision: 0 };
+    const first = refreshRequest(doc, target);
+    await first.send();
+    assert.equal(reads, 2);
+    assert.match(first.state().error, /not confirmed/);
+    assert.equal(kept.size, 1);
+    const before = paints;
+    host.querySelector('button').onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads, 3);
+    assert.equal(writes.length, 1);
+    assert.equal(kept.size, 0);
+    assert.equal(first.state().error, outcome === 'refused' ? 'Read it again.' : '');
+    assert.equal(Boolean(first.state().pending), outcome === 'coalesced');
+    assert.ok(paints > before);
+    assert.equal(changes, 2);
+    const next = refreshRequest(doc, { ...target, revision: 2, refresh_revision: 2,
+      refresh: outcome === 'coalesced' ? { ...refresh, state: 'completed' } : null });
+    await next.send();
+    assert.equal(writes.length, 2);
+    assert.notEqual(writes[1].operation_id, writes[0].operation_id);
+    assert.equal(writes[1].expected[type + '_revision'], 2);
+  });
+}
+
+test('1338 a late update check cannot retire a replacement in memory or another tab', async t => {
+  const { doc } = fixture(missing), kept = new Map(), attempts = [];
+  doc.defaultView = { localStorage: { getItem: key => kept.get(key) ?? null,
+    setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) } };
+  doc.querySelectorAll = () => [];
+  const api = { async command(request, { onChecked }) {
+    attempts.push({ request, onChecked });
+    throw Error('Interrupted');
+  } };
+  configureCoverRefresh(() => ({ api, bootstrap: { instance_id: 'home', actor: 'reader',
+    authority: { authority_id: 'a', authority_epoch: 'e' } }, changed() {} }));
+  t.after(() => configureCoverRefresh(null));
+  const target = { id: 'replaced', type: 'message', revision: 1 };
+  const first = refreshRequest(doc, target);
+  await first.send();
+  const refuse = ({ request, onChecked }) => onChecked({ ...receipt(request), status: 'rejected',
+    error: { code: 'REVISION_CONFLICT', message: 'Read it again.' } });
+  const other = JSON.stringify({ operation_id: 'another-tab' });
+  kept.set(first.key, other);
+  refuse(attempts[0]);
+  assert.equal(kept.get(first.key), other);
+  kept.clear();
+  const next = refreshRequest(doc, { ...target, revision: 2 });
+  await next.send();
+  refuse(attempts[0]);
+  assert.equal(JSON.parse(kept.get(next.key)).operation_id, attempts[1].request.operation_id);
+  assert.match(next.state().error, /not confirmed/);
+});
+
+test('1338 only the exact recorded answer settles the action, without publishing unknown writing', async () => {
+  const sending = request('message.post'), saved = receipt(sending);
+  const { api, host, calls, doc } = fixture(data => data.kind ? missing() : response(unknown(sending)));
+  const other = doc.createElement('div');
+  host.append(other);
+  showLine(other, 'A new version is ready.');
+  await assert.rejects(api.command(sending), error => {
+    showLine(other, error);
+    return error.checking;
+  });
+  assert.equal(calls.length, 2);
+  for (const wrong of [{ instance_id: 'another' }, { kind: 'message.send' }, { operation_id: 'later' },
+    { recorded: false }, { status: 'retryable' }, { result: null }, { error: wire }]) {
+    api.commandChecks.observe('original', { ...saved, ...wrong });
+    assert.match(host.text, /posting your message/);
+  }
+  api.commandChecks.observe('original', saved);
+  assert.equal(host.children.length, 1);
+  assert.equal(other.textContent, 'A new version is ready.');
+});
+
+test('1338 an unknown mark retries the saved snapshot once, never a mutated or retired request', async () => {
+  for (const variant of ['current', 'retired', 'mismatch', 'aborted', 'error', 'extra']) {
+    const mark = request('message.mark'), original = structuredClone(mark);
+    const abort = new AbortController();
+    const { api, host, calls, stale } = fixture((data, n) => {
+      if (n === 1) return missing();
+      if (n === 2) {
+        mark.args.marked = false;
+        if (variant === 'retired') stale.value = true;
+        if (variant === 'aborted') abort.abort();
+        return response({ ...unknown(mark), ...(variant === 'mismatch' && { operation_id: 'other' }),
+          ...(variant === 'error' && { error: wire }), ...(variant === 'extra' && { kind: 'message.send' }) });
+      }
+      return response(receipt(data));
+    });
+    const saving = api.command(mark, { signal: abort.signal });
+    if (variant === 'current') {
+      assert.deepEqual(await saving, receipt(original));
+      assert.deepEqual(calls[2], original);
+      assert.equal(host.children.length, 0);
+    } else {
+      await assert.rejects(saving);
+      assert.equal(calls.length, 2, variant);
+    }
+  }
+});
+
+test('1338 concurrent owners retain their buttons independently and a rejection replaces only its own notice', async () => {
+  const { api, host, calls } = fixture(missing);
+  const a = request('folder.rename', 'a'), b = request('stack.trash', 'b');
+  let checks = 0;
+  await assert.rejects(api.command(a, { checkAgain: () => checks++ }));
+  await assert.rejects(api.command(b, { checkAgain: () => assert.fail('unrelated') }));
+  assert.equal(host.children.length, 2);
+  host.children[0].querySelector('button').onclick();
+  assert.equal(checks, 1);
+  assert.equal(calls.length, 2);
+  api.commandChecks.observe('a', { ...a, status: 'rejected', recorded: true, error: { code: 'REVISION_CONFLICT' } });
+  assert.match(host.children[0].text, /couldn’t finish renaming the folder.*changed/i);
+  assert.doesNotMatch(host.children[0].text, /Check again/);
+  assert.match(host.children[1].text, /Check again/);
+  api.commandChecks.observe('b', receipt(b));
+  assert.equal(host.children.length, 1);
+});
+
+test('1338 busy, refused, cancelled and background diagnostics do not start a check', async () => {
+  const { api, host, calls } = fixture((data, n) => n === 1 ? response({ error: { code: 'SERVER_BUSY' } }, 503)
+    : n === 2 ? response({ error: { code: 'FORBIDDEN' } }, 403) : missing());
+  for (const kind of ['stack.name', 'topic.update', 'performance.record', 'message.deal'])
+    await assert.rejects(api.command(request(kind)));
+  await assert.rejects(api.command(request('message.post'), { signal: AbortSignal.abort() }));
+  assert.equal(host.children.length, 0);
+  assert.equal(calls.length, 4);
+});
+
+test('1338 notices distinguish actions without exposing message bodies, IDs or wire command names', () => {
+  for (const [kind, args, words] of [
+    ['message.fold', { folded: true }, /folding/], ['message.fold', { folded: false }, /unfolding/],
+    ['stack.aside', { keep: true }, /docking/], ['stack.clear_new', {}, /docking/],
+    ['stack.aside', { through: 1 }, /archiving/], ['stack.trash', { trashed: true }, /Trash/],
+    ['stack.name', {}, /renaming/], ['message.star', { starred: true }, /starring/],
+    ['topic.update', { title: 'secret' }, /renaming the topic/], ['topic.update', { archived: true }, /archiving/],
+    ['outcome.end_set', { state: 'completed' }, /completing/], ['workspace.update', { title: 'secret' }, /renaming the outcome/],
+    ['folder.place', { mode: 'move' }, /moving/], ['topic.read_through', {}, /read/],
+    ['message.mark', { marked: true }, /unread/], ['message.post', {}, /posting/],
+  ]) {
+    const label = commandAction({ kind, args: { ...args, body: 'secret' }, operation_id: 'secret' });
+    assert.match(label, words);
+    assert.ok(!label.includes(kind) && !label.includes('secret'));
+  }
+});

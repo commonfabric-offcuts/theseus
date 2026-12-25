@@ -110,8 +110,12 @@ function mailWatcherPhrase(watcher, now) {
 
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
+const externalDeliveryOverdue = agent => agent.external_delivery_overdue === true && Number.isInteger(agent.waiting_since_ms);
+
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
   const problems = [];
+  const alert = answer.host_attention;
+  if (alert) problems.push(`${alert.actor_id} · ${at(alert.set_ms, now)} — ${alert.text}`);
   const agents = answer.agents ?? [];
   const routedWaiting = agents.filter(agent => agent.route && agent.waiting > 0);
   // The Health link says it could not check, or is checking, by the same rules (health-light.mjs).
@@ -144,6 +148,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
       problems.push(`Signal to ${name}: ${retry}${uncertain}.`);
     }
   }
+  problems.push(...(answer.connector_sign_in ?? []));
   // Agents that cannot be woken, grouped by when their failures began and why.
   const failing = agents.filter(agent => agent.failing).sort((a, b) => (a.failing.since_ms ?? 0) - (b.failing.since_ms ?? 0));
   const groups = [];
@@ -173,6 +178,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   for (const agent of agents.filter(agent => agent.not_answering && !agent.failing)) {
     const item = agent.not_answering;
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
+  }
+  for (const agent of agents) {
+    if (externalDeliveryOverdue(agent)) {
+      problems.push(`${actorName(agent)} hasn't picked up its messages since ${at(agent.waiting_since_ms, now)}, so its watcher may have stopped.`);
+    }
   }
   const machine = answer.machine;
   if (overloaded(machine)) {
@@ -226,6 +236,10 @@ function agentLines(agent, now, sending) {
   const state = agent.execution ? ({idle:'idle',working:'working',waiting:'waiting for a reply',stopping:'stopping',stopped:'stopped',failed:'last turn failed',unavailable:'runtime unavailable'}[agent.execution.state] ?? 'state unavailable') : agent.failing ? "can't be woken" : agent.not_answering ? 'not answering' : agent.waking ? 'being woken now'
     : !agent.route ? 'not woken here' : agent.waiting > 0 ? 'wakes going out' : 'all caught up';
   const details = [];
+  const refused = agent.ask_refusals;
+  if (refused) {
+    details.push(`Sends refused: ${plural(refused.question_in_tell, 'question in a Tell', 'questions in Tells')}, ${plural(refused.choices_needed, 'Ask', 'Asks')} without choices or Go ahead.`);
+  }
   const replacement = agent.execution?.replacement;
   const age = (now ?? Date.now()) - replacement?.committed_ms;
   const replaced = Number.isInteger(replacement?.committed_ms) && age >= 0 && age < 24 * 60 * 60 * 1000
@@ -260,9 +274,19 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
-    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+  const overdue = externalDeliveryOverdue(agent);
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue ? ' · not picking up messages' : ''}${replaced ? ' · context replaced' : ''}`, details,
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
+    bad: Boolean(agent.failing || agent.not_answering || overdue) };
 }
+
+// Settings can find the standard rows before the first Health read. Conditional
+// lines (for example a signal recipient) come from the last rendered answer.
+export const healthTitles = Object.freeze({
+  runner: 'Agent runner', server: 'Server', 'database-contention': 'Database contention',
+  'passkey-helper': 'Passkey helper', machine: 'This Mac', disk: 'Disk',
+  power: 'Power', release: 'Latest release', speed: 'Speed', 'action-timing': 'Your tab actions',
+});
 
 // The page's lines, from one health answer: [{group, key, label, summary, details, bad}].
 export function healthLines(answer, { now, feed } = {}) {
@@ -274,7 +298,7 @@ export function healthLines(answer, { now, feed } = {}) {
   if (!runner.live && runner.prior) runnerDetails.push(`Before that it had come back ${priorPhrase(runner.prior, now)}.`);
   if (runner.live && !runner.prior) runnerDetails.push('Core has no record of how its previous run ended.');
   if (!runner.live) runnerDetails.push('Wakes go out again once a runner takes the role; the supervisor brings it back on its own only after a crash it recorded.');
-  lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
+  lines.push({ group: 'Theseus', key: 'runner', label: healthTitles['runner'], summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
   if (typeof answer.queue_audit === 'string' && answer.queue_audit) {
     lines.push({ group: 'Theseus', key: 'queue-audit', label: 'Audit', summary: answer.queue_audit, details: [], bad: false });
   }
@@ -324,7 +348,7 @@ export function healthLines(answer, { now, feed } = {}) {
     }
     if (!server.read_contention && Number.isInteger(server.database_busy_last_minute)) details.push(`${server.database_busy_last_minute} database-busy replies in the last minute. This count resets when the server restarts.`);
     if (!server.live_feed) details.push('Without live updates, this page and the Health link read again when opened or shown, and a runner that stops answering is told to the team by the next act, not at the moment.');
-    lines.push({ group: 'Theseus', key: 'server', label: 'Server', summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
+    lines.push({ group: 'Theseus', key: 'server', label: healthTitles['server'], summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
     const waits = server.read_contention;
     if (waits && Number.isInteger(server.database_busy_last_minute)) {
       const busy = server.database_busy_last_minute;
@@ -335,7 +359,7 @@ export function healthLines(answer, { now, feed } = {}) {
       measurements.push(category && Number.isInteger(writer.hold_ms)
         ? `Longest observed write hold ${lockDuration(writer.hold_ms)} · ${category}.`
         : 'No completed write hold was observed.');
-      lines.push({ group: 'Theseus', key: 'database-contention', label: 'Database contention',
+      lines.push({ group: 'Theseus', key: 'database-contention', label: healthTitles['database-contention'],
         summary: waits.lane_refusals || busy
           ? `${readsTurnedAway(waits.lane_refusals)} · ${plural(busy, 'busy reply', 'busy replies')} in the last minute`
           : 'None in the last minute',
@@ -346,7 +370,7 @@ export function healthLines(answer, { now, feed } = {}) {
   if (helper) {
     const ready = helper.status === 'ready';
     const statusWords = { missing: 'Not installed', 'wrong-version': 'Wrong version installed', 'invalid-pin': 'Wrong version installed' };
-    lines.push({ group: 'Theseus', key: 'passkey-helper', label: 'Passkey helper', bad: !ready,
+    lines.push({ group: 'Theseus', key: 'passkey-helper', label: healthTitles['passkey-helper'], bad: !ready,
       summary: ready ? `Ready · webauthn ${helper.version}` : (statusWords[helper.status] ?? 'Not answering'),
       details: ['It checks each passkey sign-in from a phone or another computer.', 'To fix it, follow docs/passkey-helper.md.'] });
   }
@@ -359,17 +383,17 @@ export function healthLines(answer, { now, feed } = {}) {
       summary: quotaSummary(quota, now ?? answer.read_ms), details, bad: quotaWarning(quota) });
   }
 
-  for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, ...agentLines(agent, now, runner.live) });
+  for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, title: actorName(agent), ...agentLines(agent, now, runner.live) });
   // The Mac's load and core count are each said, or said to be unreadable; never left out.
   const machine = answer.machine ?? { load: null, cpus: null };
   const cores = machine.cpus ? `${machine.cpus} cores` : 'a core count that could not be read';
   if (machine.load) {
     const [one, five, fifteen] = machine.load, busy = machine.cpus ? one / machine.cpus : null;
     const word = busy === null ? 'how busy is not known' : busy > 1 ? 'overloaded' : busy > 0.7 ? 'busy' : 'light';
-    lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Load ${one} on ${cores} · ${word}`,
+    lines.push({ group: 'This Mac and releases', key: 'machine', label: healthTitles['machine'], summary: `Load ${one} on ${cores} · ${word}`,
       details: [`${one} over the last minute, ${five} over 5 minutes, ${fifteen} over 15. Read at ${at(answer.read_ms, now)}, when this page last read Health.`], bad: overloaded(machine) });
   } else {
-    lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Its load could not be read · ${cores}`,
+    lines.push({ group: 'This Mac and releases', key: 'machine', label: healthTitles['machine'], summary: `Its load could not be read · ${cores}`,
       details: [`The Mac did not give its load when this page last read Health, at ${at(answer.read_ms, now)}; it is read again with the next change.`], bad: false });
   }
   const free = Number.isFinite(machine.disk_free_bytes) ? `${freeGB(machine.disk_free_bytes)} GB free` : 'Free space unavailable';
@@ -379,12 +403,12 @@ export function healthLines(answer, { now, feed } = {}) {
     ? [`${machine.sample_stale ? 'Last sampled' : 'Sampled'} at ${at(machine.sample_ms, now)}.`]
     : ['Waiting for a runner sample.'];
   const stale = machine.sample_stale ? ' · stale' : '';
-  lines.push({ group: 'This Mac and releases', key: 'disk', label: 'Disk',
+  lines.push({ group: 'This Mac and releases', key: 'disk', label: healthTitles['disk'],
     summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine),
     diskHistory: machine.disk_history, diskFloor: machine.disk_floor_bytes });
   const source = { ac: machine.charging ? 'Charging' : 'Plugged in', battery: 'On battery' }[machine.power_source] ?? 'Source unavailable';
   const battery = Number.isFinite(machine.battery_percent) ? ` · ${machine.battery_percent}%` : '';
-  lines.push({ group: 'This Mac and releases', key: 'power', label: 'Power',
+  lines.push({ group: 'This Mac and releases', key: 'power', label: healthTitles['power'],
     summary: `${source}${battery}${stale}`, details: sampled, bad: batteryLow(machine) });
   const release = answer.release;
   if (release) {
@@ -410,13 +434,13 @@ export function healthLines(answer, { now, feed } = {}) {
     }
     if (release.items.length) details.push(`It shipped pipeline ${release.items.length === 1 ? 'item' : 'items'} ${list(release.items.map(String))}.`);
     const age = Number.isInteger(release.minutes_since) ? ` · ${count(release.minutes_since)} min ago` : '';
-    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
+    lines.push({ group: 'This Mac and releases', key: 'release', label: healthTitles['release'], summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
   } else {
-    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: 'No release is recorded yet', details: [], bad: false });
+    lines.push({ group: 'This Mac and releases', key: 'release', label: healthTitles['release'], summary: 'No release is recorded yet', details: [], bad: false });
   }
   if (answer.speed) {
     const speed = answer.speed;
-    lines.push({ group: 'Theseus', key: 'speed', label: 'Speed', summary: speed.text,
+    lines.push({ group: 'Theseus', key: 'speed', label: healthTitles['speed'], summary: speed.text,
       details: [], measures: speed.measures, bad: speed.alert });
   }
   const timing = answer.tab_performance;
@@ -429,7 +453,7 @@ export function healthLines(answer, { now, feed } = {}) {
     ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${row.outcome}${row.failure ? ' (' + row.failure + ')' : ''}; last observed ${ms(row.elapsed_ms)}.`),
     'Browser and server durations use separate clocks. Frame callbacks do not prove pixels; long tasks and idle gaps do not measure renderer CPU.'
   ] : ['No timing observations are available.'];
-  lines.push({ group: 'Theseus', key: 'action-timing', label: 'Your tab actions', summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });
+  lines.push({ group: 'Theseus', key: 'action-timing', label: healthTitles['action-timing'], summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });
   return lines;
 }
 
@@ -519,6 +543,7 @@ export class HealthPage {
       if (line.group !== group) { group = line.group; lines.append(this.el('h2', group, 'health-heading')); }
       const details = this.el('details', undefined, line.bad ? 'health-line bad' : 'health-line');
       details.dataset.key = line.key;
+      details.dataset.rowTitle = line.label ?? line.title;
       details.open = this.open.has(line.key);
       const summary = this.el('summary');
       if (line.label) summary.append(this.el('span', `${line.label}: `, 'health-label'));
@@ -577,7 +602,6 @@ export class HealthPage {
     const label = `Free disk space over ${plural(Math.max(1, Math.round((end - start) / 60_000)), 'minute', 'minutes')}: ${freeGB(first)} to ${freeGB(last)} GB${hasFloor ? `, ${floorGB(floor)} GB floor` : ''}`;
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', label);
-    canvas.title = label;
     const context = canvas.getContext('2d');
     if (context) {
       const style = this.doc.defaultView.getComputedStyle(this.doc.documentElement);

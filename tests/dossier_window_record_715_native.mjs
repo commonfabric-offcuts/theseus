@@ -4,9 +4,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, chosen = '.'] = process.argv.slice(2);
+const [output, chosen = '.', engine = 'chromium'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, errors, exit } = fixtureControl(fixture);
 const commit = async args => {
@@ -17,7 +17,7 @@ const commit = async args => {
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [theme, motion, gesture] of [
     ['light', 'no-preference'], ['dark', 'no-preference'], ['dark', 'reduce'],
     ['dark', 'no-preference', 'wheel'], ['dark', 'reduce', 'draft'],
@@ -144,7 +144,8 @@ try {
         await focusToggle();
         await nextPaint();
         assert.ok(await older.evaluate(node => node.parentElement === window.recordDraftParent), 'blur keeps the open draft in place');
-        await older.getByRole('button', { name: 'Close reply, keeping the writing' }).click();
+        // The floating editor uses the clear action when writing ends.
+        await older.getByRole('button', { name: 'Close and clear the reply' }).click();
         await draft.waitFor({ state: 'hidden' });
         await older.evaluate(node => {
           node.closest('.message-window-body').querySelector('.cover-window-record-toggle').focus({ preventScroll: true });

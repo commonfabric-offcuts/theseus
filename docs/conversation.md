@@ -9,13 +9,17 @@ act that did it.
 
 ## The page
 
-`?conversation=OUTCOME` is a topic page like any other: the messages, newest
-first, with the same cards, reply stacks, New line and counts, and the writing
-box below them ("Write to OUTCOME…"). The pencil opens the same bottom-floating
+`?conversation=OUTCOME` opens the outcome's named reading page by dossier.
+It uses the topic feed's cards, reply stacks, New line and counts, and the
+writing box below them ("Write to OUTCOME…"). The Dock keeps closed and
+starred dossiers, groups lone notices at its foot, and supports Archive,
+Undo and Hide quiet. The feed supports the same swipe and One dossier at a
+time controls as a topic. Reply and unread positions follow the same reader
+rules. The pencil opens the same bottom-floating
 sheet as a topic: no blur over the page, one line growing with the text, a
 compact inline agent menu, and Send or Cmd-Return closing it on confirmed
-publication (items 673, 670, 671, 672; docs/reader.md). The heading is "Conversation", with what it is for
-and who answers under it. A card's tags show three quiet dots pulsing in turn while nothing has settled its item ("Waiting for an answer", still under reduced motion; a topic page draws the same dots on the reader's own message until the first reply from anyone else, docs/topic-reading.md, "Waiting for a reply"), then say Answered (with the reply),
+publication (items 673, 670, 671, 672; docs/reader.md). The outcome's name is
+the heading, with who answers under it. A card's tags show three quiet dots pulsing in turn while nothing has settled its item ("Waiting for an answer", still under reduced motion; a topic page draws the same dots on the reader's own message until the first reply from anyone else, docs/topic-reading.md, "Waiting for a reply"), then say Answered (with the reply),
 Taken into a topic (with the topic) or On the pipeline, and, beside any of
 them, Waiting on someone (with the ask). One filter chip, "Only new (N)", at
 the right of the row above the feed (beside "N messages marked unread · Read it"
@@ -38,7 +42,11 @@ The coordinator is `workspaces.coordinator_id`, chosen at creation with
 `{workspace_id}`, expected `{workspace_revision}`, args `{actor_id: ID | null}`;
 the chosen actor must be enabled and on the team). Any reader of the outcome
 may choose its coordinator, under their own identity, regardless of role
-([agent-settings.md](agent-settings.md)). The conversation's participants are always the
+([agent-settings.md](agent-settings.md)). If nobody coordinates, the next
+enabled agent added to the team becomes coordinator in that same act,
+including an agent added by invitation or hosted seat setup. Removing the
+coordinator leaves the role vacant. Adding a person or repeating an existing
+membership leaves the choice alone. The conversation's participants are always the
 team's people plus the coordinator, kept so by `workspace.create`,
 `workspace.coordinator_set` and `workspace.member_set` in the same act. So the
 coordinator is woken by every message there, every person reads it, and any
@@ -130,6 +138,13 @@ writing for This topic is kept there."). Writing with images, in any state
 
 ## Views
 
+`topic_opening`, `topic_dossiers` and `topic_open_dossiers` accept the
+Conversation's topic ID and use the same paging, placements and read
+permissions as topic dossiers. The topic header includes `outcome_title`
+for the Conversation. Reply destinations and message window snapshots
+display that same name. Outside agents can only read explicitly shared
+ordinary topics through their scoped access.
+
 `conversation {workspace_id}` (any outcome member): `conversation` is null for
 an older outcome not yet started, else `{topic_id, version, coordinator,
 new_items, unread, addressed, waits: [{ask_message_id, on, by, since_ms,
@@ -141,17 +156,31 @@ topic_title, author_id}`, or `{hidden: true}`) and, in a conversation, `item`
 (null or `{state: "new" | "settled", takes: [...]}`; consecutive pipeline takes
 by one actor are one line). `items: "open"` lists only items not settled.
 
-`workspace_topics` leaves the conversation out; the `topic` view carries
-`kind`. The `workspace` view carries `conversation_id` (null for an older
-outcome not yet started), so a page that read it keeps the conversation's row
-in its place while the conversation's own read is out, and draws nothing there
-for an outcome that has none: the row never appears or goes under a finger. Stepping back from version 28 is refused once a conversation exists.
+`workspace_topics` lists ordinary topics separately from the Conversation.
+The `workspace` and `workspaces` views carry `conversation_id`. The balloon
+beside the outcome name opens that Conversation. When an older outcome has a
+null `conversation_id`, the balloon opens the existing outcome page.
+Stepping back from version 28 is refused once a conversation exists.
 
 ## Designed opening messages
 
 A design is an optional presentation for a dossier’s opening message in a topic.
 It leaves the words, attachments, links and recipients in their own records.
-The author can give a design to an opening addressed to at least one person.
+The author can design a public opening with or without addressees. Designed
+text and headings hide resolved @names while the message keeps the submitted
+words and quote positions.
+Fresh drafts start with Design off in the feed and the pencil sheet. In the
+feed, the ✦ button is immediately before Send at every width, and the phone’s
+recipient and send controls stay on one line. Its
+accessible name is “Design this message.” The pencil sheet shows the labelled
+✦ Design switch. Both controls match the height of Send, including on touch
+screens. Changes to mentions leave the switch as chosen.
+The draft keeps its Design switch and selected design between the feed and
+sheet and when saved writing is reopened. Clearing the writing and images
+resets Design to off. When Design is on, the feed shows the preview and grid
+below the writing and a wide sheet displays the preview beside the writing.
+Turning Design off closes both and restores the sheet’s regular width.
+Use Send or ⌘↩ in the writing to publish from either place.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take

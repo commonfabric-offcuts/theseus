@@ -6,6 +6,47 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+export const unfoldMotion = { duration: UNFOLD, easing: EASE };
+// The Knowledge bench and the topic roster both keep their tiles in view
+// while the groups they belong to reflow.
+export function glideShelf(grid, from, to, previous, tiles) {
+  const moves = [];
+  for (const line of tiles) {
+    const old = previous.get(line);
+    if (!old) continue;
+    const rect = line.getBoundingClientRect();
+    const dx = old.left - rect.left, dy = old.top - rect.top;
+    if (dx || dy) moves.push(line.animate([{ transform: `translate(${dx}px,${dy}px)` },
+      { transform: 'none' }], unfoldMotion));
+  }
+  if (from.height !== to.height) moves.push(grid.animate([{ height: `${from.height}px` },
+    { height: `${to.height}px` }], unfoldMotion));
+  return moves;
+}
+
+const foldTranslations = new WeakSet();
+
+// A second fold takes over the visible position of its entry. Under the
+// scroll hold, retire earlier fold translations on the entry and its dossier.
+export function stopFoldTranslation(entry) {
+  for (let node = entry; node; node = node.parentElement) {
+    for (const animation of node.getAnimations?.() ?? []) {
+      if (foldTranslations.has(animation)) animation.cancel();
+    }
+  }
+}
+
+// The opening card is already being read. Apply the unfolding motion only
+// to the surrounding pieces as they appear, leaving the card at its anchor.
+export function revealDossierFrame(parts) {
+  const view = parts.find(part => part?.isConnected)?.ownerDocument.defaultView;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  for (const part of parts) {
+    if (!part?.isConnected || part.hidden) continue;
+    part.animate?.([{ clipPath: 'inset(0 0 100% 0 round 10px)', opacity: .25 },
+      { clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }], { duration: UNFOLD, easing: EASE });
+  }
+}
 
 // What stands under an entry, on the screen: the entries after it in its dossier, then the dossiers after its
 // dossier, as far as the window's foot.
@@ -31,19 +72,37 @@ const under = (entry, view) => {
 };
 
 // change() redraws the page; entryOf() finds the message's entry before and after.
-export function foldInMotion(doc, entryOf, change, folding) {
+export function foldInMotion(doc, entryOf, change, folding, { afterHold = false } = {}) {
   const view = doc.defaultView, entry = entryOf(), from = box(entry);
   if (!view || !from || typeof entry.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
-  const below = under(entry, view);
+  // A tall Wheelhouse can push the whole feed below the viewport. It must
+  // still slide back into view on close, along with any visible pins.
+  const below = entry.parentElement?.id === 'feed-wheelhouse'
+    ? ['topic-pins', 'messages'].flatMap(id => {
+      const node = doc.getElementById(id), rect = box(node);
+      return rect ? [[node, rect.top]] : [];
+    }) : under(entry, view);
   // Folding, a still copy of the message as it was closes up over its new row.
   const ghost = folding ? entry.cloneNode(true) : null;
   const result = change();
-  const after = entryOf(), to = box(after);
-  if (!to || typeof after.animate !== 'function') return result;
+  const animate = () => animateFold(doc, entryOf(), from, below, ghost, folding);
+  // A menu choice can be inside an existing card act. Measure after that
+  // hold restores the scroll position, before the browser paints.
+  if (afterHold) queueMicrotask(animate);
+  else animate();
+  return result;
+}
+
+function animateFold(doc, after, from, below, ghost, folding) {
+  const to = box(after);
+  if (!to || typeof after.animate !== 'function') return;
   for (const [node, top] of below) {
     const now = box(node); if (!now) continue;
     const dy = top - now.top;
-    if (Math.abs(dy) > 0.5) node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: folding ? FOLD : UNFOLD, easing: EASE });
+    if (Math.abs(dy) > 0.5) {
+      foldTranslations.add(node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+        { duration: folding ? FOLD : UNFOLD, easing: EASE }));
+    }
   }
   const floatingHeader = after.querySelector?.('.message-window-header');
   if (folding) {
@@ -74,12 +133,15 @@ export function foldInMotion(doc, entryOf, change, folding) {
       const main = card.querySelector?.(':scope > .designed-card:not([hidden]), :scope > .message-preview');
       main?.animate?.([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
     } else {
+      if (after.parentElement?.id === 'feed-wheelhouse') {
+        after.animate([{ clipPath: 'inset(0 0 100% 0)', opacity: .25 }, { clipPath: 'inset(0)', opacity: 1 }], unfoldMotion);
+        return;
+      }
       after.animate([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
       // The words come in as it opens.
       card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
     }
   }
-  return result;
 }
 
 // The feed closing up where a dossier left it, or opening where one comes back (1054, Tony: "no sense of a void").
@@ -105,6 +167,20 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
   return result;
 }
 
+
+// Slide the in-flow part of the folder as a unit. Transforming the first
+// card would also move the tab it positions against the folder. The flex
+// column keeps this temporary margin inside the folder, below its header.
+export function closeCoverGap(entry, distance) {
+  const view = entry.ownerDocument.defaultView;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const row = entry.closest('.reply-stack')?.querySelector(':scope > .stack-record-toggle, :scope > [data-id]');
+  const first = box(row) ? row : entry;
+  if (typeof first.animate !== 'function') return;
+  const margin = parseFloat(view.getComputedStyle(first).marginTop) || 0;
+  foldTranslations.add(first.animate([{ marginTop: (margin + distance) + 'px' }, { marginTop: margin + 'px' }],
+    { duration: CLOSE_SLIDE, easing: CLOSE_EASE }));
+}
 
 export function fadeQuietReturn(node, view = node.ownerDocument?.defaultView, rect = box(node)) {
   if (!view || !rect || rect.bottom <= 0 || rect.top >= view.innerHeight ||
@@ -172,7 +248,7 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
 
 // Snapshot before the live paint moves any cards into the Record.
 export function captureRecordFolds(list, cards, candidates, roots, {
-  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true,
+  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true, preferred = null,
 } = {}) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view?.requestAnimationFrame || !roots.size) return null;
@@ -192,6 +268,8 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     const rect = box(node);
     return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= top && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
   });
+  const preferredRect = preferred && box(preferred);
+  const preferredAnchor = inView(preferredRect) ? { node: preferred, top: preferredRect.top } : null;
   const parents = new Map(), rows = new Map();
   if (!reduced && motion) for (const node of cards) {
     if (!inDossier(node) || node.dataset.windowReference !== undefined) continue;
@@ -201,11 +279,12 @@ export function captureRecordFolds(list, cards, candidates, roots, {
     if (!parents.has(parent)) parents.set(parent, [...parent.children]);
     rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
   }
-  return { list, doc, view, anchors, parents, rows, reduced };
+  return { list, doc, view, anchors, parents, rows, reduced, preferred: preferredAnchor };
 }
 
-export function recordFoldAnchor({ list, anchors }, folded = new Set()) {
+export function recordFoldAnchor({ list, anchors, preferred }, folded = new Set()) {
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
+  if (preferred && list.contains(preferred.node) && box(preferred.node)?.height > 0) return preferred;
   return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
 }
 

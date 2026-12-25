@@ -19,6 +19,17 @@ class HideQuietCase(StackCase):
         self.assertNotIn("error", view, view)
         return {row["root_id"]: row for row in view["items"]}
 
+    def test_conversation_hide_quiet_keeps_the_dossier_in_its_dock(self):
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]
+        topic_id = conversation["topic_id"]
+        root = self.post("Conversation dossier", actor="owner", topic=topic_id)
+        first = self.committed(self.command("stack.hide", {"quiet": True}, {"topic_id": topic_id}))
+        self.assertEqual(first["hidden"], 1)
+        dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": topic_id})
+        self.assertEqual([row["root_id"] for row in dock["items"] if row.get("kept")], [root])
+        again = self.committed(self.command("stack.hide", {"quiet": True}, {"topic_id": topic_id}))
+        self.assertEqual(again["hidden"], 0)
+
     def test_named_root_hide_publishes_once_and_one_undo_restores_both(self):
         first, second = self.post("First"), self.post("Second")
         reply = self.post("Newest member of first", reply_to=first)
@@ -85,7 +96,7 @@ class HideQuietCase(StackCase):
         returned, still_hidden = self.post("Returns first"), self.post("Stays hidden")
         receipt = self.hide(returned, still_hidden)
         self.committed(receipt)
-        self.post("New reply that returns the dossier", reply_to=returned)
+        self.post("New reply that returns the dossier", reply_to=returned, addressees=["owner"], intent="tell")
         self.assertFalse(self.rail()[returned].get("kept"))
         self.assertTrue(self.rail()[still_hidden]["kept"])
 

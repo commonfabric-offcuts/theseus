@@ -144,7 +144,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
                 parentPresent:Boolean(parent),parentVisible:visible(parent),groupPresent:Boolean(group),
                 parentTopic:group?.previousElementSibling?.dataset.topicId??null,loaded:group?.dataset.loaded??null,busy:group?.getAttribute('aria-busy')??null,
                 rowPresent:Boolean(original),rowVisible:visible(original),dossier:original?.dataset.dossierId??null,
-                href:original?.getAttribute('href')??null,notice:group?.textContent??null};
+                href:original?.dataset.href??null,notice:group?.textContent??null};
               actual.ready=actual.topic===${JSON.stringify(seed.topic)} && actual.parentVisible && actual.parentTopic===${JSON.stringify(seed.topic)} &&
                 actual.loaded==='true' && actual.busy==='false' && actual.rowVisible && actual.dossier===${JSON.stringify(seed.roots[0])};
               return actual;
@@ -248,10 +248,11 @@ export async function item715Checks({check, page, until, control, view, facts, s
               const answer={instance_id:facts.instance_id,error:{code:state==='refused'?'FORBIDDEN':'DATABASE_BUSY',message:'Scoped read unavailable',retryable:state==='error'}};
               if(held.route) await held.route.fulfill({status:200,json:answer});
               else await p.send('Fetch.fulfillRequest',{requestId:held.event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(answer)).toString('base64')});
-              await until(()=>p.evaluate(`Boolean(document.querySelector('#outline .ol-dossiers button[data-retry]'))`),'the scoped refusal offers recovery');
+              await until(()=>p.evaluate(`document.querySelector('#outline .ol-dossiers').getAttribute('aria-busy')==='false'`),'the scoped read settled');
+              assert.equal(await p.evaluate(`Boolean(document.querySelector('#outline .ol-dossiers button[data-retry]'))`),state==='refused','only a refusal offers local recovery');
               assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),state==='refused'?0:4,'denied clears private titles; an ordinary read error keeps confirmed titles');
               await shot(p,label+'-recovery');
-              await press(p,'#outline .ol-dossiers button[data-retry]',width);
+              if(state==='refused') await press(p,'#outline .ol-dossiers button[data-retry]',width);
             }
             await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))})?.textContent==='★ After held read'`),'recovery reads the new title');
           }

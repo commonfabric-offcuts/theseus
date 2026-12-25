@@ -59,6 +59,9 @@ try {
   if (!coarseOnly) for (const theme of ['light', 'dark']) {
     await control({ method: 'agent_message', operation_id: `935-unread-${theme}`, topic_id: 't935b', whole_topic: true, post_args: { divergence_reason: 'Isolated rail unread-count control.' }, body: 'Unread count control for935', sender: facts.agent });
     const context = await browser.newContext({ viewport: { width: desktopWidth, height: 1000 }, colorScheme: theme });
+    await context.addInitScript(() => {
+      if (localStorage.getItem('theseus-rail-spacing') === null) localStorage.setItem('theseus-rail-spacing', 'compact');
+    });
     page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
     await page.goto(facts.origin + '/?topic=t935a'); await settled(page);
     await page.locator('.ol-outcome[data-workspace-id="w935"] .ol-disclosure').click(); await page.locator('.ol-outcome[data-workspace-id="w935"] a[data-topic-id="t935b"]').waitFor();
@@ -66,14 +69,14 @@ try {
     const compact = await page.evaluate(() => ({
       fine: matchMedia('(pointer:fine)').matches,
       width: document.getElementById('rail').getBoundingClientRect().width,
-      outcomes: [...document.querySelectorAll('.ol-name')].map(el => ({ height: el.getBoundingClientRect().height, title: el.title, whitespace: getComputedStyle(el.querySelector('.ol-title')).whiteSpace })),
-      topics: [...document.querySelectorAll('#outline a[data-topic-id]')].filter(el => el.getClientRects().length).map(el => ({ height: el.getBoundingClientRect().height, title: el.title, whitespace: getComputedStyle(el).whiteSpace })),
+      outcomes: [...document.querySelectorAll('.ol-name')].map(el => ({ height: el.getBoundingClientRect().height, title: el.getAttribute('title'), whitespace: getComputedStyle(el.querySelector('.ol-title')).whiteSpace })),
+      topics: [...document.querySelectorAll('#outline a[data-topic-id]')].filter(el => el.getClientRects().length).map(el => ({ height: el.getBoundingClientRect().height, title: el.getAttribute('title'), whitespace: getComputedStyle(el).whiteSpace })),
       counts: [...document.querySelectorAll('#outline .unread-count')].filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect().right),
     }));
     results.push({ theme, compact });
     assert.equal(compact.fine, true); assert.equal(compact.width, 264);
-    for (const row of compact.outcomes) { assert.equal(row.height, 26); assert.ok(row.title); assert.equal(row.whitespace, 'nowrap'); }
-    for (const row of compact.topics) { assert.equal(row.height, 24); assert.ok(row.title); assert.equal(row.whitespace, 'nowrap'); }
+    for (const row of compact.outcomes) { assert.equal(row.height, 26); assert.equal(row.title, null); assert.equal(row.whitespace, 'nowrap'); }
+    for (const row of compact.topics) { assert.equal(row.height, 24); assert.equal(row.title, null); assert.equal(row.whitespace, 'nowrap'); }
     assert.ok(compact.counts.length >= 2); assert.ok(Math.max(...compact.counts) - Math.min(...compact.counts) < 1, 'counts align at the rail edge');
     for (const density of (compactOnly ? ['Compact'] : ['Compact', 'Roomy'])) {
       await page.getByRole('button', { name: density, exact: true }).click();

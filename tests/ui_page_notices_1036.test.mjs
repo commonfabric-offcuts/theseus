@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { showLine } from '../web/lines.mjs';
+import { showLine, showLineVisibility } from '../web/lines.mjs';
 import { MentionNotices } from '../web/mention-notices.mjs';
 import { finishPageNotice } from '../web/page-notices.mjs';
 import { readFileSync } from 'node:fs';
@@ -91,17 +91,25 @@ test('1036 closing an Add in flight keeps its real operation and prevents its la
 test('1036 actual updateStatus keeps Retry/authority/manual behavior and a closed update never reopens',()=>{
  const {doc,host}=fixture(),get=id=>doc.byId(id);for(const id of ['updates-status','updates-message','updates-retry'])get(id);
  const notice=get('updates-status');notice.className='notice';host.append(notice);notice.append(get('updates-message'),get('updates-retry'));
+ Object.defineProperty(notice, 'hidden', {
+  get() { return this.getAttribute('hidden') !== null; },
+  set(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); },
+ });
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];
- const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence);
+ const paint=source.match(/^function paintUpdateNotice\(\) \{[\s\S]*?^\}/m)?.[0];
+ const fence=source.match(/^function fenceForYou\(\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body&&fence&&paint);
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
- const update=vm.runInNewContext(fence+'\n'+body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
+ const releaseToasts = { gap: null, updates(text) { this.text = text; } };
+ const scope={$:get,showLineVisibility,freshness:{stopped:false},updateState:null,updatesLagging:false,reconnectRetried:null,listAccessEpoch:0,releaseToasts,
   paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
-  notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}});
+  notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}};
+ const update=vm.runInNewContext([fence,paint,body,'updateStatus'].join('\n'),scope);
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
- update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
+ update({kind:'retry'});assert.equal(notice.hidden,true);assert.equal(releaseToasts.text,'Updates delayed');
+ update({kind:'manual',message:'Inspect the runtime'});assert.equal(notice.hidden,false);assert.equal(releaseToasts.text,'');
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();
  for(const kind of ['current','retry','manual','authority','forbidden','reconnect']){update({kind,message:'Manual state'});assert.equal(notice.hidden,true,kind);}
  assert.equal(reconnects,1,'underlying recovery still runs after presentation is closed');
@@ -112,12 +120,59 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  assert.equal(clearedArchiveFlights,1,'the authority fence clears flying dossier copies');
  assert.equal(fencedForYou,1,'the authority fence hides For you waits');
  assert.equal(chip.hidden,true,'the authority fence hides the phone chip');
+ scope.updatesLagging=true;
+ update({kind:'retry',code:'SERVER_BUSY',message:''});
+ assert.equal(notice.hidden,true);
+ assert.equal(releaseToasts.text,'Still catching up');
+ assert.equal(get('updates-message').textContent,'');
+ assert.equal(get('updates-retry').hidden,true);
+ scope.updatesLagging=false;update({kind:'current'});
+ assert.equal(notice.hidden,true);
+ scope.forYouWindow.sheet={open:true};
+ update({kind:'retry'});
+ assert.equal(fencedForYou,1,'a recoverable delay leaves the open sheet usable');
+ scope.freshness.stopped=true;
+ update({kind:'diagnostic',message:'Updates stopped.'});
+ assert.equal(fencedForYou,2,'a stopped reader releases the modal sheet');
 });
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{
  const {doc,host}=fixture(),notice=doc.byId('wakes-status');notice.className='notice';host.append(notice);
- const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');const bodies=[...source.matchAll(/painted: \(\) => \{ const words = wakeLights\.notice\(\);[^\n]+?\}/g)];assert.equal(bodies.length,1);
- let words='No wakes are going out.';const paint=vm.runInNewContext('('+bodies[0][0].slice('painted: '.length)+')',{$:id=>doc.byId(id),finishPageNotice,wakeLights:{notice:()=>words}});
+ let words='No wakes are going out.';
+ const paint = wakePainter(notice, () => words);
  paint();assert.equal(notice.hidden,false);notice.querySelector('button.page-notice-close').onclick();
  for(const next of [null,'One agent is paused.','No wakes are going out.']){words=next;paint();assert.equal(notice.hidden,true);}
+});
+
+function wakePainter(status, notice) {
+  const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('const wakeLights = new WakeLights(');
+  const end = source.indexOf('const wakeLight = person', start);
+  assert.ok(start >= 0 && end > start);
+  return vm.runInNewContext(source.slice(start, end) + 'wakeLights.painted', {
+    $: id => id === 'wakes-status' ? status : null, finishPageNotice,
+    WakeLights: class { constructor({ painted }) { this.painted = painted; this.notice = notice; } }
+  });
+}
+
+test('1350 a repeated wake warning leaves the focused Close button attached', () => {
+  const doc = miniDocument(), status = doc.byId('wakes-status');
+  doc.byId('page-notices').append(status);
+  let text = '', writes = 0;
+  Object.defineProperties(status, {
+    ownerDocument: { value: doc }, parentElement: { get: () => status.parent },
+    firstChild: { get: () => text ? doc.createTextNode(text) : status.children[0] },
+    textContent: {
+      get: () => text + status.children.map(node => node.textContent).join(''),
+      set(words) { text = words; writes++; status.replaceChildren(); }
+    }
+  });
+  const paint = wakePainter(status, () => 'Wakes paused.');
+  paint();
+  const close = status.querySelector('button.page-notice-close');
+  close.focus();
+  paint();
+  assert.equal(writes, 1);
+  assert.equal(doc.activeElement, close);
+  assert.equal(status.textContent, 'Wakes paused.×');
 });

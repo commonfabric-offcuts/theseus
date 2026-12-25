@@ -2,7 +2,7 @@ import { formatNodes } from './message-format.mjs';
 import { script } from './page-changes.mjs';
 
 const fieldLabels = {
-  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', nature: 'Kind', done_when: 'Done when',
+  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', hero: 'Hero picture', nature: 'Kind', done_when: 'Done when',
 };
 
 export function coverRevisionFieldLabel(key) {
@@ -62,7 +62,8 @@ function changedWords(doc, before, after) {
     const next = newTables[index];
     if (!next) return;
     omitSharedRows(table, next);
-    if (table.querySelector('thead').isEqualNode(next.querySelector('thead'))) {
+    const head = table.querySelector('thead'), nextHead = next.querySelector('thead');
+    if (head ? head.isEqualNode(nextHead) : !nextHead) {
       if (!table.querySelector('tbody > tr')) unchanged.add(table);
       if (!next.querySelector('tbody > tr')) unchanged.add(next);
     }

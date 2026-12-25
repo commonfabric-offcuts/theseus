@@ -102,8 +102,16 @@ async function fixture(t, { legacyReply = false } = {}) {
   const facts = await control({ method: 'ready' }), calls = [];
   const api = new Api(facts.token, (url, init) => { calls.push({ url, body: init.body }); return fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } }); });
   if (legacyReply) {
-    // These cases exercise the correction flow on a server that still fences
-    // preparation by the last autosaved revision.
+    // Exercise recovery of legacy ID-only operations. Current editors
+    // include the exact writing in a preparation without a watermark.
+    const command = api.command.bind(api);
+    api.command = (envelope, ...options) => {
+      if (envelope.kind === 'submission.prepare') {
+        envelope = copy(envelope);
+        delete envelope.args.saved_reply;
+      }
+      return command(envelope, ...options);
+    };
     const view = api.view.bind(api);
     api.view = async (name, ...args) => {
       const answer = await view(name, ...args);
@@ -131,6 +139,60 @@ test('capture owns one byte row; typing and caret persistence carry no Blob byte
   assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 1);
 });
 
+test('973 cancelling a queued reply image keeps its bytes and leaves the other upload slot alone', { timeout: 5000 }, async t => {
+  const f = await fixture(t), earlier = deferred();
+  f.registry.uploadTail = earlier.promise;
+  const id = await f.u.add(f.image, { start: false });
+  const upload = f.u.retry(id);
+  let deadline;
+  try {
+    for (let turn = 0; turn < 100 && f.registry.uploadTail === earlier.promise; turn++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    const queue = f.registry.uploadTail;
+    assert.notEqual(queue, earlier.promise, 'the reply image reached the publication queue');
+    await Promise.race([
+      f.u.settleForReplyClear(() => {}),
+      new Promise((_, reject) => { deadline = setTimeout(() => reject(Error('Clear waited for a different reply upload')), 1000); }),
+    ]);
+    await upload;
+    assert.equal(f.registry.uploadTail, queue, 'cancelling a queued image keeps the existing transport order');
+    assert.deepEqual(await (await f.u.preview(id)).arrayBuffer(), await f.image.arrayBuffer());
+    earlier.resolve();
+    await queue;
+    assert.equal(f.calls.filter(call => call.url === '/api/media/upload').length, 0);
+  } finally {
+    clearTimeout(deadline);
+    earlier.resolve();
+    await upload;
+  }
+});
+
+test('973 Undo keeps an attachment removal queued before clear', async t => {
+  const f = await fixture(t);
+  f.editor.edit({ body: draft().body });
+  const selection = await f.u.add(f.image);
+  await f.registry.flush(f.editor);
+  assert.equal(f.editor.draft.attachments.length, 1);
+  assert.ok(await f.registry.close(f.registry.current));
+  const card = await f.registry.initializeCard(f.facts.sources[1], { id: f.facts.topic_id });
+  assert.equal(card.editors.reply, f.editor);
+  const entered = deferred(), release = deferred();
+  const blocked = f.journal.enqueue(f.editor.key, async () => { entered.resolve(); await release.promise; });
+  await entered.promise;
+  const removing = f.u.remove(selection);
+  const clearing = f.registry.clearCardReply(card);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { release.resolve(); }
+  const [, , undo] = await Promise.all([blocked, removing, clearing]);
+  assert.ok(undo);
+  assert.equal(f.editor.draft.body, '');
+  assert.equal(await undo.restore(), true);
+  assert.equal(f.editor.draft.body, draft().body);
+  assert.deepEqual(f.editor.draft.attachments, []);
+  assert.equal(f.u.current().length, 0);
+});
+
 test('every-put instrument rejects bytes hidden in metadata, independent of sibling count', () => {
   const row = { snapshot: { nested: { memory: new Blob(['wrong place']) } } };
   assert.equal(countBlobs(row), 11);
@@ -138,13 +200,40 @@ test('every-put instrument rejects bytes hidden in metadata, independent of sibl
 });
 test('capture failure keeps text savable, dispatches nothing and Remove does not retry bytes', async t => {
   const f = await fixture(t); f.editor.edit({ body: 'Protected before image' }); await f.registry.edited(f.editor);
+  let readImageHeader = false;
+  f.image.slice = (...args) => { readImageHeader = true; return Blob.prototype.slice.apply(f.image, args); };
   f.backend.failCapture = true; const before = f.calls.length;
   const id = await f.u.add(f.image, { start: false });
+  assert.equal(readImageHeader, false, 'failed capture does not need preview metadata');
   assert.match(f.u.status(id), /not saved/i); assert.equal(f.calls.length, before);
   f.editor.edit({ body: 'New text after byte failure' }); await f.registry.edited(f.editor);
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.editor.draft.body);
   assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 0);
   await f.u.remove(id); assert.equal(f.u.pending(), false);
+});
+test('Remove releases a captured PNG while its preview size is still reading', async t => {
+  const f = await fixture(t);
+  f.u.localDraft = { current: () => true, changed: () => {} };
+  const entered = deferred(), release = deferred();
+  f.u.rememberPngSize = async () => { entered.resolve(); await release.promise; };
+  const adding = f.u.add(f.image);
+  let timeout;
+  try {
+    await Promise.race([entered.promise, adding.then(() => { throw Error('PNG sizing did not begin'); })]);
+    const [image] = f.u.current();
+    assert.equal(image.bytes_state, 'durable');
+    await Promise.race([
+      f.u.remove(image.selection_id),
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Remove waited for PNG metadata')), 5000); }),
+    ]);
+    assert.deepEqual(f.u.current(), []);
+    assert.equal([...f.rows.values()].filter(row => row.kind === 'upload-bytes-v1').length, 0);
+  } finally {
+    clearTimeout(timeout);
+    release.resolve();
+    await adding;
+  }
+  assert.ok(!f.calls.some(call => call.url === '/api/command' && JSON.parse(call.body).kind === 'media.begin'));
 });
 test('587 removing a cover file during capture leaves a readable draft', async () => {
   const editor = new Editor({ ...context, sourceRef: { kind: 'cover', id: 'source' } }, draft());
@@ -277,11 +366,11 @@ test('unreadable image waiver is bound to exact row stamp and writing cycle', as
 });
 test('recorded pending refusal reason is bound to its editor, submission and original operation', async t => {
   const f = await fixture(t);
-  assert.equal(typeof f.registry.pendingReason, 'function');
+  assert.equal(typeof f.registry.pendingError, 'function');
   const local = { id: 'a', prepareOperationId: 'p', sendOperationId: 's', snapshot: {}, receipt: {
     instance_id: f.editor.context.instanceId, recorded: true, operation_id: 'p', kind: 'submission.prepare', status: 'rejected', error: { message: 'Add a participant before sending.' } } };
-  assert.equal(f.registry.pendingReason(f.editor, local), 'Add a participant before sending.');
-  local.receipt.operation_id = 'another'; assert.equal(f.registry.pendingReason(f.editor, local), null);
+  assert.equal(f.registry.pendingError(f.editor, local).message, 'Add a participant before sending.');
+  local.receipt.operation_id = 'another'; assert.equal(f.registry.pendingError(f.editor, local), null);
 });
 
 test('a ready image from another runtime blocks before A is created', async t => {
@@ -305,7 +394,9 @@ test('format2 restore keeps refused A as a comparison rather than mistaking its 
   e.acceptPreparation({ recorded: true, instance_id: context.instanceId, operation_id: 'prepare', kind: 'submission.prepare', status: 'rejected', error: { code: 'REFUSED' } });
   const restored = restoreEditor(context, a.snapshot, e.snapshot());
   assert.equal(restored.draft.body, ''); assert.deepEqual(restored.draft.attachments, []);
-  assert.equal(restored.conflict?.remote.body, a.snapshot.body);
+  assert.equal(restored.conflict, null);
+  assert.equal(restored.submissions[0].status, 'refused');
+  assert.deepEqual(restored.submissions[0].snapshot, a.snapshot);
 });
 
 for (const status of ['committed', 'rejected']) test(`B image belongs to B through ${status} preparation and a null server generation`, async t => {
@@ -666,7 +757,12 @@ for (const failure of ['transport', 'typed-error', 'wrong-scope', 'success', 'co
       const saved = copy(midread);
       if (format === 2) { saved.format = 2; saved.clientCycleId = 'restored-cycle'; saved.uploadState = { format: 2, revision: 0, client_cycle_id: saved.clientCycleId, entries: [], submission_links: {} }; }
       const restored = restoreEditor(f.editor.context, d, saved);
-      assert.equal(Object.hasOwn(restored.conflict, 'remote'), false); assert.equal(restored.saveTicket('must-not-autosave'), null);
+      // A reload keeps the refused publication separate while the next
+      // unsaved paragraph rejoins this same generation without a chooser.
+      assert.equal(restored.conflict, null);
+      assert.equal(restored.saveTicket('resume-b').draft.body, 'Current B stays private');
+      assert.equal(restored.submissions[0].status, 'refused');
+      assert.equal(restored.submissions[0].snapshot.body, 'Frozen A');
     }
   } finally { release.resolve(); }
   const result = await sending; assert.equal(result.error, undefined); assert.equal(result.value.status, 'refused');

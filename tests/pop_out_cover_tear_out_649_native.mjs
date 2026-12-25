@@ -49,7 +49,7 @@ try {
       await fold.press('Enter');
       const { message_id: first } = await post('-first', 'Bring a printed agenda.', root);
       const { message_id: second } = await post('-second', 'The room is ready.', root);
-      await cover.getByText('↩ 2', { exact: true }).waitFor();
+      await cover.getByText('2 new', { exact: true }).waitFor();
       await fold.press('Enter');
 
       for (const [id, method] of [[first, 'drag'], [second, 'button']]) {

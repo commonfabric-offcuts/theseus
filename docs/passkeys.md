@@ -40,6 +40,16 @@ minutes and is bound to that link, ceremony and origin. A successful
 registration saves the credential and consumes both the link and the
 challenge together. People use a separate sign-in ceremony after setup.
 
+After registration, the browser saves Paper, Editorial, Vivid and Compact
+where the device has no saved choice. The verified setup reply identifies the
+enrolled person. On the first signed-in app start, the marker applies Broken
+out if their paragraph preference is absent. The Dim owner selects view 1
+when Core has no saved Dim revision and there are no existing choices to
+recover. It clears the marker after Core confirms a stored revision. The
+empty view leaves all rows visible until the person dims something.
+Bookends, System and Quiet are stored as absent values,
+so a later setup on the same browser can apply a preset in those slots.
+
 ## Sign in and session lifetime
 
 The people listener uses discoverable credentials without a list of accounts
@@ -64,6 +74,16 @@ The configured Mac server actor can manage People through either listener.
 The people listener compares the actor from the verified session with the
 Mac listener's configured actor. Core rechecks the active session in each
 transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
+
+The operator opens **Settings → People** or follows `?people`. Search
+finds **Passkeys**, **Add a person** and loaded card titles without
+requesting a directory. Closing the dialog clears the list and any setup
+link. Other readers see no People entry or search result. A direct People
+link opens Health for them.
+
+On a topic, **People settings** in a person's pill menu opens People at
+that person's card and focuses the name. A link with `?people&person=<id>`
+opens the same card for the operator. The People link in Health opens the list.
 
 While a visible operator People page has no live feed, it validates the
 session every 30 seconds. The check uses `X-AIM-Session-Check: passive` on
@@ -97,9 +117,12 @@ the session ends, the page clears its People list and any displayed link.
 People commands take the normal authority fence and operation ID.
 Credential keys, token digests, and setup secrets stay out of all list and
 operation reads. The view cursors use the last returned item's ID.
-Reopening an unconfirmed Add checks the original operation receipt. If the
-operation is still unknown, the form keeps the original name and operation
-ID for a retry.
+Cancel and Escape dismiss Settings during a People command or its directory
+update. Switching topics in this tab keeps unconfirmed actions for the
+same login. Signing out clears them. Reopening the action checks the original
+receipt. If the result is still unknown, a retry keeps the original
+operation ID and arguments, including the name for Add. A setup address
+that arrived after dismissal stays private. Make a new link if needed.
 
 Signing out ends the current device's session. The local operator can use
 `aim-next-admin passkey-list --profile /absolute/operator.json --person ID`

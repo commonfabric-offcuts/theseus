@@ -37,6 +37,102 @@ test('448 an outline star can reuse the drawn dossier only while its navigation 
   subject.epoch++;
   assert.equal(deferred(), false, 'a queued navigation cannot reuse a different outline run');
 });
+test('869 Option-click opens the starred dossier window without following the rail link', () => {
+  const doc = miniDocument(), box = doc.byId('dossiers'), windows = [], navigations = [], notices = [];
+  const outline = { doc, handles: {
+    floatStarredDossier: (target, opener) => { windows.push({ target, opener }); return true; }
+  }, open: target => navigations.push(target), menus: { notice: words => notices.push(words) } };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, epoch: 1 });
+  const state = { id: 't', stars: [star(1, 'root')], box, links: new Map(), next: null };
+  subject.paint(state);
+  const link = state.links.get('root');
+  const click = modifiers => {
+    let prevented = false;
+    link.onclick({ button: 0, ...modifiers, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  assert.equal(click({ altKey: true }), true);
+  assert.deepEqual(windows, [{ target: { kind: 'topic', id: 't', message: 'root', land: 'dossier' }, opener: link }]);
+  assert.equal(click({ altKey: true, metaKey: true }), false);
+  assert.equal(click({ altKey: true, defaultPrevented: true }), false);
+  assert.equal(windows.length, 1);
+  assert.deepEqual(navigations, []);
+  assert.equal(click({}), true);
+  assert.equal(navigations[0].message, 'root');
+  assert.equal(windows.length, 1);
+  outline.handles.floatStarredDossier = () => false;
+  assert.equal(click({ altKey: true }), true, 'a refused window consumes the Option-click');
+  assert.equal(navigations.length, 1);
+  assert.deepEqual(notices, ['The dossier window could not be opened here.']);
+});
+test('1415 only an unmodified Option-click floats the starred note, including when opening is refused', () => {
+  const doc = miniDocument(), windows = [], navigations = [], notices = [];
+  const outline = { doc, handles: {
+    floatStarredPage: (id, opener) => { windows.push({ id, opener }); return true; }
+  }, open: target => navigations.push(target), menus: { notice: words => notices.push(words) } };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, pageStars: true });
+  const note = { item_id: 'note', title: 'Trail log', owner_scope: { kind: 'topic', id: 'elsewhere' } };
+  const state = { id: 't', stars: [note], box: doc.byId('pages'), links: new Map(), next: null };
+  subject.paint(state);
+  const link = state.links.get('note');
+  const click = modifiers => {
+    let prevented = false;
+    link.onclick({ button: 0, ...modifiers, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }, { defaultPrevented: true }]) {
+    assert.equal(click({ altKey: true, ...extra }), false);
+  }
+  assert.equal(click({ metaKey: true }), false);
+  assert.equal(click({ altKey: true }), true);
+  assert.deepEqual(windows, [{ id: 'note', opener: link }]);
+  assert.deepEqual(notices, []);
+  outline.handles.floatStarredPage = () => false;
+  assert.equal(click({ altKey: true }), true, 'a refused window must not follow the note link');
+  assert.deepEqual(notices, ['The note window could not be opened here.']);
+  assert.deepEqual(navigations, []);
+  assert.equal(click({}), true);
+  assert.deepEqual(navigations, [{ kind: 'topic', id: 'elsewhere', page: 'note' }]);
+});
+test('1415 repainting a starred note keeps its pressed title attached while updating its text', () => {
+  const doc = miniDocument(), note = { item_id: 'log', title: 'Trail log' };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline: { doc }, pageStars: true });
+  const state = { id: 't', stars: [note], box: doc.byId('pages'), links: new Map(), next: null };
+  subject.paint(state);
+  const link = state.links.get('log'), words = link.querySelector('.ol-dossier-words');
+  link.replaceChildren = () => assert.fail('removed the pressed title from the link');
+  subject.paint(state);
+  note.title = 'Bridge log';
+  subject.paint(state);
+  assert.equal(words.text, note.title);
+  assert.equal(link.getAttribute('aria-label'), 'Starred page: Bridge log');
+});
+test('1054 the composer backdrop cannot redirect an Option-click to a star moved under the pointer', () => {
+  const rect = { left: 0, right: 120, top: 0, bottom: 44 };
+  const pressed = { getBoundingClientRect: () => rect };
+  const moved = {};
+  const opened = [];
+  let hit = moved;
+  const outline = {
+    host: { querySelectorAll: () => [pressed] },
+    doc: {
+      getElementById: () => pressed,
+      elementFromPoint: () => ({ closest: () => hit }),
+    },
+  };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), {
+    outline, openWindow: link => opened.push(link),
+  });
+  const event = { button: 0, altKey: true, clientX: 10, clientY: 15 };
+  assert.equal(subject.starBehindBackdrop(event), pressed);
+  assert.equal(subject.openWindowFromBackdrop({ ...event, altKey: false }, pressed), false);
+  assert.equal(subject.openWindowFromBackdrop(event, pressed), false);
+  assert.deepEqual(opened, []);
+  hit = pressed;
+  assert.equal(subject.openWindowFromBackdrop(event, pressed), true, 'only a forwarded press changes focus return');
+  assert.deepEqual(opened, [pressed]);
+});
 const fixture = () => {
   const queue=[], calls=[];
   const subject=Object.create(OutlineDossiers.prototype);
@@ -109,7 +205,7 @@ test('the two visible star projections share one read and follow a byte-limited 
   const outline = { handles, async read(name, { topic_ids }) {
     calls.push({ name, topic_ids });
     const topic_id = topic_ids[0];
-    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages', image_stars: topic_id + '-pictures' }],
       next_cursor: topic_ids.length > 1 ? topic_id : null };
   } };
   const pages = new OutlineStarPages(outline);
@@ -117,8 +213,10 @@ test('the two visible star projections share one read and follow a byte-limited 
     pages.first(handles, 'stars', 't', () => true),
     pages.first(handles, 'memory_stars', 't', () => true),
     pages.first(handles, 'memory_stars', 'u', () => true),
+    pages.first(handles, 'image_stars', 't', () => true),
+    pages.first(handles, 'image_stars', 'u', () => true),
   ]);
-  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages', 't-pictures', 'u-pictures']);
   assert.deepEqual(calls, [
     { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
     { name: 'outline_star_pages', topic_ids: ['u'] },

@@ -2,9 +2,13 @@ import { miniDocument } from './mini_dom.mjs';
 
 // Setup only: no node:test, assertions, Core records or semantic body imports.
 // Both the modeled tests and the once-only live-source setup driver use this.
-export function railTopicWritingFixture({ OutlineRail, Shell, InlineComposer, TopicNavigation, routeHref }, { answer = null, arrival = () => false, beforeLeave = null } = {}) {
+export function railTopicWritingFixture({ OutlineRail, Shell, InlineComposer, TopicNavigation, routeHref }, {
+  answer = null, arrival = () => false, beforeLeave = null, placeBeside = async () => {},
+} = {}) {
   const previousDocument = globalThis.document, previousWindow = globalThis.window;
   const doc = miniDocument(), make = doc.createElement;
+  const events = new EventTarget();
+  doc.addEventListener = events.addEventListener.bind(events);
   doc.createElement = tag => {
     const el = make(tag); el.ownerDocument = doc; el.style = {};
     el.after = node => el.parent.insertBefore(node, el.parent.children[el.parent.children.indexOf(el) + 1] ?? null);
@@ -47,10 +51,16 @@ export function railTopicWritingFixture({ OutlineRail, Shell, InlineComposer, To
       win.location.href = new URL(routeHref(route), win.location.href).href;
       arrivals.push(arrival({ route, topic: { id: route.id }, registry, shell, field, current: () => true, win }));
     } });
-  const rail = Object.assign(Object.create(OutlineRail.prototype), { doc, run: 1,
+  const rail = Object.assign(Object.create(OutlineRail.prototype), { doc, run: 1, sessionFenced: () => false, placeBeside,
+    tree: { say() {} },
     handles: { api, bootstrap, navigationCurrent: () => { const choice = navigationChoice; return () => choice === navigationChoice; } },
     open: (route, title) => { navigationChoice++; return navigation.openTarget(route, title); } });
-  const outcome = { id: 'outcome', item: { title: 'Fixture outcome' }, row, newTopic };
+  const pages = { readAt: 0, order: { level: true }, loaded: new Map([['made', {}]]) };
+  const outcome = { id: 'outcome', item: { title: 'Fixture outcome' }, row, newTopic,
+    topics: { hidden: true }, fold: { measure() {} },
+    rail: { pages, creating: new Map(), paint() {}, load() { pages.readAt++; return true; } } };
+  rail.host = host;
+  rail.outcomes = new Map([[outcome.id, outcome]]);
   rail.topicLine(outcome);
   const input = () => host.querySelector('input');
   const press = key => input().listeners.keydown({ key, preventDefault() {}, stopPropagation() {} });

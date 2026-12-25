@@ -128,6 +128,79 @@ async function checkStickyHeader(dialog) {
   });
 }
 
+// A saved draft can still have background reads in flight. Watch from navigation
+// so even a slow opening read finishes before the fixture reloads the document.
+function watchComposerRequests(page) {
+  const paths = new Set(['/api/view', '/api/command', '/api/bootstrap']);
+  const pending = new Set();
+  let lastFinish = 0;
+  page.on('request', request => {
+    if (paths.has(new URL(request.url()).pathname)) pending.add(request);
+  });
+  const finish = request => {
+    if (pending.delete(request)) lastFinish = performance.now();
+  };
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
+  return async () => {
+    // Allow the 500 ms freshness poll and its first retry jitter (up to 99 ms).
+    const start = performance.now();
+    while (pending.size || performance.now() - Math.max(start, lastFinish) < 700) {
+      assert.ok(performance.now() - start < 7000, 'composer requests did not settle before reload');
+      await page.waitForTimeout(50);
+    }
+  };
+}
+
+async function checkKeyboardArrival(page, waitForRequests) {
+  const field = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
+  const draft = 'The first line is saved.\nKeep the caret on this line.';
+  await field.fill(draft);
+  await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+  await waitForRequests();
+  await page.reload();
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.waitForFunction(words => document.querySelector('#inline-writing-body')?.value === words, draft);
+  await field.tap();
+  // Model the visual viewport left by the software keyboard while the
+  // field has focus. WebKit still lays out the real page and native caret.
+  await page.setViewportSize({ ...dimensions, height: 430 });
+  try {
+    await field.evaluate(node => {
+      node.setSelectionRange(node.value.length, node.value.length);
+      const top = visualViewport.offsetTop + visualViewport.height * 0.55;
+      window.scrollBy({ top: node.getBoundingClientRect().top - top, behavior: 'instant' });
+    });
+    const measure = () => field.evaluate(async node => {
+      const { caretRect } = await import('/notebook-caret.mjs');
+      return { caret: caretRect(node)?.top, focus: document.activeElement === node, words: node.value,
+        selection: [node.selectionStart, node.selectionEnd], height: visualViewport.height,
+        width: visualViewport.width, visibleFrom: visualViewport.offsetTop };
+    });
+    await tick(page);
+    const before = await measure();
+    assert.ok(before.height < dimensions.height && Math.abs(before.width - dimensions.width) < 0.5);
+    assert.ok(before.focus && before.caret >= before.visibleFrom && before.caret < before.visibleFrom + before.height);
+    const { message } = await fixture.control({ method: 'reply_above_composer' });
+    const arrival = page.locator(`#messages .message-card[data-id="${message}"]`);
+    await arrival.waitFor();
+    await tick(page);
+    const after = await measure();
+    const arrivalTop = await arrival.evaluate(node => node.getBoundingClientRect().top);
+    await page.keyboard.type('!');
+    await tick(page);
+    const typed = await measure();
+    const move = Math.max(Math.abs(after.caret - before.caret), Math.abs(typed.caret - before.caret));
+    return { before, after, typed, arrivalTop, move,
+      passed: move < 1 && arrivalTop < after.caret && after.focus && typed.focus &&
+        after.height === before.height && typed.height === before.height &&
+        JSON.stringify(after.selection) === JSON.stringify(before.selection) &&
+        after.words === draft && typed.words === draft + '!' };
+  } finally {
+    await page.setViewportSize(dimensions);
+  }
+}
+
 let browser;
 try {
   const { origin, root, notebook } = await fixture.control({ method: 'ready' });
@@ -145,21 +218,40 @@ try {
   };
   const surfaces = [
     ['feed', '/?topic=build-topic', '#messages .message-card'],
-    ['Today', today, '#messages .message-card', async page => {
+    // The reader's open Ask can fold the first message under this cover.
+    ['Today', today, `#messages [data-stack="${root}"] .dossier-cover`, async page => {
       await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
       await page.locator('#things-open').waitFor();
       await page.locator('#rail-open').waitFor();
       await page.locator('#page-notices .notice:not([hidden])').first().waitFor();
-      await page.locator(`#messages [data-stack="${root}"] .dossier-cover`).first().waitFor();
       await page.evaluate(() => window.scrollTo(0, 0));
     }],
     ['dossier cover', today + '&message=' + root + '&land=dossier', '#messages .dossier-cover'],
+    ['File to wiki sheet', async () => {
+      await fixture.control({ method: 'prepare_wiki_filing' });
+      return today + '&message=' + root + '&land=dossier';
+    }, '#messages .dossier-cover', async page => {
+      const menu = page.locator(`#messages [data-stack="${root}"] > .stack-tools > [data-tool="menu"]`);
+      await menu.scrollIntoViewIfNeeded();
+      await menu.evaluate(node => node.click());
+      await page.getByRole('menuitem', { name: 'File to wiki…', exact: true }).tap();
+      await page.locator('.wiki-filing[open] .wiki-filing-fact').waitFor();
+    }],
+    ['New wiki sheet', today, '#topic-title', async page => {
+      await page.getByRole('tab', { name: /^Knowledge/ }).tap();
+      const newWiki = page.getByRole('button', { name: 'New wiki', exact: true });
+      await newWiki.tap();
+      const sheet = page.getByRole('dialog', { name: 'New wiki' });
+      await sheet.getByRole('radio', { name: /Learns a subject/ }).check();
+      await sheet.getByLabel('Question 1', { exact: true }).fill('What do we already know about the subject?');
+    }],
     ['Agents grid', today, '#topic-team-link', agentCards],
     ['Agent Day', today, '#topic-team-link', async page => {
       await agentCards(page);
       await agentCard(page).locator('.person-pill button').tap();
       await page.locator('[data-agent-view=agent-a] .agent-output-grid .file-tile').first().waitFor();
     }],
+    ['Person page', '/?person=layout-reader', '.person-message:enabled'],
     ['Team page', '/?team=w1', '#team-page [data-team-actor=agent-a]', waitForCardContent],
     ['Pipeline & pages', today, '#things-open', async page => {
       await page.locator('#things-open').tap();
@@ -179,8 +271,9 @@ try {
         return list?.scrollHeight > list?.clientHeight + 50;
       });
     }],
-    ['composer with attachment', today, '#new-message', async page => {
-      await page.locator('#new-message').tap();
+    ['composer with attachment', today, '#things-open', async page => {
+      await page.locator('#things-open').tap();
+      await page.locator('#things [data-key=dossiers] #new-message').tap();
       const composer = page.locator('#new-message-sheet[open]');
       await composer.getByRole('button', { name: 'Add to this message', exact: true }).tap();
       const selection = page.waitForEvent('filechooser');
@@ -188,6 +281,10 @@ try {
       await (await selection).setFiles({ name: 'phone-width-fixture.png', mimeType: 'image/png', buffer: png });
       await composer.locator('.image-open').filter({ hasText: / · Ready$/ }).waitFor();
     }],
+    ['inline composer above the keyboard', async () => {
+      const { topic } = await fixture.control({ method: 'prepare_composer' });
+      return '/?topic=' + topic;
+    }, '#inline-writing-body', checkKeyboardArrival],
   ];
   expectedCount = surfaces.length;
   browser = await webkit.launch();
@@ -197,14 +294,15 @@ try {
     for (const [name, url, visible, action] of surfaces.filter(([name]) => !selection || selection.test(name))) {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
+      const waitForRequests = action === checkKeyboardArrival ? watchComposerRequests(page) : null;
       const row = { name, errors: [] };
       results.push(row);
       page.on('pageerror', error => row.errors.push(error.message));
       try {
-        await page.goto(origin + url);
+        await page.goto(origin + (typeof url === 'function' ? await url() : url));
         await page.locator('body[data-ready=true]').waitFor();
         await page.locator(visible).first().waitFor();
-        await action?.(page);
+        row.keyboardArrival = await action?.(page, waitForRequests);
         await tick(page);
         row.normal = await page.evaluate(geometry, { width: dimensions.width, guard });
         await page.evaluate(name => document.documentElement.removeAttribute(name), guard);
@@ -232,7 +330,7 @@ try {
         const drawerLocked = name === 'Pipeline & pages' && row.normal.bodyOverflowY === 'hidden';
         const guardWorks = row.normal.guard && row.normal.pageOverflow === 'clip' &&
           (row.normal.bodyOverflow === 'clip' || drawerLocked && row.normal.bodyOverflow === 'hidden');
-        const details = [row.table, row.code, row.outputs, row.sticky, row.pagePan, row.todayControls].filter(Boolean);
+        const details = [row.table, row.code, row.outputs, row.sticky, row.pagePan, row.todayControls, row.keyboardArrival].filter(Boolean);
         row.passed = !row.unguarded.guard && fits(row.unguarded) && fits(row.normal) && (guardWorks || control) &&
           details.every(check => check.passed) && row.errors.length === 0;
         console.log(`${row.passed ? 'PASS' : 'FAIL'} ${name}: ${describe(row.unguarded)}`);
@@ -242,7 +340,7 @@ try {
           }
           for (const edge of row.unguarded.beyond) console.log(`  ${edge.selector} → ${edge.right}px · ${edge.words}`);
           for (const [label, check] of [['table', row.table], ['code', row.code], ['outputs', row.outputs], ['sticky', row.sticky],
-            ['page pan', row.pagePan], ['Today controls', row.todayControls]]) {
+            ['page pan', row.pagePan], ['Today controls', row.todayControls], ['keyboard arrival', row.keyboardArrival]]) {
             if (check && !check.passed) console.log(`  ${label}: ${JSON.stringify(check)}`);
           }
           if (!guardWorks && !control) console.log(`  guard: ${row.normal.guard} · html ${row.normal.pageOverflow} · body ${row.normal.bodyOverflow}`);

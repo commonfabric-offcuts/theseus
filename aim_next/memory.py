@@ -8,6 +8,7 @@ from .dossier_tags import _tag_name
 from .whispers import actor_kind, private_source_refused
 from .memory_transfer import MemoryTransfers
 from .page_tags import PAGE_MARKS
+from .wiki_notes import NOTES_PREFIX, write_page_links
 
 
 MEMORY_SCHEMA = [
@@ -139,6 +140,8 @@ class Memory(MemoryTransfers):
         version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?",
                              (scope["kind"], scope["id"])).fetchone()[0]
         self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
+        if revision > 1:
+            self._signal_wiki_photo_notes(db, item_id, revision)
         return {"item_id": item_id, "owner_scope": scope, "revision": revision,
                 "source_ref": {"kind": "memory", "id": item_id, "revision": revision}, "notebook_version": version}, [
                     {"kind": "memory", "id": item_id, "version": revision},
@@ -164,6 +167,9 @@ class Memory(MemoryTransfers):
                    "SELECT item_id,?,?,?,title,body,attachments,refs,draft,? FROM memory_revisions WHERE item_id=? AND revision=?",
                    (revision, actor, operation_id, int(deleted), item["id"], item["current_revision"]))
         db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision, item["id"]))
+        db.execute("INSERT INTO page_links(item_id,revision,page_id) "
+                   "SELECT item_id,?,page_id FROM page_links WHERE item_id=? AND revision=?",
+                   (revision, item["id"], item["current_revision"]))
         self._refresh_page_tags(db, item["id"])
         result, affected = self._memory_changed(db, item["id"], {"kind": item["scope_kind"], "id": item["scope_id"]}, revision)
         return dict(result, deleted=deleted), affected
@@ -363,6 +369,9 @@ class Memory(MemoryTransfers):
         return title, body, attachments, refs, args.get("draft")
 
     def _command_memory_create(self, db, actor, envelope):
+        item_id = _identifier(envelope['target'].get('item_id'), 'item_id')
+        if item_id.startswith(NOTES_PREFIX):
+            raise Refusal('INVALID_ARGUMENT', 'Open a Wiki Notes page through its Wiki page')
         return self._write_memory(db, actor, envelope, creating=True)
 
     def _command_memory_revise(self, db, actor, envelope):
@@ -406,6 +415,7 @@ class Memory(MemoryTransfers):
         db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft) "
                    "VALUES (?,?,?,?,?,?,?,?,?)", (item_id, revision + 1, actor, envelope["operation_id"], title, body,
                                                    _json(attachments), _json(refs), int(draft)))
+        write_page_links(db, actor, item_id, revision + 1, body)
         # Whoever writes a revision has read it, so their own edit never marks
         # the page changed for them. The write is already its own change.
         db.execute("INSERT INTO memory_reads(actor_id,item_id,revision) VALUES (?,?,?) "
@@ -436,11 +446,13 @@ class Memory(MemoryTransfers):
         return dict(result, read_revision=args["revision"], changed=True), [
             {"kind": "memory_read", "id": item["id"], "version": args["revision"]}]
 
-    def _memory_source(self, db, actor, ref, current=False):
+    def _memory_source(self, db, actor, ref, current=False, *, published=False):
         """One revision of a page. While the page is a draft an agent gets it with no words: no body, attachments or
         evidence (withheld), whichever revision it names, so neither a read, a link nor a quote carries them."""
         item = self._memory_identity(db, actor, ref["id"]) if current else self._memory_ref(db, actor, ref)
         row = db.execute("SELECT * FROM memory_revisions WHERE item_id=? AND revision=?", (ref["id"], ref["revision"])).fetchone()
+        if published and (row is None or row["deleted"] or row["draft"]):
+            raise Refusal("FORBIDDEN", "Choose a published Notebook revision")
         # The page is a draft while its latest revision is marked; an agent is then given its title alone.
         draft_now = bool(db.execute("SELECT draft FROM memory_revisions WHERE item_id=? AND revision=?",
                                     (item["id"], item["current_revision"])).fetchone()[0])
@@ -488,6 +500,34 @@ class Memory(MemoryTransfers):
         offers its pencil. A draft page is listed to an agent with its title and its mark and no words (withheld)."""
         scope = self._memory_scope(db, actor, args.get("owner_scope"))
         return self._memory_item_page(db, actor, scope, args)
+
+    def _view_outcome_knowledge_pages(self, db, actor, args):
+        scope = self._memory_scope(db, actor, {"kind": "workspace", "id": args.get("workspace_id")})
+        limit = _page_size(args)
+        params = {"workspace": scope["id"], "after": args.get("cursor", 0), "limit": limit + 1}
+        current = "CROSS JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+        entries = "FROM memory_items i INDEXED BY scoped_memory_items " + current
+        where = "WHERE i.scope_kind='workspace' AND i.scope_id=:workspace AND r.deleted=0"
+        select = (
+            "SELECT i.id,i.seq,i.current_revision AS revision,substr(r.title,1,256) AS title,"
+            "r.author_id AS author,o.recorded_ms AS edited_ms "
+        )
+        operation = "LEFT JOIN operations o ON o.actor_id=r.author_id AND o.id=r.operation_id "
+        rows = db.execute(select + entries + operation + where +
+                          " AND i.seq>:after ORDER BY i.seq LIMIT :limit", params).fetchall()
+        answer = {"instance_id": self.instance_id, "workspace_id": scope["id"],
+                  "reader_may_write": self._reader_may_write(db, actor, "workspace", scope["id"])}
+        if "recent_id" in args:
+            if "cursor" in args:
+                raise Refusal("INVALID_ARGUMENT", "Read a recently created page with the first page")
+            recent_id = _identifier(args["recent_id"], "recent_id")
+            # The primary key finds one exact page. Its scope and deletion guard match the list.
+            recent = db.execute(select + "FROM memory_items i " + current + operation + where + " AND i.id=:recent_id",
+                                dict(params, recent_id=recent_id)).fetchone()
+            answer["recent"] = dict(recent) if recent else None
+        if "cursor" not in args:
+            answer["total"] = db.execute("SELECT count(*) " + entries + where, params).fetchone()[0]
+        return _bounded_page(answer, rows, limit, dict, "seq")
 
     def _view_topic_pages_by_tag(self, db, actor, args):
         self._tag_reader(db, actor)

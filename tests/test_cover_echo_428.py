@@ -3,6 +3,7 @@ from __future__ import annotations
 """Cover write descriptions use the original CLI request and Core receipt."""
 
 import json
+import shlex
 from pathlib import Path
 from unittest import mock
 
@@ -11,10 +12,17 @@ from test_agent_verbs import AgentVerbCase
 from test_source_item_covers import Fixture as SourceCoverFixture
 
 
+MISSING = "TLDR_MISSING: add --stands: one sentence the reader needs first\n"
+LONG = "TLDR_LONG: keep the first sentence of --stands to 160 characters\n"
+
+
 class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
-    def write(self, root, *options):
+    def write(self, root, *options, warning=None):
         code, output, error = self.run_cli("cover", root, "--nature", "Tracking", *options)
-        self.assertEqual((code, error), (0, ""), (output, error))
+        if warning is None:
+            stands = options[options.index("--stands") + 1] if "--stands" in options else None
+            warning = "" if stands else MISSING
+        self.assertEqual((code, error), (0, warning), (output, error))
         return output
 
     def test_named_fields_and_committed_item_stages_use_the_existing_round_trip(self):
@@ -74,9 +82,10 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertNotIn(": checks,", output)
         self.assertNotIn("header has", output)
 
-        waiting = self.write(root, "--waits", "Choose a time?", "--default", "Tomorrow")
+        source = self.post("Review time", actor="agent-a", reply_to=root)
+        waiting = self.write(source, "--waits", "Choose a time?", "--default", "Tomorrow", warning="")
         self.assertNotIn("warning: no next step", waiting)
-        payload = self.write(root, "--no-waits", "--payload", "Draft review", "--from", root)
+        payload = self.write(root, "--no-waits", "--payload", "Draft review", "--from", root, warning="")
         self.assertNotIn("warning: no next step", payload)
 
     def test_loose_tracks_and_box_boundaries_match_the_page_blocks(self):
@@ -116,10 +125,12 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
                     text = "\n".join(example["markdown"])
                     field = example["field"]
                     options = ["--" + field, text]
+                    source = root
                     if "open_wait" in example:
                         wait = example["open_wait"]
                         options.extend(("--waits", wait["text"], "--default", wait["default"]))
-                    output = self.write(root, *options)
+                        source = self.post(wait["text"], actor="agent-a", reply_to=root)
+                    output = self.write(source, *options)
                     echoes = [line.strip() for line in output.splitlines()
                               if ": strip" in line or ": bars" in line]
                     expected = example["shape"]
@@ -130,11 +141,54 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
                     )
                     self.assertEqual(stored, text)
 
+    def test_reply_suggests_stands_only_for_covers_without_a_summary(self):
+        root = self.post("Plan a route")
+        self.file("Check the trails", root)
+        steps = ["--now", "Current step", "--next", "Next step"]
+        summary = ["--stands", "One plain-English sentence on where this stands"]
+
+        def suggestion(revision, flags):
+            code, output, error = self.run_cli("reply", root, "--without-quote", "Checking the cover hint.",
+                                               "Progress update. The trail survey is underway.")
+            self.assertEqual(code, 0, (output, error))
+            command, = [line.split("update the cover with ", 1)[1] for line in output.splitlines()
+                        if "update the cover with " in line]
+            words = shlex.split(command)
+            self.assertEqual(words, ["aim-next", "cover", root, "--expected", str(revision), *flags])
+            return words[1:]
+
+        # A linked item projects a cover even before anyone writes it.
+        first = suggestion(0, steps + summary + ["--nature", "Tracking"])
+        code, output, error = self.run_cli(*first)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("stands: " + summary[1], output)
+        suggestion(1, steps)
+        self.write(root, "--stands", "")
+        suggestion(2, steps + summary)
+
+    def test_cover_tip_follows_the_saved_summary_on_step_updates(self):
+        root = self.post("Choose a route")
+        tip = "--stands 'One plain-English sentence for people'"
+        output = self.write(root, "--now", "Survey", "--next", "Choose a route")
+        self.assertIn(tip, output)
+        code, output, error = self.run_cli("cover", root, "--next", "Review")
+        self.assertEqual((code, error), (0, MISSING), output)
+        self.assertIn(tip, output)
+        code, output, error = self.run_cli("cover", root)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertNotIn(tip, output)
+        self.write(root, "--stands", "Two trails are open.")
+        code, output, error = self.run_cli("cover", root, "--now", "Compare", "--next", "Decide")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("stands: Two trails are open.", output)
+        self.assertNotIn(tip, output)
+        self.assertIn(tip, self.write(root, "--stands", ""))
+
     def test_json_prints_the_same_read_and_write_receipts(self):
         root = self.post("Read the exact cover receipt")
         text = "- [x] Done"
         code, output, error = self.run_cli("--json", "cover", root, "--nature", "Tracking", "--what", text)
-        self.assertEqual((code, error), (0, ""))
+        self.assertEqual((code, error), (0, MISSING))
         read, written = map(json.loads, output.splitlines())
         self.assertIsNone(read["cover"])
         self.assertTrue(written["result"]["changed"])
@@ -143,38 +197,38 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
 
     def test_heading_warnings_describe_the_saved_stands_without_changing_it(self):
         root = self.post("Check the cover heading")
-        long_warning = ("Keep it to one sentence under 140; the page bolds only the first. "
-                        "Put the rest in --what, --how or --log")
-        short_warning = "Say where it stands in a sentence"
-        at_limit = "The cover is " + "é" * 127
-        for stands, expected in (
-            ("The route is ready.", []),
-            (at_limit, []),
-            (at_limit + "é", [long_warning]),
-            ("**The route is ready.**\nThe map still needs review.", [long_warning]),
-            ("The report says “The route is ready.” The map still needs review.", [long_warning]),
-            ("Read [the finished map](https://example.test/a.long.path).", []),
-            ("Nearly ready.", [short_warning]),
-            ("", [short_warning]),
+        at_limit = "The cover is " + "é" * 146 + "."
+        for stands, warning in (
+            ("The route is ready.", ""),
+            (at_limit, ""),
+            (at_limit[:-1] + "é.", LONG),
+            ("> " + at_limit, ""),
+            ("> " + at_limit[:-1] + "é.", LONG),
+            ("**The route is ready.**\n" + "More details " * 20 + "follow.", ""),
+            ("The report says “The route is ready.” The map still needs review.", ""),
+            ("Read [the finished map](https://example.test/a.long.path).", ""),
+            ("Nearly ready.", ""),
         ):
             with self.subTest(stands=stands):
-                output = self.write(root, "--stands", stands, "--now", "Review the words")
-                warnings = [line.removeprefix("  warning: ") for line in output.splitlines()
-                            if line.startswith("  warning: ")]
-                self.assertEqual(warnings, expected)
+                self.write(root, "--stands", stands, "--now", "Review the words", warning=warning)
                 cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
-                self.assertEqual(cover["stands"], stands or None)
+                self.assertEqual(cover["stands"], stands)
 
-        self.write(root, "--stands", "Ready")
-        self.assertNotIn(short_warning, self.write(root, "--next", "Review the map"))
+    def test_missing_summary_warns_on_partial_writes_and_reads_silently(self):
+        root = self.post("Check an unwritten heading")
+        output = self.write(root, "--now", "Review the words", warning=MISSING)
+        self.assertIn("wrote the cover", output)
+        self.assertEqual(self.run_cli("cover", root)[2], "")
+        self.write(root, "--settled", "The route is ready.", warning="")
+        self.write(root, "--next", "Print the map", warning="")
+        self.write(root, "--settled", "", warning=MISSING)
 
     def test_clearing_the_only_heading_warns_when_the_cover_disappears(self):
         root = self.post("Check a cover with only a heading")
         self.write(root, "--stands", "The route is ready.")
-        output = self.write(root, "--stands", "")
+        output = self.write(root, "--stands", "", warning=MISSING)
         self.assertIn("wrote the cover", output)
         self.assertIn("no cover on the dossier", output)
-        self.assertIn("warning: Say where it stands in a sentence", output)
         saved = self.store.view("owner", "dossier_cover", {"message_id": root})
         self.assertIsNone(saved["cover"])
         self.assertEqual(saved["nature"], "Tracking")

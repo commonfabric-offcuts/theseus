@@ -70,21 +70,71 @@ passages and Notebook Display pages/cards render these references. `~/` and
 `file:` destinations are copied as written, without resolving a filesystem
 path.
 
+## Links in Wiki facts
+
+Wiki fact text and values show bare web addresses and authored web and
+Theseus links. A link keeps its own label, even if the label or address
+contains a marked page name. Outside links, page names still work as before.
+Activate the surrounding text to inspect the fact. A fact made up entirely
+of links has a separate **View fact** button. The stored text keeps its
+original spelling for editing.
+
 ## Written query links and topic names
 
-Use `aim-next link MESSAGE`, `aim-next link TOPIC` or `aim-next note link PAGE`
-to copy Markdown with the destination's name. The read-only
+Use `aim-next link ID` to copy Markdown for a message, topic, Notebook page,
+Wiki, Wiki page, or fact. Add `--url-only` to print just the address. The read-only
 `internal_link` view takes `{kind, id, revision?}` and returns `{link, title}`.
-The kinds are `topic`, `message` and `page`. A revision applies to a page.
-It uses the same access rules as opening the destination.
+The kinds are `topic`, `message`, `page`, `wiki`, `wiki_page`, and `fact`. Only a Notebook
+page (`page`) takes a revision. `aim-next note link PAGE` also supports Notebook
+revisions.
 
-On send and edit, Core checks named links and bare web addresses to internal
-places for the writer and recipients. It stores a root query written as `/?…` in the
-portable `?…` form. An invalid or unreadable destination refuses the write
-with `LINK_UNOPENABLE`. A refusal names a recipient who cannot open a
-destination the writer can read. Core recognizes the configured listener
-origins in the browser and CLI. Outside URLs are kept as written without a
-network request. Use portable queries when linking within the instance.
+The read-only `id_links` view takes `{ids: [...]}` with up to 50 distinct
+spellings. Use `m-`, `t-`, `n-`, `wiki-`, `kp-`, or `k-` followed by 8 to 32
+lowercase hexadecimal digits. Malformed inputs and oversized batches receive
+`INVALID_ARGUMENT`. The result contains `instance_id` and an `items` list in
+first-seen order. Each row has the original `id`, its `full_id`, and the
+`kind`, `link`, and `title` used by `internal_link`. Repeated spellings appear
+once. Core removes duplicates and checks the distinct count before opening
+the read transaction. The full ID and its abbreviations are distinct spellings.
+
+Core checks a full ID directly. For an abbreviation it reads at most two
+matching keys in that kind's index. Only a unique match proceeds to the
+same access check as a full ID. Missing, ambiguous, and unreadable IDs
+all leave no row, including when only one of two matches is readable.
+
+Wiki Home uses `?topic=TOPIC&wiki=WIKI`. A Wiki page uses
+`?topic=TOPIC&wiki=WIKI&page=PAGE`. The topic must own the Wiki, and an
+explicit page address must name one of its current pages. For a page with
+multiple Wiki memberships, Core picks a readable current Wiki in the page's
+origin topic first, then its origin outcome, then the lowest Wiki ID among
+the remaining memberships. The reader needs access to the Wiki and the
+page's own outcome. Retired pages and pages with no readable current Wiki
+refuse link generation. Restoring a page makes its existing address usable
+again.
+
+To check an exact Wiki route, pass `topic_id` with kind `wiki`, or both
+`topic_id` and `wiki_id` with kind `wiki_page`. A readable current destination
+returns the canonical address and its title. Core returns `PAGE_RETIRED` only
+for a retired page after confirming access to its origin and its membership
+in the named, readable Wiki. Unknown, unrelated and unreadable destinations
+return `FORBIDDEN`. These refusals carry no page title or facts.
+
+On send and edit, Core checks that the writer can open named links and bare
+web addresses to internal places. People can share such links in a topic with
+other readers. Each reader needs their own access to open the destination.
+
+For an agent's public message, Core checks the explicit addressees. For an
+unaddressed agent message, Core checks the active subscribers. An edit uses
+the original addressed deliveries. If there were none, it uses the original
+subscription deliveries whose readers are still active in the same
+participation epoch. An agent's whisper checks its private recipient.
+Delegated sends use the writer's kind to select the rule.
+
+Core stores a root query written as `/?…` in portable `?…` form. An invalid
+destination or one that a required reader cannot open refuses the write
+with `LINK_UNOPENABLE`. The refusal names the recipient when the writer can
+open the destination. Core recognizes the configured listener origins in the
+browser and CLI. Outside URLs stay as written without a network request.
 
 An explicit link such as `[The smoke checks](?topic=Landing&page=n-…)`
 opens here. Targets starting with `?` or `/?` use the same in-place navigation
@@ -111,22 +161,45 @@ where it opens, even if the written topic label is stale. Revision, message
 and oldest-unread route rules still apply. Id-based links keep working;
 Copy Link continues to produce full addresses with ids.
 
-## Topics named in a message
+## IDs in a message
 
-A topic's id standing on its own in a message's words (`t-` and 32 lowercase
-hex digits, as Theseus makes them) is a link that shows the topic's name and
-opens it, by pointer, keyboard or touch. A link to a topic, written as its
-address, shows the topic's name too, and a link to a message shows
-"Message in" and its topic's name. The words it stands for stay the link's
-title, and a selection in the Reader counts and quotes them, not the name: a
-quote holds the source's own words, with a link a selection only partly
-covers taken whole.
+Write a complete ID or its prefix with 8 to 32 lowercase hexadecimal digits.
+An ID stands alone between spaces or punctuation, including parentheses.
+A letter, digit or dash touching either end prevents a match. An ID inside
+code, a web address or an authored Markdown link keeps its original role.
 
-The name comes from what the page already holds (the open topic, the topic
-list) or else from one read of the topic, kept for the page; a read that
-fails is tried again the next time a message names it. A bare id the reader
-cannot see, or that names no topic, stays plain words; an address stays a link
-showing its address.
+A reply or folded preview checks the original text before shortening it.
+A link must match the complete ID at the same place in that text. When
+the available excerpt might end inside code or a link label, IDs in that
+span stay plain until the missing text is available.
+
+A bare ID stays plain text until the reader can open it. Core resolves
+distinct spellings together with the background `id_links` read, up to 50
+per request. The page shares pending reads and remembers the result for
+each spelling, including an omitted result. Missing, ambiguous and
+unreadable spellings stay plain. After a failed request the next drawing
+can retry. Starting a new session cancels outstanding lookups and clears
+the previous reader’s results. If the answer arrives while the ID is
+selected, the name appears after the reader clears the selection.
+
+| Prefix | What the link shows |
+| --- | --- |
+| `m-` | The named dossier’s name for its opening message, otherwise “Message in” and the topic title |
+| `t-` | Topic title |
+| `n-` | Notebook page title |
+| `wiki-` | Wiki name |
+| `kp-` | Wiki page name |
+| `k-` | Fact subject |
+
+The link opens in place by pointer, keyboard or touch. Its title holds the
+written ID. Copying or quoting a selection in the message card or Reader
+uses the original spelling, even when the selection covers only part of the
+displayed name.
+
+A web address for a topic still shows the topic name when known. A message
+address shows “Message in” and the topic name. This name comes from the
+open topic, the topic list or a background topic read kept for the page.
+An unknown address remains a link showing its address.
 
 ## A message's link
 
@@ -149,6 +222,16 @@ A copied link names the instance's tailnet origin when it has one (the
 bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
+
+## Waiting on you
+
+On the outcome page, a Waiting on you title and its Open action link to
+`?topic=T&message=M&land=cover`, where M is the Ask, even when it is a reply.
+The feed folds that dossier for this visit and focuses the Ask on its cover,
+or its visible card if there is no cover row for that Ask.
+The reader's saved fold stays unchanged. If the Ask has been answered in
+the meantime, the link still goes to the dossier without opening the Reader.
+The topic name beneath the title opens the topic itself.
 
 ## A topic's oldest unread message
 
@@ -197,11 +280,16 @@ message's words opens here as well.
 ## A message's menu
 
 Every message on the topic page has a ⋯ button on its bar, the one bar that
-shows over a lit message (docs/interaction.md), beside 👍 and Reply. It opens a
+shows over a lit message (docs/interaction.md), beside Pin when available. It opens a
 short menu, and a right-click anywhere on a message (its card, or a folded
 message's line) opens the same menu where the pointer is; on a link or a
 selection the browser's own menu stays. On a phone a tap lights the message
-and the bar's ⋯ is one more tap. The items:
+and the bar's ⋯ is one more tap. Reply, Edit and Ask for update address that
+message. Star changes only its own star, even on a dossier's opening message.
+Open in Reader reads the message. Quote in starts a new dossier here or a
+new topic from that message. Only a joined message offers a direct Split back
+out. On a reply, File its dossier to wiki… (⌥K) names the containing dossier
+in the filing sheet before confirmation. Other message actions include
 
 - Copy Link puts the message's link on the clipboard, naming the message's
   own topic (in the Reader, a message from another topic names that one), and the ⋯ says
@@ -212,21 +300,27 @@ and the bar's ⋯ is one more tap. The items:
   someone else. Mark read places the New line afresh, as the Reader's button
   does. A card never opened may have a mark the page has not seen; a refusal
   that names its revision is answered once more at it.
-- Edit, on a message of the person's own, for people only, while the topic
-  can be read and its outcome is not reached. It opens the Reader on the
-  message in its edit mode, as Edit page hands a Notebook page to its sheet:
-  the message's words in a field, with Save (⌘ Return) and Cancel; the reply
-  beside it is left as it is. Saved, cancelled or left with Escape, the Reader
-  closes and the focus goes back to the message's card. Everyone sees the new
-  words marked "Edited" (docs/message-edit.md).
+- Edit, on a message of the person's own while the topic can be read and its
+  outcome is not reached. The message opens for editing in place. Everyone
+  sees the new words marked "Edited" (docs/message-edit.md).
 
-The Reader's header uses the same message-action list as the feed (861),
-including Star/Unstar, Archive/Bring back and Rename on a loaded dossier's
-first message. Both offer Start a topic from this, Add to pipeline and Start
-a new dossier. The latter quotes the full message and its link in the existing
-New message composer; in the Reader it also moves the reply text and its
-effective audience, only when both drafts can safely make that move. The feed alone adds its arrangement actions
-and Show full message; the Reader alone adds Quote selection and layout.
+For an unfinished dossier, Mark done (⇧⌘→) follows Close or Put away
+in the card menu. It applies to the whole dossier, even on a reply. A
+floating card keeps Mark done when its dossier leaves the feed. A
+right-click on a floating dossier window’s header opens the dossier menu,
+including Archive, Trash, Tags, moves and the picker for joined sources.
+Tab and Window open the dossier link and close just that floating window.
+The card inside still has its own message menu.
+
+An expanded dossier or cover pin offers Mark done in Pin actions, after
+Ask for update when present. Marking the dossier done keeps the pin.
+Undo restores the dossier’s previous place. Unpin remains separate.
+
+The Reader’s ⋯ keeps dossier settings out of the message menu, even
+on an opening. Start a new dossier quotes the full message and its link in
+the existing New message composer. In the Reader it also moves the reply text and its
+effective audience, only when both drafts can safely make that move. The feed
+offers Show full message. The Reader adds Quote selection and layout.
 Edit on the person's own message turns the Reader to its edit mode in
 place, and back to the message when it ends, the focus on its ⋯.
 The Reader offers Wide layout or Stacked layout where the
@@ -245,8 +339,8 @@ they were. One meaning keeps one glyph in every menu (`web/glyphs.mjs`): an item
 that does what a button on the page does takes that button's own drawing, so
 Move below More shows the Reader's archive tray, and Edit, Edit page and Rename
 the pencil of the topic's New message, Open its record the box with an
-arrow of the Notebook sheet's Open as a full page, and Reply to the first
-message, in a dossier's title bar ⋯ on a phone, the title bar's Reply. The rest are drawn once, in
+arrow of the Notebook sheet's Open as a full page. Reply appears first in the
+dossier menu and uses the title bar's Reply glyph. The rest are drawn once, in
 the same style; tests/menu_glyphs.mjs lists the glyph of every item by its
 words, in every state the item has, and the approved drawing of every glyph.
 The checks read what each glyph draws, not only its name: a drawing changed or
@@ -258,12 +352,12 @@ fail. A menu item that names no glyph, or one nothing draws, opens no menu.
 
 A click or tap outside a modal pop-up, on its backdrop, closes it the way its
 × and Escape do (`web/dismiss.mjs`). The Reader, Topic settings and the
-version review all close this way. For the Reader that close keeps the
+Check recovery dialog all close this way. For the Reader that close keeps the
 unsent writing, quotes and images, waits while a save is running, returns the
 focus to what opened it, and never sends; when the close is refused (an image
 still being chosen, or writing this device could not keep) the Reader stays
-open and says why. The version review closes as Keep both for now does, and
-Topic settings as its ✕ does, giving the focus back to the menu’s control. On a phone
+open and says why. Check recovery returns focus to its opener, just as Close
+does. Topic settings returns focus to the menu’s control. On a phone
 the Reader and Topic settings fill the screen, so nothing is outside them. The
 color picker, which is not modal, already closes on a press outside it.
 

@@ -1,9 +1,11 @@
 import { followsRailMenuPress } from './menu-door.mjs';
 import { writing } from './pane-keys.mjs';
+import { flashAttention } from './reveal.mjs';
 
 const DOSSIER_SELECTION_LIMIT = 100;
 const ROWS = [
   ['button[data-open-dossier]', 'openDossier', 'open'],
+  ['#done-panel .shelf-dossier', 'id', 'done'],
   ['.archive-shelf-row .shelf-dossier', 'id', 'archived'],
   ['a[data-page-id]', 'pageId', 'notebook'],
   ['a[data-rail-image]', 'railImage', 'images'],
@@ -13,7 +15,8 @@ const ROWS = [
 const ROW = ROWS.map(([selector]) => selector).join(', ');
 const COUNTERS = {
   open: '.things-sec[data-key=dossiers] .sum',
-  archived: '.archive-shelf-head .archive-shelf-count',
+  done: '.shelf-topics-done-toggle .archive-shelf-count',
+  archived: '.shelf-archive-toggle .archive-shelf-count',
   notebook: '.things-sec[data-key=notebook] .sum',
   images: '.things-sec[data-key=images] .sum',
   previews: '.things-sec[data-key=previews] .sum',
@@ -22,13 +25,15 @@ const LINK_NOUNS = { notebook: 'Notebook page', images: 'file', previews: 'link'
 const DOSSIER_ROW = ROWS.filter(([, , section]) => !LINK_NOUNS[section]).map(([selector]) => selector).join(', ');
 const phoneRails = new WeakMap();
 
+export const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
+
 export function dossierRailRow(target) {
   const row = target?.closest?.(DOSSIER_ROW);
   return row?.closest('#things') ? row : null;
 }
 
 export function phoneRailSelection(anchor) {
-  const selection = phoneRails.get(anchor?.closest?.('#things'));
+  const selection = phoneRails.get(anchor?.closest?.('#things, .knowledge-resources'));
   return selection?.phone() && anchor.isConnected && selection.target({ target: anchor }) ? selection : null;
 }
 
@@ -74,6 +79,16 @@ export class DossierSelection {
       this.paintPhone = paintPhone;
       phoneRails.set(host, this);
     }
+  }
+
+  moveTo(host) {
+    if (host === this.host) return;
+    this.clear(true);
+    if (this.phone) {
+      phoneRails.delete(this.host);
+      phoneRails.set(host, this);
+    }
+    this.host = host;
   }
 
   get limit() { return this.offeredLimit() ?? DOSSIER_SELECTION_LIMIT; }
@@ -146,7 +161,7 @@ export class DossierSelection {
     }
     if (!row) return;
     consume(event);
-    if (event.shiftKey) {
+    if (event.shiftKey && !(event.metaKey && target.section === 'open')) {
       const anchor = LINK_NOUNS[target.section] ? this.keyboardAnchor ?? this.pressed : this.pressed;
       this.range(target, row.key, anchor, rows);
     }
@@ -301,7 +316,8 @@ export class DossierSelection {
       const selected = String(this.ids.has(itemFor(el).id));
       if (el.getAttribute('aria-selected') !== selected) el.setAttribute('aria-selected', selected);
     }
-    const counter = this.host.querySelector(COUNTERS[this.section]);
+    const counter = this.host.querySelector(COUNTERS[this.section]) ??
+      this.host.closest?.('.knowledge-materials')?.querySelector('.knowledge-resource-count');
     if (this.counter !== counter) {
       this.counter?.removeAttribute('data-dossier-selection-count');
       this.counter = counter;

@@ -40,7 +40,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertGreater(before["unread"], 0)
         self.assertEqual(before["placement"], {"observed_through": seq, "through": None,
                                               "aside_revision": 0, "aside_keep": False, "trash_revision": 0,
-                                              "order_key": self.position(root)["order_key"]})
+                                              "place_revision": 0, "order_key": self.position(root)["order_key"]})
         self.committed(place(before, through=seq, keep=True))
         quiet = row()
         self.assertTrue(quiet["kept"])
@@ -72,7 +72,7 @@ class KeptStarredDossiersCase(StackCase):
         order = self.position(root)
         self.archive(root)
         self.archive(archived)
-        expected = {"open": 2, "archived": 1, "open_dossiers": 3}
+        expected = {"open": 2, "archived": 1, "done": 0, "open_dossiers": 3}
         for view, lookups in (("topic_dossiers", 1), ("topic_dossier_counts", 0),
                               ("topic_open_dossiers", 1), ("dossier_archive", 1)):
             # The feed shares the star lookup with its stack positions. The
@@ -117,12 +117,12 @@ class KeptStarredDossiersCase(StackCase):
         self.assertFalse(any(row.get("kept") for row in other["items"]))
         self.archive(root, "agent-a")
         self.assertEqual(self.ids(self.read("dossier_archive", "agent-a"), field="message_id"), [root])
-        self.assertEqual(self.read("topic_open_dossiers")["counts"], expected)
+        self.assertEqual(self.read("topic_open_dossiers")["counts"], dict(expected, trashed=0))
 
     def test_quiet_work_preserves_the_archive_and_only_relevant_replies_return_it(self):
         for starred in (False, True):
-            for addressed, answers_owner in ((True, False), (False, True), (False, False)):
-                with self.subTest(starred=starred, addressed=addressed, answers_owner=answers_owner):
+            for intent in ("ask", "tell", "reply"):
+                with self.subTest(starred=starred, intent=intent):
                     root = self.post("A dossier from an agent")
                     own = self.post("A note from the reader", actor="owner", reply_to=root)
                     if starred:
@@ -130,6 +130,11 @@ class KeptStarredDossiersCase(StackCase):
                     self.archive(root)
                     before = self.position(root)
                     self.post("Quiet agent coordination", reply_to=root, addressees=["agent-b"], intent="tell")
+                    location = "topic_open_dossiers" if starred else "dossier_archive"
+                    id_field = "root_id" if starred else "message_id"
+                    quiet_row = next(row for row in self.read(location)["items"] if row[id_field] == root)
+                    self.assertEqual(quiet_row["unread"], 0)
+                    self.post("Undirected progress for the topic", reply_to=root)
                     cover_revision = self.acts(root)["cover_revision"]
                     self.committed(self.command("stack.cover", {"stands": "The agent updated the cover."},
                                                {"message_id": root}, {"cover_revision": cover_revision}, actor="agent-a"))
@@ -143,14 +148,16 @@ class KeptStarredDossiersCase(StackCase):
                     self.assertEqual(root in rail, starred)
                     if starred:
                         self.assertTrue(rail[root]["kept"])
-                    shelf = self.ids(self.read("dossier_archive"), field="message_id")
+                        self.assertEqual(rail[root]["unread"], 1)
+                    shelf = {row["message_id"]: row for row in self.read("dossier_archive")["items"]}
                     self.assertEqual(root in shelf, not starred)
+                    if not starred:
+                        self.assertEqual(shelf[root]["unread"], 1)
 
-                    recipient = {"addressees": ["owner" if addressed else "agent-b"], "intent": "tell"}
-                    if not (addressed or answers_owner):
-                        recipient = {}
-                    self.post("A message that matters to the reader",
-                              reply_to=own if answers_owner else root, **recipient)
+                    if intent == "reply":
+                        self.post("An answer to the reader's note", reply_to=own)
+                    else:
+                        self.post("A message naming the reader", reply_to=root, addressees=["owner"], intent=intent)
                     self.post("A newer quiet agent reply", reply_to=root, addressees=["agent-b"], intent="tell")
                     self.assertFalse(self.position(root)["below"])
                     self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
@@ -181,9 +188,9 @@ class KeptStarredDossiersCase(StackCase):
         star = self.post("A remembered reply", reply_to=root)
         self.committed(self.star(star))
         self.archive(root)
-        self.post("My own follow-up leaves it kept", actor="owner", reply_to=root)
+        own = self.post("My own follow-up leaves it kept", actor="owner", reply_to=root)
         self.assertTrue(next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)["kept"])
-        self.post("A visible reply brings it back", reply_to=root)
+        self.post("A reply to the reader brings it back", reply_to=own)
         self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
         self.assertFalse(next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root).get("kept"))
         self.assertNotIn("open_dossiers", self.read("topic_dossier_counts")["counts"])
@@ -196,7 +203,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertEqual((after["through"], after["aside_revision"]), (before["through"], before["aside_revision"]))
         self.assertEqual(self.ids(self.read("dossier_archive"), field="message_id"), [root])
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1, "done": 0})
 
     def test_unsending_the_only_starred_message_reclassifies_the_archive(self):
         root = self.post("A dossier with private reading acts")
@@ -219,7 +226,7 @@ class KeptStarredDossiersCase(StackCase):
 
         self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
         rail = self.read("topic_open_dossiers")
-        self.assertEqual(rail["counts"], {"open": 1, "archived": 0, "open_dossiers": 2})
+        self.assertEqual(rail["counts"], {"open": 1, "archived": 0, "done": 0, "trashed": 0, "open_dossiers": 2})
         row = next(row for row in rail["items"] if row["root_id"] == root)
         self.assertTrue(row.get("kept"))
         self.assertFalse(row["starred"])
@@ -242,7 +249,7 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root, revision=1)
         self.assertFalse(self.acts(root).get("aside_keep"))
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1, "done": 0})
 
     def test_an_eligible_reply_or_ask_returns_a_hidden_dossier(self):
         for intent in ("tell", "ask"):
@@ -250,9 +257,11 @@ class KeptStarredDossiersCase(StackCase):
                 root = self.post(f"Hidden until a new {intent}")
                 self.saved_hide(root)
                 self.post("A quiet coordination reply", reply_to=root, addressees=["agent-b"], intent="tell")
+                self.post("An undirected update", reply_to=root)
                 self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
                 kept = {row["root_id"]: row for row in self.read("topic_open_dossiers")["items"]}
                 self.assertTrue(kept.get(root, {}).get("kept"))
+                self.assertGreater(kept[root]["unread"], 0)
 
                 self.post("A reply for the reader", reply_to=root, addressees=["owner"], intent=intent)
                 self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
@@ -272,4 +281,4 @@ class KeptStarredDossiersCase(StackCase):
         self.assertTrue(result["changed"])
         self.assertFalse(self.acts(root).get("aside_keep"))
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1, "done": 0})

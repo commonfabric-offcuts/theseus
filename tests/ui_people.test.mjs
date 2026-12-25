@@ -3,6 +3,21 @@ import { actorChoice } from '../web/actor-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PeoplePanel, bindNameField, fillNames, nameEntered, markReach, readDirectory, readMembers, listWords, paintAddress } from '../web/people.mjs';
+import { parseRoute, routeHref, routeKey } from '../web/topic-navigation.mjs';
+
+test('People links can name one person and keep the untargeted directory link', () => {
+  const url = query => new URL(query, 'http://localhost');
+  const directory = { kind: 'people' };
+  const person = { kind: 'people', person: 'person/☀&id' };
+  assert.equal(routeHref(directory), '?people');
+  assert.deepEqual(parseRoute(url(routeHref(directory))), directory);
+  assert.equal(routeHref(person), '?people&person=person%2F%E2%98%80%26id');
+  assert.deepEqual(parseRoute(url(routeHref(person))), person);
+  assert.notEqual(routeKey(directory), routeKey(person));
+  for (const query of ['?people&person=', '?people&person=a&person=b', '?people&person=a&team=w1', '?people=x&person=a']) {
+    assert.throws(() => parseRoute(url(query)), /incomplete or ambiguous/);
+  }
+});
 
 class Element {
   constructor(tag) {
@@ -11,7 +26,11 @@ class Element {
     this.style = new Map();
     this.style.setProperty = this.style.set.bind(this.style);
   }
+  get ownerDocument() { return globalThis.document; }
+  get textContent() { return (this.words ?? '') + this.children.map(child => child.textContent ?? child).join(''); }
+  set textContent(words) { this.words = words; this.children = []; }
   getBoundingClientRect() { return { width: 300 }; }
+  addEventListener() {}
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
   append(...nodes) { for (const node of nodes) { if (node instanceof Element) { node.detach(); node.parentNode = this; } this.children.push(node); } }
   detach() { if (this.parentNode) { const list = this.parentNode.children; list.splice(list.indexOf(this), 1); this.parentNode = null; } }
@@ -40,7 +59,7 @@ function dom(t) {
   const previous = globalThis.document;
   const listeners = new Map();
   let pointerTarget;
-  globalThis.document = { createElement: tag => new Element(tag),
+  globalThis.document = { body: new Element('body'), createElement: tag => new Element(tag),
     elementFromPoint: () => pointerTarget,
     addEventListener: (name, fn) => { const group = listeners.get(name) ?? []; group.push(fn); listeners.set(name, group); },
     emit: (name, event) => { if (name === 'pointerup') pointerTarget = event.target; for (const fn of listeners.get(name) ?? []) fn(event); } };
@@ -263,6 +282,37 @@ test('confirmed topic adds leave the picker before a delayed roster read and bot
   assert.deepEqual(sent, ['sara', 'smarter-agent']);
   panel.clearTopicUndo();
 });
+test('a topic reader can add through the picker without gaining Remove or Undo', async t => {
+  dom(t);
+  const host = new Element('div'), added = [], removed = [];
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  const candidate = { id: 'sara', name: 'Sara' };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [candidate],
+    add: async id => {
+      added.push(id);
+      return { status: 'committed', result: { version: 2 } };
+    },
+    remove: id => removed.push(id),
+    topicAdd: { title: () => 'Release work', showAll() {} } });
+  panel.paint(people(['owner']), false, 1, true);
+  assert.equal(panel.opener.parentNode, panel.chips);
+  panel.toggle(true);
+  await panel.choices.children[0].onclick();
+  assert.deepEqual(added, ['sara']);
+  assert.deepEqual([...panel.removers.keys()], []);
+  assert.equal(panel.topicUndo, undefined);
+  assert.equal(await panel.changeTopic(candidate, false), false);
+  assert.deepEqual(removed, []);
+  panel.paint();
+  assert.equal(panel.row.hidden, false);
+  panel.paint(people(['owner', 'sara']), true, 2, true);
+  assert.ok(panel.removers.has('sara'));
+  panel.paint(people(['owner', 'sara']), false, 3, true);
+  assert.equal(panel.row.hidden, false);
+  assert.equal(panel.removers.size, 0);
+});
+
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);
 const field = host => host.find(node => node.tag === 'input');
@@ -344,7 +394,7 @@ test('only a reader who may change the people gets remove buttons and "+ Add", a
   assert.deepEqual([chips(host), removable(host), opener(host), row(host).hidden], [['fable', 'tony'], [], undefined, true]);
   panel.paint(people(['fable', 'tony']), true);
   assert.deepEqual(removable(host), ['Remove fable']);
-  assert.deepEqual([opener(host).title, opener(host).attributes['aria-expanded'], row(host).hidden], ['Add to team', 'false', true],
+  assert.deepEqual([opener(host).getAttribute('aria-label'), opener(host).attributes['aria-expanded'], row(host).hidden], ['Add to team', 'false', true],
     'the people who can be added wait behind "+ Add"');
   assert.equal(host.find(node => node.tag === 'button' && node.textContent === 'Add'), undefined, 'there is no Add button');
   opener(host).onclick();
@@ -364,7 +414,7 @@ test('"+ Add" offers the people not yet in as names tapped once, narrowed by the
   opener(host).onclick();
   assert.equal(opened.length, 1, 'opening reads who can be added');
   assert.deepEqual(offered(host), ['Fable', 'AIM Core'], 'everyone not here, each once');
-  assert.deepEqual([offer(host, 'fable').attributes['aria-pressed'], offer(host, 'fable').title], ['false', 'Fable']);
+  assert.deepEqual([offer(host, 'fable').attributes['aria-pressed'], offer(host, 'fable').textContent], ['false', 'Fable']);
   field(host).value = 'core'; field(host).oninput();
   assert.deepEqual(offered(host), ['AIM Core'], 'the filter matches a name as well as an id');
   field(host).value = ' @AIM-core'; field(host).oninput();
@@ -411,7 +461,7 @@ test('a repaint that offers the same names keeps their buttons, so a tap across 
   assert.deepEqual([offer(host, 'fable'), offered(host)], [pressed, ['fable', 'ally', 'aim-core']], 'a name still offered keeps its button');
   candidates = [{ id: 'aim-core' }, { id: 'fable', name: 'Fable' }];
   panel.paint();
-  assert.deepEqual([offer(host, 'fable'), pressed.title, offered(host)], [pressed, 'Fable', ['aim-core', 'Fable']],
+  assert.deepEqual([offer(host, 'fable'), pressed.textContent, offered(host)], [pressed, 'Fable', ['aim-core', 'Fable']],
     'in its new place, with its new name, and whoever is no longer offered is gone');
   field(host).value = 'nobody'; field(host).oninput();
   assert.deepEqual([offered(host), row(host).find(node => node.className === 'muted')?.textContent], [[], 'No one by that name yet. Return adds it as typed.']);
@@ -645,6 +695,37 @@ test('Address is the topic\'s people as names tapped once, lit while named; anyo
   assert.deepEqual(host.children, [], 'nobody in the topic and nobody named: no chips');
 });
 
+test('To choices keep full names and warnings on buttons, typed chips and phone summaries', t => {
+  dom(t);
+  const host = new Element('div'), field = new Element('input');
+  const summary = { host: new Element('div'), opener: new Element('button') };
+  const id = 'fixture-agent';
+  const paint = (label, people, outside) => paintAddress(host, field, {
+    people, named: [id], summary, nameOf: () => label, outsidePerson: () => outside,
+    toggle() {}, remove() {},
+  });
+  const initial = 'A'.repeat(300), renamed = 'Avery '.repeat(49) + 'Hudson';
+  paint(initial, [id]);
+  const choice = host.children[0];
+  choice.focus();
+  for (const label of [initial, renamed]) {
+    paint(label, [id]);
+    assert.equal(document.activeElement, choice);
+    for (const chip of [choice, summary.host.children[0]]) {
+      assert.equal(chip.title, label);
+      assert.equal(chip.getAttribute('aria-label'), label);
+      assert.equal(chip.nameNode.textContent, label);
+    }
+    assert.equal(summary.host.children[0].out.getAttribute('aria-label'), 'Remove ' + label);
+  }
+  paint(renamed, []);
+  assert.equal(host.children[0].title, renamed);
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed);
+  paint(renamed, [id], { outside: true, outside_owner: 'Sam' });
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed + ' · OUTSIDE · Sam’s agent');
+  assert.equal(host.children[0].nameNode.textContent, renamed);
+});
+
 test('recipient choices and named summaries repaint current names without changing their identity or held controls', t => {
   dom(t);
   const host = new Element('div'), field = new Element('input'), summary = { host: new Element('div'), opener: new Element('button') };
@@ -719,7 +800,7 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   markReach(offered, 'stranger', name => ({ reachable: false, add: () => { added.push(name); return new Promise(resolve => { finishes.push(resolve); }); } }));
   assert.equal(offered.className, 'chip unreachable');
   assert.equal(offered.find(node => node.className === 'reach').textContent, ' · not in this topic');
-  assert.equal(offered.title, 'A message to stranger is refused until they are in this topic.', 'a manager is not sent to someone else');
+  assert.equal(offered.getAttribute('aria-description'), 'A message to stranger is refused until they are in this topic.', 'a manager is not sent to someone else');
   const button = offered.find(node => node.tag === 'button');
   assert.match(button.textContent, /Add to topic \(gets all its messages\)/);
   const clicked = button.onclick();
@@ -754,12 +835,12 @@ test('a recipient outside the topic is marked, with an offer to add them only fo
   assert.equal(off.className, 'chip unreachable');
   assert.equal(off.find(node => node.className === 'reach').textContent, ' · switched off');
   assert.equal(off.find(node => node.tag === 'button'), undefined, 'no one is offered an add that would not let them receive');
-  assert.match(off.title, /ghost is switched off/);
+  assert.match(off.getAttribute('aria-description'), /ghost is switched off/);
 
   const refused = chip('stranger');
   markReach(refused, 'stranger', () => ({ reachable: false, add: null }));
   assert.equal(refused.find(node => node.tag === 'button'), undefined);
-  assert.equal(refused.title, "A message to stranger is refused until they are in this topic. Its creator or the outcome's owner can add them.");
+  assert.equal(refused.getAttribute('aria-description'), "A message to stranger is refused until they are in this topic.");
 });
 
 // With no Refresh button, a change whose answer never came reads who is here
@@ -801,7 +882,7 @@ test('item 643 the topic Team closes by Done, Escape and an outside click, prese
   };
   panel.opener.onclick();
   assert.equal(panel.openerWord?.textContent, 'Done');
-  assert.equal(panel.opener.title, 'Done');
+  assert.equal(panel.opener.getAttribute('aria-label') ?? panel.opener.textContent, 'Done');
   panel.input.value = 'fab';
   press(panel.input); assert.equal(panel.row.hidden, false);
   press(panel.choices); assert.equal(panel.row.hidden, false);
@@ -823,7 +904,7 @@ test('item 643 the topic Team closes by Done, Escape and an outside click, prese
   panel.opener.onclick(); panel.paint(people(['tony']), false);
   assert.equal(panel.row.hidden, true); assert.equal(panel.openerWord.textContent, '+ Add');
   panel.paint(people(['tony']), true);
-  assert.equal(panel.opener.title, 'Add to topic');
+  assert.equal(panel.opener.getAttribute('aria-label') ?? panel.opener.textContent, 'Add to topic');
   assert.equal(panel.opener.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(sent, [], 'neither closing nor losing permission submits the filter');
 });
@@ -862,6 +943,43 @@ test('item 643 B1 Team dismissal uses both pointer endpoints, not the common-anc
   assert.deepEqual(sent, [], 'no endpoint gesture submits the filter');
 });
 
+test('Pencil dismisses the participant notice and suppresses receipts while open', t => {
+  dom(t);
+  const host = new Element('div'), person = { id: 'relay', name: 'Relay' };
+  host.classList.toggle = () => {};
+  const sheet = { open: false };
+  const watching = new Set();
+  document.getElementById = id => id === 'new-message-sheet' ? sheet : null;
+  document.defaultView = { MutationObserver: class {
+    constructor(fn) { this.fn = fn; }
+    observe(node, options) {
+      assert.equal(node, sheet);
+      assert.deepEqual(options.attributeFilter, ['open']);
+      watching.add(this.fn);
+    }
+    disconnect() { watching.delete(this.fn); }
+  } };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [person],
+    topicAdd: { title: () => 'First outcome', showAll() {} } });
+  t.after(() => panel.clearTopicUndo());
+  panel.paint([], true, 1);
+  panel.showTopicUndo(person, true);
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  sheet.open = true;
+  for (const changed of watching) changed();
+  assert.equal(watching.size, 0);
+  assert.equal(panel.topicUndo, null);
+  panel.showTopicUndo(person, true);
+  assert.equal(panel.topicUndo, null);
+  assert.equal(watching.size, 0);
+  sheet.open = false;
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  panel.clearTopicUndo();
+  assert.equal(watching.size, 0);
+});
+
 test('Undo pressed during a second topic add applies to the first add when the second settles', async t => {
   let panel;
   t.after(() => panel?.clearTopicUndo());
@@ -887,9 +1005,10 @@ test('Undo pressed during a second topic add applies to the first add when the s
   panel.paint([], true, 1);
   await panel.changeTopic(first, true);
   const adding = panel.changeTopic(second, true);
-  await panel.topicUndo.notice.children[1].onclick();
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Undoing…');
-  assert.equal(panel.topicUndo.notice.children[1].textContent, 'Undo');
+  const toast = () => document.body.find(node => node.className === 'release-toast topic-participation-undo');
+  await toast().children[1].onclick();
+  assert.equal(toast().children[0].textContent, 'Undoing…');
+  assert.equal(toast().children[1].textContent, 'Undo');
   assert.equal(requests.length, 2);
   completeAdd({ status: 'committed', result: { version: 3 } });
   await adding;
@@ -900,5 +1019,32 @@ test('Undo pressed during a second topic add applies to the first add when the s
     { id: first.id, present: false, revision: 3 },
   ]);
   assert.deepEqual(panel.presentPeople().map(person => person.actor_id), [second.id]);
-  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Added Scribe');
+  assert.equal(toast().children[0].textContent, 'Added Scribe');
+});
+
+test('Topic membership receipt leaves outside-agent delivery to the topic read', async t => {
+  dom(t);
+  const host = new Element('div');
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  let version = 1;
+  const commit = () => ({ status: 'committed', result: { version: ++version } });
+  const panel = new PeoplePanel({
+    host, label: 'Add to topic', add: commit, remove: commit,
+    topicAdd: { title: () => 'First outcome', showAll() {} },
+  });
+  const directoryEntry = { actor_id: 'visitor', name: 'Visitor', outside: true };
+  const outside = { ...directoryEntry, receiving: true };
+  const cutOff = { ...directoryEntry, receiving: false };
+  panel.paint([], true, 1);
+  await panel.changeTopic(directoryEntry, true, { undo: false });
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
+  panel.paint([outside], true, 2);
+  assert.deepEqual(panel.presentPeople(), [outside]);
+  await panel.changeTopic(outside, false, { undo: false });
+  assert.deepEqual(panel.presentPeople(), []);
+  await panel.changeTopic(outside, true, { undo: false });
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
+  panel.paint([cutOff], true, 4);
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
 });

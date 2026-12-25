@@ -9,20 +9,59 @@ The target or stage decision clears the wait that belongs to that record.
 """
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .standing_conversation import is_conversation
+
+_RECORD_STAGE_LIMIT = 8192
+_RECORD_TARGET_LIMIT = 1024
+_record_asks_read = ContextVar("record_asks_read", default=None)
+
 
 
 def held_ask(db, topic_id, writer):
     """The id of an ask in topic_id to writer that an open record still needs, or None."""
-    # Start from open records so this lookup never walks the topic's messages.
-    rows = db.execute(
-        "SELECT r.ask_message_id FROM outcome_target_revisions r INDEXED BY held_target_asks "
-        "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE r.outcome IS NULL AND r.ask_message_id IS NOT NULL AND m.topic_id=? "
-        "UNION ALL SELECT e.ask_message_id FROM pipeline_stage_entries e INDEXED BY held_stage_asks "
-        "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE e.ask_message_id IS NOT NULL AND e.left_ms IS NULL AND m.topic_id=?",
-        (topic_id, topic_id)).fetchall()
-    for (message_id,) in rows:
+    selected = _record_asks_read.get()
+    if selected is None or selected.db is not db:
+        return _held_ask(db, topic_id, writer)
+    key = (topic_id, writer)
+    if key not in selected.held:
+        selected.held[key] = _held_ask(db, topic_id, writer)
+    return selected.held[key]
+
+
+# Dossiers and their records stay in the same outcome when moved.
+_HELD_ASKS = (
+    "SELECT r.ask_message_id,0 AS priority FROM topics t "
+    "CROSS JOIN outcome_target_revisions r ON r.workspace_id=t.workspace_id "
+    "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE {topics} AND m.topic_id=t.id AND r.outcome IS NULL "
+    "UNION ALL SELECT e.ask_message_id,1 AS priority FROM topics t "
+    "CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.workspace_id=t.workspace_id "
+    "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE {topics} AND m.topic_id=t.id AND e.left_ms IS NULL "
+    "ORDER BY priority,ask_message_id"
+)
+
+
+def held_ask_ids(db, topics, writer):
+    """Select the same first eligible record per topic as held_ask, including untimed competitors."""
+    if not topics:
+        return set()
+    query = _HELD_ASKS.format(topics="t.id IN (SELECT value FROM json_each(:topics))")
+    held = {}
+    for topic, mid, addressees in db.execute(
+            "SELECT m.topic_id,m.id,m.addressees FROM (" + query + ") q CROSS JOIN messages m ON m.id=q.ask_message_id "
+            "WHERE NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
+            "ORDER BY q.priority,m.id", {"topics": json.dumps(sorted(topics))}):
+        if writer in json.loads(addressees):
+            held.setdefault(topic, mid)
+    return set(held.values())
+
+
+def _held_ask(db, topic_id, writer):
+    rows = db.execute(_HELD_ASKS.format(topics="t.id=:topic"), {"topic": topic_id}).fetchall()
+    for message_id, _ in rows:
         addressees = db.execute("SELECT addressees FROM messages WHERE id=?", (message_id,)).fetchone()[0]
         if writer in json.loads(addressees) and db.execute(
                 "SELECT 1 FROM message_withdrawals WHERE message_id=? UNION ALL SELECT 1 FROM message_removals WHERE message_id=?", (message_id, message_id)).fetchone() is None:
@@ -30,16 +69,84 @@ def held_ask(db, topic_id, writer):
     return None
 
 
+def _stage_asks(filter_sql=""):
+    # Both existing indexes start with the stage entry's outcome. An entry
+    # keeps the piece's outcome even if the dossier moves away from its Ask.
+    return (
+        "SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY open_entries "
+        "WHERE workspace_id=:workspace AND left_ms IS NULL " + filter_sql +
+        " UNION ALL SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY stage_history "
+        "WHERE workspace_id=:workspace AND left_ms IS NOT NULL " + filter_sql
+    )
+
+
+class _RecordAskRead:
+    def __init__(self, db):
+        self.db = db
+        self.by_workspace = {}
+        self.held = {}
+
+    def receipts(self, workspace_id):
+        if workspace_id not in self.by_workspace:
+            stages = self.db.execute(_stage_asks() + " LIMIT :limit",
+                                     {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1}).fetchall()
+            targets = self.db.execute(
+                "SELECT ask_message_id FROM outcome_target_revisions "
+                "WHERE workspace_id=? LIMIT ?", (workspace_id, _RECORD_TARGET_LIMIT + 1),
+            ).fetchall()
+            self.by_workspace[workspace_id] = (
+                {row[0] for row in stages + targets if row[0] is not None}
+                if len(stages) <= _RECORD_STAGE_LIMIT and len(targets) <= _RECORD_TARGET_LIMIT else None
+            )
+        return self.by_workspace[workspace_id]
+
+
+@contextmanager
+def record_asks_read(db):
+    """Share outcome receipt lookups inside one Team read transaction."""
+    token = _record_asks_read.set(_RecordAskRead(db))
+    try:
+        yield
+    finally:
+        _record_asks_read.reset(token)
+
+
+_RECORD_ASK = (
+    "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace AND ask_message_id=:ask "
+    "UNION ALL " + _stage_asks("AND ask_message_id=:ask") + " LIMIT 1"
+)
+
+
+def record_ask_ids(db, workspaces):
+    """The record_ask test for a batch of {ask ID: outcome ID}."""
+    if not workspaces:
+        return set()
+    if len(workspaces) > 1 and len(set(workspaces.values())) == 1:
+        # Stage history is indexed by outcome, not by Ask. Scan each of its
+        # two ranges once for an outline batch, even on a large pipeline.
+        match = "AND ask_message_id IN (SELECT key FROM json_each(:asks))"
+        return {mid for mid, in db.execute(
+            "SELECT ask_message_id FROM outcome_target_revisions WHERE workspace_id=:workspace "
+            + match + " UNION ALL " + _stage_asks(match),
+            {"workspace": next(iter(workspaces.values())), "asks": json.dumps(workspaces)})}
+    receipt = _RECORD_ASK.replace(":workspace", "candidate.value").replace(":ask", "candidate.key")
+    return {mid for (mid,) in db.execute(
+        "SELECT candidate.key FROM json_each(?) candidate WHERE EXISTS (" + receipt + ")",
+        (json.dumps(workspaces),))}
+
+
 def record_ask(db, message_id, workspace_id, topic_id):
     """Whether a record names message_id as its ask, open or settled: a target wording's (D8) or an
     owner-gated stage entry's (D24). Its record answers it, so a thumbs-up never does (item 239).
 
-    A target's revisions are read by their outcome; a stage entry's ask is in its piece's topic, so only
-    the entries of that topic's pieces are read."""
-    return db.execute(
-        "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=? AND ask_message_id=? "
-        "UNION ALL SELECT 1 FROM pipeline_pieces p CROSS JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=p.id "
-        "WHERE p.workspace_id=? AND e.ask_message_id=? LIMIT 1", (workspace_id, message_id, workspace_id, message_id)).fetchone() is not None
+    Scope to the outcome because a piece can move away from its earlier Ask's topic.
+    """
+    selected = _record_asks_read.get()
+    if selected is not None and selected.db is db:
+        receipts = selected.receipts(workspace_id)
+        if receipts is not None:
+            return message_id in receipts
+    return db.execute(_RECORD_ASK, {"workspace": workspace_id, "ask": message_id}).fetchone() is not None
 
 
 def release_held(store, db, message_id):
@@ -77,6 +184,10 @@ def release_held(store, db, message_id):
                     db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic_id, actor))
             store._sync_linked_attention(db, topic, actor)
     if actors:
+        from . import snoozes
         version = store._touch_topic(db, topic)
         for actor in actors:
+            # A record-owned Ask need not have a linked cover.
+            snoozes.clear(db, actor, message_id)
             store._change(db, "actor", actor, "waiting", topic_id, version)
+    store._sync_blocked_piece_for_message(db, message_id)

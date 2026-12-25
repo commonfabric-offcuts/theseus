@@ -40,8 +40,153 @@ const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', s
   baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
 });
 
+test('1170 the lag notice survives quiet cancellations and foreground supersession until catch-up', async () => {
+  const record = [], first = deferred(), second = deferred(), third = deferred();
+  const answers = [first, second, third];
+  const { f, times, states } = fixture({
+    api: { view: () => answers.shift().promise },
+    lagStatus: lagging => record.push(lagging),
+  });
+  const run = ms => {
+    const [id, job] = [...times.jobs].find(([, timer]) => timer.ms === ms);
+    times.jobs.delete(id); job.fn();
+  };
+  try {
+    const attempt = f.request({ contentChanged: true });
+    assert.deepEqual(record, []);
+    first.reject(new DOMException('The read was cancelled.', 'AbortError'));
+    await attempt;
+    assert.deepEqual(states, []);
+    run(500);
+    assert.equal([...times.jobs.values()].filter(timer => timer.ms === 20_000).length, 1);
+    f.interrupt();
+    run(20_000);
+    assert.deepEqual(record, [true]);
+    const superseded = f.running;
+    second.resolve(page(1));
+    await superseded;
+    assert.deepEqual(record, [true]);
+    const recovering = f.request();
+    third.resolve(page(2));
+    await recovering;
+    assert.deepEqual(record, [true, false]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('1170 an HTTP 200 body stalled past its caller deadline leaves Freshness ready for the next change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const stalled = [deferred(), deferred(), deferred()];
+  const change = { seq: 1, resource_kind: 'topic', resource_id: 't1', version: 1 };
+  let reads = 0;
+  const api = new Api('fixture', async (_path, options) => {
+    const waiting = stalled[reads++];
+    return { ok: true, status: 200, json() {
+      if (!waiting) return Promise.resolve(page(1, [change]));
+      waiting.resolve(options.signal);
+      return new Promise(() => {});
+    } };
+  });
+  const cleanup = new RecoveryCleanup({ api, bootstrap, journal: {}, runtime: { readTimeoutMs: 5000 }, changed: () => {} });
+  const { f, states, paints } = fixture({
+    api, read: action => cleanup.read(action), actorCheckpoint: actorCursor(1),
+    yieldRead: async () => {},
+  });
+  try {
+    for (const waiting of stalled) {
+      const attempt = f.request({ contentChanged: true });
+      const signal = await waiting.promise;
+      t.mock.timers.tick(5000);
+      await attempt;
+      assert.equal(signal.aborted, true);
+      assert.equal(f.stopped, false, 'a shorter body deadline must leave later updates enabled');
+      assert.equal(f.checkpoint.after_seq, 0);
+    }
+    assert.deepEqual(states.map(({ kind, message }) => ({ kind, message })), [{ kind: 'retry', message: '' }]);
+    await f.request({ contentChanged: true });
+    assert.equal(reads, 4);
+    assert.equal(f.checkpoint.after_seq, 1);
+    assert.deepEqual(paints, [{ key: 'topic:t1', version: 1 }]);
+    assert.equal(states.at(-1).kind, 'current');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('1170 reconnect starts a fresh lag window for the outstanding read', async () => {
+  const notice = [], answer = deferred();
+  const { f, times } = fixture({
+    api: { view: () => answer.promise }, actorCheckpoint: actorCursor(1),
+    lagStatus: visible => notice.push(visible),
+  });
+  const lagTimer = () => [...times.jobs].find(([, job]) => job.ms === 20_000);
+  try {
+    const pass = f.request({ contentChanged: true });
+    const [old, timer] = lagTimer();
+    times.jobs.delete(old);
+    timer.fn();
+    assert.deepEqual(notice, [true]);
+    f.restartLag();
+    assert.deepEqual(notice, [true, false]);
+    const [replacement] = lagTimer();
+    assert.notEqual(replacement, old);
+    answer.resolve(page(1));
+    await pass;
+    assert.equal(lagTimer(), undefined, 'catch-up clears the restarted timer');
+    f.restartLag();
+    assert.equal(lagTimer(), undefined, 'a current page has no lag timer');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('topic change pages accept Knowledge signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_knowledge', resource_id: 't1', version: 1 };
+  assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
+  assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
+    /outside this topic/);
+});
+
+test('topic change pages accept topic_pulse signals for this topic only', () => {
+  const key = { seq: 1, resource_kind: 'topic_pulse', resource_id: 't1', version: 1 };
+  assert.deepEqual(fresh.changesPage(page(1, [key]), bootstrap, 't1', cursor(0)).items, [key]);
+  assert.throws(() => fresh.changesPage(page(1, [{ ...key, resource_id: 't2' }]), bootstrap, 't1', cursor(0)),
+    /outside this topic/);
+});
+
+test('actor catch-up advances over a partial page of hidden keys', async () => {
+  const partial = actorPage(6);
+  partial.has_more = true;
+  partial.continuation = { ...actorCursor(4), kind: 'continuation', through_seq: 6, covered_versions: {} };
+  partial.checkpoint = null;
+  partial.covered_versions = null;
+  const received = [], inputs = [];
+  const { f } = fixture({ actorCheckpoint: actorCursor(2), actorTarget: 6,
+    actorChanges: items => received.push(...items),
+    api: { view: async (_name, args) => {
+      inputs.push(args.cursor.after_seq);
+      return args.cursor.after_seq === 2 ? partial : actorPage(6, [
+        { seq: 6, resource_kind: 'knowledge_dispute', resource_id: 'visible-dossier', version: 1 },
+      ]);
+    } },
+  });
+  try {
+    await f.readWhispers((name, args) => f.api.view(name, args), () => true);
+    assert.deepEqual(inputs, [2, 4]);
+    assert.deepEqual(received.map(item => item.resource_id), ['visible-dossier']);
+    assert.equal(f.actorCheckpoint.after_seq, 6);
+    assert.throws(() => fresh.scopedChangesPage({ ...partial,
+      continuation: { ...partial.continuation, after_seq: 2 } }, bootstrap, actorScope, actorCursor(2)),
+      /continuation|progress/i);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('411 actor catch-up applies off-topic file and workspace changes before advancing', async () => {
-  const events = [], { f } = fixture({
+  const events = [], { f, paints } = fixture({
     actorCheckpoint: actorCursor(2), actorTarget: 7,
     fileChange: (id, seq) => events.push([id, seq]),
     fileWorkspaceChange: (id, seq) => events.push([id, seq]),
@@ -63,10 +208,28 @@ test('411 actor catch-up applies off-topic file and workspace changes before adv
     } },
   });
   await f.request();
+  assert.deepEqual(paints.filter(({ key }) => key === 'acts'), [{ key: 'acts', version: 0 }],
+    'file availability changes refresh this topic’s cover pictures');
   assert.deepEqual(events, [
     ['other-message', 8], ['other-topic', 7], ['t1', 5], ['third-topic', 9], ['fourth-topic', 10],
     ['other-workspace', 6], 10,
   ]);
+});
+
+test('Wheelhouse request changes are accepted only for the current topic', async () => {
+  for (const kind of ['topic_pulse_refresh', 'topic_pulse_cadence']) for (const id of ['t1', 'elsewhere']) {
+    const { f, paints, states } = fixture({ api: { view: async () =>
+      page(1, [{ resource_kind: kind, resource_id: id, version: 1, seq: 1 }]) } });
+    await f.request();
+    if (id === 't1') {
+      assert.deepEqual(paints, [{ key: kind + ':t1', version: 1 }]);
+      assert.deepEqual(states, [{ kind: 'current', message: '' }]);
+    } else {
+      assert.deepEqual(paints, []);
+      assert.equal(states.at(-1).kind, 'diagnostic');
+    }
+    f.dispose();
+  }
 });
 
 test('411 a backwards actor window does not authorize retained reads', async () => {
@@ -199,6 +362,14 @@ test('read failure classification retains typed errors including bootstrap and c
   assert.equal(fresh.readFailure({ error: { code: 'FUTURE_NONRETRYABLE' } }).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('unreadable', 200)).kind, 'diagnostic');
   assert.equal(fresh.readFailure(new AttemptError('offline')).kind, 'retry');
+  for (const error of [
+    new DOMException('signal is aborted without reason', 'AbortError'),
+    new Error('The operation was aborted.'),
+    Object.assign(new Error('Legacy browser cancellation'), { code: 20 }),
+  ]) {
+    const cancelled = fresh.readFailure(error);
+    assert.deepEqual([cancelled.kind, cancelled.message], ['retry', ''], 'a cancelled read is asked again quietly');
+  }
 });
 
 test('partial feed never advances checkpoint and resource reads alternate with draining', async () => {
@@ -435,6 +606,37 @@ test('message live frontier fills a burst beyond thirty without resetting older-
   v.messagesPage(messages([msg(38)], 38), { cursor: 40 }); assert.equal(v.olderCursor, 39); assert.equal(v.messages.has('m38'), false);
 });
 
+test('1282 a delayed dossier page wakes an idle live visit without waiting for another commit', async () => {
+  const { TopicViews } = await import('../web/topic-views.mjs');
+  const position = { root_id: 'root', at: { messages: 8, acts: 2 } };
+  const reads = [];
+  const { f, times } = fixture({ live: { connected: true },
+    refresh: (...args) => views.refresh(...args),
+    api: { view: async (name, args) => {
+      reads.push(name);
+      if (name === 'message_acts') return { instance_id: 'i1', topic_id: 't1', version: 2, items: [], next_cursor: null };
+      assert.equal(name, 'stack_positions');
+      return { instance_id: 'i1', topic_id: 't1', items: args.message_ids.map(message_id => ({
+        message_id, stack_position: { ...position, joined_source_id: 'remaining' },
+      })) };
+    } },
+  });
+  const views = new TopicViews({ instanceId: 'i1', topicId: 't1',
+    invalidate: (...args) => f.invalidate(...args), requestRefresh: options => f.request(options) });
+  try {
+    await f.request({ changes: false });
+    assert.equal(times.jobs.size, 0);
+    views.learnRemoval('removed', { kind: 'unsent' });
+    views.messagesPage({ instance_id: 'i1', relevant_versions: { topic: 1 }, next_cursor: null,
+      items: [{ id: 'root', seq: 1, author_id: 'agent', topic_id: 't1', body: 'Words',
+        stack_position: { ...position, joined_source_id: 'removed' } }] }, { initial: true });
+    await f.running;
+    assert.deepEqual(reads, ['message_acts', 'stack_positions']);
+    assert.equal(views.messages.get('root').stack_position.joined_source_id, 'remaining');
+    assert.equal(times.jobs.size, 0);
+  } finally { f.dispose(); }
+});
+
 test('an act refresh reaches off-page dossiers when there are no loaded cards', async () => {
   const { TopicViews } = await import('../web/topic-views.mjs');
   let refreshed = 0;
@@ -609,8 +811,12 @@ for (const status of [502, 503, 504, 200, 400, 418]) test(`correction D actual u
 
 test('correction D uncoded 5xx retries but explicit code precedence remains intact', () => {
   assert.equal(fresh.readFailure(new AttemptError('uncoded', 503, { error: { message: 'busy' } })).kind, 'retry');
+  const cause = new DOMException('The read was cancelled.', 'AbortError');
   for (const [code, kind] of [['INVALID_BINDING','authority'], ['FORBIDDEN','forbidden'], ['SESSION_REQUIRED','reconnect'], ['INVALID_ARGUMENT','diagnostic'], ['UNKNOWN_NONRETRYABLE','diagnostic']]) {
-    assert.equal(fresh.readFailure(new AttemptError('refused', 503, { error: { code, retryable: false } })).kind, kind);
+    const refusal = new AttemptError('refused', 503, { error: { code, retryable: false } }, { cause });
+    const failure = fresh.readFailure(refusal);
+    assert.equal(failure.kind, kind);
+    assert.equal(failure.message, 'refused');
   }
 });
 
@@ -625,4 +831,18 @@ test('1005 initial failure and first retry stay quiet; exhausted retry recovers 
   await f.request(); assert.equal(states.at(-1).kind,'retry'); assert.equal([...times.jobs.values()][0].ms,2000);
   fail = false; await f.request(); assert.equal(states.at(-1).kind,'current'); assert.equal(f.failures,0);
   const before = states.length; fail = true; await f.request(); assert.equal(states.length,before); f.dispose();
+});
+
+test('a combined or forced refresh never inherits a local Archive event', () => {
+  const { f } = fixture();
+  f.invalidate('acts', 3);
+  assert.equal(f.dirty.get('acts').actsVersion, 3);
+  f.invalidate('acts', 3, true);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('acts', 4);
+  assert.equal(f.dirty.get('acts').actsVersion, undefined);
+  f.invalidate('topic', 0, false, 3);
+  assert.equal(f.dirty.get('topic').actsVersion, 3);
+  f.invalidate('topic');
+  assert.equal(f.dirty.get('topic').actsVersion, undefined);
 });

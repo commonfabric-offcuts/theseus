@@ -88,7 +88,7 @@ test('1234 actual pending-card and canonical-placement painters acknowledge only
       replaceDossierReceipt: id => placed.push(['receipt', id]) },
     keepListAnchor: paint => paint(),
     dossierSends: new WeakMap([[item, (id, current) => { assert.equal(current(), true); placed.push(['fold', id]); }]]) };
-  const source = cut('function restorePendingSendPlace(', 'function pendingSendTarget(') + cut('function paintSubmittedWriting()', 'const submittedPlacements') + cut('function placeSubmittedWriting(', 'function paintReview');
+  const source = cut('function restorePendingSendPlace(', 'function pendingSendTarget(') + cut('function refusalWords(', 'const submittedPlacements') + cut('function placeSubmittedWriting(', 'const checkedReplacedReplies');
   const functions = vm.runInNewContext(source + ';({ paintSubmittedWriting, placeSubmittedWriting });', ctx);
   functions.paintSubmittedWriting(); assert.equal(painted, 1); assert.equal(trace.hasEndpoint('send_pending_dom'), true);
   item.status = 'confirmed'; item.receipt = { result: { message_id: 'canonical' } };

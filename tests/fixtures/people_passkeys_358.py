@@ -177,6 +177,15 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
                         now - age_ms, now, now + 800_000))
         return ident + '.' + passkey_setup.encoded(secret)
 
+    def commit(operation, kind, target, args, *, actor='owner', **expected):
+        receipt = store.command(actor, {
+            'v': 1, 'instance_id': store.instance_id, 'operation_id': operation,
+            'kind': kind, 'target': target, 'expected': {'authority': pin, **expected}, 'args': args,
+        })
+        if receipt['status'] != 'committed':
+            raise RuntimeError(f'could not seed {operation}: {receipt.get("error")}')
+        return receipt['result']
+
     def control(request):
         nonlocal listener, thread
         operation = request['operation']
@@ -195,6 +204,30 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
             return commit(f'outline-page-revise-{revision}', 'memory.revise', {'item_id': 'outline-first-page'},
                           {'title': request['title'], 'body': 'A note in the first outline row.',
                            'attachments': [], 'references': []}, item_revision=revision)
+        if return_check and operation == 'reach_fixture':
+            revision = store.view('owner', 'workspace', {'workspace_id': 'fixture'})['workspace']['version']
+            changed = commit('set-reachable', 'outcome.kind_set', {'workspace_id': 'fixture'},
+                             {'kind': 'reach'}, workspace_revision=revision)
+            return commit('reach-fixture', 'outcome.reach', {'workspace_id': 'fixture'},
+                          {'words': 'The local work is done.', 'unmet_confirmed': True},
+                          workspace_revision=changed['workspace_revision'])
+        if return_check and operation == 'elsewhere_ask':
+            other = 't-' + '3' * 32
+            commit('maps', 'workspace.create', {}, {'id': 'maps', 'title': 'Trail maps', 'team': ['alice']})
+            commit('map-draft', 'draft.save', {'draft_id': 'map-draft'}, {
+                'source_ref': {'kind': 'new_topic', 'id': 'map-topic', 'workspace_id': 'maps'},
+                'topic_id': other, 'generation': 'map-generation', 'body': 'Map review.',
+                'opening': {'workspace_id': 'maps', 'title': 'East pier', 'participants': ['alice']},
+            }, draft_revision=0)
+            commit('map-prepare', 'submission.prepare', {'topic_id': other}, {
+                'draft_id': 'map-draft', 'submission_id': 'map-send', 'send_operation_id': 'map-topic',
+            }, draft_revision=1)
+            commit('map-topic', 'topic.create_and_send', {'topic_id': other}, {'submission_id': 'map-send'})
+            asked = commit('map-ask', 'message.post', {'topic_id': other}, {
+                'body': 'Could you check the pier map?', 'intent': 'ask', 'addressees': ['alice'],
+                'divergence_reason': 'A separate question about the map.',
+            })
+            return {'topic': other, 'ask': asked['message_id']}
         if return_check and operation == 'post_during_return':
             return store.command('owner', {
                 'v': 1, 'instance_id': store.instance_id, 'operation_id': 'post-during-return',
@@ -249,15 +282,6 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
         topics = {key: {'id': key, 'messages': counts[key]} for key in (quiet, topic)}
         assert counts[topic] == shape['target_messages'] and sum(counts.values()) == shape['messages']
     elif measure_topics:
-        def commit(operation, kind, target, args, *, actor='owner', **expected):
-            receipt = store.command(actor, {
-                'v': 1, 'instance_id': store.instance_id, 'operation_id': operation,
-                'kind': kind, 'target': target, 'expected': {'authority': pin, **expected}, 'args': args,
-            })
-            if receipt['status'] != 'committed':
-                raise RuntimeError(f'could not seed {operation}: {receipt.get("error")}')
-            return receipt['result']
-
         # Keep all writes on Core so the fixture has the same stack and outline records as a topic in use.
         topics['Fixture topic'] = {'id': topic, 'messages': 2}
         busy = 't-' + '2' * 32

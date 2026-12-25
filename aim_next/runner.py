@@ -6,14 +6,15 @@ import re
 import sqlite3
 import uuid
 
-from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake
+from . import action_schedules, codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, pulse_cadence, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
+from . import request_trace
 from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
-from . import builder_wake
+from . import builder_wake, checks_watch
 from . import runner_faults
 from . import wake_diagnostics
 
@@ -32,8 +33,12 @@ RUNNER_SCHEMA = [
 ]
 
 
+# The foreground runner's temporary startup failure and idle lease-loss exit statuses.
+STARTUP_DATABASE_BUSY_EXIT = 3
+LEASE_LOST_EXIT = 75
+
 # How a runner process that did not stop itself ended, from its exit status.
-EXIT_REASONS = {75: "lease_lost", 0: "stopped_unrecorded"}
+EXIT_REASONS = {LEASE_LOST_EXIT: "lease_lost", 0: "stopped_unrecorded"}
 
 
 def _write_once(table, columns):
@@ -183,7 +188,8 @@ class Runner:
         try:
             prepared = prepare() if prepare is not None else None
             try:
-                db, _ = _connect(self.path, write=True)
+                operation = 'runner/' + action.__qualname__.partition('.<locals>.')[0]
+                db, _ = request_trace.connect(_connect, operation, self.path, write=True)
             except (OSError, KeyboardInterrupt) as error:
                 # _connect explicitly chains a failed setup close. It still
                 # owns that unreturned handle; an ordinary interruption keeps
@@ -301,6 +307,9 @@ class Runner:
             day_cover_history.prune(self, db, prune_plan)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
+            wiki_cadence.tick(self, db, now)
+            action_schedules.tick(self, db, now)
+            pulse_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
             return {"status": "renewed", "lease_until_ms": until}, True
         if getattr(self, "_day_cover_pruning", False):
@@ -381,7 +390,8 @@ class Runner:
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
             ship = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "ship"), None)
-            wake_first = restart or ship
+            check = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "checks"), None)
+            wake_first = restart or check or ship
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here. A
             # sustained inbox at another seat must not starve a restart or ship.
@@ -788,6 +798,34 @@ class Runner:
             return {"status": "recorded"}, True
         return self._effect(guard, action)
 
+    def record_hosted_connector_health(self, guard, runner_token, child_id, actor, destination, missing):
+        """Accept the complete connector check from the current, pinned host."""
+        from . import route_pins
+
+        _text(child_id, "child_id")
+        key, expected, _ = route_pins._request(self, actor, destination)
+        try:
+            names = hosted_connector_health.validated_names(missing)
+        except ValueError as error:
+            raise RunnerError("INVALID_ARGUMENT", str(error)) from error
+
+        def action(db, now):
+            if self._ownership(self._runner_state(db), guard, runner_token, now) != "running":
+                return {"status": "stale"}, False
+            child = self._own_child(db, guard, runner_token, now, child_id)
+            if (child is None or child["user_agent"] is None or child["exited_ms"] is not None
+                    or child["codex_home"] != expected["destination"]["codex_home"]
+                    or expected["destination"]["kind"] != route_pins.HOSTED_KIND
+                    or route_pins._stored(db, key) != expected):
+                return {"status": "stale"}, False
+            control = self._hosted_control_read(db, actor) or {}
+            if control.get("fault") or control.get("ending"):
+                return {"status": "stale"}, False
+            changed = hosted_connector_health.record(db, actor, control.get("owner_id"), names, now)
+            return {"status": "recorded" if changed else "unchanged"}, changed
+
+        return self._effect(guard, action)
+
     def record_hosted_quota(self, guard, runner_token, child_id, account, payload=None, partial=False, preserve=()):
         """Accept the default Codex quota from a child this runner still owns."""
         _text(child_id, "child_id")
@@ -862,7 +900,7 @@ class Runner:
         from .store import _connect
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/record_exit', self.path, write=True)
                 try:
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
@@ -874,20 +912,28 @@ class Runner:
                     db.execute("UPDATE runner_state SET state='exited',version=version+1,reason_code=?,lease_until_ms=MIN(lease_until_ms,?),ended_ms=COALESCE(ended_ms,?) WHERE id=1",
                                (reason, now, now))
                     self._health_commit(db, now)
-                    db.commit()
+                    try:
+                        db.commit()
+                    except sqlite3.Error as error:
+                        if not db.in_transaction:
+                            raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit commit could not be confirmed") from error
+                        raise
                     return {"status": "recorded", "reason": reason, "ended_ms": now, "instance_id": self.instance_id}
                 finally:
                     try:
-                        if db.in_transaction:
-                            db.rollback()
-                    finally:
-                        db.close()
+                        try:
+                            if db.in_transaction:
+                                db.rollback()
+                        finally:
+                            db.close()
+                    except (sqlite3.Error, OSError, KeyboardInterrupt) as error:
+                        raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit cleanup could not be confirmed") from error
         except (sqlite3.Error, OSError) as error:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; the exit was not recorded", retryable=True) from error
             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit could not be confirmed") from error
 
-    def settle_health_due(self, due_ms):
+    def settle_health_due(self, due_ms, *, wiki_offer=None):
         """What the server saw: due_ms, the moment Core kept for what is red to change with no act
         at all (metadata health_due, health.py), has come, and no act came first.
 
@@ -902,13 +948,14 @@ class Runner:
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
         from . import owner_wait_notices
+        hold = WriteHold()
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path, write=True)
+                db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
                 try:
                     now = delivery._now_ms()
-                    notice = self._read_owner_wait_notices(db, fence, now) if due_ms <= now else None
-                    db.execute("BEGIN IMMEDIATE")
+                    notice = self._read_owner_wait_notices(db, fence, now) if wiki_offer is None and due_ms <= now else None
+                    hold.begin(db)
                     fence.verify()
                     self._check_instance(db)
                     now = delivery._now_ms()
@@ -924,20 +971,30 @@ class Runner:
                             else:
                                 owner_wait_notices.schedule(db, now + 1000)
                             advanced_notice = True
-                    if due_ms > now:
+                    if wiki_offer is None and due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=advanced_notice, owner_notice_posted=posted_notice):
-                        db.commit()
-                        status = "settled"
                     else:
-                        status = "unchanged"
+                        consumed, wiki_posted = self._settle_wiki_done_notice(db, now, wiki_offer)
+                        if ((wiki_offer is None or consumed)
+                                and self._health_commit(db, now, always=advanced_notice or consumed,
+                                                        content_unchanged=consumed and not wiki_posted,
+                                                        notice_posted=posted_notice or wiki_posted)):
+                            db.commit()
+                            hold.released()
+                            status = "settled"
+                        else:
+                            status = "unchanged"
                     return {"status": status, "instance_id": self.instance_id}
                 finally:
                     try:
                         if db.in_transaction:
                             db.rollback()
+                            hold.released()
                     finally:
-                        db.close()
+                        try:
+                            db.close()
+                        finally:
+                            hold.publish(self.path, "runner")
         except (sqlite3.Error, OSError) as error:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; what is red was not settled", retryable=True) from error
@@ -1008,13 +1065,13 @@ class Runner:
         return self._effect(guard, action)
 
     def runner_schedule(self, recipients, *, signal_sender_revision=None, signal_sender_revisions=None,
-                        queue_hint=False):
+                        queue_hint=False, source_directory=None):
         """Bounded scheduling facts for the routed recipients, not evidence of runner ownership."""
         from .store import _connect
         routed = _routed(recipients)
         try:
             with self._authority.shared() as fence:
-                db, _ = _connect(self.path)
+                db, _ = request_trace.connect(_connect, 'runner/schedule', self.path)
                 try:
                     db.execute("BEGIN")
                     fence.verify()
@@ -1029,8 +1086,13 @@ class Runner:
                                                            restart_skips=restart_skips),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
+                    if source_directory is not None:
+                        from .runner_sources import seat_pins
+                        result["source_pins"] = seat_pins(db, source_directory)
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    if queue_hint:
+                        result.update(checks_watch.schedule(self, db, json.loads(routed)))
                     if restart_skips:
                         result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None
@@ -1056,6 +1118,14 @@ class Runner:
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
         if self._closed(db, topic["workspace_id"]) is not None:
             return False
+        # A read deliverable can still need acceptance. Only a timer wake
+        # follows that wait. Ordinary mentions still require pending delivery.
+        if message["snooze_wake"]:
+            # The owner may have unfollowed since the timer fired. A preview
+            # linked to somebody else's question cannot use its exception.
+            if topic["unfollowed"]:
+                return self._ask_waits(db, topic, message, recipient)
+            return self._snooze_waits(db, topic, message, recipient)
         if message["intent"] == "ask":
             return self._ask_waits(db, topic, message, recipient)
         return db.execute(
@@ -1065,6 +1135,15 @@ class Runner:
             "AND d.state='pending' AND g.active=1",
             (message["id"], recipient),
         ).fetchone() is not None
+
+    def record_checks_poll(self, guard, runner_token, watch, conclusion):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed = checks_watch.observed(self, db, watch, conclusion, now)
+            return {"status": "recorded" if changed else "stale"}, changed
+        return self._effect(guard, action, content_unchanged=True)
 
     def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
         def action(db, now):
@@ -1100,7 +1179,7 @@ class Runner:
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
-            db, _ = _connect(self.path, write=True)
+            db, _ = request_trace.connect(_connect, 'runner/authorize_owner_signal_start', self.path, write=True)
             try:
                 # Reserve the writer slot through the filesystem fence. No
                 # revoke, edit or answer can commit between the check and start.
@@ -1134,7 +1213,7 @@ class Runner:
     def runner_status(self):
         from .store import _connect
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db, _ = request_trace.connect(_connect, 'runner/status', self.path)
             try:
                 db.execute("BEGIN")
                 fence.verify()

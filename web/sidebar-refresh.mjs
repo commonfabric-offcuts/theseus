@@ -1,5 +1,5 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
-import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -8,7 +8,7 @@ const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 export function mergeSidebarDirty(pending, dirty) {
   for (const name of dirty) pending.add(name);
   pending.sidebar = (pending.sidebar ?? true) && Boolean(dirty.sidebar);
-  for (const key of ['topicWorkspaces', 'starTopics', 'pageTopics']) {
+  for (const key of ['topicWorkspaces', 'starTopics', 'pageTopics', 'pictureTopics']) {
     if (!Object.hasOwn(pending, key)) pending[key] = dirty[key] ? new Set(dirty[key]) : null;
     else if (!dirty[key]) pending[key] = null;
     else if (pending[key]) for (const id of dirty[key]) pending[key].add(id);
@@ -17,15 +17,19 @@ export function mergeSidebarDirty(pending, dirty) {
 }
 export function sidebarInvalidation(windows, context) {
   const dirty = new Set(); dirty.sidebar = true;
-  dirty.topicWorkspaces = new Set(); dirty.starTopics = new Set(); dirty.pageTopics = new Set();
-  const all = () => { names.forEach(name => dirty.add(name)); dirty.topicWorkspaces = dirty.starTopics = dirty.pageTopics = null; return dirty; };
+  dirty.topicWorkspaces = new Set(); dirty.starTopics = new Set(); dirty.pageTopics = new Set(); dirty.pictureTopics = new Set();
+  const all = () => { names.forEach(name => dirty.add(name)); dirty.topicWorkspaces = dirty.starTopics = dirty.pageTopics = dirty.pictureTopics = null; return dirty; };
   const stars = topic => {
     const ids = topic ? [topic] : context.starredTopics;
     for (const id of ids) if (context.starredTopics.has(id)) { dirty.add('stars'); dirty.starTopics?.add(id); }
+    for (const id of context.pictureTopics ?? []) if (!topic || id === topic) { dirty.add('stars'); dirty.pictureTopics?.add(id); }
   };
-  const topic = (id, workspace = context.topics.get(id)) => {
+  const topicRows = workspace => {
     dirty.add('topics'); dirty.add('counts');
     if (workspace) dirty.topicWorkspaces?.add(workspace); else dirty.topicWorkspaces = null;
+  };
+  const topic = (id, workspace = context.topics.get(id)) => {
+    topicRows(workspace);
     stars(id);
   };
   const page = id => {
@@ -36,9 +40,19 @@ export function sidebarInvalidation(windows, context) {
     if (scope.kind === 'actor') {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (kind === 'outcome_order') dirty.add('outcomes');
+      else if (kind === 'unfollowed_outcomes') dirty.add('following');
       else if (kind === 'outcome_color') dirty.add('counts');
       else if (kind === 'topic_order') { dirty.add('topics'); dirty.topicWorkspaces?.add(id); }
-      else if (['acts', 'dossier_move'].includes(kind)) { dirty.add('stars'); dirty.add('counts'); dirty.starTopics?.add(id); }
+      else if (['acts', 'dossier_move'].includes(kind)) {
+        // Shared cover edits also announce acts for topics outside the
+        // outline. Refresh totals without widening unrelated root reads.
+        const workspace = context.topics.get(id);
+        if (workspace || kind === 'dossier_move') topicRows(workspace);
+        else dirty.add('counts');
+        dirty.add('stars'); dirty.starTopics?.add(id);
+        if (kind === 'dossier_move') dirty.pictureTopics?.add(id);
+      }
+      else if (kind === 'image_star') { dirty.add('stars'); dirty.pictureTopics?.add(id); }
       else if (kind === 'memory_star') { dirty.add('pages'); dirty.pageTopics = null; }
       else if (kind === 'memory_read') page(id);
       else if (['delivery', 'waiting', 'mark', 'whisper'].includes(kind)) {
@@ -49,18 +63,18 @@ export function sidebarInvalidation(windows, context) {
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
-    else if (kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
+    else if (kind === 'folder' || kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
     else if (kind === 'memory') page(id);
     else if (kind === 'checks') dirty.add('counts');
-    else if (!kind.startsWith('tool_') && kind !== 'workspace_link' && kind !== 'hosted_seat') return all();
+    else if (!kind.startsWith('tool_') && !['workspace_link', 'hosted_seat'].includes(kind)) return all();
   }
   return dirty;
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint });
-    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey;
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, onMemoryStars = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, onMemoryStars });
+    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
@@ -93,6 +107,16 @@ export class SidebarChanges {
       throw error;
     }
     const outcomesKey = this.outcomesKey, dirty = baseline ? null : sidebarInvalidation(windows, context);
+    if (baseline) {
+      if (this.initialized) void this.onMemoryStars?.(null);
+      this.initialized = true;
+    } else {
+      const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items ?? [];
+      const workspaceItems = windows.filter(({ scope }) => scope.kind === 'workspace')
+        .flatMap(({ items }) => items.filter(i => i?.resource_kind === 'workspace'));
+      const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
+      if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
+    }
     // A scope discovered after its first projection needs one read after its
     // checkpoint, in case it changed between the projection and the checkpoint.
     for (const scope of dirty ? newScopes : []) {

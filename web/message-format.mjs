@@ -1,5 +1,5 @@
 import { pairFeedFence } from './feed-fence-copy.mjs';
-import { detailRanges, stripDetails } from './card-details.mjs';
+import { detailParts, detailRanges, stripDetails } from './card-details.mjs';
 import { applyTextDisplayRules } from './text-display-rules.mjs';
 import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // A message's words as they were written to be read: headings, lists and task
@@ -16,11 +16,12 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, lastWords, linkNode, topicAt, topicStarts, wordNodes, writtenLink } from './links.mjs';
-import { deferFencePaint, fenceCopyButton } from './fence-copy.mjs';
+import { addressAt, addressStarts, bareIds, lastWords, linkNode, wordNodes, writtenLink } from './links.mjs';
+import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
 import { interactiveHTML } from './interactive-html.mjs';
+import { broadcastTokens } from './at-names.mjs';
 
 // ---- Words and where each of their characters is in the message
 
@@ -181,6 +182,23 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const TASK = /^\[([ xX])\][ \t]+/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+
+export const listIndentColumns = indent => indent.replace(/\t/g, '  ').length;
+
+export function listLineParts(text) {
+  const item = ITEM.exec(text);
+  if (!item) return null;
+  const [, indent, marker, words] = item, task = TASK.exec(words);
+  const afterMarker = text.length - words.length;
+  return { indent, marker, content: afterMarker + (task?.[0].length ?? 0),
+    checkAt: task ? afterMarker + 1 : null, checked: task ? task[1] !== ' ' : null };
+}
+
+export function quoteLinePrefix(text) {
+  const quote = QUOTE.exec(text);
+  return quote ? text.length - quote[1].length : 0;
+}
+
 const BOX = /^[ \t]*[─-╿]/;
 const DASHES = /^:?-+:?$/;
 // A quote in a quote nests this deep; deeper, its words are a paragraph.
@@ -237,8 +255,11 @@ const nextRow = (lines, i, width) => {
   return k < lines.length && looseWidth(lines[k]) === width ? k : -1;
 };
 const looseStart = (lines, i) => { const width = looseWidth(lines[i]); return width > 0 && nextRow(lines, i, width) >= 0; };
-const startsBlock = (lines, i, images = null) => fenceOpen(lines[i].text, lines[i + 1]?.text) || HEADING.test(lines[i].text) || RULE.test(lines[i].text) || ITEM.test(lines[i].text) ||
-  QUOTE.test(lines[i].text) || tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
+export function hasBlockMarker(text, next) {
+  return Boolean(fenceOpen(text, next) || HEADING.test(text) || RULE.test(text) || ITEM.test(text) || QUOTE.test(text));
+}
+const startsBlock = (lines, i, images = null) => hasBlockMarker(lines[i].text, lines[i + 1]?.text) ||
+  tableStart(lines, i) || boxStart(lines, i) || looseStart(lines, i) || Boolean(images?.of(lines[i].text));
 
 // A heading's words, without its marks or a closing run of #s.
 function headingWords(line, opening) {
@@ -257,7 +278,7 @@ function headingWords(line, opening) {
 // as words. depth: how many quotes hold m. images, for a Notebook page's words: images.of(line) names the image a
 // line outside a fenced block puts there ({name, id}, docs/decks.md "Images in a card"), or null; such a line is a
 // block of its own ({kind: 'image', image}), at the top only, never inside a quote.
-function blocksOf(m, partial, depth, meter, images = null) {
+function blocksOf(m, partial, depth, meter, images = null, quotePrefixes = null) {
   const lines = linesOf(m, meter), blocks = [], n = lines.length;
   const words = (a, b) => (a <= b ? m.slice(lines[a].s, lines[b].e) : m.slice(lines[a - 1].e, lines[a - 1].e));
   const newline = k => m.slice(lines[k].e, lines[k].e + 1);
@@ -333,7 +354,7 @@ function blocksOf(m, partial, depth, meter, images = null) {
         tick(meter, text.length + 1);
         if (item) {
           const task = TASK.exec(item[3]), at = lines[j].s + text.length - item[3].length + (task ? task[0].length : 0);
-          items.push({ depth: Math.floor(item[1].replace(/\t/g, '  ').length / 2), marker: item[2], task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
+          items.push({ depth: Math.floor(listIndentColumns(item[1]) / 2), marker: item[2], task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
             parts: [m.slice(at, lines[j].e)], ...span(j, j) });
         } else if (/^[ \t]/.test(text) && !startsBlock(lines, j, images)) {
           // A line carried on under an item joins it, without its indent.
@@ -353,10 +374,12 @@ function blocksOf(m, partial, depth, meter, images = null) {
       for (let quote; j < n && (quote = QUOTE.exec(lines[j].text)); j++) {
         tick(meter, lines[j].text.length + 1);
         if (j > i) parts.push(newline(j - 1));
-        parts.push(m.slice(lines[j].e - quote[1].length, lines[j].e));
+        const content = lines[j].e - quote[1].length;
+        quotePrefixes?.push({ start: m.pos(lines[j].s), end: m.at(content) });
+        parts.push(m.slice(content, lines[j].e));
       }
       const inner = Mapped.join(parts);
-      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial && j === n, depth + 1, meter) : null, ...span(i, j - 1) });
+      blocks.push({ kind: 'quote', words: inner, blocks: depth < MAX_QUOTE_DEPTH ? blocksOf(inner, partial && j === n, depth + 1, meter, null, quotePrefixes) : null, ...span(i, j - 1) });
       i = j; continue;
     }
     if (looseStart(lines, i)) {
@@ -401,6 +424,31 @@ export function parseBlocks(text, { partial = false, meter, images = null, cover
   return blocks;
 }
 
+// Copy projects the selected range onto the authored text, omitting only the
+// source markers read as quotes. Parse the source, since a clipped range can
+// begin inside prose, a fence or a nested quote.
+export function copyPassageText(body, start, end, { replyBasis, agentReply, notebook = false, partial = false } = {}) {
+  const headingEnd = notebook ? 0 : replyBasisPresentation(body, { replyBasis, agentReply })?.headingEnd ?? 0;
+  const omitted = headingEnd ? [{ start: 0, end: headingEnd }] : [];
+  if (body.slice(start, end).includes('>')) {
+    const source = Mapped.of(body, notebook).slice(headingEnd);
+    blocksOf(source, partial, 0, undefined, null, omitted);
+    omitted.sort((a, b) => a.start - b.start);
+  }
+  const project = (from, to) => {
+    const parts = [];
+    let at = from;
+    for (const { start, end } of omitted) {
+      if (start >= to) break;
+      if (end <= at) continue;
+      if (start > at) parts.push(body.slice(at, start));
+      at = Math.min(end, to);
+    }
+    return parts.join('') + body.slice(at, to);
+  };
+  return notebook ? detailParts(body, start, end, project).join('') : project(start, end);
+}
+
 // ---- Inline: `code`, **bold** and __bold__, *italics* and _italics_,
 // ~~struck~~, \-escaped marks, [words](https://…), bare addresses and topics'
 // ids (links.mjs). Anything else is words.
@@ -433,7 +481,7 @@ export function parseBlocks(text, { partial = false, meter, images = null, cover
 // A link's target with its escapes read: \) is ).
 const unescaped = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
-function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls } = {}) {
+function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls, keepRejectedLinks = false, labelsOnly = false } = {}) {
   const text = m.text, n = text.length;
   const escapes = k => text[k] === '\\' && isEscapable(text[k + 1]);
   // Each run of backticks, by its length: where code that opens with a run of
@@ -507,6 +555,11 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // around a link is words. A target is read once: what a link's target holds
   // is passed over, and a ] inside a target that is no address closes no [.
   const named = new Array(n);
+  // A partial read can stop in the middle of code, a label or its target.
+  // Keep earlier IDs eligible, but wait for the rest before linking inside it.
+  let certainUntil = n;
+  // Spans are indexed by their start in the normalized text.
+  const spans = new Array(n);
   {
     const open = [], closing = closer();
     let failedUntil = -1;
@@ -517,6 +570,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         let len = 1;
         while (text[k + len] === '`') len++;
         const close = closing(k + len, len, n);
+        if (partial && close < 0) certainUntil = Math.min(certainUntil, k);
         k = (close >= 0 ? close + len : k + len) - 1;
       } else if (k < failedUntil) continue;
       else if (c === '[') open.push({ at: k, holdsLink: false });
@@ -528,21 +582,29 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
         // fragment as data, without giving the ordinary link renderer a URL.
         const fragment = (coverFragments || coverFragmentControls?.has(m.at(opener.at))) && /^#[^\s#\x00-\x1f\x7f]+$/u.test(target);
         const link = fragment ? { fragment: target.slice(1) } : target && writtenLink(target, { meter, localReference: angled });
-        if (link) {
+        // Plain excerpts need the label even for a destination this page cannot open.
+        if (link || (labelsOnly && target)) {
           named[opener.at] = { words: k, end: u + 1, link };
           // Those open around it hold it; the ones below the first that already did, too.
           for (let o = open.length - 1; o >= 0 && !open[o].holdsLink; o--) { tick(meter); open[o].holdsLink = true; }
           k = u;
-        } else if (u > 0) failedUntil = u;
+        } else if (u > 0) {
+          // A literal field can reserve the whole rejected spelling so that
+          // neither a bare URL nor a page name inside it becomes an action.
+          if (keepRejectedLinks && !opener.holdsLink) spans[opener.at] = { kind: 'rejected', start: opener.at, end: u + 1 };
+          failedUntil = u;
+        } else if (partial && (k + 1 === n || text[k + 1] === '(')) {
+          certainUntil = Math.min(certainUntil, opener.at);
+        }
       }
     }
+    if (partial && open.length) certainUntil = Math.min(certainUntil, open[0].at);
     tick(meter, n);
   }
-  const addresses = addressStarts(text), topics = topicStarts(text), last = lastWords(text);
+  const addresses = addressStarts(text), last = lastWords(text), ids = bareIds(text, { partial, last });
 
   // spans[start]: what starts there, {start, end, kind, inner, link}; inner is
   // the part of it drawn as words of their own: a mark's words, a link's.
-  const spans = new Array(n);
   const record = span => { spans[span.start] = span; };
 
   // CommonMark's "process emphasis" over the runs one reading found, in order.
@@ -587,7 +649,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   // [named](link)s are read too, as they are but in a link's own words.
   const read = (from, to, links) => {
     const marks = [], closing = closer();
-    let address = 0, topic = 0, noAddressBefore = 0;
+    let address = 0, nextId = 0, noAddressBefore = 0;
     // What the line reads at k other than words: an escape, code, a run of
     // marks or a [ that opens a link; null for words.
     const syntaxAt = k => {
@@ -645,9 +707,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
           if (found) noAddressBefore = found.run;
           if (found?.link) { record({ start: i, end: found.link.end, kind: 'link', link: found.link }); i = found.link.end; continue; }
         }
-        while (topic < topics.length && topics[topic] < i) topic++;
-        const id = topics[topic] === i ? topicAt(text, i) : null;
-        if (id) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
+        while (nextId < ids.length && ids[nextId].start < i) nextId++;
+        const id = ids[nextId];
+        if (id?.start === i && i >= noAddressBefore && i < certainUntil) { record({ start: i, end: id.end, kind: 'link', link: id }); i = id.end; continue; }
       }
       i++;
     }
@@ -655,6 +717,35 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   };
   read(0, n, true);
   return spans;
+}
+
+// A literal excerpt (for example the original message above a reply)
+// keeps its marks. Only link IDs that the formatted card would read.
+export function proseIdOffsets(text, { partial = false } = {}) {
+  const offsets = new Map(), cut = partial ? text.trimEnd().length : Infinity;
+  const take = words => {
+    for (const span of readInlineSpans(words, { partial: words.end() >= cut })) {
+      if (span?.link?.bare) offsets.set(words.pos(span.start), words.at(span.end));
+    }
+  };
+  const visit = blocks => {
+    for (const block of blocks) {
+      if (block.kind === 'code') continue;
+      if (block.blocks) visit(block.blocks);
+      else if (block.kind === 'list') block.items.forEach(item => take(item.words));
+      else if (block.kind === 'table') {
+        for (const row of [block.head, ...block.rows]) row.cells.forEach(take);
+      } else if (block.words) take(block.words);
+    }
+  };
+  visit(parseBlocks(text, { partial }));
+  return offsets;
+}
+
+// Let the editor verify a proposed delimiter or find the exact end of a
+// named label using the same escape, nesting and destination rules as readLine.
+export function inlineSpanAt(text, offset) {
+  return readInlineSpans(Mapped.of(text))[offset];
 }
 
 function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false,
@@ -696,15 +787,23 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'escape') return placed(doc.createTextNode(text[start + 1]), { words: new Mapped(text[start + 1], [[0, m.pos(start + 1)]], m.at(start)) });
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
-    // A bare address or id shows its own words.
-    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
+      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
+      // A card can acquire a heading offset between drawing and resolution.
+      const current = SOURCE.get(previous)?.words;
+      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
+    });
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
-    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true });
+    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true,
+      ...(link.fragment === undefined && { splitLink: link }) });
     const a = link.fragment === undefined ? renderLink(doc, text.slice(...inner), link, placeLink)
       : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
-    for (const child of words(inner)) a.append(linkLabelRanges ? child : unplaced(child));
+    const mappedLabel = typeof linkLabelRanges === 'function'
+      ? linkLabelRanges(m.pos(inner[0]), m.at(inner[1])) : linkLabelRanges;
+    for (const child of words(inner)) a.append(mappedLabel ? child : unplaced(child));
     return a;
   }
   return { items: held(0, n), draw };
@@ -716,14 +815,80 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// Parse normalized lines, then map both the container and the displayed
+// payload back to the original source. Literal titles keep the marks.
+function askFence(doc, words, block, showMarkers = false) {
+  const shown = showMarkers ? words.slice(block.start, block.end) : words.slice(block.words.left, block.words.end());
+  return blockNode({ ...block, start: words.at(block.start), end: words.at(block.end), words: shown },
+    doc, false, undefined, () => block);
+}
+
+// Compact questions keep their inline presentation (including For you link
+// pills). Only fences use the block renderer. Parse normalized offsets so
+// the surrounding prose can be sliced without losing the original CRLF map.
+export function askNodes(text, options) {
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return inlineNodes(text, options);
+  const words = Mapped.of(text), nodes = [];
+  let at = 0;
+  for (const block of parseBlocks(words.text, { partial: options.partialFences ?? options.partial })) {
+    // A projected question can be just the opener of the full message.
+    if (!block.fenced || !block.words.text) continue;
+    let end = block.start;
+    // The block already supplies line breaks. Keep one before it for
+    // sentence splitting, without doubling the vertical space in previews.
+    while (end > at + 1 && words.text.slice(end - 2, end) === '\n\n') end--;
+    if (at < end) nodes.push(...inlineNodes(words.slice(at, end), { ...options, partial: false }));
+    nodes.push(askFence(options.doc, words, block));
+    at = block.end;
+    while (words.text[at] === '\n') at++;
+  }
+  if (at < words.text.length) nodes.push(...inlineNodes(words.slice(at), options));
+  return nodes;
+}
+
+// Draw only the distinct navigable links a compact list can show. Parsing
+// the full body finds links after an excerpt without ever drawing its prose.
+export function inlineLinkNodes(input, { limit, ...options }) {
+  const words = Mapped.of(String(input ?? ''));
+  const seen = new Set(), nodes = [];
+  for (const span of readInlineSpans(words)) {
+    const link = span?.link;
+    if (!link?.href || link.bare || seen.has(link.href)) continue;
+    for (const node of inlineNodes(words.slice(span.start, span.end), options)) nodes.push(node);
+    seen.add(link.href);
+    if (seen.size >= limit) break;
+  }
+  return nodes;
+}
+
 // The reply classifier needs the authored words with paired emphasis removed.
 // Leave other markup, including the literal contents of code spans, intact.
 export function withoutInlineEmphasis(text) {
   if (!/[*_]/u.test(text)) return text;
   const source = Mapped.of(text);
+  if (!/^ {0,3}(?:`{3}|~{3})/m.test(text)) return stripInlineMarks(source, true);
+  // Tilde fences may contain literal emphasis delimiters. Leave the entire
+  // fenced region intact so the title and its Copy control agree.
+  let at = 0, result = '';
+  for (const block of parseBlocks(source.text)) if (block.fenced) {
+    result += stripInlineMarks(source.slice(at, block.start), true) + source.text.slice(block.start, block.end);
+    at = block.end;
+  }
+  return result + stripInlineMarks(source.slice(at), true);
+}
+
+// Drop paired delimiters, never the literal marks inside code or bare URLs.
+// Work from the same spans as the renderer without building interactive nodes.
+export function inlineWords(input) {
+  return stripInlineMarks(input instanceof Mapped ? input : Mapped.of(String(input ?? '')), false);
+}
+
+function stripInlineMarks(source, emphasisOnly) {
   const marks = new Uint8Array(source.text.length);
-  for (const span of readInlineSpans(source)) {
-    if (span?.kind !== 'em' && span?.kind !== 'strong') continue;
+  for (const span of readInlineSpans(source, { labelsOnly: !emphasisOnly })) {
+    if (!span || (emphasisOnly && span.kind !== 'em' && span.kind !== 'strong')) continue;
+    if (span.kind === 'escape') marks[span.start] = 1;
+    if (!span.inner) continue;
     marks.fill(1, span.start, span.inner[0]);
     marks.fill(1, span.inner[1], span.end);
   }
@@ -735,39 +900,53 @@ export function firstSentenceEnd(text) {
   return ending ? ending.index + ending[0].length : null;
 }
 
-// Keep the source maps on either side of a sentence boundary. An authored
-// link remains one control, even if its label contains several sentences.
-export function splitInlineSentence(doc, nodes) {
+// Keep the source maps on either side of a sentence boundary.
+export function splitInlineSentence(doc, nodes, options) {
   const boundary = firstSentenceEnd(nodes.map(displayedInline).join(''));
-  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary);
+  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary, options);
 }
 
 const displayedInline = node => node.textContent || node.text || '';
 
-export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
+export function splitInlineAt(doc, nodes, boundary, options = {}) {
+  const { keepLinkInTail = false, splitLinks = false } = options;
   const before = [], after = [];
   for (const node of nodes) {
     const length = displayedInline(node).length;
+    const span = SOURCE.get(node);
+    const link = splitLinks && span?.splitLink;
     if (boundary <= 0) after.push(node);
     else if (boundary >= length) before.push(node);
-    else if (node.tagName === 'A' || keepLinkInTail && SOURCE.get(node)?.link)
+    // A sentence boundary within code must not split its clipboard payload.
+    else if (node.tagName === 'CODE' || node.classList?.contains?.('md-fence') ||
+        !link && (node.tagName === 'A' || keepLinkInTail && span?.link))
       (keepLinkInTail ? after : before).push(node);
     else if (node.nodeType === 3) {
-      before.push(sliceFormattedText(doc, node, 0, boundary));
-      after.push(sliceFormattedText(doc, node, boundary, length));
+      const slice = (start, end) => sliceFormattedText(doc, node, start, end) ??
+        doc.createTextNode(node.data.slice(start, end));
+      before.push(slice(0, boundary));
+      after.push(slice(boundary, length));
     } else {
-      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, keepLinkInTail);
+      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, options);
       if (!rest.length) before.push(node);
       else if (!lead.length) after.push(node);
       else {
-        const span = SOURCE.get(node);
-        const end = endOf(lead.at(-1));
-        const continuation = doc.createElement(node.tagName.toLowerCase());
+        const continuation = link ? linkNode(doc, '', link) : doc.createElement(node.tagName.toLowerCase());
         continuation.className = node.className;
         node.replaceChildren(...lead);
         continuation.append(...rest);
-        before.push(placed(node, { ...span, end }));
-        after.push(placed(continuation, { ...span, start: end }));
+        if (link && span.atomic) {
+          // Both drawn parts still quote the author's one Markdown link.
+          before.push(node);
+          after.push(placed(continuation, span));
+        } else if (span) {
+          const end = link ? span.start + boundary : endOf(lead.at(-1));
+          before.push(placed(node, { ...span, end }));
+          after.push(placed(continuation, { ...span, start: end }));
+        } else {
+          before.push(node);
+          after.push(continuation);
+        }
       }
     }
     boundary -= length;
@@ -775,16 +954,26 @@ export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
   return [before, after];
 }
 
-// Literal fields keep every character outside explicit authored links. Reuse
-// the same bracket/code/escape reader, without enabling unrelated formatting.
-export function literalLinkNodes(input, options = {}) {
+// Literal fields keep every character outside the links they accept (by
+// default, authored links). Reuse the same bracket/code/escape reader without
+// enabling unrelated formatting.
+export function literalLinkNodes(input, { includeLink = link => link.written, rejectedLink, ...options } = {}) {
   const text = String(input ?? ''), m = Mapped.of(text), doc = options.doc ?? globalThis.document;
-  const spans = readInlineSpans(m, options), nodes = []; let at = 0;
-  for (const span of spans) if (span?.kind === 'link' && span.link.written && span.start >= at) {
-    if (span.start > at) nodes.push(doc.createTextNode(text.slice(at, span.start)));
-    nodes.push(...inlineNodes(m.slice(span.start, span.end), options)); at = span.end;
+  const spans = readInlineSpans(m, { ...options, keepRejectedLinks: Boolean(rejectedLink) }), nodes = [];
+  // Span offsets refer to normalized text. Keep the original CRLFs in literal
+  // gaps, the tail and any rejected destination that the caller keeps intact.
+  let at = 0;
+  for (const span of spans) {
+    if (!span || span.start < at) continue;
+    const show = span.kind === 'link' && includeLink(span.link);
+    const rejected = rejectedLink && (span.kind === 'rejected' || span.link?.written);
+    if (!show && !rejected) continue;
+    if (span.start > at) nodes.push(doc.createTextNode(text.slice(m.at(at), m.at(span.start))));
+    if (show) nodes.push(...inlineNodes(m.slice(span.start, span.end), options));
+    else nodes.push(rejectedLink(text.slice(m.at(span.start), m.at(span.end))));
+    at = span.end;
   }
-  if (at < text.length || !nodes.length) nodes.push(doc.createTextNode(text.slice(at)));
+  if (at < m.text.length || !nodes.length) nodes.push(doc.createTextNode(text.slice(m.at(at))));
   return nodes;
 }
 
@@ -836,7 +1025,7 @@ function el(doc, tag, className, children = [], span = null) {
 // phone, which hides scrollbars, shows that a table goes on. It is repainted
 // when the box scrolls and when it or what it holds changes size.
 let sizes = null;
-function paintEdges(box) {
+export function paintEdges(box) {
   const more = box.scrollWidth - box.clientWidth;
   box.classList.toggle('md-more-left', more > 1 && box.scrollLeft > 1);
   box.classList.toggle('md-more-right', more > 1 && box.scrollLeft < more - 1);
@@ -883,17 +1072,15 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
     if (block.box) edgeFades(code);
     if (!copyFences || !block.fenced) return code;
     const wrap = el(doc, 'span', 'md-block md-fence', [code], span);
-    if (block.complete) {
-      const control = fenceCopyButton(doc, block.words.text);
-      if (copyFences === 'feed' && wrap.style?.setProperty) pairFeedFence(wrap, control);
-      else wrap.append(placed(control, { start: span.end, end: span.end }));
-    }
-    else {
+    // A folded preview can supply the original fence at this source offset.
+    // Only the displayed words participate in selection and quote mapping.
+    const source = typeof copyFences === 'function' ? copyFences(block) : block;
+    if (!source?.complete) {
       const cue = el(doc, 'span', 'fence-copy-unavailable');
       cue.setAttribute('role', 'note');
       cue.setAttribute('aria-label', 'Open message to copy');
       wrap.append(placed(cue, { start: span.end, end: span.end }));
-    }
+    } else if (copyFences !== 'designed') addFenceCopy(doc, wrap, source.words.text, copyFences === 'feed');
     return wrap;
   }
   if (block.kind === 'quote') {
@@ -952,9 +1139,14 @@ function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false)
     tick(meter, cells.length);
     return el(doc, 'tr', '', cells, { start: line.start, end: line.end });
   };
-  const head = el(doc, 'thead', '', [tr('th', block.head)], { start: block.head.start, end: block.head.end });
-  const body = el(doc, 'tbody', '', block.rows.map(line => tr('td', line)), block.rows.length ? { start: block.rows[0].start, end: block.rows.at(-1).end } : null);
-  const table = el(doc, 'table', 'md-table', [head, body], { start: block.start, end: block.end });
+  // An all-empty heading carries the column count without a visible band.
+  const bands = [];
+  if (block.head.cells.some(cell => cell.text)) {
+    bands.push(el(doc, 'thead', '', [tr('th', block.head)], { start: block.head.start, end: block.head.end }));
+  }
+  bands.push(el(doc, 'tbody', '', block.rows.map(line => tr('td', line)),
+    block.rows.length ? { start: block.rows[0].start, end: block.rows.at(-1).end } : null));
+  const table = el(doc, 'table', 'md-table', bands, { start: block.start, end: block.end });
   if (!scrolling) return table;
   const wrap = el(doc, 'span', 'md-block md-table-wrap', [table], { start: block.start, end: block.end });
   edgeFades(wrap, table);
@@ -1031,16 +1223,136 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
+function designedRanges(ranges) {
+  const first = start => {
+    let lo = 0, hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid][1] <= start) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  const overlaps = (start, end) => start < end && (ranges[first(start)]?.[0] ?? Infinity) < end;
+  return { first, overlaps };
+}
+
+function designWords(doc, ranges) {
+  const { first, overlaps } = designedRanges(ranges);
+  const edge = (node, end) => {
+    const span = SOURCE.get(node);
+    return span?.words
+      ? end ? span.words.end() : span.words.left
+      : end ? span?.end : span?.start;
+  };
+  const trim = node => {
+    if (!ranges.length) return [node];
+    const span = SOURCE.get(node), words = span?.words;
+    if (node.nodeType === 3 && words) {
+      if (!overlaps(words.pos(0), words.end())) return [node];
+      const parts = [];
+      const keep = (from, to) => {
+        if (to <= from) return;
+        const part = words.slice(from, to);
+        part.left = words.pos(from);
+        parts.push(placed(doc.createTextNode(part.text), { words: part }));
+      };
+      const indexAt = position => {
+        let lo = 0, hi = words.text.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (words.pos(mid) < position) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+      };
+      let from = 0;
+      for (let i = first(words.pos(0)); i < ranges.length && ranges[i][0] < words.end(); i++) {
+        const [start, end] = ranges[i];
+        keep(from, indexAt(start));
+        from = indexAt(end);
+      }
+      keep(from, words.text.length);
+      return parts;
+    }
+    const children = [...node.childNodes];
+    if (!children.length) return [node];
+    const kept = children.flatMap(trim);
+    if (!kept.length) return [];
+    if (kept.length !== children.length || kept.some((child, i) => child !== children[i])) node.replaceChildren(...kept);
+    const start = edge(kept[0], false), end = edge(kept.at(-1), true);
+    // Keep paired delimiters only when their edges can reach the visible text.
+    if (span && start !== undefined && end !== undefined &&
+        (overlaps(span.start, start) || overlaps(end, span.end))) placed(node, { ...span, start, end });
+    return [node];
+  };
+  return { trim, edge, overlaps };
+}
+
+// Formatting marks are not words. Find punctuation stranded at the start of
+// the rendered line after a name was concealed, using the remaining source map.
+function designLeadingPunctuation(nodes, source, concealed) {
+  const ranges = [];
+  let line = -1, lineEnd = -1, leading = true, removed = false;
+  const beginLine = position => {
+    if (line >= 0 && position <= lineEnd) return;
+    line = position > 0 ? source.lastIndexOf('\n', position - 1) + 1 : 0;
+    const next = source.indexOf('\n', position);
+    lineEnd = next === -1 ? source.length : next;
+    leading = true;
+    removed = false;
+  };
+  const keepOut = position => {
+    const last = ranges.at(-1);
+    if (last?.[1] === position) last[1]++;
+    else ranges.push([position, position + 1]);
+  };
+  for (const host of nodes) {
+    const texts = host.nodeType === 3 ? [host] : textsIn(host);
+    for (const text of texts) {
+      const span = SOURCE.get(text), words = span?.words;
+      if (!words) {
+        // Unmapped link labels still count as visible words before a name.
+        const position = !span && text.data.trim() ? sourcePosition(text, 0, false, false) : null;
+        if (position !== null) {
+          beginLine(position);
+          leading = false;
+        }
+        continue;
+      }
+      for (let i = 0; i < words.text.length; i++) {
+        const position = words.pos(i), char = words.text[i];
+        beginLine(position);
+        if (!leading || char === '\n' || char === '\r') continue;
+        if (/\s/u.test(char)) {
+          if (removed) keepOut(position);
+        } else if ((char === ',' || char === ':') && concealed(line, position)) {
+          keepOut(position);
+          removed = true;
+        } else leading = false;
+      }
+    }
+  }
+  return ranges;
+}
+
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
-export function formatDesignedWords(text, { doc, partial = false }) {
-  const blocks = parseBlocks(text, { partial });
+export function formatDesignedWords(text, { doc, partial = false, concealed = [], copyFences = false }) {
+  const raw = String(text ?? ''), source = Mapped.of(raw);
+  const blocks = blocksOf(source, partial, 0);
+  const hidden = designWords(doc, concealed.map(([start, end]) => [source.pos(start), source.at(end)]));
+  const clean = nodes => {
+    if (!concealed.length) return nodes;
+    const visible = nodes.flatMap(hidden.trim);
+    const punctuation = designLeadingPunctuation(visible, raw, hidden.overlaps);
+    return punctuation.length ? visible.flatMap(designWords(doc, punctuation).trim) : visible;
+  };
+  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, copyFences && 'designed', false, hidden.overlaps)]);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
     if (block.kind !== 'paragraph') {
-      prose.push(blockNode(block, doc, cut));
+      prose.push(...draw(block, cut));
       continue;
     }
     const { words } = block;
@@ -1049,7 +1361,7 @@ export function formatDesignedWords(text, { doc, partial = false }) {
     const show = (to, excerpt = false) => {
       if (to <= from) return;
       const part = words.slice(from, to);
-      prose.push(blockNode({ ...block, words: part, start: part.left, end: part.end() }, doc, excerpt));
+      prose.push(...draw({ ...block, words: part, start: part.left, end: part.end() }, excerpt));
     };
     for (const { text, s, e } of linesOf(words)) {
       const trimmed = text.trimStart();
@@ -1062,10 +1374,19 @@ export function formatDesignedWords(text, { doc, partial = false }) {
       const span = spans[start];
       if (at !== start || span?.kind !== 'link' || span.end !== end || !/^https?:\/\//i.test(span.link.href)) continue;
       const line = words.slice(start, end);
-      const title = span.inner ? inlineNodes(words.slice(...span.inner), { doc })
-        .map(node => node.textContent).join('').trim() : '';
+      const titleWords = span.inner ? clean(inlineNodes(words.slice(...span.inner), { doc })) : [];
+      const title = titleWords.map(node => node.textContent).join('').trim();
+      let titleStart = line.left, titleEnd = line.end();
+      if (span.inner && hidden.overlaps(words.pos(span.inner[0]), words.at(span.inner[1]))) {
+        if (title) {
+          titleStart = hidden.edge(titleWords[0], false) ?? words.pos(span.inner[0]);
+          titleEnd = hidden.edge(titleWords.at(-1), true) ?? words.at(span.inner[1]);
+        } else {
+          titleStart = words.at(span.inner[1]);
+        }
+      }
       const render = label => linkNode(doc, label, span.link,
-        node => placed(node, { start: line.left, end: line.end(), link: true, atomic: true }));
+        node => placed(node, { start: titleStart, end: titleEnd, link: true, atomic: true }));
       links.push({ href: span.link.href, title, render });
       show(s - 1);
       from = e + 1;
@@ -1073,6 +1394,52 @@ export function formatDesignedWords(text, { doc, partial = false }) {
     show(words.text.length, cut);
   }
   return { prose, links };
+}
+
+function addFenceCopy(doc, wrap, text, external) {
+  const control = fenceCopyButton(doc, text);
+  if (external && wrap.style?.setProperty) pairFeedFence(wrap, control);
+  else {
+    const end = SOURCE.get(wrap).end;
+    wrap.append(placed(control, { start: end, end }));
+  }
+}
+
+export function wireCodeWords(host, { doc = host.ownerDocument, editable = false, external = false, designed = false } = {}) {
+  const visit = (node, linked = null) => {
+    for (const child of [...(node.childNodes ?? [])]) {
+      if (child.nodeType !== 1) continue;
+      const span = SOURCE.get(child);
+      if ((span || linked) && child.tagName === 'CODE' && child.classList.contains('md-code')) {
+        const button = wireInlineCode(doc, child, { editable, external, linked: Boolean(linked) });
+        if (button && linked) linked.push({ code: child, button });
+        else if (button) child.append(placed(button, { start: span.end, end: span.end }));
+      } else if (span?.link && child.tagName === 'A') {
+        // Named labels borrow the link's source range. Keep their controls
+        // outside the anchor so selection and link activation stay separate.
+        const buttons = [];
+        visit(child, buttons);
+        if (buttons.length) {
+          const controls = doc.createElement('span');
+          controls.className = 'linked-code-controls';
+          const edge = { start: span.end, end: span.end };
+          for (const { code, button } of buttons) {
+            controls.append(placed(button, edge));
+            placeLinkedCopy(controls, code, button);
+          }
+          child.after(placed(controls, edge));
+        }
+      } else {
+        // A designed fence can copy the visible text after mentions are filtered.
+        if (designed && span && child.classList.contains('md-fence') && child.childNodes.length === 1 &&
+            child.childNodes[0].classList?.contains('md-pre')) {
+          addFenceCopy(doc, child, child.childNodes[0].textContent, external);
+        }
+        visit(child, linked);
+      }
+    }
+  };
+  visit(host);
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.
@@ -1129,16 +1496,21 @@ export function formatWords(host, text, options = {}) {
   const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&
     (nodes.length > 1 || nodes[0].textContent !== text) && nodes.every(node => {
     if (!node.classList?.contains('md-p') || node.children.length) return false;
+    // A plain ID can still turn into a link. Preserve its original text node.
+    for (const child of node.childNodes) if (SOURCE.get(child)?.bareId) return false;
     const { start, end } = SOURCE.get(node);
     return node.textContent === text.slice(start, end);
   });
   host.classList.toggle('edit-plain-flow', plainFlow);
   host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
+  if (options.copyFences) wireCodeWords(host, { doc, editable: options.editableCode ?? options.editablePlain, external: options.copyFences === 'feed' });
+  if (options.broadcastWords) paintBroadcastWords(host, text, doc);
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
-  DRAWN.set(host, String(text ?? ''));
-  if (options.displayRules !== undefined) MESSAGE_DRAWINGS.set(host, { ...options });
+  const drawing = { ...options };
+  DRAWN.set(host, { text: String(text ?? ''), options: drawing });
+  if (options.displayRules !== undefined) MESSAGE_DRAWINGS.set(host, drawing);
   else MESSAGE_DRAWINGS.delete(host);
   DISPLAY_RULES.set(host, options.displayRules ?? []);
   if (options.revision === undefined) REVISIONS.delete(host); else REVISIONS.set(host, options.revision);
@@ -1154,14 +1526,28 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
 export const hasTextDisplayRules = host => Boolean(DISPLAY_RULES.get(host)?.length);
+// Copy a selected ID from its source span, including a partial selection
+// of the displayed name. Leave unrelated native selections alone.
+export function needsSourceCopy(host, range) {
+  if (hasTextDisplayRules(host)) return true;
+  for (const link of host.querySelectorAll?.('a[data-bare-id]') ?? []) {
+    if (range.intersectsNode(link)) return true;
+  }
+  return false;
+}
 export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // Redraw an opted-in message only, retaining its exact revision, strike and
 // excerpt options. No fetch, read mark or writing lifecycle is involved.
 export function redrawMessageWords(host, displayRules, changes = {}) {
   const options = MESSAGE_DRAWINGS.get(host);
-  if (options) formatWords(host, DRAWN.get(host), { ...options, displayRules, ...changes });
+  if (options) formatWords(host, drawnText(host), { ...options, displayRules, ...changes });
 }
-export const drawnText = host => DRAWN.get(host);
+export const drawnText = host => DRAWN.get(host)?.text;
+export function copyDrawnPassage(host, start, end) {
+  const drawing = DRAWN.get(host);
+  if (!drawing) return null;
+  return drawing.literal ? drawing.text.slice(start, end) : copyPassageText(drawing.text, start, end, drawing.options);
+}
 // The revision of a message those words are (formatWords' revision), when the
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
@@ -1173,33 +1559,62 @@ export function sliceFormattedText(doc, node, start, end) {
   return words ? placed(doc.createTextNode(words.text), { words }) : null;
 }
 
+// An alternate label still has the exact source extent of the text it shows.
+export function labelFormattedText(doc, original, label) {
+  const words = SOURCE.get(original)?.words;
+  return words && placed(doc.createTextNode(label), { start: words.at(0), end: words.end() });
+}
+
 export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }
 
-// Literal labels keep their marks and links. Notebook display titles opt in
-// only to code/fences, using the same readers and source map as message words.
-export function literalWords(host, text, revision, { fences = false } = {}) {
-  const words = Mapped.of(String(text)), doc=host.ownerDocument ?? globalThis.document;
+// Literal labels keep their marks and links. Compact Ask titles can show
+// inline code. Notebook display titles can also show a complete fence.
+export function literalWords(host, text, revision, {
+  doc = host.ownerDocument ?? globalThis.document, fences = false, copyCode = false, inlineCode = copyCode, partial = false,
+  showFenceMarkers = true,
+} = {}) {
+  const source = String(text), words = Mapped.of(source);
   const literal=(from,to)=>placed(doc.createTextNode(words.text.slice(from,to)),{words:words.slice(from,to)});
   const nodes=[];
-  if(fences) {
-    const blocks=parseBlocks(words.text);
-    if(blocks.length===1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
+  if (fences || inlineCode && (words.text.includes('`') || copyCode && words.text.includes('~~~'))) {
+    const blocks = fences || /^ {0,3}(?:`{3}|~{3})/m.test(words.text) ? parseBlocks(words.text, { partial }) : [];
+    if (fences && blocks.length === 1 && blocks[0].fenced && blocks[0].complete && fenceOpen(words.text)?.end >= 0) {
       nodes.push(blockNode(blocks[0],doc,false,undefined,false,false));
     } else {
-      let at=0;
-      for(const span of readInlineSpans(words)) if(span?.kind==='code' && span.start>=at) {
-        if(span.start>at)nodes.push(literal(at,span.start));
-        nodes.push(...inlineNodes(words.slice(span.start,span.end),{doc}));at=span.end;
+      let at = 0;
+      const drawCode = (from, to) => {
+        for (const span of readInlineSpans(words.slice(from, to))) {
+          if (span?.kind !== 'code' || from + span.start < at) continue;
+          const start = from + span.start, end = from + span.end;
+          if (start > at) nodes.push(literal(at, start));
+          nodes.push(...inlineNodes(words.slice(start, end), { doc }));
+          at = end;
+        }
+      };
+      // Ask titles keep fences verbatim. Backticks inside a fence must not
+      // open or close a code span in the prose on either side.
+      let from = 0;
+      if (!fences) for (const block of blocks) if (block.fenced) {
+        drawCode(from, block.start);
+        if (copyCode && block.words.text) {
+          if (at < block.start) nodes.push(literal(at, block.start));
+          nodes.push(askFence(doc, words, block, showFenceMarkers));
+          at = block.end;
+        }
+        from = block.end;
       }
-      if(at<words.text.length || !nodes.length)nodes.push(literal(at,words.text.length));
+      drawCode(from, words.text.length);
+      if (at < words.text.length || !nodes.length) nodes.push(literal(at, words.text.length));
     }
-    host.classList.add('formatted');
+    if(fences) host.classList.add('formatted');
   } else nodes.push(literal(0,words.text.length));
   host.replaceChildren(...nodes);
-  SOURCE.set(host, { start: 0, end: words.text.length });
-  DRAWN.set(host, words.text); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  if (copyCode) wireCodeWords(host, { doc });
+  // Child offsets refer to the original input, even when CRLF displays as LF.
+  SOURCE.set(host, { start: 0, end: source.length });
+  DRAWN.set(host, { text: source, literal: true }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 
@@ -1227,7 +1642,7 @@ export function composeFormattedWords(host, text, revision, parts) {
     SOURCE.set(node, { start, end });
     PART_OFFSETS.set(node, { offset, first: node.firstChild, last: node.lastChild, text: drawnText(node), revision });
   }
-  DRAWN.set(host, text); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
+  DRAWN.set(host, { text }); REVISIONS.set(host, revision); DISPLAY_RULES.set(host, []);
   return host;
 }
 
@@ -1239,8 +1654,8 @@ export function composeFormattedWords(host, text, revision, parts) {
 // one passage, shown as a block. A passage never cuts a link, code or a
 // mark: the sentences one spans join, as the line's own reading says. images, for a Notebook page: images.of(line)
 // names the image a line puts there, and that line is a passage of its own holding images.node(image, doc).
-export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, afterDraw } = {}) {
-  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, afterDraw }))) return;
+export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, broadcastWords = false, afterDraw } = {}) {
+  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, broadcastWords, afterDraw }))) return;
   body = String(body ?? '');
   host.replaceChildren();
   const basis = notebook ? null : replyBasisPresentation(body, { replyBasis, agentReply });
@@ -1298,10 +1713,37 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
     if (!SOURCE.has(node)) placed(node, { start, end });
     host.append(node);
   });
+  if (copyFences) wireCodeWords(host, { doc, editable: editablePlain });
+  if (broadcastWords) paintBroadcastWords(host, body, doc);
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
-  DRAWN.set(host, body);
+  DRAWN.set(host, { text: body, options: { replyBasis, agentReply, notebook } });
   DISPLAY_RULES.set(host, displayRules);
   afterDraw?.();
+}
+
+function paintBroadcastWords(host, body, doc) {
+  if (!body?.includes('@')) return;
+  const tokens = new Map(broadcastTokens(body));
+  if (!tokens.size) return;
+  for (const node of textsIn(host)) {
+    const mapped = SOURCE.get(node)?.words;
+    if (!mapped?.text.includes('@') || node.parentElement?.closest('code, pre, blockquote, .md-quote, .md-pre, strong')) continue;
+    const parts = [];
+    const text = (start, end) => placed(doc.createTextNode(mapped.text.slice(start, end)), { words: mapped.slice(start, end) });
+    let at = 0;
+    for (const [from, to] of broadcastTokens(mapped.text)) {
+      if (tokens.get(mapped.pos(from)) !== mapped.at(to)) continue;
+      if (at < from) parts.push(text(at, from));
+      const bold = placed(doc.createElement('strong'), { start: mapped.pos(from), end: mapped.at(to) });
+      bold.append(text(from, to));
+      parts.push(bold);
+      at = to;
+    }
+    if (parts.length) {
+      if (at < mapped.text.length) parts.push(text(at, mapped.text.length));
+      node.replaceWith(...parts);
+    }
+  }
 }
 
 // Words a person had read that its agent author's edit took away (item 614,
@@ -1337,7 +1779,7 @@ export function strike(host, changes) {
     const del = doc.createElement('del');
     placed(del, { start: at, end: at, changeDecoration: true });
     del.className = 'struck-words';
-    del.title = 'Words you read before the author changed them';
+    del.setAttribute('aria-description', 'Words you read before the author changed them');
     if (!Array.isArray(changes)) del.append(changeLabel(doc, 'removed: ', at));
     del.append(placed(doc.createTextNode(words), { start: at, end: at }));
     const gap = () => placed(doc.createTextNode(' '), { start: at, end: at });
@@ -1409,6 +1851,56 @@ export function passageSpans(text, doc = globalThis.document, displayRules = [])
   }
   SPANS.delete(key); SPANS.set(key, spans);
   return spans;
+}
+
+// Source intervals for the editor's blocks and inline delimiters.
+export function sourceSpan(node) { return SOURCE.get(node); }
+
+// A displayed label is one editing unit, even when it contains nested marks.
+export function atomicLinkSpan(node) {
+  const span = SOURCE.get(node);
+  return span?.link && (span.atomic || node.dataset?.words !== undefined) ? span : null;
+}
+
+// At the beginning of a continuation line the rendered caret follows
+// the hidden quote prefix or list indentation. Quotes use the earlier
+// boundary so that a copied line includes its original prefix.
+export function caretPosition(node, offset, end = false) {
+  const words = SOURCE.get(node)?.words;
+  if (words && offset > 0 && offset < words.text.length && words.text[offset - 1] === '\n' &&
+      words.text[offset] !== '\n') return words.pos(offset);
+  return sourcePosition(node, offset, end, false);
+}
+
+// Unlike a quotation, a caret can sit just inside the opening or closing
+// marks. Prefer the actual text boundary there. For hidden source (a marker
+// or a gap between blocks), use the nearest enclosing element boundary.
+export function caretRangeOf(host, at) {
+  function point(parent) {
+    const kids = parent.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i], span = SOURCE.get(child);
+      if (child.nodeType === 3) {
+        const start = caretPosition(child, 0), end = caretPosition(child, child.data.length);
+        if (start === null || at > end) continue;
+        if (at < start) return [parent, i];
+        return [child, offsetAt(child, at, false, caretPosition)];
+      }
+      if (span && at < span.start) return [parent, i];
+      if (span && at > span.end) continue;
+      if (span?.decoration) return [parent, i];
+      if (atomicLinkSpan(child)) return [parent, i + Number(at === span.end)];
+      const inside = point(child);
+      if (inside) return inside;
+      if (span) return [parent, i + Number(at === span.end)];
+    }
+    return null;
+  }
+  const range = host.ownerDocument.createRange();
+  const here = point(host) ?? [host, at > 0 ? host.childNodes.length : 0];
+  range.setStart(...here);
+  range.setEnd(...here);
+  return range;
 }
 
 // The drawn words that show the characters from to `to` of the text a host

@@ -121,7 +121,8 @@ try {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    await page.locator('.person-account summary').click();
+    await page.locator('.person-account.rail-tile').tap();
+    await page.locator('#settings-dialog [data-section="You"]').tap();
     await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
     const signOutRequests = requests.filter(url => url.endsWith('/api/auth/sign-out')).length;
     await page.locator('#person-sign-out').click();
@@ -283,7 +284,7 @@ try {
       await arrived(a.challenge);
       await arrived(b.challenge);
       await release(a.challenge);
-      assert.deepEqual(success(await firstResult), {enrolled: true});
+      assert.deepEqual(success(await firstResult), {enrolled: true, person_id: 'bob'});
       await release(b.challenge);
       refusal(await secondResult, 'SETUP_LINK_USED');
       assert.equal((await control('facts', {person:'bob'})).passkeys, 1);

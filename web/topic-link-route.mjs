@@ -1,8 +1,8 @@
 // Resolve authored topic labels with existing scoped, paged metadata only.
-import { TopicPages, WorkspacePages, readTopicList, listArgs, routeKey } from './topic-navigation.mjs';
+import { TopicPages, WorkspacePages, readTopicList, listArgs, routeKey, isKnowledgeRoute } from './topic-navigation.mjs';
 import { checkedView } from './freshness.mjs';
-const topicId = value => /^t-[0-9a-f]{32}$/.test(value);
-export const topicLinkNeedsLookup = (route, currentTopicId = null) => route?.kind === 'topic' && route.id !== currentTopicId && !topicId(route.id);
+const exactTopic = route => route.view === 'agents' || /^t-[0-9a-f]{32}$/.test(route.id);
+export const topicLinkNeedsLookup = (route, currentTopicId = null) => route?.kind === 'topic' && !isKnowledgeRoute(route) && route.id !== currentTopicId && !exactTopic(route);
 const superseded = () => Object.assign(Error('This link was superseded.'), { code: 'LINK_SUPERSEDED' });
 const invalid = () => Object.assign(Error('The destination could not be confirmed. Retry the link.'), { code: 'LINK_DESTINATION_UNCONFIRMED' });
 export const unavailableTopicLink = error => ['FORBIDDEN', 'NOT_FOUND', 'TOPIC_NOT_FOUND'].includes(error?.details?.error?.code ?? error?.code);
@@ -10,7 +10,7 @@ export const unavailableTopicLink = error => ['FORBIDDEN', 'NOT_FOUND', 'TOPIC_N
 export async function resolveTopicLink(route, { read, instanceId, workspaceId = null, ownerScope = null, limit = 20, current = () => true, confirm = false, currentTopicId = null, openedPage = null, confirmOpening = null }) {
   routeKey(route);
   const pageId = route.page ?? (route.kind === 'cards' ? route.id : null);
-  if (!pageId && (!confirm && (route.kind !== 'topic' || topicId(route.id)) || confirm && route.kind !== 'topic')) return route;
+  if (!pageId && (route.kind !== 'topic' || (!confirm && exactTopic(route)))) return route;
   const view = async (name, args) => {
     if (!current()) throw superseded();
     const answer = await read(name, args);
@@ -39,7 +39,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
     // A canonical spelling is not evidence that an authored destination exists.
     // The already-open topic alone is known; its pages were checked above.
     if (confirm && route.id === currentTopicId) return route;
-    if (confirm && topicId(route.id)) {
+    if (confirm && exactTopic(route)) {
       if (!await confirmOpening?.()) await record(route.id);
       return current() ? route : null;
     }
@@ -48,6 +48,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
     try { await record(route.id); return route; } catch (error) { if (!unavailableTopicLink(error)) throw error; }
     if (!workspaceId && ownerScope) workspaceId = ownerScope.kind === 'workspace' ? ownerScope.id : (await record(ownerScope.id)).workspace_id;
     const wanted = route.id.toLowerCase();
+    const wantedLength = [...wanted].length;
     const inOutcome = async id => {
       const matches = new Map(); let groups;
       for (const list of ['active', 'done', 'archived']) {
@@ -57,7 +58,11 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
           const args = { workspace_id: id, ...listArgs(list), limit, ...(cursor === null ? {} : { cursor }) };
           const answer = await readTopicList(view, args); pages.accept(answer, cursor); groups ??= answer.groups;
           for (let item of [...answer.items, ...(answer.conversation_topic ? [answer.conversation_topic] : [])]) {
-            if (item.title_truncated) item = await record(item.id);
+            if (item.title_truncated) {
+              // A clipped title already longer than the label cannot match it.
+              if ([...item.title].length > wantedLength) continue;
+              item = await record(item.id);
+            }
             if (typeof item.title !== 'string' || item.workspace_id !== id) throw invalid();
             if (item.title.toLowerCase() === wanted) matches.set(item.id, item);
           }

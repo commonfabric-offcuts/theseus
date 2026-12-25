@@ -15,6 +15,19 @@ function fixture(t, options = {}) {
   const input = f.openLine(); input.value = 'A new topic'; return f;
 }
 
+test('1336 settling an empty pencil immediately restores its quiet row', t => {
+  const f = fixture(t), fold = f.outcome.fold;
+  assert.equal(fold.editing, f.input().parent);
+  const measures = [];
+  fold.measure = force => measures.push([force, fold.editing]);
+  f.input().value = '';
+  f.outcome.newTopic.onclick();
+  assert.equal(f.input(), null);
+  assert.deepEqual(measures, [[true, null]]);
+  assert.equal(f.doc.activeElement, f.outcome.newTopic);
+  assert.equal(f.commands.length, 0);
+});
+
 test('1165 confirmed rail creation focuses its in-page editor', async t => {
   const f = fixture(t); f.press('Enter'); await settle();
   assert.equal(f.sheet.open, false, 'confirmed rail creation leaves the sheet closed');
@@ -66,6 +79,29 @@ test('1165 a newer navigation before creation confirmation owns destination and 
   assert.deepEqual(f.opened, [{ kind: 'topic', id: 'later' }]); assert.equal(f.doc.activeElement, later); assert.equal(f.sheet.open, false);
 });
 
+test('1165 navigation during placement closes the submitted title without reopening the created topic', async t => {
+  const order = deferred();
+  const f = fixture(t, { placeBeside: () => order.promise });
+  f.press('Enter'); await settle();
+  const created = { kind: 'topic', id: 'made', act: 'topic-write' };
+  assert.deepEqual(f.opened, [created], '1336 confirmed navigation starts before placement finishes');
+  assert.equal(f.doc.activeElement, f.field);
+  await f.choose({ kind: 'topic', id: 'later' });
+  const later = f.doc.createElement('button'); f.doc.body.append(later); later.focus();
+  order.resolve(); await settle();
+  assert.deepEqual(f.opened, [created, { kind: 'topic', id: 'later' }]);
+  assert.equal(f.doc.activeElement, later);
+  assert.equal(f.input(), null);
+});
+
+test('1165 placement failure still opens the confirmed topic for writing', async t => {
+  const f = fixture(t, { placeBeside: async () => { throw Error('Ordering unavailable'); } });
+  f.press('Enter'); await settle();
+  assert.deepEqual(f.opened, [{ kind: 'topic', id: 'made', act: 'topic-write' }]);
+  assert.equal(f.doc.activeElement, f.field);
+  assert.equal(f.input(), null);
+});
+
 test('1165 a late refusal after newer navigation cannot steal focus', async t => {
   const gate = deferred(); const f = fixture(t, { answer: () => gate.promise }); f.press('Enter');
   await f.choose({ kind: 'topic', id: 'later' }); const later = f.doc.createElement('button'); f.doc.body.append(later); later.focus();
@@ -74,7 +110,8 @@ test('1165 a late refusal after newer navigation cannot steal focus', async t =>
 
 test('1165 cancelling and reopening a pending title does not resurrect its old focus request', async t => {
   const gate = deferred(); const f = fixture(t, { answer: request => request.kind === 'opening.save' ? receipt(request, { opening_revision: 1 }) : gate.promise });
-  f.press('Enter'); await settle(); f.outcome.newTopic.onclick(); f.outcome.newTopic.onclick();
+  f.press('Enter'); await settle();
+  f.input().value = ''; f.press('Escape'); f.openLine();
   f.input().value = 'Later title';
   gate.resolve(receipt(f.commands.at(-1), { topic: { id: 'made' } })); await settle();
   assert.deepEqual(f.opened, []); assert.equal(f.sheet.open, false); assert.equal(f.input().value, 'Later title');
@@ -93,6 +130,7 @@ test('1165 the existing departure guard can refuse a confirmed creation navigati
 
 test('1165 writing arrival round-trips through the normal topic URL and is consumed once', t => {
   const f = fixture(t), route = { kind: 'topic', id: 'made', act: 'topic-write' };
+  f.doc.body.focus(); // A direct URL arrival has no newer title in progress.
   f.win.location.href = new URL(routeHref(route), f.win.location.href).href;
   assert.deepEqual(parseRoute(new URL(f.win.location.href)), route);
   const args = { route, topic: { id: 'made' }, registry: f.registry, shell: f.shell, field: f.field, current: () => true, win: f.win };
@@ -162,4 +200,75 @@ test('1165 actual readiness never focuses the earlier editor when the queued dep
   assert.equal(focused, 0); assert.equal(f.doc.activeElement, later);
   assert.equal(await pending, false); assert.deepEqual(opened, [{ kind: 'topic', id: 'later' }]);
   assert.equal(writeTopicOnArrival(args), false); assert.equal(focused, 0); assert.equal(f.doc.activeElement, later); assert.equal(f.sheet.open, false);
+});
+
+test('1336 a different editor owns focus through publish or refusal, even without another navigation', async t => {
+  for (const success of [true, false]) {
+    const gate = deferred();
+    const f = fixture(t, { answer: request => request.kind === 'opening.save' ? receipt(request, { opening_revision: 1 }) : gate.promise });
+    f.press('Enter'); await settle();
+    const other = f.doc.createElement('input');
+    f.doc.body.append(other); other.focus(); other.value = 'Next name';
+    const publish = f.commands.at(-1);
+    gate.resolve(success ? receipt(publish, { topic: { id: 'made' } }) : refused(publish));
+    await settle();
+    assert.deepEqual(f.opened, []);
+    assert.equal(f.doc.activeElement, other);
+    assert.equal(other.value, 'Next name');
+    assert.equal(f.input()?.value, success ? undefined : 'A new topic');
+    assert.equal(f.outcome.rail.creating.size, 0);
+  }
+});
+
+test('1336 a final departure refusal retires the reserved slot without a new ready event', async t => {
+  const f = fixture(t);
+  f.shell.listeners.add(f.rail);
+  f.press('Enter'); await settle();
+  assert.equal(f.outcome.fold.arriving, 'made');
+  f.shell.decide({ still: () => false }, null);
+  assert.equal(f.outcome.fold.arriving, null);
+});
+
+test('1336 a second title keeps focus when both the page and writing action finish', async t => {
+  const f = fixture(t), route = { kind: 'topic', id: 'made', act: 'topic-write' };
+  f.rail.host.id = 'rail';
+  const title = f.input();
+  title.value = 'Not finished';
+  f.win.location.href = new URL(routeHref(route), f.win.location.href).href;
+  const heading = f.doc.createElement('h1');
+  f.doc.querySelector = () => heading;
+  f.shell.land();
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(writeTopicOnArrival({ route, topic: { id: 'made' }, registry: f.registry, shell: f.shell,
+    field: f.field, current: () => true, win: f.win }), true);
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(new URL(f.win.location.href).hash, '');
+  assert.equal(f.commands.length, 0);
+});
+
+test('1336 a second name can submit while the first departure guard is pending', async t => {
+  const gate = deferred();
+  const f = fixture(t, { beforeLeave: () => gate.promise });
+  f.press('Enter'); await settle();
+  assert.equal(f.commands.length, 2);
+  const second = f.openLine();
+  second.value = 'Second name';
+  f.press('Enter'); await settle();
+  assert.equal(f.commands.length, 4);
+  assert.equal(f.commands[2].args.title, 'Second name');
+  assert.notEqual(f.commands[0].args.topic_id, f.commands[2].args.topic_id);
+  gate.resolve(); await settle();
+  assert.equal(f.opened.length, 1);
+});
+
+test('1336 an opening identity collision releases the original slot and retries with a new id', async t => {
+  const f = fixture(t, { answer: (request, n) => n === 1 ? refused(request, 'REVISION_CONFLICT') :
+    receipt(request, request.kind === 'opening.save' ? { opening_revision: 1 } : { topic: { id: 'made' } }) });
+  f.press('Enter'); await settle();
+  assert.equal(f.outcome.rail.creating.size, 0);
+  assert.equal(f.input().value, 'A new topic');
+  f.press('Enter'); await settle();
+  assert.notEqual(f.commands[0].args.topic_id, f.commands[1].args.topic_id);
+  assert.equal(f.outcome.rail.creating.size, 0);
+  assert.equal(f.doc.activeElement, f.field);
 });

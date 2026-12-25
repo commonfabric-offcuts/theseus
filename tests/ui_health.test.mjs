@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { HealthPage, healthLines, healthProblems } from '../web/health.mjs';
 import { CHECKING_WORDS, HealthLight, LIT_WORDS, UNREAD_WORDS, standing } from '../web/health-light.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { waitingFavicon } from '../web/waiting-favicon.mjs';
 
 const NOW = new Date(2026, 10, 7, 9, 0).getTime();
 const MIN = 60 * 1000;
@@ -13,6 +14,50 @@ const runner = (state, extra = {}) => ({ live: state === 'running', state, since
 const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue', waiting: 0, waiting_since_ms: null, next_due_ms: null, reached_ms: NOW - 90 * MIN, ...extra });
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
+
+test('Health highlights overdue external delivery and clears it after acknowledgement', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const overdue = agent('outside', { route: null, waiting: 2, waiting_since_ms: NOW - 16 * MIN,
+    external_delivery_overdue: true });
+  let report = answer({ agents: [overdue] });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  assert.deepEqual(healthProblems(report, { now: NOW }), [
+    "outside hasn't picked up its messages since 8:44 AM, so its watcher may have stopped.",
+  ]);
+  assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, true);
+  assert.match(host.text, /watcher may have stopped/);
+  assert.match(host.querySelector('[data-key="agent:outside"]').text, /not picking up messages/);
+
+  report = answer({ agents: [agent('outside', { route: null })] });
+  await page.load();
+  assert.doesNotMatch(host.text, /watcher may have stopped|not picking up messages/);
+  assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, false);
+});
+
+test('Health ignores an overdue flag without a valid waiting timestamp', () => {
+  const report = answer({ agents: [agent('outside', { route: null, waiting: 2, external_delivery_overdue: true })] });
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+  const row = healthLines(report, { now: NOW }).find(item => item.key === 'agent:outside');
+  assert.equal(row.bad, false);
+  assert.doesNotMatch(row.summary, /not picking up messages/);
+});
+
+test('Health opens the refusal counts in the affected agent’s row', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const report = answer({ agents: [
+    agent('builder', { ask_refusals: { question_in_tell: 1, choices_needed: 2 } }),
+    agent('reviewer'),
+  ] });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  const expected = 'Sends refused: 1 question in a Tell, 2 Asks without choices or Go ahead.';
+  assert.ok(host.querySelector('[data-key="agent:builder"]').text.includes(expected));
+  assert.doesNotMatch(host.querySelector('[data-key="agent:reviewer"]').text, /Sends refused/);
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+});
 
 test('Health links to current refresh work and clears it on the next read', async () => {
   const doc = miniDocument();
@@ -41,6 +86,18 @@ test('Health links to current refresh work and clears it on the next read', asyn
   await page.load();
   assert.equal(host.querySelector('[data-key=refresh-requests]'), null);
   assert.equal(host.querySelector('[data-key=owner-posts]'), null);
+});
+
+test('Health shows the affected connector and how the next host restart picks up sign-in', () => {
+  const red = ['connector_sign_in'];
+  const ownerText = "hosted-a can't use drive or mail until you sign in again. " +
+    'Ask tony-hands for the sign-in links. They work after the next restart.';
+  const generalText = 'An agent needs its owner to sign in to a connection again. Its owner can see which one here.';
+  const owner = answer({ red, connector_sign_in: [ownerText] });
+  const observer = answer({ red, connector_sign_in: [generalText] });
+  assert.deepEqual(healthProblems(owner, { now: NOW }), [ownerText]);
+  assert.deepEqual(healthProblems(observer, { now: NOW }), [generalText]);
+  assert.deepEqual(healthProblems(answer(), { now: NOW }), []);
 });
 
 test('Health shows the Build-role warning when Core keeps the previous queue target', () => {
@@ -257,6 +314,55 @@ class ClassList {
 }
 const link = () => ({ classList: new ClassList(), textContent: 'Health', attributes: {},
   getAttribute(key) { return this.attributes[key] ?? null; }, setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute(key) { delete this.attributes[key]; } });
+
+test('the host alert comes before other Health problems and clears independently', () => {
+  const report = answer({ red: ['runner', 'host_attention'], runner: runner('stopped'),
+    host_attention: { actor_id: 'tony-hands', set_ms: NOW - MIN, text: 'The Mac needs space.' } });
+  assert.equal(healthProblems(report, { now: NOW })[0], 'tony-hands · 8:59 AM — The Mac needs space.');
+  assert.match(healthProblems(report)[1], /runner/);
+  delete report.host_attention;
+  assert.match(healthProblems(report)[0], /runner/);
+});
+
+test('only host attention overrides the waiting icon, including during a late Health read', async () => {
+  let href = '/favicon.svg', changed, resolve;
+  const icon = { getAttribute: () => href, setAttribute: (_, value) => { href = value; } };
+  const doc = {
+    head: { querySelector: () => icon }, documentElement: {},
+    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => '#e2b45f' }),
+      MutationObserver: class { constructor(fn) { changed = fn; } observe() {} } },
+    createElement: () => ({ getContext: () => null }),
+  };
+  const waiting = waitingFavicon(doc);
+  const light = new HealthLight({ link: { ...link(), ownerDocument: doc }, feed: () => 'live',
+    read: () => new Promise(done => { resolve = done; }) });
+  const commit = (seq, ...red) => light.heard({ kind: 'commit', seq, health: { seq, red } });
+  commit(1, 'owner_posts');
+  assert.equal(href, '/favicon.svg');
+  waiting(true);
+  const gold = href;
+  const pending = light.load();
+  commit(2, 'owner_posts', 'host_attention');
+  const alert = href;
+  assert.match(decodeURIComponent(alert), /fill="#e5484d"/);
+  waiting(false);
+  waiting(true);
+  changed();
+  resolve({ commit_seq: 1, red: [] });
+  await pending;
+  assert.equal(href, alert);
+  commit(3, 'owner_posts');
+  assert.equal(href, gold);
+  commit(4, 'host_attention');
+  waiting(false);
+  assert.equal(href, alert);
+  commit(5);
+  assert.equal(href, '/favicon.svg');
+  const previous = new HealthLight({ link: { ...link(), ownerDocument: doc },
+    read: async () => ({ commit_seq: 4, red: ['host_attention'] }) });
+  await previous.load();
+  assert.equal(href, '/favicon.svg');
+});
 
 test('the Health link lights while anything is red and goes quiet when nothing is', async () => {
   let reply = { red: ['failing:codex-a'] };

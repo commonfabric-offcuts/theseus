@@ -5,7 +5,11 @@ from __future__ import annotations
 import math
 import re
 
+from .topic_preview import TABLE_WHITESPACE as _TABLE_WHITESPACE
+from .topic_preview import next_loose_table_row
 from .topic_preview import opening
+from .topic_preview import table_cells as _cells
+from .topic_preview import table_delimiter as _delimiter
 
 
 COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and waits current. "
@@ -13,22 +17,19 @@ COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and 
 
 _HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_HTML_LANG = re.compile(r"^html(?![\w.+-])", re.ASCII)
 _ITEM = re.compile(r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(.*)$")
 _TASK = re.compile(r"^\[([ xX])\][ \t]+")
 _RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _BOX = re.compile(r"^[ \t]*[─-╿]")
-_DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_BAR_READING = re.compile("(" + _BAR_NUMBER.pattern + r")(?:\s+(.+)|(%))?")
+_BAR_UNIT = re.compile(r"\(([^()]+)\)$")
 _STEP_SLOTS = ("Now", "Next")
-_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s)""")
-_WORD = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*")
-
-# Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
-_TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
-                     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
-                     "\u202f\u205f\u3000\ufeff")
+_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s|$)""")
+_TLDR_CHARS = 160
 
 
 def _fence_runs(line, fence):
@@ -67,7 +68,39 @@ def _fence_open(line, following):
     return opening
 
 
-def _heading_labels(words):
+def stands_markdown(text):
+    """Return the Markdown fragments rendered around special fences in Stands."""
+    source = text.split("\n")
+    fragments = []
+    fence = None
+    at = start = 0
+    info = ""
+    has_chart = False
+    for index, line in enumerate(source):
+        if fence:
+            if _fence_end(line, fence) < 0:
+                continue
+            chart = info == "theseus-chart"
+            html = _HTML_LANG.match(info) and not re.search(r"https?://", info)
+            if chart or html:
+                fragments.append("\n".join(source[at:start]))
+                at = index + 1
+                has_chart |= chart
+            fence = None
+            continue
+        following = source[index + 1] if index + 1 < len(source) else ""
+        fence = _fence_open(line, following)
+        if fence:
+            start = index
+            info = line.lstrip(" ")[len(fence):].strip(_TABLE_WHITESPACE).lower()
+    if has_chart:
+        fragments.append("\n".join(source[at:]))
+        return fragments
+    # An HTML fence by itself leaves the surrounding fragments literal.
+    return () if fragments else (text,)
+
+
+def _heading_labels(words, *, keep_fold_marker=False):
     words = words.rstrip(" \t")
     stem = words.rstrip("#")
     if not stem or stem.endswith((" ", "\t")):
@@ -75,27 +108,11 @@ def _heading_labels(words):
     marker = _BAR_HEADING.search(words)
     if marker:
         return words, words[:marker.start()].lower()
+    if keep_fold_marker:
+        return words, None
     unfolded = words.removesuffix("{folded}")
     label = unfolded.rstrip(" \t") if unfolded.endswith((" ", "\t")) else words
     return label, None
-
-
-def _cells(line):
-    """Use the page's outer and escaped pipe rules for a table row."""
-    text = line.strip(_TABLE_WHITESPACE).removeprefix("|")
-    if text.endswith("|") and not text.endswith("\\|"):
-        text = text[:-1]
-    return [cell.replace("\\|", "|").strip(_TABLE_WHITESPACE) for cell in re.split(r"(?<!\\)\|", text)]
-
-
-def _delimiter(line):
-    return bool(line and "-" in line and all(_DASHES.fullmatch(cell) for cell in _cells(line)))
-
-
-def _loose_row(line):
-    if line and "|" in line and not _delimiter(line):
-        return _cells(line)
-    return []
 
 
 def _table_at(lines, index):
@@ -118,15 +135,9 @@ def _table_at(lines, index):
 
     rows = []
     end = index
-    while end + 1 < len(lines):
-        next_row = end + 1
-        if not lines[next_row].strip(_TABLE_WHITESPACE):
-            next_row += 1
-        cells = _loose_row(lines[next_row]) if next_row < len(lines) else []
-        if len(cells) != width:
-            break
-        rows.append((next_row + 1, cells))
-        end = next_row
+    while (next_row := next_loose_table_row(lines, end, width)) is not None:
+        end, cells = next_row
+        rows.append((end + 1, cells))
     return (end + 1, header, rows) if rows else None
 
 
@@ -135,7 +146,7 @@ def _list_continuation(line):
             not _QUOTE.match(line) and not _RULE.fullmatch(line))
 
 
-def _sections(field, text):
+def _sections(field, text, *, keep_fold_marker=False):
     """Keep source line numbers and mask literal blocks while scanning headings."""
     label, bar_label, lines, tables = field, None, [], []
     fence, box, block_end = None, False, 0
@@ -165,7 +176,7 @@ def _sections(field, text):
         head = _HEADING.match(line)
         if head:
             yield label, bar_label, lines, tables
-            heading, bar_label = _heading_labels(head[1])
+            heading, bar_label = _heading_labels(head[1], keep_fold_marker=keep_fold_marker)
             label = heading or field
             lines, tables = [], []
             in_list = False
@@ -216,12 +227,26 @@ def _checks(lines):
     return f"checks, {done} of {total}" if total else None
 
 
-def _bar_table(header, rows):
+def _bar_table(header, rows, *, allow_units=False):
     """Match the renderer's two-cell rows with finite decimal values."""
-    return len(header) == 2 and bool(rows) and all(
-        len(row) == 2 and row[0] and _BAR_NUMBER.fullmatch(row[1]) and math.isfinite(float(row[1]))
-        for _, row in rows
-    )
+    if len(header) != 2 or not rows:
+        return False
+    column_unit = _BAR_UNIT.search(header[1]) if allow_units else None
+    unit = column_unit[1].strip() if column_unit else ""
+    for _, row in rows:
+        if len(row) != 2 or not row[0]:
+            return False
+        if allow_units:
+            reading = _BAR_READING.fullmatch(row[1])
+            if reading is None or not math.isfinite(float(reading[1])):
+                return False
+            suffix = reading[2] or reading[3]
+            if suffix and unit and suffix != unit:
+                return False
+            unit = unit or suffix
+        elif not _BAR_NUMBER.fullmatch(row[1]) or not math.isfinite(float(row[1])):
+            return False
+    return True
 
 
 def _row_choice_count(header, rows):
@@ -252,6 +277,18 @@ def _step_rows(text):
 
 def has_cover_steps(text):
     return next(_step_rows(text), None) is not None
+
+
+def cover_step_words(cover):
+    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
+    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
+    words = {}
+    for field in fields:
+        for _, _, rows in _step_rows(field):
+            for slot, (_, value) in rows.items():
+                if value:
+                    words.setdefault(slot.lower(), value)
+    return words
 
 
 def write_cover_steps(text, now, next_step):
@@ -291,30 +328,48 @@ def write_cover_steps(text, now, next_step):
     return "\n".join(lines)
 
 
+def cover_next_step(cover):
+    """Return the source, words and wait recipient for Course and the CLI."""
+    if not cover:
+        return None, None, None
+    wait = next((wait for wait in cover["waiting"] if not wait.get("met")), None)
+    if wait and wait["text"]:
+        return "wait", wait["text"], wait.get("actor_id") or cover.get("owner")
+    steps = cover_step_words(cover)
+    for slot in ("next", "now"):
+        if steps.get(slot):
+            return slot, steps[slot], None
+    return None, None, None
+
+
 def cover_next_words(cover):
-    wait = next((wait["text"] for wait in cover["waiting"] if not wait.get("met")), None)
-    if wait:
-        return wait
-    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
-    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
-    strips = [rows for field in fields for _, _, rows in _step_rows(field)]
-    for slot in ("Next", "Now"):
-        for rows in strips:
-            if rows.get(slot) and rows[slot][1]:
-                return rows[slot][1]
+    return cover_next_step(cover)[1]
+
+
+def cover_heading_warning(cover, *, stands_written=False):
+    """Warn about the lead in the returned snapshot, including partial writes."""
+    cover = cover or {}
+    stands = cover.get("stands") or ""
+    if not stands.strip():
+        if not any(section["key"] == "settled" for section in cover.get("sections", ())):
+            return "TLDR_MISSING: add --stands: one sentence the reader needs first"
+    elif stands_written:
+        first_line = stands.split("\n", 1)[0]
+        if _HEADING.match(first_line) or _ITEM.match(first_line) or first_line.startswith("|"):
+            stands = first_line
+        else:
+            stands = stands.split("\n\n", 1)[0]
+        if _QUOTE.match(first_line):
+            stands = re.sub(r"^ {0,3}(?:>[ \t]?)+", "", stands, flags=re.MULTILINE)
+        text, _ = opening(stands, limit=len(stands))
+        ending = _SENTENCE_BREAK.search(text)
+        if (ending.end() if ending else len(text)) > _TLDR_CHARS:
+            return "TLDR_LONG: keep the first sentence of --stands to 160 characters"
     return None
 
 
-def cover_echo(cover, viewer, *, stands_written=False):
+def cover_echo(cover, viewer):
     """Describe one committed CLI cover snapshot without looking anything up."""
-    if stands_written:
-        text = cover["stands"] if cover is not None else None
-        heading, truncated = opening(text or "")
-        if truncated or len(heading) > 140 or _SENTENCE_BREAK.search(heading):
-            yield ("  warning: Keep it to one sentence under 140; the page bolds only the first. "
-                   "Put the rest in --what, --how or --log")
-        if len(_WORD.findall(heading)) < 3:
-            yield "  warning: Say where it stands in a sentence"
     if cover is None:
         return
     fields = [("stands", cover["stands"] or "")]

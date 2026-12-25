@@ -375,7 +375,7 @@ try {
   await openTopic();
   await check('feed whole source, both formats, standard feedback', async () => {
     await feedMenu('message');
-    assert.equal(await menu.locator('.palette-rows button').first().getAttribute('data-menu-label'), 'Copy text');
+    assert.equal(await menu.locator('.palette-marks button').last().getAttribute('data-menu-label'), 'Copy text');
     await screenshot('message-menu');
     await copyFrom(copy, feedMore, 'Text copied');
     await expectClip(message, /<blockquote[\s\S]*<strong[^>]*>marked words<\/strong>[\s\S]*<a [^>]*href="https:\/\/example\.org\/sample"[\s\S]*First memory line<br>Second memory line[\s\S]*<ul[\s\S]*<code/);
@@ -426,10 +426,11 @@ try {
     await expectClip(folded, /<strong>Exact folded message ending\.<\/strong>/);
     assert.equal(await foldedLine.getAttribute('aria-expanded'), 'false');
   });
-  await check('attachment-only row is disabled with the specified tooltip', async () => {
+  await check('attachment-only copy stays disabled with a screen-reader description', async () => {
     await feedMenu('attachment');
     assert.equal(await copy.isDisabled(), true);
-    assert.equal(await copy.getAttribute('title'), 'No text to copy');
+    assert.equal(await copy.getAttribute('title'), null);
+    assert.equal(await copy.getAttribute('aria-description'), 'No text to copy');
     await screenshot('attachment-only-disabled');
     await page.keyboard.press('Escape');
   });
@@ -438,18 +439,20 @@ try {
     await copyFrom(copy, feedMore, 'Text copied');
     await expectClip('Privately visible **synthetic note**.', /<strong[^>]*>synthetic note<\/strong>/);
   });
+  const dossierMenu = page.getByRole('menu', { name: 'This dossier', exact: true });
+  const dossierCopy = dossierMenu.locator('[data-menu-key="Copy text"]');
   await check('cover copies authored sections, waits and payload from dossier title menu', async () => {
     const dossier = `#messages .reply-stack[data-stack="${ids.root}"]`;
     if (phone) {
       await press('#topic-title');
-      await touchHold(locator(dossier + ' > .dossier-cover .cover-stands strong'), menu);
+      await touchHold(locator(dossier + ' > .dossier-cover .cover-stands strong'), dossierMenu);
     }
     else {
       await locator(dossier).hover();
       await press(dossier + ' .stack-tools [data-tool=menu]');
     }
     await screenshot('dossier-cover-menu');
-    await copyFrom(copy, phone ? '#app-status' : dossier + ' .stack-tools [data-tool=menu]', 'Text copied');
+    await copyFrom(dossierCopy, phone ? '#app-status' : dossier + ' .stack-tools [data-tool=menu]', 'Text copied');
     await clipboardStarts('## Decision');
     const entry = await plainAndHTML();
     assert.match(entry.plain, /^## Decision\n\nCover \*\*written words\*\*\.\n\nWaits on .+: Ready to decide\? \(default: Hold\)\n\nPayload: Sample result <https:\/\/example\.org\/result>$/);
@@ -471,7 +474,7 @@ try {
     else await locator(dossier).hover();
     const more = dossier + ' .stack-tools [data-tool=menu]';
     await press(more);
-    await copyFrom(copy, more, 'Text copied');
+    await copyFrom(dossierCopy, more, 'Text copied');
     await clipboardStarts(updated.stands);
     const entry = await plainAndHTML();
     assert.match(entry.html, /Refreshed <strong>dossier words<\/strong>/);

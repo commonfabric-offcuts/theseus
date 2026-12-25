@@ -38,6 +38,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         const order = () => grid.locator(':scope > [data-team-actor]').evaluateAll(nodes => nodes.map(node => node.dataset.teamActor));
         await prose.filter({ hasText: 'When should this ship?' }).waitFor();
         const addReviewer = page.getByRole('button', { name: 'Add Reviewer', exact: true });
+        await press(page.locator('.topic-roster-toggle[aria-expanded=false]'));
         await addReviewer.waitFor();
         const headerPeople = page.locator('#participants .chips, .topic-header-folded-pills');
         const reviewerVisitor = headerPeople.locator('[data-topic-team="agent-b"][data-visiting][data-agent-waiting="1"]');
@@ -266,7 +267,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await block.waitFor({ state: 'hidden' });
         assert.equal(await pill.count(), 0);
         await page.mouse.move(1, 1);
-        await page.locator('.topic-agents-list .team-back').focus();
+        await page.getByRole('tab', { name: 'Agents', exact: true }).focus();
         await page.waitForFunction(() => document.querySelector('.topic-agents-list .team-grid > [data-team-actor]')?.dataset.teamActor === 'agent-b');
         const visitorSaved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
           response.request().postDataJSON()?.kind === 'message.choose' &&

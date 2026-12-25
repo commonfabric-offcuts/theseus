@@ -19,7 +19,7 @@ from unittest import mock
 from aim_next import Store
 from aim_next import broker_routes, wake_adapter
 from aim_next.effects_watch import NativeWatch
-from aim_next.profile import load_profile, write_profile
+from aim_next.profile import ProfileError, load_profile, write_profile
 from aim_next.route_pins import RoutePinError
 from aim_next.runner import RunnerError
 import test_store as core_fixture
@@ -188,6 +188,162 @@ class EffectsRunnerCase(unittest.TestCase):
             self.runner = runner
             return runner.run()
 
+    def hosted_binding_loop(self, preflight_fault=None, live_revision=None):
+        # Exercise claim order, the held guard, durable settlement and the
+        # sibling's dispatch. Substitute only the native hosted child.
+        self.create_topic()
+        self.send_next(addressees=['agent-b'])
+        profiles = {actor: load_profile(self.root / (actor + '.profile')) for actor in self.routes}
+        checked = []
+        def preflight(route, actor, runner_profile):
+            if runner.token is not None:
+                checked.append(actor)
+                if preflight_fault is not None:
+                    preflight_fault(actor, checked.count(actor))
+            return SimpleNamespace(profile=profiles[actor], destination={'codex_home': str(self.root)})
+        def dispatch(claim, config, notice):
+            self.assertEqual(claim['recipient_id'], config.profile.actor_id)
+            self.assertIsNotNone(notice)
+            runner._hosted_settled('unavailable', None, 'fixture_agent_called')
+        self.wait.stop_count = 1
+        api = self.api()
+        runner = SimpleNamespace(token=None)
+        with self.store.runner_guard('hosted-fixture') as guard, \
+                mock.patch.object(broker_routes, 'preflight_hosted', side_effect=preflight), \
+                mock.patch.object(api.codex_host, 'Host') as make_host:
+            host = make_host.return_value
+            host.dispatch.side_effect = dispatch
+            host.next_deadline.return_value = None
+            runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, self.routes,
+                selected_executable=str(self.broker), clock=self.clock, emit=self.trace.append,
+                hosted=frozenset(self.routes), profile_path=self.profile_path, live_revision=live_revision)
+            result = runner.run()
+        return result, checked, [call.args[0]['recipient_id'] for call in host.dispatch.call_args_list]
+
+    def test_source_retention_cannot_stop_a_hosted_wake_when_a_worker_is_unavailable(self):
+        sources = self.api().runner_sources
+        module = self.root / 'runner-sources' / ('a' * 40) / 'aim_next' / 'runner_sources.py'
+        with mock.patch.object(sources, '__file__', str(module)), mock.patch.object(sources, 'threading') as pool:
+            pool.Thread.return_value.start.side_effect = RuntimeError('unavailable')
+            result, _, dispatched = self.hosted_binding_loop(live_revision='b' * 40)
+        pool.Thread.return_value.start.assert_called_once_with()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertIn('agent-b', dispatched)
+
+    def test_hosted_binding_fault_rechecks_once_without_logging_exception_text(self):
+        def transient(actor, count):
+            if actor == 'agent-a' and count == 1:
+                raise RoutePinError('ROUTE_PIN_MISMATCH', 'PRIVATE path and TOKEN')
+        result, checked, dispatched = self.hosted_binding_loop(transient)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-a', 'agent-b'])
+        attempt = self.sql("SELECT id FROM wake_attempts WHERE recipient_id='agent-a'")[0][0]
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual(faults, [dict(event='route_binding_fault', step='preflight_hosted',
+                         code='ROUTE_PIN_MISMATCH', check=1, actor_id='agent-a', attempt_id=attempt)])
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
+
+    def test_hosted_persistent_broker_binding_fault_settles_only_one_recipient(self):
+        def wrong_profile(actor, count):
+            if actor == 'agent-a':
+                raise broker_routes.BrokerBindingError()
+        result, checked, dispatched = self.hosted_binding_loop(wrong_profile)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        self.assertEqual(self.sql(
+            'SELECT recipient_id,failed_reason FROM wake_facts ORDER BY recipient_id'),
+            [('agent-a', 'binding_mismatch'), ('agent-b', 'fixture_agent_called')])
+        self.assertEqual(self.sql("SELECT DISTINCT state FROM deliveries WHERE recipient_id='agent-a'"), [('pending',)])
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(event['code'], event['check']) for event in faults],
+                         [('BROKER_BINDING_MISMATCH', 1), ('BROKER_BINDING_MISMATCH', 2)])
+
+    def test_hosted_pending_binding_refusal_is_recorded_after_safe_recheck(self):
+        read = Store.view
+        def refused(store, actor, name, args, **options):
+            if actor == 'agent-a' and name == 'deliveries':
+                return {'instance_id': self.store.instance_id,
+                        'error': {'code': 'INVALID_BINDING', 'message': 'PRIVATE refusal'}}
+            return read(store, actor, name, args, **options)
+        with mock.patch.object(Store, 'view', refused):
+            result, checked, dispatched = self.hosted_binding_loop()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        health = self.store.view('owner', 'health', {})
+        observation = next(row['wake_read'] for row in health['agents'] if row['actor_id'] == 'agent-a')
+        self.assertEqual((observation['category'], observation['code'], observation['outcome']),
+                         ('core_refusal', 'INVALID_BINDING', 'unavailable'))
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(item['step'], item['code'], item['check']) for item in faults],
+                         [('pending_read', 'INVALID_BINDING', 1), ('pending_read', 'INVALID_BINDING', 2)])
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
+
+    def test_hosted_seat_ended_in_work_context_preserves_sibling_wake(self):
+        api = self.api()
+        fetch = api.work_context.fetch
+        def read(store, actor, args, truncated):
+            if actor == 'agent-a':
+                return {'availability': 'unavailable', 'code': 'SEAT_ENDED'}
+            return fetch(store, actor, args, truncated)
+        with mock.patch.object(api.work_context, 'fetch', side_effect=read):
+            result, checked, dispatched = self.hosted_binding_loop()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a', 'agent-b'])
+        self.assertEqual(dispatched, ['agent-b'])
+        self.assertEqual(self.sql("SELECT failed_reason FROM wake_facts WHERE recipient_id='agent-a'"),
+                         [('seat_ending',)])
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(item['step'], item['code'], item['check']) for item in faults],
+                         [('work_context_fetch', 'SEAT_ENDED', 1), ('work_context_fetch', 'SEAT_ENDED', 2)])
+
+    def test_hosted_recheck_cannot_dispatch_after_work_context_crosses_claim_expiry(self):
+        api = self.api()
+        fetch = api.work_context.fetch
+        def transient(actor, count):
+            if actor == 'agent-a' and count == 1:
+                raise broker_routes.BrokerBindingError()
+        def read(store, actor, args, truncated):
+            result = fetch(store, actor, args, truncated)
+            if actor == 'agent-a':
+                self.clock.advance(21)
+            return result
+        with mock.patch.object(api.work_context, 'fetch', side_effect=read):
+            result, checked, dispatched = self.hosted_binding_loop(transient)
+        self.assertEqual(result['status'], 'stopped')
+        self.assertEqual(checked, ['agent-a', 'agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assertIn(dict(event='settled', outcome='unavailable', stale=True), self.trace)
+        self.assertEqual(self.sql('SELECT count(*) FROM wake_results'), [(0,)])
+
+    def test_hosted_fault_pauses_before_recheck_if_runner_profile_changed(self):
+        profile = json.loads(self.profile_path.read_text())
+        def lose_runner_profile(actor, count):
+            self.assertEqual((actor, count), ('agent-a', 1))
+            self.save(self.profile_path, dict(profile, actor_id='agent-b'))
+            raise RoutePinError('ROUTE_PIN_INVALID', 'PRIVATE data')
+        result, checked, dispatched = self.hosted_binding_loop(lose_runner_profile)
+        self.assertEqual((result['status'], result['reason']), ('paused', 'route_binding_changed'))
+        self.assertEqual(checked, ['agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assert_pause('route_binding_changed')
+        faults = [event for event in self.trace if event['event'] == 'route_binding_fault']
+        self.assertEqual([(event['step'], event['code']) for event in faults],
+                         [('preflight_hosted', 'ROUTE_PIN_INVALID'), ('runner_binding', 'RUNNER_PROFILE_CHANGED')])
+
+    def test_hosted_fault_with_uncertain_cleanup_never_rechecks(self):
+        def unconfirmed(actor, count):
+            raise ProfileError('PRIVATE path', code='AUTHORITY_CHANGED') from OSError('PRIVATE close error')
+        result, checked, dispatched = self.hosted_binding_loop(unconfirmed)
+        self.assertEqual((result['status'], result['reason']), ('paused', 'route_binding_changed'))
+        self.assertFalse(result['cleanup_confirmed'])
+        self.assertEqual(checked, ['agent-a'])
+        self.assertEqual(dispatched, [])
+        self.assert_pause('route_binding_changed')
+        self.assertNotIn('PRIVATE', json.dumps(self.trace))
+
     def assert_pause(self, reason, settled=0):
         self.assertEqual(self.sql('SELECT state,reason_code FROM runner_state'),[('paused',reason)])
         self.assertEqual(self.sql('SELECT count(*) FROM wake_results'),[(settled,)])
@@ -251,6 +407,13 @@ class EffectsRunnerCase(unittest.TestCase):
 
     def test_people_and_unrouted_agents_are_never_woken_across_cycles(self):
         self.api(); self.create_topic()
+        # Count only the deliveries under test. A public opening and a
+        # later health notice in Conversation can each request a summary.
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        for topic_id in ("t1", conversation):
+            schedule = self.command("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic_id},
+                                    {"cadence_revision": 0})
+            self.assertEqual(schedule["status"], "committed", schedule)
         self.store.register_actor('agent-c','agent','Unrouted fixture agent')
         self.command('participation.set',{'actor_id':'agent-c','present':True},target={'topic_id':'t1'})
         posted=self.command('message.post',{'body':'For everyone else'},target={'topic_id':'t1'},actor='agent-a')
@@ -616,7 +779,7 @@ class EffectsRunnerCase(unittest.TestCase):
                        'fault':{'exception_class':'AdapterFault','message':'Exception text withheld.'}},self.trace)
 
     def test_persistent_renew_busy_exits_idle_and_fresh_guard_finds_pending_work(self):
-        self.api();self.create_topic();self.wait.stop_at=40
+        self.api();self.create_topic();self.wait.stop_at=130
         claim_times=[]
         def claim(*args,**kwargs):
             claim_times.append(self.clock.elapsed)
@@ -626,10 +789,10 @@ class EffectsRunnerCase(unittest.TestCase):
             result=self.loop()
         old_token=self.runner.token
         self.assertEqual(result['status'],'idle_lease_lost')
-        self.assertEqual(self.clock.elapsed,30)
+        self.assertEqual(self.clock.elapsed,120)
         self.assertEqual(self.sql('SELECT count(*) FROM wake_attempts'),[(0,)])
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('running',)])
-        self.wait=Wait(self.clock,stop_at=31)
+        self.wait=Wait(self.clock,stop_at=121)
         with mock.patch.object(wake_adapter,'run_route',return_value=
                 wake_adapter.RouteResult('unavailable',None,'controlled-clock')):
             result=self.loop()
@@ -829,6 +992,135 @@ db.rollback();db.close()
         self.assertEqual(len({token for _,token in calls}),1)
         self.assertEqual(result['status'],'stopped')
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('stopped',)])
+
+    def test_hosted_write_retries_after_six_second_reader_lock_with_same_lease(self):
+        api = self.api()
+        original = api.EffectsLoop._read
+        observations = []
+
+        def read(runner, hint):
+            if not observations:
+                release = self.blocker('reader')
+                timer = threading.Timer(6, release)
+                old_clock, old_sleep = runner.storage_clock, runner.storage_sleep
+                runner.storage_clock, runner.storage_sleep = time.monotonic, time.sleep
+                token, lease = runner.token, runner.lease
+                started = time.monotonic()
+                timer.start()
+                try:
+                    result = runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+                    observations.append((result['status'], time.monotonic() - started))
+                finally:
+                    timer.join()
+                    runner.storage_clock, runner.storage_sleep = old_clock, old_sleep
+                self.assertEqual(self.sql('SELECT state,runner_token,lease_until_ms FROM runner_state'),
+                                 [('running', token, lease)])
+            return original(runner, hint)
+
+        with mock.patch.object(api.EffectsLoop, '_read', read):
+            result = self.loop()
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0][0], 'recorded')
+        self.assertGreaterEqual(observations[0][1], 5.9)
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(1,)])
+
+    def test_persistent_hosted_write_contention_stops_at_lease_expiry_without_pause(self):
+        api = self.api()
+        self.wait.stop_at = 130
+        calls = []
+
+        def busy(*args):
+            calls.append(self.clock.elapsed)
+            raise RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+
+        def read(runner, hint):
+            runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read), \
+                mock.patch.object(self.store, 'record_hosted_child', busy):
+            result = self.loop()
+        self.assertEqual(result['status'], 'idle_lease_lost', result)
+        self.assertFalse(result['pause_saved'])
+        self.assertEqual(self.clock.elapsed, 120)
+        self.assertEqual(calls[:2], [0, 0.1])
+        self.assertTrue(all(t < 120 for t in calls))
+        self.assertIn({'event': 'idle_lease_lost'}, self.trace)
+        self.assertEqual(self.sql('SELECT state,reason_code FROM runner_state'), [('running', None)])
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(0,)])
+
+    def test_stop_during_hosted_write_contention_records_a_clean_stop(self):
+        api = self.api()
+
+        def busy(*args):
+            self.wait.stopped = True
+            raise RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+
+        def read(runner, hint):
+            runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read), \
+                mock.patch.object(self.store, 'record_hosted_child', side_effect=busy) as write:
+            result = self.loop()
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertTrue(result['stop_recorded'])
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(0,)])
+
+    def test_busy_child_exit_receipt_after_loop_exits_uses_bounded_retry(self):
+        api = self.api()
+        with self.store.runner_guard('cleanup-fixture') as guard:
+            runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, {},
+                                     selected_executable=str(self.broker), clock=self.clock)
+            record = self.store.acquire_runner(guard, lease_ms=120_000)
+            runner.token = record['runner_token']
+            runner.lease = record['lease_until_ms']
+            busy = RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+            with mock.patch.object(self.store, 'end_hosted_child', side_effect=busy) as receipt:
+                with self.assertRaises(api.LoopFault) as error:
+                    runner._core('end_hosted_child', 'child-fixture', 0, 'confirmed')
+            self.assertEqual(error.exception.reason, 'storage_failure')
+            self.assertEqual(receipt.call_count, 6)
+            self.assertAlmostEqual(self.clock.elapsed, 2.5)
+
+    def test_foreground_records_deferred_stop_after_host_closes_under_the_guard(self):
+        api = self.api()
+        observed = []
+
+        def read(runner, hint):
+            child_id = runner._core('record_hosted_child', str(self.root), 4242, 'first')['child_id']
+            release = self.blocker('reader')
+
+            def close_host():
+                runner.guard.verify()
+                release()
+                state = self.sql('SELECT state FROM runner_state')
+                receipt = runner._core('end_hosted_child', child_id, 0, 'confirmed')
+                observed.append((state, receipt['status']))
+                return receipt['status'] == 'recorded'
+
+            runner.host = SimpleNamespace(close=close_host)
+            record_child = runner.store.record_hosted_child
+
+            def stop_after_rollback(*args):
+                try:
+                    return record_child(*args)
+                except RunnerError as error:
+                    self.assertEqual(error.code, 'DATABASE_BUSY')
+                    runner.watch.stopped = True
+                    raise
+
+            with mock.patch.object(runner.store, 'record_hosted_child', side_effect=stop_after_rollback):
+                runner._core('record_hosted_child', str(self.root), 4243, 'rolled-back')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read):
+            result = self.foreground()
+        self.assertEqual(observed, [([('running',)], 'recorded')])
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertTrue(result['stop_recorded'])
+        self.assertTrue(result['cleanup_confirmed'])
+        self.assertEqual(self.sql('SELECT state FROM runner_state'), [('stopped',)])
+        self.assertEqual(self.sql('SELECT pid,cleanup FROM hosted_children'), [(4242, 'confirmed')])
 
     def test_native_lock_contender_refuses_held_lock_and_accepts_after_release(self):
         self.api()
@@ -1110,7 +1402,9 @@ finally:db.close()
         calls=[];renewals=[];original=self.store.claim_wakes;renew=self.store.renew_runner
         def claim(*args,**kwargs):
             calls.append(self.clock.elapsed)
-            if len(calls)==1:self.clock.wall+=11000
+            if len(calls) == 1:
+                # Leave less than the claim's 20 seconds on the current lease.
+                self.clock.wall = self.runner.lease - 19_000
             return original(*args,**kwargs)
         def record(*args,**kwargs):renewals.append(self.clock.elapsed);return renew(*args,**kwargs)
         with mock.patch.object(self.store,'claim_wakes',claim),mock.patch.object(self.store,'renew_runner',record), \
@@ -1275,7 +1569,7 @@ finally:db.close()
             def rollback(inner):
                 inner.db.rollback()
                 if mode=='view-rollback':
-                    raise sqlite3.OperationalError('fixture rollback cleanup failure')
+                    raise sqlite3.OperationalError('database is locked')
                 if mode=='view-os':
                     raise OSError('fixture rollback cleanup failure')
         def connect(path, *args, **kwargs):
@@ -1332,18 +1626,25 @@ finally:db.close()
             self.assertEqual(result['status'],'paused')
             if mode=='busy':
                 self.assertEqual(observed,[dict(type='ProfileError',code='DATABASE_BUSY',cause='StoreOpenError')])
+                self.assertTrue(result['cleanup_confirmed'])
+                self.assertIsNone(watches[0].fd)
+                self.assertEqual(handles, [])
+                return
             if mode=='view-chained-busy':
-                self.assertEqual(observed,[dict(type='ProfileError',code='DATABASE_BUSY',cause=None)],
-                                 'actual Core view loses chained-close provenance; runner stays conservative')
+                self.assertEqual(observed,[dict(type='ProfileError',code='STORE_OPEN_UNCONFIRMED',cause='StoreOpenError')],
+                                 'Core retains the failed cleanup and the runner stays conservative')
             if mode=='view-os':
                 self.assertEqual(observed,[dict(type='ProfileError',code='STORE_OPEN_UNCONFIRMED',cause='OSError')])
             self.assertFalse(result['cleanup_confirmed'],'uncertain SQL cleanup cannot be reported clean')
             self.assertIsInstance(watches[0].fd,int,'uncertain SQL cleanup must retain actual watch fd')
             self.assertGreaterEqual(fcntl.fcntl(watches[0].fd,fcntl.F_GETFD),0)
             self.assertIn(watches[0],api._UNCONFIRMED_WATCHES)
-            self.assertEqual(len(handles),0 if mode=='busy' else 1)
-            for handle in handles:
-                self.assertEqual(handle.execute('SELECT 1').fetchone()[0],1,
+            self.assertEqual(len(handles), 1)
+            if mode in ('view-rollback', 'view-os'):
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    handles[0].execute('SELECT 1')
+            else:
+                self.assertEqual(handles[0].execute('SELECT 1').fetchone()[0], 1,
                                  'the controlled fault retained an actual SQLite connection')
         finally:
             # Only this fixture knows these handles and can finish their cleanup.

@@ -14,7 +14,8 @@ import zlib
 
 from .delegation import future_id_taken
 from .authority import AuthorityError
-from .contract import LIMITS, Refusal, _identifier, _revision
+from .contract import LIMITS, READABLE, Refusal, _identifier, _revision
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from . import mail_delivery
 from . import media_removal
 from .message_edit import held_refusal
@@ -179,6 +180,23 @@ def _verified_inline(content_type, data):
     if not valid:
         raise Refusal("MEDIA_INVALID", "The declared image type does not match its bytes", recorded=False)
     return True
+
+
+def _shared_attachment(db, actor, workspace_id, media_id):
+    """Return availability only if a live message here lets this writer see the file."""
+    return db.execute(
+        "SELECT (" + FILE_AVAILABLE + ") AS available FROM media_intents i "
+        "WHERE i.id=:media AND EXISTS ("
+        "SELECT 1 FROM message_file_carriers s "
+        "CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=s.topic_id "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE s.media_id=i.id AND t.workspace_id=:workspace AND " + READABLE + " AND "
+        + FILE_CARRIER_VISIBLE +
+        " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
+        "AND EXISTS (SELECT 1 FROM json_each(m.attachments) f WHERE json_extract(f.value,'$.id')=i.id))",
+        dict(actor=actor, workspace=workspace_id, media=media_id),
+    ).fetchone()
 
 
 def _identity(info):
@@ -433,7 +451,11 @@ class Media:
         media_id = _identifier(args.get("media_id"), "media_id")
         row = db.execute("SELECT * FROM media_intents WHERE id=?", (media_id,)).fetchone()
         if "source_ref" in args:
-            source = self._source(db, actor, args["source_ref"])
+            ref = args["source_ref"]
+            if isinstance(ref, dict) and ref.get("kind") == "message":
+                source = self._source(db, actor, ref, for_attachment=True)
+            else:
+                source = self._source(db, actor, args["source_ref"])
             if source.get("withheld") and source["source_ref"].get("kind") == "message":
                 # A message its author has open in Edit is held from agents, its attachments too (docs/message-edit.md).
                 raise held_refusal(source["source_ref"]["id"])
@@ -464,6 +486,7 @@ class Media:
                 self._check_instance(db)
                 self._require_session_actor(actor)
                 kind = self._actor(db, actor)['kind']
+                self._outside_view_scope(db, actor, "media", args)
                 def projected(connection, reader, arguments):
                     record = dict(self._media_access(connection, reader, arguments))
                     if media_removal.details(connection, record["id"]) is not None:
@@ -481,9 +504,10 @@ class Media:
             raise Refusal("MEDIA_UNAVAILABLE", "Media bytes are unavailable", recorded=False) from error
         return VerifiedMedia(self._media_descriptor(row), data)
 
-    def _edit_images(self, db, actor, refs, existing):
+    def _edit_images(self, db, actor, refs, existing, workspace_id):
         retained = [item["id"] for item in existing]
-        attachments = self._attachment_refs(db, actor, refs, ready=True, retained=retained)
+        attachments = self._attachment_refs(db, actor, refs, ready=True, retained=retained,
+                                            workspace_id=workspace_id)
         if [item["id"] for item in attachments[:len(retained)]] != retained:
             raise Refusal("INVALID_ARGUMENT", "Images can be added in an edit, not removed or reordered")
         images = attachments[len(retained):]
@@ -506,7 +530,7 @@ class Media:
         db.executemany("INSERT OR IGNORE INTO message_file_carriers VALUES (?,?,?)",
                        [(image["id"], topic_id, message_id) for image in images])
 
-    def _attachment_refs(self, db, actor, refs, ready=False, retained=(), *, mail=False):
+    def _attachment_refs(self, db, actor, refs, ready=False, retained=(), *, mail=False, workspace_id=None):
         max_count = mail_delivery.ATTACHMENT_COUNT if mail else LIMITS["attachment_count"]
         if not isinstance(refs, list) or len(refs) > max_count:
             raise Refusal("TOO_MANY_ATTACHMENTS", "Attachment count exceeds the limit")
@@ -517,8 +541,16 @@ class Media:
                 raise Refusal("INVALID_ARGUMENT", "An attachment must name its media intent")
             media_id = _identifier(ref["id"], "attachment.id")
             row = db.execute("SELECT * FROM media_intents WHERE id=?", (media_id,)).fetchone()
-            if row is None or (row["actor_id"] != actor and media_id not in retained):
+            if row is None:
                 raise Refusal("FORBIDDEN", "No accessible attachment")
+            if row["actor_id"] != actor and media_id not in retained:
+                carrier = None if mail or workspace_id is None else _shared_attachment(db, actor, workspace_id, media_id)
+                if carrier is None or row["state"] != "ready":
+                    raise Refusal("FORBIDDEN", "No accessible attachment")
+                # A readable carrier may still show a removal notice. Do not
+                # disclose that distinction to anyone outside its audience.
+                if not carrier["available"]:
+                    raise Refusal("MEDIA_REMOVED", "A removed attachment cannot be added")
             removed = media_removal.details(db, media_id)
             if removed is not None and media_id not in retained:
                 raise Refusal("MEDIA_REMOVED", "A removed attachment cannot be added")

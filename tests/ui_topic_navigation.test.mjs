@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, routeKey, parseRoute, topicTarget, topicAgentsTarget, topicWikiTarget, followPlainLink } from '../web/topic-navigation.mjs';
+import { topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
+import { readWikiLink } from '../web/wiki-links.mjs';
 
 test('the question badge opens its cover wait even beside an unread count', () => {
   const item = { id: 'topic', unread: 3, wait_counts: { questions: 0, to_accept: 1 } };
@@ -18,6 +20,112 @@ test('the question badge opens its cover wait even beside an unread count', () =
   assert.equal(target.at, 'waiting');
 });
 
+test('topic Agents is a distinct, reloadable tab address with one exact topic id', () => {
+  const id = 't & +/Δ', route = topicAgentsTarget(id);
+  const href = '?topic=t+%26+%2B%2F%CE%94&view=agents';
+  assert.deepEqual(route, { kind: 'topic', id, view: 'agents' });
+  assert.equal(routeHref(route), href);
+  assert.deepEqual(parseRoute(new URL(href, 'https://example.test/')), route);
+  assert.equal(topicLinkNeedsLookup(route), false);
+  assert.equal(new Set([route, topicTarget(id), topicWikiTarget(id)].map(routeKey)).size, 3);
+  for (const query of ['?topic=&view=agents', '?topic=t&view=agent', '?view=agents',
+    href + '&view=agents', href + '&message=m', href + '&page=p', href + '&wiki=wiki-x',
+    href + '&at=latest', href + '#act=topic-write']) {
+    assert.throws(() => parseRoute(new URL(query, 'https://example.test/')), /incomplete|ambiguous/, query);
+  }
+  for (const extra of [{ view: 'unknown' }, { knowledge: '1' }, { page: 'p' }, { message: 'm' }, { act: 'topic-write' }])
+    assert.throws(() => routeHref({ ...route, ...extra }), /incomplete|ambiguous/);
+});
+
+test('a topic tab link handles plain activation and leaves modified gestures to the browser', () => {
+  const calls = [];
+  const press = overrides => followPlainLink({ button: 0, preventDefault: () => calls.push('prevented'), ...overrides },
+    () => calls.push('opened'));
+  for (const gesture of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true },
+    { button: 1 }, { button: 2 }, { defaultPrevented: true }]) press(gesture);
+  assert.deepEqual(calls, []);
+  press({});
+  assert.deepEqual(calls, ['prevented', 'opened']);
+});
+
+test('Wiki Home and page routes round-trip separately from Notebook and message links', () => {
+  const topic = { kind: 'topic', id: 't-kitchen' };
+  for (const [query, fields] of [
+    ['?topic=t-kitchen&view=knowledge', { knowledge: '1' }],
+    ['?topic=t-kitchen&wiki=wiki-kitchen', { wiki: 'wiki-kitchen' }],
+    ['?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies', { wiki: 'wiki-kitchen', wikiPage: 'kp-supplies' }],
+    ['?topic=t-kitchen&page=n-shopping', { page: 'n-shopping' }],
+    ['?topic=t-kitchen&message=m-first', { message: 'm-first' }],
+  ]) {
+    const route = { ...topic, ...fields };
+    assert.deepEqual(parseRoute(new URL(query, 'https://example.test/')), route);
+    assert.equal(routeHref(route), query);
+  }
+  const saved = parseRoute(new URL('?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=kp-supplies', 'https://example.test/'));
+  assert.deepEqual(saved, topicWikiTarget('t-kitchen', 'wiki-kitchen', 'kp-supplies'));
+  assert.equal(routeHref(saved), '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies');
+  for (const query of [
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies&wiki_page=kp-supplies',
+    '?topic=t-kitchen&wiki=wiki-kitchen&wiki_page=n-shopping',
+    '?topic=t-kitchen&wiki_page=kp-supplies',
+    '?topic=t-kitchen&wiki=',
+    '?topic=t-kitchen&wiki=wiki-kitchen&wiki=wiki-other',
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=n-shopping',
+    '?topic=t-kitchen&wiki=wiki-kitchen&page=kp-supplies&revision=2',
+    '?topic=t-kitchen&wiki=wiki-kitchen&message=m-first',
+    '?topic=t-kitchen&wiki=wiki-kitchen&view=knowledge',
+  ]) {
+    assert.throws(() => parseRoute(new URL(query, 'https://example.test/')), /incomplete|ambiguous/, query);
+  }
+  assert.throws(() => routeHref({ ...topic, wikiPage: 'kp-supplies' }), /incomplete|ambiguous/);
+});
+
+test('Wiki links and unread-answer landings keep separate addresses', () => {
+  const topic = { kind: 'topic', id: 't-kitchen' };
+  const wiki = topicWikiTarget(topic.id, 'wiki-kitchen', 'kp-supplies');
+  const address = href => new URL(href, 'https://example.test/');
+  for (const choice of ['fact:fact-inventory', 'file:file-notes']) {
+    const answer = { ...topic, message: 'm-answer', act: 'discussion-answer', choice };
+    const href = routeHref(answer);
+    assert.equal(href, '?topic=t-kitchen&message=m-answer#act=discussion-answer&choice=' + encodeURIComponent(choice));
+    assert.deepEqual(parseRoute(address(href)), answer);
+    assert.throws(() => parseRoute(address(routeHref(wiki) + address(href).hash)), /incomplete|ambiguous/);
+  }
+  assert.deepEqual(parseRoute(address(routeHref(wiki))), wiki);
+});
+
+test('A Wiki section link preserves a long section label and confirms the containing page', async () => {
+  const address = href => new URL(href, 'https://wiki.invalid/');
+  const label = 'Harbor works '.repeat(24).trim() + ' · Repairs & records';
+  const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
+  const section = { ...page, wikiSection: label };
+  assert.deepEqual(parseRoute(address(routeHref(section))), section);
+  assert.equal(await readWikiLink(section, async () => ({ link: routeHref(page), title: 'Pier' })), 'current');
+  assert.throws(() => parseRoute(address('?topic=t-harbor&wiki=wiki-harbor&section=Repairs')), /incomplete|ambiguous/);
+});
+
+test('Wiki link reads confirm the exact scope before using a title or retirement result', async () => {
+  const home = topicWikiTarget('t-harbor', 'wiki-harbor');
+  const page = topicWikiTarget('t-harbor', 'wiki-harbor', 'kp-pier');
+  const seen = [];
+  const confirm = route => (name, args) => {
+    seen.push([name, args]);
+    return { link: routeHref(route), title: 'Harbor' };
+  };
+  assert.equal(await readWikiLink(home, confirm(home)), 'current');
+  assert.equal(await readWikiLink(page, confirm(page)), 'current');
+  assert.deepEqual(seen, [
+    ['internal_link', { kind: 'wiki', id: 'wiki-harbor', topic_id: 't-harbor' }],
+    ['internal_link', { kind: 'wiki_page', id: 'kp-pier', topic_id: 't-harbor', wiki_id: 'wiki-harbor' }],
+  ]);
+  await assert.rejects(readWikiLink(page, confirm(home)), /could not be confirmed/);
+  const refuse = code => async () => { throw Object.assign(Error(code), { details: { error: { code } } }); };
+  assert.equal(await readWikiLink(page, refuse('FORBIDDEN')), 'closed');
+  assert.equal(await readWikiLink(page, refuse('PAGE_RETIRED')), 'deleted');
+  await assert.rejects(readWikiLink(home, refuse('PAGE_RETIRED')), /PAGE_RETIRED/);
+  await assert.rejects(readWikiLink(page, refuse('SESSION_REQUIRED')), /SESSION_REQUIRED/);
+});
+
 test('Team links can name one member while retaining the plain Team route', () => {
   const main = { kind: 'team', id: 'w1' };
   const member = { ...main, member: 'agent+a' };
@@ -25,6 +133,15 @@ test('Team links can name one member while retaining the plain Team route', () =
     assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=a&member=b')), /incomplete|ambiguous/);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
+});
+
+test('Wiki page routes open either saved form and write the canonical address', () => {
+  const route = { kind: 'topic', id: 'topic-1', wiki: 'wiki-1', wikiPage: 'kp-1' };
+  const prefix = 'https://example.test/?topic=topic-1&wiki=wiki-1';
+  for (const key of ['page', 'wiki_page'])
+    assert.deepEqual(parseRoute(new URL(prefix + '&' + key + '=kp-1')), route);
+  assert.equal(routeHref(route), '?topic=topic-1&wiki=wiki-1&page=kp-1');
+  assert.throws(() => parseRoute(new URL(prefix + '&page=kp-1&wiki_page=kp-1')), /incomplete|ambiguous/);
 });
 
 test('Conversation links can open a member’s day at a named wait', () => {
@@ -76,6 +193,21 @@ test('topic pages preserve current identity and allow repeated titles without du
   assert.deepEqual(pages.items.map(x => x.id), ['a', 'b', 'z']); assert.equal(pages.next, null);
   pages.current = topic('z', 'Renamed'); assert.equal(pages.items.at(-1).title, 'Renamed');
 });
+test('a topic list caps the open topic title without changing its header value', () => {
+  const full = '😀'.repeat(1000) + 'end';
+  const shown = '😀'.repeat(999) + '…';
+  const current = topic('z', full);
+  const pages = new TopicPages('i1', 'w1', current, 'active', false, 1000);
+  pages.accept(answer([topic('a')], 'a'));
+  assert.equal(pages.items.find(item => item.id === 'z').title, shown);
+  pages.accept(answer([{ ...topic('z', shown), title_truncated: true }]), pages.next);
+  assert.equal(pages.items.find(item => item.id === 'z').title, shown);
+  assert.equal(pages.current.title, full);
+  pages.current = topic('z', 'Shorter');
+  assert.equal(pages.items.find(item => item.id === 'z').title, 'Shorter');
+  assert.equal(pages.items.find(item => item.id === 'z').title_truncated, undefined);
+});
+
 test('topic pages reject foreign identity, repeated cursor and malformed rows without changing links', () => {
   const pages = new TopicPages('i1', 'w1', topic('z'));
   pages.accept(answer([topic('a')], 'a'), null); const before = structuredClone(pages.items), at = pages.next;
@@ -338,16 +470,16 @@ test('new registered session during preservation invalidates departure', async (
 // the first choice, keeps the writing on this device first, and sends nothing.
 test('a settled unconfirmed send holds no move: the first choice leaves, its writing kept here first, nothing replayed', async () => {
   const f=fixture(),item=pendingItem();f.editors[0].submissions.push(item);
-  assert.equal(f.registry.doubt(f.editors[0]).label,'Review 1 reply');
+  assert.equal(f.registry.doubt(f.editors[0]).count,1);
   assert.equal(await f.navigation.open('b','Design'),true);assert.deepEqual(f.visits,['b']);
   assert.ok(f.keptEditors.includes(f.editors[0]),'kept on this device before the page went');
   assert.deepEqual([f.editors[0].submissions.length,item.status],[1,'preparing'],'nothing sent again, nothing discarded');
 });
-// Item 118's Review buttons still answer as before; none of them holds a move.
+// Retained submissions never hold a move.
 test('confirmed, refused and detached replies all leave at the first choice', async () => {
-  for(const [item,label] of [[{...pendingItem(),status:'confirmed'},null],[{...pendingItem(),status:'refused'},'Review 1 reply'],[{...pendingItem(),detached:true},'Review 1 reply']]) {
+  for(const [item,count] of [[{...pendingItem(),status:'confirmed'},0],[{...pendingItem(),status:'refused'},1],[{...pendingItem(),detached:true},1]]) {
     const f=fixture();f.editors[0].submissions.push(item);
-    assert.equal(f.registry.doubt(f.editors[0]).label,label);
+    assert.equal(f.registry.doubt(f.editors[0]).count,count);
     assert.equal(await f.navigation.open('b'),true);assert.deepEqual(f.visits,['b']);
   }
 });
@@ -407,7 +539,7 @@ test('a draft page is marked in a listing and a page not marked is not', async (
     const marked = new Node(), plain = new Node();
     paintChanged(marked, { revision: 2, read_revision: 2, draft: true });
     paintChanged(plain, { revision: 2, read_revision: 2, draft: false });
-    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', DRAFT_TIP]]);
+    assert.deepEqual(marked.children.map(n => [n.className, n.textContent, n.title]), [['draft-mark', 'draft', undefined]]);
     assert.match(DRAFT_TIP, /agents do not read this page until the mark is cleared/);
     assert.deepEqual(plain.children, []);
   } finally { globalThis.document = previous; }
@@ -425,4 +557,27 @@ test('item 641 the current topic and a page cursor keep their positions when act
   assert.equal(topicPosition(pages.current), topicPosition(a), 'activity cannot move a cursor');
   pages.accept({ instance_id: 'i1', items: [{ ...a, activity_ms: 1000 }], next_cursor: null }, cursor);
   assert.deepEqual(pages.items.map(item => item.id), ['b', 'a'], 'More lists the same topics once');
+});
+
+test('Done pages use completion time for receipt placement, page validation and cursors', () => {
+  const closed = (id, state_ms) => ({ ...topic(id), state: 'done', state_ms });
+  const done = new TopicPages('i1', 'w1', null, 'done');
+  const time = 1750000000000;
+  assert.equal(topicPosition(closed('z', time)), '1:1750000000000:z');
+  done.accept(answer([closed('z', time), closed('a', time)], '1:1750000000000:a'));
+  done.accept(answer([closed('b', time - 1), closed('d', null)], '1:0:d'), done.next);
+  done.accept(answer([closed('c', undefined)]), done.next);
+  assert.equal(done.last(), '1:0:c');
+  assert.equal(topicPosition(closed('x', Number.MAX_SAFE_INTEGER + 1)), '1:0:x');
+  assert.deepEqual(done.items.map(row => row.id), ['z', 'a', 'b', 'd', 'c']);
+  assert.throws(() => done.accept(answer([closed('a', time - 1), closed('z', time)])));
+  assert.throws(() => done.accept(answer([closed('z', time)], '1:878:z')));
+  const reopened = { ...closed('z', null), state: 'active' };
+  done.current = reopened;
+  assert.deepEqual(done.items.map(row => row.id), ['a', 'b', 'd', 'c']);
+  assert.equal(topicPosition(reopened), topicPosition(topic('z')));
+  const archived = new TopicPages('i1', 'w1', null, 'archived');
+  const older = { ...closed('z', time), archived: true }, newer = { ...closed('a', 1), archived: true };
+  archived.accept(answer([newer, older]));
+  assert.equal(archived.last(), '1:878:z');
 });

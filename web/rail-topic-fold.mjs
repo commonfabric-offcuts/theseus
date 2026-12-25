@@ -1,7 +1,7 @@
 // The outline's topic fold (item 828): seven visible rows chosen so nothing
 // needing the reader folds, followed by an explicit "＋ N more topics" /
 // "− Show fewer" button remembered per outcome on this device.
-import { revealTopicGroup } from './topic-navigation.mjs';
+import { revealTopicGroup, topicFoldIndex } from './topic-navigation.mjs';
 
 export const TOPICS_AT_REST = 7;
 export const topicFoldStorageKey = (workspaceId, scope = null) =>
@@ -11,12 +11,12 @@ export const foldButtonWords = (foldedCount, expanded) =>
 export const needsReader = row =>
   row.getAttribute('aria-current') === 'page' ||
   row.hasAttribute('data-cover-waiting') ||
-  Boolean(row.querySelector?.('.topic-state.mine, .unread-count'));
+  Boolean(row.querySelector?.('.rail-pip, .topic-state.mine, .unread-count'));
 
-export function chooseVisibleTopics(rows, limit = TOPICS_AT_REST) {
-  const needed = rows.filter(needsReader);
-  const quietSlots = Math.max(0, limit - needed.length);
-  const quiet = rows.filter(row => !needsReader(row)).slice(0, quietSlots);
+export function chooseVisibleTopics(rows, limit = TOPICS_AT_REST, kept = null) {
+  const needed = new Set(rows.filter(row => needsReader(row) || kept?.has(row.dataset.topicId)));
+  const quietSlots = Math.max(0, limit - needed.size);
+  const quiet = rows.filter(row => !needed.has(row)).slice(0, quietSlots);
   const chosen = new Set([...needed, ...quiet]);
   return rows.filter(row => chosen.has(row));
 }
@@ -26,8 +26,8 @@ const plainClick = event =>
 const addListener = (target, type, fn, options) => target?.addEventListener?.(type, fn, options);
 
 export class RailTopicFold {
-  constructor({ area, host, footer, button = null, workspaceId = null, scope = null, storage = null, doc = area.ownerDocument, listen = addListener }) {
-    Object.assign(this, { area, host, footer, doc, win: doc?.defaultView });
+  constructor({ area, host, footer, button = null, workspaceId = null, scope = null, storage = null, doc = area.ownerDocument, listen = addListener, afterMeasure }) {
+    Object.assign(this, { area, host, footer, doc, win: doc?.defaultView, afterMeasure });
     this.workspaceId = workspaceId ?? area.closest?.('.ol-outcome')?.dataset?.workspaceId ?? null;
     this.scopeSource = scope;
     this.storage = storage;
@@ -44,6 +44,7 @@ export class RailTopicFold {
       this.button = made;
     }
     this.lastScope = undefined;
+    this.defaultExpanded = false;
     this.expanded = false;
     this.refreshScope();
     // Detached HTML documents have no browsing context. Leave their list
@@ -63,6 +64,11 @@ export class RailTopicFold {
     this.enter = event => { if (event?.pointerType !== 'touch') this.pointed = true; };
     this.leave = () => { this.pointed = false; this.flushOwed(); };
     this.blur = event => {
+      // A focused link outside the usual slots gets its own exception.
+      // Release it even when focus stays within this outcome.
+      const id = event?.target?.dataset?.topicId;
+      if (id && event.target.parentElement === this.host && !this.expanded &&
+          this.visibleIds && !this.visibleIds.has(id)) this.invalidate();
       if (event?.relatedTarget) {
         if (!this.area.contains(event.relatedTarget)) this.flushOwed();
       } else {
@@ -108,7 +114,10 @@ export class RailTopicFold {
     return typeof this.scopeSource === 'function' ? this.scopeSource() : this.scopeSource;
   }
   storageKey() {
-    return topicFoldStorageKey(this.workspaceId, this.currentScope());
+    const scope = this.currentScope();
+    // The strip and ordinary outline have opposite defaults. Keep a
+    // person's explicit choices in each layout independent of the other.
+    return topicFoldStorageKey(this.workspaceId, this.defaultExpanded ? 'monograms.' + scope : scope);
   }
   refreshScope() {
     const scope = this.currentScope();
@@ -119,15 +128,18 @@ export class RailTopicFold {
   }
   readStored() {
     const key = this.storageKey();
-    if (!key || !this.storage) return false;
-    try { return this.storage.getItem(key) === 'open'; } catch { return false; }
+    if (!key || !this.storage) return this.defaultExpanded;
+    try {
+      const value = this.storage.getItem(key);
+      return this.defaultExpanded ? value !== 'folded' : value === 'open';
+    } catch { return this.defaultExpanded; }
   }
   writeStored(open) {
     const key = this.storageKey();
     if (!key || !this.storage) return;
     try {
-      if (open) this.storage.setItem(key, 'open');
-      else this.storage.removeItem(key);
+      if (open === this.defaultExpanded) this.storage.removeItem(key);
+      else this.storage.setItem(key, open ? 'open' : 'folded');
     } catch { /* choice still holds in this page */ }
   }
   setExpanded(open) {
@@ -137,10 +149,16 @@ export class RailTopicFold {
     if (this.frame !== null) { this.win?.cancelAnimationFrame?.(this.frame); this.frame = null; }
     this.measure(true);
   }
-  syncInitial() {
-    if (this.disposed || !this.win || this.visibleIds !== null || !this.host?.children?.length) return;
+  syncInitial(defaultExpanded = false) {
+    if (this.disposed || !this.win) return;
+    const changed = this.defaultExpanded !== defaultExpanded;
+    if (changed) {
+      this.defaultExpanded = defaultExpanded;
+      this.expanded = this.readStored();
+    }
+    if ((!changed && this.visibleIds !== null) || !this.host?.children?.length) return;
     if (this.frame !== null) { this.win?.cancelAnimationFrame?.(this.frame); this.frame = null; }
-    this.measure();
+    this.measure(changed);
   }
   focusInside() {
     const active = this.doc?.activeElement;
@@ -195,6 +213,16 @@ export class RailTopicFold {
     if (this.disposed || this.frame !== null || !this.win?.requestAnimationFrame) return;
     this.frame = this.win.requestAnimationFrame(() => { this.frame = null; this.measure(); });
   }
+  positionButton() {
+    const { host, button, doc } = this;
+    const before = host.children[topicFoldIndex(host.children)] ?? null;
+    // With no trailing folder the original slot after the list already works.
+    const current = button.parentElement === host ? button.nextElementSibling : null;
+    if (current === before) return;
+    const focused = doc.activeElement === button;
+    host.insertBefore(button, before);
+    if (focused && doc.activeElement !== button) button.focus({ preventScroll: true });
+  }
   measure(force = false) {
     if (this.disposed || !this.win) return;
     this.dirty = false;
@@ -205,7 +233,10 @@ export class RailTopicFold {
     const onlyNew = this.area.closest?.('.outline')?.dataset?.only === 'new';
     const all = [...(this.host?.children ?? [])].filter(node =>
       node.matches?.('a[data-topic-id]') && (!node.hidden || node.dataset.railFold === 'folded'));
-    if (onlyNew || all.length <= TOPICS_AT_REST) {
+    // The outcome pencil occupies a quiet slot until the link takes its
+    // place. A folder pencil is nested and never uses a root-level slot.
+    const limit = TOPICS_AT_REST - (this.editing?.isConnected ? 1 : 0);
+    if (onlyNew || all.length <= limit) {
       for (const row of all) this.unfoldNode(row);
       this.syncDossiers();
       this.area.removeAttribute?.('data-rail-folded');
@@ -216,11 +247,15 @@ export class RailTopicFold {
       this.visibleIds = null;
       this.owed = false;
       this.mutations?.takeRecords?.();
+      this.afterMeasure?.();
       return;
     }
-    const ideal = chooseVisibleTopics(all, TOPICS_AT_REST);
+    const ideal = chooseVisibleTopics(all, limit, this.visitRows);
     const wantedIds = new Set(ideal.map(row => row.dataset.topicId));
     const presentIds = new Set(all.map(row => row.dataset.topicId));
+    // Between publish and admission the new link replaces the title
+    // field. Keep its slot even when all seven spots are spoken for.
+    if (presentIds.has(this.arriving)) wantedIds.add(this.arriving);
     const currentInHost = all.find(row => row.getAttribute('aria-current') === 'page') ?? null;
     const mustRevealCurrent = Boolean(currentInHost && this.visibleIds && !this.visibleIds.has(currentInHost.dataset.topicId));
     const hold = !this.expanded && !force && !mustRevealCurrent && this.visibleIds !== null && (this.pointed || this.focusInside());
@@ -240,9 +275,12 @@ export class RailTopicFold {
       this.visibleIds = wantedIds;
     }
 
+    // Keep focus separate from visibleIds so the normal pointer/focus
+    // hold cannot retain this extra row after the keys have moved on.
+    const focused = this.expanded ? null : this.doc.activeElement;
     let foldableCount = 0;
     for (const row of all) {
-      const inFoldedSet = !activeIds.has(row.dataset.topicId);
+      const inFoldedSet = row !== focused && !activeIds.has(row.dataset.topicId);
       if (inFoldedSet) foldableCount++;
       const show = this.expanded || !inFoldedSet;
       if (show) this.unfoldNode(row);
@@ -263,11 +301,13 @@ export class RailTopicFold {
         this.button.setAttribute('aria-expanded', expandedText);
       }
       if (showButton) {
+        this.positionButton();
         const words = foldButtonWords(foldableCount, this.expanded);
         if (this.button.textContent !== words) this.button.textContent = words;
       }
     }
     this.mutations?.takeRecords?.();
+    this.afterMeasure?.();
   }
   dispose() {
     this.disposed = true;

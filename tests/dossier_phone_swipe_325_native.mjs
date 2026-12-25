@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ringWidths } from './visible_return_784_native.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', widthArg] = process.argv.slice(2);
@@ -17,7 +18,7 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of widths) {
     const topic_id = `phone-swipe-${width}`, colorScheme = width === 390 ? 'dark' : 'light';
-    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Walking notes' }] });
+    const [opening] = await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Walking notes' }] });
     let serial = 0;
     const commit = async request => {
       const receipt = await control({ ...request, topic_id, operation_id: `${topic_id}-${++serial}` });
@@ -26,6 +27,10 @@ try {
     };
     const post = (body, extra = {}) => commit({ method: 'agent_message', sender: 'person', source: 'topic',
       body, read: true, divergence_reason: 'An independent swipe fixture.', ...extra });
+    // The focus checks below need a title next to Weather log. A lone,
+    // unnamed opening now puts focus on its message instead.
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
+      message_id: opening.result.message_id, args: { name: 'Route map' } });
     const unstarred = await post('Weather log');
     const archiveName = 'Survey notes for the creek crossing and the western ridge with its shelter';
     await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
@@ -64,7 +69,7 @@ try {
     const releasedBand = page.locator('.feed-dossier-swipe-release > .feed-dossier-swipe-band');
     const toast = page.locator('.kept-dossier-toast');
     const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
-    async function finger(surface) {
+    async function finger(surface, metaKey = false) {
       await surface.scrollIntoViewIfNeeded();
       const box = await surface.boundingBox();
       assert.ok(box);
@@ -73,18 +78,18 @@ try {
         const at = { x: origin.x + dx, y: origin.y + dy };
         if (cdp) {
           const touchPoints = type === 'touchEnd' || type === 'touchCancel' ? [] : [at];
-          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints, modifiers: metaKey ? 4 : 0 });
         } else {
           // Playwright WebKit exposes taps, but no touch-drag protocol.
-          await surface.evaluate((target, { type, x, y }) => {
+          await surface.evaluate((target, { type, x, y, metaKey }) => {
             const touch = { identifier: 1, target, clientX: x, clientY: y };
             const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
             Object.defineProperties(event, {
               touches: { value: type === 'touchEnd' || type === 'touchCancel' ? [] : [touch] },
-              changedTouches: { value: [touch] },
+              changedTouches: { value: [touch] }, metaKey: { value: metaKey },
             });
             target.dispatchEvent(event);
-          }, { type, ...at });
+          }, { type, ...at, metaKey });
         }
       }
       await dispatch('touchStart');
@@ -101,10 +106,10 @@ try {
     const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
-    assert.equal(await band(plain).textContent(), 'Archive');
-    assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Archive is readable at 65 px');
+    assert.equal(await band(plain).textContent(), 'Close');
+    assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Dock is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
-    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'the well fills the tab’s original footprint');
+    assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'the band fills the exposed width');
     assert.deepEqual(await plain.boundingBox(), folderAtRest, 'the dossier holds still during the pull');
     assert.equal((await tab.boundingBox()).x - tabAtRest.x, 65, 'only the tab shifts across');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -120,7 +125,7 @@ try {
     pull = await finger(title(plain));
     await pull.move(65);
     await band(plain).waitFor();
-    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'a second pull brings the well back');
+    assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'a second pull brings the well back');
     await pull.lift(65);
     await band(plain).waitFor({ state: 'detached' });
 
@@ -167,8 +172,9 @@ try {
       assert.equal(archives().length, 0, 'a second contact cancels or prevents release');
     }
 
-    pull = await finger(title(plain));
+    pull = await finger(title(plain), true);
     await pull.move(80);
+    assert.equal(await band(plain).textContent(), 'Archive');
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
     assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
@@ -198,7 +204,7 @@ try {
     assert.equal(await archiveWords.textContent(), `Archived “${archiveName.slice(0, 39).trimEnd()}…”`);
     assert.equal(await archiveWords.evaluate(node => getComputedStyle(node).whiteSpace), 'pre');
     assert.equal(await archiveWords.locator('.dossier-notice-title').evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
-    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
+    assert.equal(await toast.getByRole('button', { name: 'Undo', exact: true }).getAttribute('aria-keyshortcuts'), 'Meta+Z');
     await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
     if (width === 390) {
@@ -209,31 +215,30 @@ try {
       await page.screenshot({ path: join(out, `460-${engine}-${width}-touch.png`) });
     }
     const undo = outcome('stack.aside', unstarred.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await toast.getByRole('button', { name: 'Undo', exact: true }).click();
     assert.equal((await undo).result.through, null);
     await title(plain).waitFor();
 
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Keep');
+    assert.equal(await band(starred).textContent(), 'Close');
     assert.equal(archives().length, 2);
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
     const keep = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     if (alongsideRail) await flight.waitFor();
-    assert.equal((await keep).status, 'committed');
-    await toast.waitFor({ state: 'hidden' });
-    if (!alongsideRail) assert.equal(await flight.count(), 0, 'Keep holds the dossier on the phone');
+    assert.equal((await keep).result.keep, true);
+    await toast.getByRole('status', { name: 'Closed “Creek crossing”', exact: true }).waitFor();
     const restore = outcome('stack.aside', kept.message_id);
     await page.keyboard.press('Meta+z');
     assert.equal((await restore).result.through, null);
 
-    // This page still predicts Keep when the other tab removes the star.
+    // The explicit Dock placement survives another tab removing the star.
     const otherTab = await context.newPage();
     await otherTab.goto(origin + '/?topic=' + topic_id + '&message=' + kept.message_id);
     const otherStar = otherTab.locator('#reader[open] #reader-star');
-    assert.equal(await otherStar.getAttribute('aria-pressed'), 'true');
+    await otherStar.and(otherTab.locator('[aria-pressed="true"]')).waitFor();
     await page.bringToFront();
     const unstarBeforeAside = async route => {
       const data = route.request().postDataJSON();
@@ -251,17 +256,18 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Keep');
-    const racedArchive = outcome('stack.aside', kept.message_id);
+    assert.equal(await band(starred).textContent(), 'Close');
+    const racedDock = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
-    assert.equal((await racedArchive).status, 'committed');
+    assert.equal((await racedDock).result.keep, true);
     await page.unroute('**/api/command', unstarBeforeAside);
     await otherTab.close();
-    await toast.getByRole('status', { name: 'Archived “Creek crossing”', exact: true }).waitFor();
+    await toast.getByRole('status', { name: 'Closed “Creek crossing”', exact: true }).waitFor();
     const racedRestore = outcome('stack.aside', kept.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await toast.getByRole('button', { name: 'Undo', exact: true }).click();
     assert.equal((await racedRestore).result.through, null);
     await title(starred).waitFor();
+    await page.locator('.shelf-ghost, .feed-dossier-swipe-release').first().waitFor({ state: 'detached' });
 
     // An intervening archive revision refuses the original gesture. The
     // folder comes back and the refused gesture leaves no success or Undo.
@@ -283,6 +289,8 @@ try {
     assert.equal(await toast.count(), 0);
     assert.equal(archives().length, 7);
     await page.unroute('**/api/command');
+    const folderWidths = async target => ringWidths({ outline: { style: 'none' },
+      shadow: await target.evaluate(node => getComputedStyle(node.closest('.reply-stack')).boxShadow) });
     const feedTitle = '#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus';
     const moveFrom = plain.locator(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name').first();
     await moveFrom.focus();
@@ -291,12 +299,12 @@ try {
     assert.equal((await keyboardArchive).status, 'committed');
     const keyboardTarget = page.locator(feedTitle);
     await keyboardTarget.waitFor();
-    const keyboardIndicator = await keyboardTarget.evaluate(node => (
-      node.classList.contains('stack-name') ? getComputedStyle(node).outlineStyle :
-        getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim()));
+    const keyboardIndicator = await keyboardTarget.evaluate(node =>
+      getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim());
     assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
     assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
     assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');
+    assert.deepEqual(await folderWidths(keyboardTarget), [1, 2], 'Command-Right paints a gap and a hairline');
     await page.screenshot({ path: join(out, `460-${engine}-${width}-keyboard.png`) });
     if (engine === 'chromium' && width === 1280) {
       const keyboardRestore = outcome('stack.aside', unstarred.message_id);
@@ -305,18 +313,21 @@ try {
       await moveFrom.focus();
       await title(plain).hover();
       const wheelArchive = outcome('stack.aside', unstarred.message_id);
+      await page.keyboard.down('Meta');
       await page.mouse.wheel(-160, 0);
+      await page.keyboard.up('Meta');
       assert.equal((await wheelArchive).status, 'committed');
       const wheelTarget = page.locator(feedTitle);
       await wheelTarget.waitFor();
       assert.equal(await wheelTarget.getAttribute('data-dossier-focus'), 'pointer');
+      assert.deepEqual(await folderWidths(wheelTarget), [], 'the wheel leaves no dossier ring');
       assert.equal(await wheelTarget.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
       await page.screenshot({ path: join(out, `460-${engine}-${width}-wheel.png`) });
     }
     assert.deepEqual(errors, []);
     await cdp?.detach();
     await context.close();
-    console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Keep and Undo`);
+    console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Dock and Undo`);
   }
 } finally {
   await browser?.close();

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from contextlib import closing
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from aim_next import owner_wait_notices
+from aim_next import stale_asks
 from aim_next import store as storage
-from aim_next.contract import LIMITS
+from aim_next.contract import LIMITS, _json
 from reader_fixture import ReaderCase
 from test_pipeline_steering import PipelineCase
 
@@ -63,11 +67,11 @@ class ForYouCase(ReaderCase):
         self.cover(root, **fields)
         return root, delivery
 
-    def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False):
+    def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False, **extra):
         revision = self.store.view(author, "dossier_cover", {"message_id": root})["cover_revision"] if root else 0
         opts = [] if go_ahead else ["Now", "Later"]
         return self.post("Context for " + text, topic, author, reply_to=root, intent="ask",
-                         addressees=[recipient], go_ahead=go_ahead,
+                         addressees=[recipient], go_ahead=go_ahead, **extra,
                          ask_wait={"root_id": root, "cover_revision": revision, "questions": [
                              {"actor_id": recipient, "text": text, "options": opts,
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
@@ -75,6 +79,231 @@ class ForYouCase(ReaderCase):
 
     def check_ask(self, ask, **kwargs):
         return self.command("for_you.check", target={"ask_id": ask}, **kwargs)
+
+    def test_topic_attention_includes_waiting_roots_beyond_the_open_dossier_page(self):
+        args = {"topic_id": "t1"}
+        oldest = self.ask("Review the oldest question")
+        first_revision = self.store.view("owner", "dossier_cover", {"message_id": oldest})["cover_revision"]
+        self.cover(oldest, stands="The oldest question still needs an answer")
+        current_revision = self.store.view("owner", "dossier_cover", {"message_id": oldest})["cover_revision"]
+        self.assertGreater(current_revision, first_revision)
+        others = {self.ask("Question %d" % index) for index in range(42)}
+        self.participation("other-reader", True)
+        other_reader_wait = self.ask("For a different reader", recipient="other-reader")
+
+        first_page = self.store.view("owner", "topic_open_dossiers", args)
+        self.assertNotIn(oldest, {row["root_id"] for row in first_page["items"]})
+        self.assertIsNotNone(first_page["next_cursor"])
+        second_page = self.store.view("owner", "topic_open_dossiers",
+                                      {**args, "cursor": first_page["next_cursor"]})
+        self.assertIn(oldest, {row["root_id"] for row in second_page["items"]})
+
+        opening = self.store.view("owner", "topic_opening", args)
+        self.assertTrue(opening["feed"]["items"])
+        current = opening["feed"]["counts"]
+        refreshed = self.store.view("owner", "topic_unread", {**args, "agent_attention": True})["agent_attention"]
+        counted = self.store.view("owner", "topic_dossier_counts", args)["counts"]
+        for attention in (current, refreshed, counted):
+            roots = attention["waiting_roots"]
+            self.assertEqual(len(roots), 43)
+            self.assertEqual({row["root_id"] for row in roots}, others | {oldest})
+            self.assertIn({"root_id": oldest, "cover_revision": current_revision,
+                           "answers": {"asks": [[oldest, 1]], "acceptance": False}}, roots)
+            self.assertEqual(attention["wait_counts"], {"questions": 43, "to_accept": 0})
+        self.assertEqual(current["waiting_roots"], refreshed["waiting_roots"])
+        other_reader = self.store.view("other-reader", "topic_dossier_counts", args)["counts"]
+        self.assertEqual([row["root_id"] for row in other_reader["waiting_roots"]], [other_reader_wait])
+
+    def test_waiting_root_revisions_use_one_query_for_all_counted_roots(self):
+        def projection():
+            statements = []
+            with closing(storage._connect(self.path)[0]) as db:
+                db.set_trace_callback(statements.append)
+                result = self.store._topic_agent_attention(db, "owner", "t1")
+            cover_reads = [sql for sql in statements if "SELECT max(revision) FROM message_acts" in sql]
+            return result["waiting_roots"], cover_reads
+
+        self.assertEqual(projection(), ([], []))
+        self.participation("other-reader", True)
+        bare = self.post("A question without a cover", actor="other-reader", intent="ask", addressees=["owner"])
+        self.assertEqual(projection()[0], [{"root_id": bare, "cover_revision": 0,
+                                            "answers": {"asks": [[bare, 1]], "acceptance": False}}])
+        newer = [self.ask("Review question %d" % index) for index in range(6)]
+        roots, reads = projection()
+        self.assertEqual({entry["root_id"] for entry in roots}, {bare, *newer})
+        self.assertEqual(len(reads), 1, reads)
+        self.assertTrue(all(root in reads[0] for root in (bare, *newer)))
+
+    def test_oversized_waiting_roots_leave_the_first_cards_and_draft_in_the_opening(self):
+        args = {"topic_id": "t1"}
+        for number in range(12):
+            self.post("Existing dossier %d. " % number + "Details " * 140)
+        opening = self.store.view("owner", "topic_opening", args)
+        original_page = self.store.view("owner", "topic_dossiers", args)
+        draft = self.command("draft.save", {**args, "source_ref": {"kind": "topic", "id": "t1"},
+                             "generation": "large-wait-topic", "body": "Keep my topic draft",
+                             "attachments": [], "quotes": [], "addressees": []},
+                             target={"draft_id": "topic-draft"}, expected={"draft_revision": 0})
+        self.committed(draft)
+        roots = ["m-%032x" % number for number in range(1850)]
+        counted = [({"message_id": root}, {}, "questions") for root in roots]
+        with patch.object(self.store, "_counted_waiting_dossiers", return_value=counted):
+            populated = self.store.view("owner", "topic_opening", args)
+            page = self.store.view("owner", "topic_dossiers", args)
+            refreshed = self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
+            counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]
+
+        self.assertNotIn("error", populated, populated.get("error"))
+        self.assertEqual(populated["editor"]["draft"]["body"], "Keep my topic draft")
+        for answer in (populated, page):
+            self.assertLessEqual(len(_json(answer).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        for feed, previous in ((populated["feed"], opening["feed"]), (page, original_page)):
+            self.assertEqual(feed["dossiers"], previous["dossiers"])
+            self.assertEqual(feed["next_cursor"], previous["next_cursor"])
+            self.assertEqual([item["id"] for item in feed["items"]],
+                             [item["id"] for item in previous["items"]])
+            self.assertNotIn("waiting_roots", feed["counts"])
+            self.assertEqual(feed["counts"]["wait_counts"], {"questions": 1850, "to_accept": 0})
+        for attention in (refreshed["agent_attention"], counts):
+            self.assertEqual([row["root_id"] for row in attention["waiting_roots"]], roots)
+            self.assertEqual(attention["wait_counts"], {"questions": 1850, "to_accept": 0})
+
+    def test_unconfirmed_ask_leaves_the_wait_counts_and_confirmed_ask_returns(self):
+        ask = self.ask("Choose the review date")
+        self.committed(self.command("stack.tag", {"name": "Reviews", "applied": True},
+                                    {"message_id": ask}, {"tag_revision": 0}))
+
+        def view(kind, **args):
+            result = self.store.view("owner", kind, args)
+            self.assertNotIn("error", result, result)
+            return result
+
+        def assert_counts(active):
+            expected = {"questions": int(active), "to_accept": 0}
+            counts = view("topic_dossier_counts", topic_id="t1")["counts"]
+            with self.subTest(surface="header", active=active):
+                self.assertEqual(counts["wait_counts"], expected)
+                self.assertEqual(set(counts["waiting_by_author"]), {"agent-a"} if active else set())
+                cover = view("dossier_cover", message_id=ask)
+                self.assertEqual(counts["waiting_roots"],
+                                 [{"root_id": ask, "cover_revision": cover["cover_revision"],
+                                   "answers": {"asks": [[ask, 1]], "acceptance": False}}] if active else [])
+            topics = view("workspace_topics", workspace_id="w1")["items"]
+            outcome_counts = view("workspace_counts", workspace_ids=["w1"])["items"]
+            with self.subTest(surface="outline", active=active):
+                topic = next(row for row in topics if row["id"] == "t1")
+                self.assertEqual(topic["wait_counts"], expected)
+                self.assertEqual(outcome_counts[0]["wait_counts"], expected)
+            for topic in (topic, view("topic", topic_id="t1")["topic"]):
+                raw = next(entry for entry in topic["asks"] if entry["message_id"] == ask)
+                self.assertEqual(raw.get("checking", False), not active)
+            for name, args in (("topic_open_dossiers", {}),
+                               ("topic_open_dossiers_by_tag", {"name": "Reviews"}),
+                               ("dossier_tagged", {"name": "Reviews"})):
+                with self.subTest(surface=name, active=active):
+                    row = next(row for row in view(name, topic_id="t1", **args)["items"]
+                               if row["root_id"] == ask)
+                    self.assertEqual((row["waits"], row["stage"]),
+                                     (active, "Waiting on you" if active else "Checking"))
+                    self.assertEqual(row.get("wait_counts"), expected if active else None)
+            oldest = view("outcome_light", workspace_id="w1", oldest_wait=True)["oldest_wait"]
+            with self.subTest(surface="oldest wait", active=active):
+                self.assertEqual(oldest and oldest["message_id"], ask if active else None)
+            with closing(storage._connect(self.path)[0]) as db:
+                sent_ms, = db.execute("SELECT sent_ms FROM messages WHERE id=?", (ask,)).fetchone()
+                older = list(owner_wait_notices._old_waits(self.store, db, "owner", "w1", sent_ms + 1))
+            with self.subTest(surface="owner notice", active=active):
+                self.assertEqual([message for _, _, message, _ in older], [ask] if active else [])
+            for scope in ({"topic_id": "t1"}, {"workspace_waits": True}):
+                team = view("workspace_team", workspace_id="w1", **scope)["waiting_on_you"]
+                with self.subTest(surface="Team", scope=scope, active=active):
+                    self.assertEqual(set(team), {"agent-a"} if active else set())
+                    if active:
+                        self.assertEqual(team["agent-a"]["count"], 1)
+            for wait_cards in (False, True):
+                waiting = view("workspace_team_agent_dossiers", workspace_id="w1", topic_id="t1",
+                               actor_id="agent-a", wait_cards=wait_cards)["waiting"]
+                with self.subTest(surface="Team agent", wait_cards=wait_cards, active=active):
+                    self.assertEqual(waiting["count"], int(active))
+
+        assert_counts(True)
+        checked = self.committed(self.check_ask(ask))
+        assert_counts(False)
+        other = self.store.view("agent-a", "topic", {"topic_id": "t1"})["topic"]
+        raw = next(entry for entry in other["asks"] if entry["message_id"] == ask)
+        self.assertNotIn("checking", raw)
+        page = self.for_you()
+        self.assertEqual(page["count"], 0)
+        self.assertEqual([row["ask_id"] for row in page["checking"]], [ask])
+        self.assertEqual(self.committed(self.check_ask(ask)), dict(checked, changed=False))
+        question = self.store.view("owner", "source", {"kind": "message", "id": ask})["question"]
+        self.assertEqual(question["waiting_on"], ["owner"])
+        self.post("Yes, please answer", reply_to=checked["question_id"], intent="tell", addressees=["owner"])
+        assert_counts(True)
+
+        second = self.ask("Review the revised draft")
+        self.committed(self.check_ask(second))
+        self.assertEqual(view("topic_dossier_counts", topic_id="t1")["counts"]["wait_counts"]["questions"], 1)
+        self.committed(self.command("for_you.uncheck", target={"ask_id": second}))
+        self.assertEqual(view("topic_dossier_counts", topic_id="t1")["counts"]["wait_counts"]["questions"], 2)
+
+    def test_checked_ask_does_not_hide_the_other_authors_preview_in_its_dossier(self):
+        root, preview = self.preview("Design review", "Preview for review")
+        ask = self.ask("Choose the review date", root=root, author="agent-b")
+
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
+
+        self.assertEqual(counts()["wait_counts"], {"questions": 1, "to_accept": 0})
+        checked = self.committed(self.check_ask(ask))
+        current = counts()
+        self.assertEqual(current["wait_counts"], {"questions": 0, "to_accept": 1})
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertEqual(current["waiting_roots"], [{"root_id": root, "cover_revision": cover["cover_revision"],
+                                                     "answers": None}])
+        self.assertEqual(set(current["waiting_by_author"]), {"agent-a"})
+        self.assertEqual(current["waiting_by_author"]["agent-a"]["first_message_id"], preview)
+        rows = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(row for row in rows if row["root_id"] == root)
+        self.assertEqual((row["stage"], row["waits"], row["wait_counts"]),
+                         ("Waiting on you", True, {"questions": 0, "to_accept": 1}))
+        self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [root])
+        self.post("Yes, please answer", actor="agent-b", reply_to=checked["question_id"],
+                  intent="tell", addressees=["owner"])
+        current = counts()
+        self.assertEqual(current["wait_counts"], {"questions": 1, "to_accept": 0})
+        self.assertEqual(set(current["waiting_by_author"]), {"agent-a", "agent-b"})
+
+    def test_pull_back_invalidates_count_projections_for_the_reader(self):
+        ask = self.ask("Choose the review date")
+        checked = self.committed(self.check_ask(ask))
+        reader = {"kind": "actor", "id": "owner"}
+        recipient = {"kind": "actor", "id": "agent-a"}
+        topic = {"kind": "topic", "id": "t1"}
+
+        def changes(scope, actor="owner", **args):
+            return self.store.view(actor, "changes", {"scope": scope, **args})
+
+        personal = changes(reader)["checkpoint"]
+        agent = changes(recipient, actor="agent-a")["checkpoint"]
+        shared = changes(topic)["checkpoint"]
+        target = {"ask_id": ask}
+        check = checked["question_id"]
+        expected = {"checking_question_id": check}
+        self.committed(self.command("for_you.uncheck", target=target, expected=expected))
+        after = changes(reader, cursor=personal)
+        for page in (after, changes(recipient, actor="agent-a", cursor=agent)):
+            self.assertEqual([(row["resource_kind"], row["resource_id"]) for row in page["items"]],
+                             [("question", ask), ("question", check), ("waiting", "t1")])
+        self.assertEqual([(row["resource_kind"], row["resource_id"])
+                          for row in changes(topic, cursor=shared)["items"]], [("topic", "t1")])
+        self.committed(self.command("for_you.uncheck", target=target, expected=expected))
+        self.assertEqual(changes(reader, cursor=after["checkpoint"])["items"], [])
+
+    def check_card_wait(self, check, topic="t1"):
+        page = self.store.view("owner", "topic_messages", {"topic_id": topic, "message_ids": [check]})
+        card, = page["items"]
+        return card["awaiting_reply"], card["awaiting_ask_reply"]
 
     def test_check_posts_once_and_pull_back_restores_the_open_ask(self):
         ask = self.ask("Choose the review date")
@@ -89,9 +318,16 @@ class ForYouCase(ReaderCase):
         source = self.store.view("agent-a", "source", {"kind": "message", "id": question})
         self.assertEqual((source["reply_to"], source["author"], source["intent"], source["addressees"]),
                          (ask, "owner", "ask", ["agent-a"]))
-        self.assertIn("Is this still needed?", source["body"])
-        self.assertIn("withdraw the Ask", source["body"])
+        self.assertEqual(source["body"], "Is this still needed?\n\n> Context for Choose the review date")
+        guidance = source["question"]["check_guidance"]
+        self.assertIn("less than an hour ago", guidance[0])
+        self.assertIn("aim-next reply " + question, guidance[2])
+        self.assertIn("aim-next withdraw " + ask, guidance[3])
+        own_card = self.source({"kind": "message", "id": question})
+        self.assertEqual(own_card["body"], source["body"])
+        self.assertNotIn("check_guidance", own_card["question"])
         self.assertEqual(source["question"]["waiting_on"], ["agent-a"])
+        self.assertEqual(self.check_card_wait(question), (True, True))
         self.assertEqual(self.store.view("owner", "source", {"kind": "message", "id": ask})
                          ["question"]["waiting_on"], ["owner"])
         self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [(question,)])
@@ -105,6 +341,7 @@ class ForYouCase(ReaderCase):
         self.assertIsNone(page["checking_next_cursor"])
         undone = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
         self.assertEqual(undone, {"ask_id": ask, "changed": True})
+        self.assertEqual(self.check_card_wait(question), (False, False))
         repeated = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
         self.assertEqual(repeated, {"ask_id": ask, "changed": False})
         page = self.for_you()
@@ -138,6 +375,8 @@ class ForYouCase(ReaderCase):
             self.assertEqual((wait["sent_ms"], wait["edited_ms"], wait["confirmed_ms"]),
                              (sent_ms, edited["edited_ms"], confirmed_ms))
 
+        selected = self.for_you(workspace_ids=["w1"], exclude_root=ask)
+        self.assertEqual((selected["count"], selected["counts"]), (2, {"w1": 2}))
         self.post("A follow-up detail", reply_to=question, intent="tell", addressees=["owner"])
         self.assertEqual(self.for_you()["items"][0]["wait"]["confirmed_ms"], confirmed_ms)
         self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
@@ -243,7 +482,7 @@ class ForYouCase(ReaderCase):
         self.assertEqual((self.for_you()["count"], self.for_you()["checking_count"]), (0, 0))
         self.rejected(self.check_ask(ask), "ASK_NOT_WAITING")
 
-    def test_check_is_reader_scoped_and_requires_the_current_for_you_ask(self):
+    def test_check_is_reader_scoped_and_reaches_older_waits_in_a_dossier(self):
         self.participation("other-reader", True)
         ask = self.post("Will you review this?", intent="ask", addressees=["owner", "other-reader"],
                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [
@@ -252,12 +491,335 @@ class ForYouCase(ReaderCase):
         self.rejected(self.check_ask(ask, actor="outsider"), "FORBIDDEN")
         self.rejected(self.check_ask(ask, actor="agent-a"), "FORBIDDEN")
         newer = self.ask("One more question", root=ask, author="agent-b")
-        self.rejected(self.check_ask(ask), "ASK_NOT_WAITING")
+        args = {"topic_id": "t1"}
+        ordinary = self.store.view("owner", "topic_open_dossiers", args)["items"]
+        single = self.store.view("owner", "topic_open_dossiers", dict(args, one_dossier=True))["items"]
+        self.assertEqual(next(row["wait_counts"]["questions"] for row in ordinary if row["root_id"] == ask), 1)
+        self.assertEqual(next(row["wait_counts"]["questions"] for row in single if row["root_id"] == ask), 2)
+        older = self.committed(self.check_ask(ask))
+        self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], newer)
+        repeated = self.committed(self.check_ask(ask))
+        self.assertEqual(repeated["question_id"], older["question_id"])
+        self.assertFalse(repeated["changed"])
         self.committed(self.check_ask(newer))
-        self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], ask)
-        self.assertEqual([row["ask_id"] for row in self.for_you()["checking"]], [newer])
+        self.assertEqual(self.for_you()["items"], [])
+        self.assertEqual([row["ask_id"] for row in self.for_you()["checking"]], [newer, ask])
         self.assertEqual(self.for_you("other-reader")["checking"], [])
         self.assertEqual(self.for_you("other-reader")["items"][0]["wait"]["ask_id"], ask)
+
+    def settle_check(self, marker, *, now=None):
+        due = marker["checked_ms"] + stale_asks.HOUR_MS
+        now = due if now is None else now
+        with patch("time.time", return_value=(now + 0.25) / 1000), stale_asks.serving_clock(0):
+            return self.store.settle_health_due(due)
+
+    def ask_two_people(self, topic="t1"):
+        readers = ["owner", "other-reader"]
+        return self.post("Which gate?", topic, intent="ask", addressees=readers,
+                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                             {"actor_id": reader, "text": "Which gate?", "options": ["East", "West"],
+                              "default": "Wait", "reason": None} for reader in readers]})
+
+    def test_silent_check_closes_the_ask_and_the_check_without_an_answer(self):
+        ask = self.ask("Which gate?", go_ahead=True)
+        marker = self.committed(self.check_ask(ask))
+        check = marker["question_id"]
+        before = self.sql("SELECT * FROM message_reactions")
+        self.assertEqual(self.check_card_wait(check), (True, True))
+        self.assertEqual(self.settle_check(marker, now=marker["checked_ms"] + stale_asks.HOUR_MS - 1)["status"], "early")
+        self.assertEqual(self.settle_check(marker)["status"], "settled")
+        for message in (ask, check):
+            question = self.source({"kind": "message", "id": message})["question"]
+            self.assertEqual((question["state"], question["by"], question["waiting_on"]), ("resolved", "theseus", []))
+        self.assertEqual(self.check_card_wait(check), (False, False))
+        self.assertEqual(self.for_you()["items"], [])
+        self.assertEqual(self.for_you()["checking"], [])
+        self.assertEqual(self.sql("SELECT * FROM message_reactions"), before)
+        card = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]["closed_asks"]
+        self.assertEqual(card[0]["ask"]["id"], ask)
+        self.assertEqual(card[0]["check"]["options"], ["Go ahead", "Don't"])
+        self.participation("other-reader", True)
+        observed = self.store.view("other-reader", "dossier_cover", {"message_id": ask})["cover"]["closed_asks"]
+        self.assertNotIn("can_reply", observed[0]["check"])
+        notice = self.sql("SELECT body,addressees,private_to,id FROM messages WHERE operation_id=?", ("stale-ask:" + check,))
+        self.assertEqual(len(notice), 1)
+        self.assertIn("nothing was decided", notice[0][0])
+        self.assertEqual(notice[0][1:3], ('["agent-a"]', "agent-a"))
+        ref = {"source_ref": {"kind": "message", "id": notice[0][3]}}
+        self.assertEqual(self.store.view("owner", "source", ref)["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.store.view("agent-a", "source", ref)["body"], notice[0][0])
+        self.settle_check(marker)
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE operation_id=?", ("stale-ask:" + check,)), [(1,)])
+
+    def test_silent_close_only_ends_one_readers_wait_even_for_an_old_ask(self):
+        self.participation("other-reader", True)
+        ask = self.ask_two_people()
+        self.ask("Another Ask to owner")
+        marker = self.committed(self.check_ask(ask))
+        self.sql("DELETE FROM ask_cover_links WHERE ask_id=? AND actor_id='owner'", (ask,))
+        self.settle_check(marker)
+        question = self.source({"kind": "message", "id": ask})["question"]
+        self.assertEqual(question["waiting_on"], ["other-reader"])
+        self.assertEqual(self.for_you("other-reader")["items"][0]["wait"]["ask_id"], ask)
+        self.committed(self.command("message.choose", {"ordinal": 1}, target={"message_id": ask},
+                                    expected={"message_revision": 1}, actor="other-reader"))
+        reply = self.post("East anyway", actor="owner", reply_to=ask, intent="tell", addressees=["agent-a"])
+        self.assertEqual(self.source({"kind": "message", "id": reply})["reply_to"], ask)
+        final = self.source({"kind": "message", "id": ask})["question"]
+        self.assertEqual((final["state"], final["waiting_on"]), ("answered", []))
+
+    def test_removing_answer_anyway_preserves_silent_closure_in_topic_and_conversation(self):
+        self.participation("other-reader", True)
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        for topic in ("t1", conversation):
+            with self.subTest(topic=topic):
+                ask = self.ask_two_people(topic)
+                self.settle_check(self.committed(self.check_ask(ask)))
+                for kind in ("message.unsend", "message.retract"):
+                    reply = self.post("East anyway", topic, actor="owner", reply_to=ask, intent="tell", addressees=["agent-a"])
+                    self.committed(self.command(kind, target={"message_id": reply}))
+                    self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE ask_message_id=?", (ask,)),
+                                     [("other-reader",)])
+                    self.assertEqual(self.sql("SELECT actor_id FROM conversation_waits WHERE ask_id=? AND actor_id='owner'",
+                                              (ask,)), [])
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["waiting_on"], ["other-reader"])
+
+    def test_silence_for_all_recipients_closes_the_ask_without_recording_answers(self):
+        self.participation("other-reader", True)
+        ask = self.ask_two_people()
+        first = self.committed(self.check_ask(ask))
+        second = self.committed(self.check_ask(ask, actor="other-reader"))
+        self.settle_check(first)
+        self.settle_check(second)
+        final = self.source({"kind": "message", "id": ask})["question"]
+        self.assertEqual((final["state"], final["by"], final["waiting_on"]), ("resolved", "theseus", []))
+        self.assertEqual({row["reader_id"] for row in final["checks"]}, {"owner", "other-reader"})
+        self.assertEqual(self.sql("SELECT * FROM answer_receipts WHERE message_id=?", (ask,)), [])
+
+    def test_lifting_a_dossier_carries_only_the_recipient_still_waiting(self):
+        self.participation("other-reader", True)
+        earlier = self.ask("Keep the earlier schedule open?")
+        ask = self.ask_two_people()
+        self.settle_check(self.committed(self.check_ask(ask)))
+        self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"),
+                         [(earlier,)])
+        offer = self.store.view("owner", "dossier_move_targets", {"message_id": ask})["new_topic"]
+        followers = [item["actor_id"] for item in offer["followers"] if item["reason"] or offer["everyone"]]
+        moved = self.committed(self.command("stack.move", {"new_topic": {"title": "Gate decision", "followers": followers}},
+                                            target={"message_id": ask},
+                                            expected={"source_topic_id": "t1", "move_revision": 0}))
+        topic = moved["topic_id"]
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id=? AND ask_message_id=?", (topic, ask)),
+                         [("other-reader",)])
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["waiting_on"], ["other-reader"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+        self.assertEqual(cover["closed_asks"][0]["check"]["reader_id"], "owner")
+
+    def test_a_removed_reply_before_the_deadline_does_not_stop_silent_closure(self):
+        for removal in ("unsent", "retracted"):
+            with self.subTest(removal=removal):
+                ask = self.ask("Still needed after " + removal + "?")
+                marker = self.committed(self.check_ask(ask))
+                reply = self.post("Please keep it.", reply_to=marker["question_id"], intent="tell", addressees=["owner"])
+                # Seed a removal record for an agent reply. People already have
+                # retraction verbs, while agents currently edit or withdraw.
+                self.sql("INSERT INTO message_removals VALUES (?,?,?,?,?)",
+                         (reply, removal, "agent-a", marker["checked_ms"] + 1, "fixture-remove-" + removal))
+                self.settle_check(marker)
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+
+    def test_closed_cover_asks_follow_withdrawal_and_read_only_topic_state(self):
+        self.participation("other-reader", True)
+        ask = self.ask_two_people()
+        self.settle_check(self.committed(self.check_ask(ask)))
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"] or {}
+        self.assertNotIn("closed_asks", cover)
+
+        ask = self.ask("Should we choose a gate?")
+        self.settle_check(self.committed(self.check_ask(ask)))
+
+        def actionable():
+            cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+            return cover["closed_asks"][0]["check"].get("can_reply", False)
+
+        replacement = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        self.assertTrue(actionable())
+        self.sql("UPDATE topics SET replaced_by=? WHERE id='t1'", (replacement,))
+        self.assertFalse(actionable())
+        self.sql("UPDATE topics SET replaced_by=NULL WHERE id='t1'")
+        self.assertTrue(actionable())
+        self.sql("INSERT INTO outcome_reached VALUES ('w1','Reached','[]','owner',1)")
+        self.assertFalse(actionable())
+
+    def test_a_partial_reply_stops_the_clock_and_allows_a_fresh_check(self):
+        topic = self.conversation("w2")
+        ask = self.ask("Can we use the earlier gate?", topic=topic)
+        marker = self.committed(self.check_ask(ask))
+        self.post("I'm checking the schedule.", topic, reply_to=marker["question_id"],
+                  intent="tell", addressees=["owner"], part=True)
+        self.settle_check(marker)
+        checked = self.source({"kind": "message", "id": ask})["question"]["checks"][0]
+        self.assertTrue(checked["can_check"])
+        self.assertNotIn("confirmed_ms", checked)
+        second = self.committed(self.check_ask(ask))
+        self.assertNotEqual(second["question_id"], marker["question_id"])
+        self.assertEqual(self.source({"kind": "message", "id": marker["question_id"]})["question"]["state"], "resolved")
+        self.settle_check(second)
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+
+    def test_question_back_pullback_and_answer_at_minute_59_each_stop_the_clock(self):
+        for keeps in ("question back", "pull back", "answer"):
+            with self.subTest(keeps=keeps):
+                ask = self.ask(f"Which gate for {keeps}?")
+                marker = self.committed(self.check_ask(ask))
+                with patch("time.time", return_value=(marker["checked_ms"] + 59 * 60 * 1000 + 0.25) / 1000):
+                    if keeps == "question back":
+                        revision = self.store.view("agent-a", "dossier_cover", {"message_id": ask})["cover_revision"]
+                        self.post("Which pier?", reply_to=marker["question_id"], intent="ask", addressees=["owner"],
+                                  ask_wait={"root_id": ask, "cover_revision": revision, "questions": [
+                                      {"actor_id": "owner", "text": "Which pier?", "options": ["East", "West"],
+                                       "default": "Wait", "reason": None}]})
+                    elif keeps == "pull back":
+                        self.committed(self.command("for_you.uncheck", target={"ask_id": ask},
+                                                    expected={"checking_question_id": marker["question_id"]}))
+                    else:
+                        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": ask},
+                                                    expected={"message_revision": 1}))
+                self.settle_check(marker)
+                with closing(storage._connect(self.path)[0]) as db:
+                    self.assertIsNone(stale_asks.silence_closed(db, ask, "owner"))
+                state = self.source({"kind": "message", "id": ask})["question"]["state"]
+                self.assertEqual(state, "answered" if keeps == "answer" else "waiting")
+                if keeps == "question back":
+                    checked = self.source({"kind": "message", "id": ask})["question"]["checks"][0]
+                    self.assertTrue(checked["can_check"])
+                    self.assertNotIn("confirmed_ms", checked)
+                    with patch("time.time", return_value=(marker["checked_ms"] + stale_asks.HOUR_MS + 1) / 1000):
+                        renewed = self.committed(self.check_ask(ask))
+                    self.assertTrue(renewed["changed"])
+                    self.assertNotEqual(renewed["question_id"], marker["question_id"])
+                    self.settle_check(renewed)
+                    self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+
+    def test_ask_deadline_crossed_during_restart_or_sleep_gets_a_fresh_hour(self):
+        from aim_next import delivery
+        from aim_next.server import health_due
+
+        def serving_clock(store_factory):
+            started_ms = delivery._now_ms()
+            return health_due(store_factory, lambda event: None, lambda: started_ms)
+
+        for interruption in ("restart", "sleep"):
+            with self.subTest(interruption=interruption):
+                ask = self.ask(f"Gate check after {interruption}")
+                marker = self.committed(self.check_ask(ask))
+                deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+                resumed = deadline + 60_000
+
+                def reopen():
+                    return storage.Store(self.path, "test-instance", expected_binding=self.binding)
+
+                clock = serving_clock(reopen)
+                with patch("time.time", return_value=(resumed + 0.25) / 1000):
+                    if interruption == "restart":
+                        clock = serving_clock(reopen)
+                    with patch("aim_next.stale_asks._host_wake_ms",
+                               return_value=resumed if interruption == "sleep" else 0, create=True):
+                        self.assertEqual(clock(deadline), "settled")
+
+                reference = {"kind": "message", "id": ask}
+                self.assertEqual(self.source(reference)["question"]["state"], "waiting")
+                with closing(storage._connect(self.path)[0]) as db:
+                    self.assertEqual(stale_asks.next_due(db), resumed + stale_asks.HOUR_MS)
+                with patch("time.time", return_value=(resumed + stale_asks.HOUR_MS + 0.25) / 1000):
+                    self.assertEqual(clock(resumed + stale_asks.HOUR_MS), "settled")
+                self.assertEqual(self.source(reference)["question"]["state"], "resolved")
+
+    def test_ordinary_write_cannot_expire_check_before_the_serving_clock_runs(self):
+        ask = self.ask("Can we use the earlier gate?")
+        marker = self.committed(self.check_ask(ask))
+        deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+        with patch("time.time", return_value=(deadline + 60_000.25) / 1000):
+            self.cover(ask, stands="We are still waiting for a gate.")
+        reference = {"kind": "message", "id": ask}
+        self.assertEqual(self.source(reference)["question"]["state"], "waiting")
+        with closing(storage._connect(self.path)[0]) as db:
+            self.assertEqual(stale_asks.next_due(db), deadline)
+
+    def test_http_write_settles_a_check_without_a_native_watch(self):
+        from http.client import HTTPConnection
+        from pathlib import Path
+        from threading import Thread
+
+        from aim_next.effects_watch import WatchError
+        from aim_next.server import create_server
+
+        def reopen():
+            return storage.Store(self.path, "test-instance", expected_binding=self.binding)
+
+        def request(server, path, envelope=None):
+            headers = {"Origin": server.origin, "Authorization": "Bearer ask-review"}
+            if envelope is not None:
+                headers["Content-Type"] = "application/json"
+            with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as client:
+                client.request("POST" if envelope is not None else "GET", path,
+                               body=None if envelope is None else _json(envelope), headers=headers)
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.loads(response.read())
+
+        web_root = Path(__file__).resolve().parents[1] / "web"
+        for startup_crosses_deadline in (False, True):
+            with self.subTest(startup_crosses_deadline=startup_crosses_deadline):
+                ask = self.ask(f"Gate check with delayed startup {startup_crosses_deadline}")
+                marker = self.committed(self.check_ask(ask))
+                deadline = marker["checked_ms"] + stale_asks.HOUR_MS
+                resumed = deadline + 60_000
+                with patch("aim_next.live.NativeWatch", side_effect=WatchError("no watch")):
+                    server = create_server(reopen, "test-instance", "owner", web_root, token="ask-review",
+                                           live=(self.path, ()))
+                self.assertIsNone(server.live_feed)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                envelope = self.envelope("message.star", {"message_id": ask}, {"starred": True},
+                                         expected={"star_revision": 0})
+                try:
+                    if not startup_crosses_deadline:
+                        thread.start()
+                        request(server, "/api/bootstrap")
+                    with patch("time.time", return_value=(resumed + 0.25) / 1000):
+                        if startup_crosses_deadline:
+                            thread.start()
+                        self.committed(request(server, "/api/command", envelope))
+                finally:
+                    if thread.ident is not None:
+                        server.shutdown()
+                        thread.join(5)
+                    server.server_close()
+                reference = {"kind": "message", "id": ask}
+                expected = "waiting" if startup_crosses_deadline else "resolved"
+                self.assertEqual(self.source(reference)["question"]["state"], expected)
+                if startup_crosses_deadline:
+                    with closing(storage._connect(self.path)[0]) as db:
+                        self.assertEqual(stale_asks.next_due(db), resumed + stale_asks.HOUR_MS)
+
+    def test_late_clock_grants_a_new_hour_and_legacy_markers_keep_waiting(self):
+        legacy = self.ask("An older check")
+        self.committed(self.check_ask(legacy))
+        self.sql("DELETE FROM metadata WHERE key>=? AND key<?", (stale_asks.DUE, stale_asks.DUE_END))
+        ask = self.ask("A current check")
+        marker = self.committed(self.check_ask(ask))
+        resumed = marker["checked_ms"] + stale_asks.HOUR_MS + stale_asks.WAKE_GRACE_MS + 1
+        self.settle_check(marker, now=resumed)
+        with closing(storage._connect(self.path)[0]) as db:
+            self.assertEqual(stale_asks.next_due(db), resumed + stale_asks.HOUR_MS)
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "waiting")
+        self.settle_check(marker, now=resumed + stale_asks.HOUR_MS)
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "resolved")
+        self.assertEqual(self.source({"kind": "message", "id": legacy})["question"]["state"], "waiting")
 
     def test_checking_pages_independently_within_the_selected_outcome(self):
         outside = self.conversation("w2")
@@ -274,6 +836,11 @@ class ForYouCase(ReaderCase):
         self.assertIsNone(second["checking_next_cursor"])
         everywhere = self.for_you(exclude_workspace_id="w1")
         self.assertEqual([row["ask_id"] for row in everywhere["checking"]], [other])
+
+        both = self.for_you(workspace_ids=["w1", "w2"], checking_cursor=first["checking_next_cursor"])
+        self.assertEqual((both["checking_count"], both["counts"]), (8, {"w1": 0, "w2": 0}))
+        self.assertEqual([row["ask_id"] for row in both["checking"]], [local[0], other])
+        self.assertEqual(self.for_you(workspace_ids=["w2"])["checking"], everywhere["checking"])
 
     def test_checking_read_cost_follows_open_asks_and_not_inactive_marker_history(self):
         ask = self.ask("A current question")
@@ -449,6 +1016,19 @@ class ForYouCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         self.assertEqual(self.for_you()["items"], [card])
 
+    def test_window_carries_the_selected_payload_link_and_message(self):
+        root, source = self.preview("Review a sketch", "A different caption")
+        link = "?topic=t1&message=" + root
+        self.cover(root, payload={"kind": "preview", "message_id": source, "text": "Review", "link": link})
+        row, = self.for_you(window=True)["items"]
+        self.assertEqual((row["wait"]["message_id"], row["wait"]["link"]), (source, link))
+        self.assertEqual(row["wait"]["message_revision"], 1)
+        self.assertNotIn("link", self.for_you()["items"][0]["wait"])
+        ask = self.ask("Choose a date", root=root)
+        row, = self.for_you(window=True)["items"]
+        self.assertEqual(row["wait"]["message_id"], ask)
+        self.assertNotIn("link", row["wait"])
+
     def test_window_excludes_the_current_dossier_and_hides_a_dismissed_cover_until_it_changes(self):
         current = self.ask("Which route?")
         preview, source = self.preview("Sketch for your review", "Accept the sketch")
@@ -517,6 +1097,116 @@ class ForYouCase(ReaderCase):
             self.assertTrue(calls.call_args_list)
             self.assertTrue(all(call.kwargs.get("topic_id") == "t1" for call in calls.call_args_list))
         self.assertEqual(self.for_you()["items"][0]["root_id"], expected)
+
+    def test_workspace_set_counts_visible_waits_before_paging_and_after_narrowing(self):
+        second = self.conversation("w2")
+        third = self.conversation("w3")
+        self.conversation("empty")
+        here = [self.ask("Here %d?" % i) for i in range(4)]
+        there = [self.ask("There %d?" % i, topic=second) for i in range(5)]
+        self.ask("Elsewhere?", topic=third)
+        args = dict(workspace_ids=["w1", "w2", "empty"], window=True, releases=True)
+        first = self.for_you(**args)
+        self.assertEqual(len(first["items"]), 6)
+        tail = self.for_you(**args, cursor=first["next_cursor"])
+        for page in (first, tail):
+            self.assertEqual((page["count"], page["elsewhere"]), (9, 1))
+            self.assertEqual(page["counts"], {"w1": 4, "w2": 5, "empty": 0})
+        self.assertIsNone(tail["next_cursor"])
+        self.assertEqual([r["root_id"] for r in first["items"] + tail["items"]], (here + there)[::-1])
+        narrowed = self.for_you(workspace_ids=["w1"], window=True, releases=True)
+        self.assertEqual((narrowed["count"], narrowed["elsewhere"]), (4, 6))
+        self.assertEqual(narrowed.pop("counts"), {"w1": 4})
+        self.assertEqual(_json(narrowed), _json(self.for_you(workspace_id="w1", window=True, releases=True)))
+        revision = self.store.view("owner", "dossier_cover", {"message_id": there[0]})["cover_revision"]
+        filtered = self.for_you(**args, exclude_root=here[0], dismissed={there[0]: revision})
+        self.assertEqual((filtered["count"], filtered["counts"]), (7, {"w1": 3, "w2": 4, "empty": 0}))
+        self.assertEqual(self.for_you("outsider", **args)["counts"], {"w1": 0, "w2": 0, "empty": 0})
+
+    def test_long_workspace_counts_fit_with_waits_checks_and_releases_without_losing_rows(self):
+        ids = ["🌿" * 198 + f"{index:02}" for index in range(64)]
+        topic = self.conversation(ids[0])
+
+        def ask(index):
+            return self.ask(str(index) + "🌿" * 1999, topic=topic, long_reason="Exercise the response byte limit.")
+
+        checked = [ask(i) for i in range(8)]
+        for root in checked:
+            self.committed(self.check_ask(root))
+        waits = [ask(i) for i in range(7)]
+        self.committed(self.on(ships_in_releases=True))
+        source = self.post("Release request", actor="owner")
+        self.ship(42, self.file("Ready", source))
+
+        def walk(args, section, cursor, next_cursor):
+            counts = dict.fromkeys(args["workspace_ids"], 0)
+            counts[ids[0]] = len(waits)
+            found = []
+            more = {}
+            for _ in range(10):
+                page = self.for_you(**args, **more)
+                self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+                self.assertEqual((page["count"], page["counts"], page["checking_count"]), (7, counts, 8))
+                self.assertTrue(page[section])
+                found.extend(row["root_id"] for row in page[section])
+                if page[next_cursor] is None:
+                    return found
+                more = {cursor: page[next_cursor]}
+            self.fail("The cursor did not finish the section")
+
+        for releases in (False, True):
+            selected = ids[:-1] + ["w1"] if releases else ids
+            args = dict(window=True, releases=releases, workspace_ids=selected)
+            expected = ([source] if releases else []) + waits[::-1]
+            self.assertEqual(walk(args, "items", "cursor", "next_cursor"), expected)
+            self.assertEqual(walk(args, "checking", "checking_cursor", "checking_next_cursor"), checked[::-1])
+        only = self.release_rows(workspace_ids=selected, release_only=True)
+        self.assertLessEqual(self.json_size(only), LIMITS["summary_utf8_bytes"])
+        self.assertEqual(only["counts"], dict.fromkeys(selected, 0))
+        self.assertEqual([row["root_id"] for row in only["items"]], [source])
+
+    def test_full_answer_and_notice_sections_leave_usable_wait_and_answer_cursors(self):
+        ids = ["w1"] + ["🌿" * 198 + f"{index:02}" for index in range(63)]
+        waits = [self.ask(str(i) + "🌿" * 1999, long_reason="Exercise the response byte limit.") for i in range(2)]
+        # Fill the independent sections without needing twenty scheduled runs and Wiki discussions.
+        answers = [{"seq": i, "excerpt": "🌿" * 480} for i in range(20, 0, -1)]
+        notices = [{"workspace_id": ids[1], "topic_id": ids[2], "text": "🌿" * 80} for _ in range(20)]
+        for releases in (False, True):
+            args = dict(window=True, releases=releases, workspace_ids=ids)
+            with patch("aim_next.team.action_notices.pending", return_value=notices[:]), patch(
+                    "aim_next.team.discussion_answers", return_value=dict(answers=answers[:], answer_count=20,
+                                                                          next_answer_cursor=None)):
+                page = self.for_you(**args)
+            self.assertLessEqual(self.json_size(page), LIMITS["summary_utf8_bytes"])
+            self.assertEqual((page["count"], page["answer_count"]), (2, 20))
+            self.assertEqual(page["next_answer_cursor"], page["answers"][-1]["seq"])
+            self.assertEqual([r["root_id"] for r in page["items"]], waits[1:])
+            self.assertIsNotNone(page["next_cursor"])
+            tail = self.for_you(**args, cursor=page["next_cursor"])
+            self.assertEqual([r["root_id"] for r in tail["items"]], waits[:1])
+            self.assertIsNone(tail["next_cursor"])
+
+    def test_workspace_set_reuses_one_wait_read_at_the_limit(self):
+        self.ask("Here?")
+        self.ask("There?", topic=self.conversation("w2"))
+        with patch.object(self.store, "_waiting_dossiers", wraps=self.store._waiting_dossiers) as read:
+            page = self.for_you(workspace_ids=["w%d" % i for i in range(64)])
+        read.assert_called_once()
+        self.assertEqual((page["count"], page["counts"]["w1"], page["counts"]["w2"]), (2, 1, 1))
+
+    def test_workspace_set_validates_bounds_ids_and_exclusive_filters(self):
+        ids = ["w%d" % i for i in range(64)]
+        self.assertEqual(self.for_you(workspace_ids=ids)["counts"], dict.fromkeys(ids, 0))
+        for invalid in ([], ids + ["extra"], ["w1", "w1"], "w1", {"w1": True}, None,
+                        [None], [1], [[]], [{}], [""], ["w\n"], ["w" * 201]):
+            with self.subTest(invalid=invalid):
+                result = self.store.view("owner", "for_you", {"workspace_ids": invalid})
+                self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        for key in ("workspace_id", "exclude_workspace_id"):
+            result = self.store.view("owner", "for_you", {"workspace_ids": ["w1"], key: "w2"})
+            self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        for args in ({}, {"workspace_id": "w1"}, {"exclude_workspace_id": "w1"}):
+            self.assertNotIn("counts", self.for_you(**args))
 
     def test_outcome_scopes_counts_and_keeps_everywhere_page_positions(self):
         second_topic = self.conversation("w2")
@@ -971,6 +1661,13 @@ class ForYouCase(ReaderCase):
         self.sql("UPDATE metadata SET value=json_remove(value,'$[3]') WHERE key=?", (_prefix("owner") + str(legacy),))
         scoped = self.release_rows(workspace_id="w1")
         self.assertEqual([row["release"]["title"] for row in scoped["items"]], ["Earlier notice", "Current notice"])
+
+        included = self.release_rows(workspace_ids=["other", "w1"])
+        self.assertEqual(included["items"], scoped["items"])
+        self.assertEqual((included["count"], included["counts"]), (0, {"other": 0, "w1": 0}))
+        outside = self.release_rows(workspace_ids=["source-outcome"], release_only=True)
+        self.assertEqual((outside["items"], outside["elsewhere_releases"], outside["counts"]),
+                         ([], 2, {"source-outcome": 0}))
 
         self.committed(self.on(ships_in_releases=False))
         recorded, = self.release_rows(workspace_id="w1")["items"]

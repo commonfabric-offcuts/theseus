@@ -77,7 +77,7 @@ test('1249 repaint and unknown confirmation keep exact A, nodes and Check confir
   f.editor.draft.body='Changed B';f.item.status='prepared';
   f.paint({underway:()=>false,check:()=>checks++});
   assert.equal(f.card(),card);assert.equal(card.querySelector('.message-preview'),words);assert.equal(card.querySelector('a'),link);assert.equal(f.doc.activeElement,link);
-  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,false);card.querySelector('button').onclick();assert.equal(checks,1);
+  assert.match(card.querySelector('.pending-send-state').text,/unknown/);assert.equal(card.querySelector('button').hidden,true);assert.equal(card.querySelector('button').onclick,null);assert.equal(checks,0);
   assert.equal(card.querySelector('strong').text,'Exact A');assert.equal(f.editor.draft.body,'Changed B');
 });
 
@@ -158,7 +158,7 @@ test('1249 original submission links choose A images instead of current B',t=>{
     {selection_id:'A',ready_descriptor:{...image,media_id:image.id,media_revision:2,state:'ready'}},
     {selection_id:'B',selected:true,ready_descriptor:{...image,media_id:'image-B',name:'B.png',media_revision:2,state:'ready'}}]};
   assert.ok(pending.pendingSendVisual);const visual=pending.pendingSendVisual(f.editor,f.item);assert.deepEqual(visual.attachments,[image]);
-  f.paint();assert.equal(f.card().querySelectorAll('.card-image').length,1);assert.equal(f.card().querySelector('.card-image').title,'A.png');
+  f.paint();assert.equal(f.card().querySelectorAll('.card-image').length,1);assert.equal(f.card().querySelector('.card-image').getAttribute('aria-label'),'Image: A.png');
   assert.equal(f.editor.uploadState.entries[1].selected,true);assert.equal(f.item.snapshot.attachments[0].id,image.id);
 });
 
@@ -168,6 +168,18 @@ test('1249 identical displayed images retain their host and focused picture at c
   const message={...confirm(f),attachments:[image]};assert.ok(pending.adoptPendingSend);pending.adoptPendingSend(f.host,[f.editor],message,{topicId:'t'});
   imageOwner.adoptCardImages(card,message,async()=>{throw Error('identical loaded picture must not reread');});imageOwner.paintCardImages(card,message,async()=>null);
   assert.equal(card.querySelector('.card-image'),host);assert.equal(card.querySelector('img'),picture);assert.equal(picture.dataset.key,'m-real:image-A');assert.equal(f.doc.activeElement,picture);
+});
+
+test('1044 painting a feed without pending cards reads neither selection nor viewport', t => {
+  const { doc, host } = fixture(t);
+  let selectionReads = 0, viewportReads = 0, paints = 0;
+  doc.getSelection = () => { selectionReads++; return null; };
+  Object.defineProperty(doc.defaultView, 'innerHeight', {
+    get() { viewportReads++; return 800; },
+  });
+  const result = pending.keepPendingSendPlace(host, () => { paints++; return 'painted'; });
+  assert.deepEqual({ result, paints, selectionReads, viewportReads },
+    { result: 'painted', paints: 1, selectionReads: 0, viewportReads: 0 });
 });
 
 test('1249 a focused handoff holds one card; later writing and retired pages do not scroll',t=>{
@@ -220,4 +232,72 @@ test('1254 two registered editors keep first-handed submission order when the ol
   paint();const first=f.card();f.item.presentPending=true;paint();
   assert.deepEqual(f.host.querySelectorAll('[data-pending-send]').map(card=>card.dataset.pendingSend),['first-handed-B',f.item.id]);
   assert.equal(f.host.children[0],first);first.querySelector('a').focus();paint();assert.equal(f.doc.activeElement,first.querySelector('a'));
+});
+
+test('1041 repeated refusals fold only within the same composer and writing', async t => {
+  const f = fixture(t);
+  const failed = (id, { body = 'Same words', code = 'FORBIDDEN', minute = 41 } = {}) => ({
+    // The box holds later writing, so each failure still owns its words.
+    ...structuredClone(f.item), id, status: 'refused',
+    attemptedMs: new Date(2026, 10, 5, 23, minute).getTime(),
+    snapshot: { body, attachments: [] }, receipt: { error: { code, message: code } },
+  });
+  const first = failed('first'), latest = failed('latest', { minute: 42 });
+  const otherWords = failed('different-words', { body: 'Other words' });
+  const otherReason = failed('different-reason', { body: 'Other words', code: 'OFFLINE' });
+  f.editor.submissions = [first, latest, otherWords, otherReason];
+  const secondEditor = { ...f.editor, key: 'another-composer', submissions: [failed('another-composer')] };
+  const paint = () => pending.paintPendingSends(f.host, [f.editor, secondEditor], {
+    topicId: 't', failureReason: (_item, error) => error?.code,
+  });
+  const receipt = latest.receipt;
+  latest.status = 'prepared'; latest.receipt = null;
+  paint();
+  const originalAction = f.host.querySelector('.pending-send-check');
+  latest.status = 'refused'; latest.receipt = receipt;
+  paint();
+  const cards = f.host.querySelectorAll('[data-pending-send]');
+  assert.deepEqual(cards.map(card => card.dataset.pendingSend), ['latest', 'different-words', 'different-reason', 'another-composer']);
+  assert.match(cards[0].querySelector('.pending-send-state').textContent, /Not sent ×2.*11:42\u00a0PM/);
+  assert.equal(cards[0].querySelector('.pending-send-reason').textContent, 'FORBIDDEN');
+  const action = cards[0].querySelector('.pending-send-check');
+  assert.equal(action.hidden, true);
+  assert.equal(action.onclick, null);
+  assert.equal(originalAction.hidden, true);
+  assert.deepEqual(f.editor.submissions.map(item => item.id), ['first', 'latest', 'different-words', 'different-reason']);
+});
+
+for (const change of ['edit', 'send']) {
+  test(`1402 a restored refusal explains the failure only until the next ${change}`, t => {
+    const f = fixture(t);
+    f.editor.localVersion = 4;
+    f.editor.draft = structuredClone(f.item.snapshot);
+    Object.assign(f.item, {
+      status: 'refused', restoredWriting: true, restoredVersion: 4,
+      receipt: { error: { code: 'FORBIDDEN' } },
+    });
+    f.paint();
+    assert.equal(f.card().dataset.pendingSend, f.item.id);
+    if (change === 'edit') {
+      f.editor.draft.body += ' more';
+      f.editor.localVersion++;
+    } else {
+      f.editor.submissions.push({ ...f.item, id: 'retry', status: 'preparing', restoredWriting: false, receipt: null });
+    }
+    f.paint();
+    const ids = f.host.querySelectorAll('[data-pending-send]').map(card => card.dataset.pendingSend);
+    assert.deepEqual(ids, change === 'edit' ? [] : ['retry']);
+  });
+}
+
+test('1402 a connection failure leaves the pending list only once its words are back in the box', t => {
+  const f = fixture(t);
+  Object.assign(f.item, { status: 'refused', receipt: { error: { code: 'SEND_NOT_RECEIVED' } } });
+  f.paint();
+  assert.equal(f.card().dataset.pendingSend, f.item.id);
+  f.editor.draft = structuredClone(f.item.snapshot);
+  f.editor.localVersion = 4;
+  Object.assign(f.item, { restoredWriting: true, restoredVersion: 4 });
+  f.paint();
+  assert.equal(f.card(), null);
 });

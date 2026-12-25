@@ -128,7 +128,7 @@ class PasskeySetupCase(unittest.TestCase):
 
         with patch.object(setup, "run_ceremony", side_effect=verifier), ThreadPoolExecutor(max_workers=2) as executor:
             outcomes = list(executor.map(redeem, [(first, b"one"), (second, b"two")]))
-        self.assertIn({"enrolled": True}, outcomes)
+        self.assertIn({"enrolled": True, "person_id": "person"}, outcomes)
         self.assertIn("SETUP_LINK_USED", outcomes)
         self.assertEqual(self.sql("SELECT person_id,sign_count,seen_nonzero FROM person_passkeys"), [("person", 1, 1)])
         self.assertEqual(self.sql("SELECT count(*) FROM person_challenges WHERE used_ms IS NOT NULL"), [(1,)])
@@ -181,6 +181,9 @@ class PasskeySetupCase(unittest.TestCase):
         sample = json.loads(subprocess.check_output([str(python), "-I", "-B", str(source), "enrolment"], input=json.dumps({
             "origin": ORIGIN, "host": "board.fixture.ts.net", "challenge": begin["options"]["challenge"],
         }).encode(), timeout=10))
-        self.assertEqual(self.store.finish_passkey_setup(token, begin["challenge_id"], ORIGIN, sample), {"enrolled": True})
+        self.assertEqual(
+            self.store.finish_passkey_setup(token, begin["challenge_id"], ORIGIN, sample),
+            {"enrolled": True, "person_id": "person"},
+        )
         self.assertEqual(self.sql("SELECT count(*) FROM person_passkeys"), [(1,)])
         self.assertEqual(self.sql("SELECT count(*) FROM person_sessions"), [(0,)])

@@ -42,21 +42,22 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
     $:id=>({messages:list,main,'new-message-sheet':home})[id],
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
-    roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
+    roomy:null,anchorHold:null,listEndHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
     inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
     entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
+    trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
     rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
-    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){},scrollIntent:null});
   const recordStart=source.indexOf('const newBelow =');
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');
   vm.runInContext(source.slice(recordStart,recordEnd),c,{filename:'actual-app:record-arrivals'});
-  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','watchListAnchor'])
+  for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','noteReaderScroll','clearScrolledRoom','watchListAnchor'])
     vm.runInContext(actual(n),c,{filename:'actual-app:'+n});
   active=card;
   return {c,doc,win,list,card,link,outside,style,writes,scrolls,home,observers,
-    move:n=>{docTop+=n;},top:()=>card.getBoundingClientRect().top,call:(name,...args)=>c[name](...args),
+    grow:n=>{height+=n;},move:n=>{docTop+=n;},top:()=>card.getBoundingClientRect().top,call:(name,...args)=>c[name](...args),
     release:()=>{c.roomy?.();c.roomy=null;}};
 }
 for(const owner of ['card','link','outside'])test('1275 send underflow settles without room and next list paint cannot recreate it: '+owner,()=>{
@@ -119,6 +120,98 @@ test('1275 generic room restores preceding inline CSS value',()=>{
   const f=fixture({before:'20px',priority:'important'}),before=f.top();f.move(-100);
   f.call('holdRoom',f.list,f.card,before);f.release();
   assert.equal(f.style.getPropertyValue('padding-top'),'20px');assert.equal(f.style.getPropertyPriority('padding-top'),'important');
+});
+test('1276 reader scroll pays down top room without adding movement, even across holds',()=>{
+  const f=fixture({before:'20px',priority:'important'});
+  for(const distance of [80,30]){
+    const before=f.top();
+    f.move(-distance);
+    f.call('holdRoom',f.list,f.card,before,undefined,true,true);
+    assert.equal(f.top(),before);
+  }
+  for(const [distance,remaining,y] of [[5,125,0],[35,90,0],[120,20,50]]){
+    f.win.scrollBy({top:distance});
+    const top=f.top();
+    f.call('clearScrolledRoom');
+    assert.equal(f.top(),top);
+    assert.equal(f.style.getPropertyValue('padding-top'),remaining+'px');
+    assert.equal(f.win.scrollY,y);
+    const writes=f.writes.length;
+    f.call('clearScrolledRoom'); // delayed event from the correction
+    assert.equal(f.writes.length,writes);
+  }
+  assert.equal(f.c.roomy,null);
+  assert.equal(f.style.getPropertyPriority('padding-top'),'important');
+});
+test('1276 passive paints before and after the first scroll keep unconsumed fold room',()=>{
+  const f=fixture();
+  delete f.card.dataset.pendingSend;
+  f.move(-80);
+  f.call('holdRoom',f.list,f.card,730,undefined,true,false,{folding:{}});
+  f.call('restoreListAnchor',f.call('captureListAnchor'),{painted:true});
+  assert.equal(f.top(),730);
+  f.win.scrollBy({top:5});
+  f.call('clearScrolledRoom');
+  f.call('restoreListAnchor',f.call('captureListAnchor'),{painted:true});
+  assert.equal(f.top(),725);
+  assert.equal(f.style.getPropertyValue('padding-top'),'75px');
+  const saved=f.call('captureListAnchor');
+  saved.baseline=true;
+  f.move(-10);
+  f.call('restoreListAnchor',saved,{painted:true});
+  assert.equal(f.top(),725);
+  assert.equal(f.style.getPropertyValue('padding-top'),'85px');
+  f.win.scrollBy({top:100});
+  f.call('clearScrolledRoom');
+  assert.equal(f.top(),625);
+  assert.equal(f.win.scrollY,15);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 the first margin stays open until scrolling covers its height too',()=>{
+  const f=fixture();
+  const position=()=>f.top()+(f.style.getPropertyValue('padding-top')?10:0);
+  f.move(-40);
+  f.call('holdRoom',f.list,f.card,730,position,true);
+  assert.equal(position(),730);
+  assert.equal(f.style.getPropertyValue('padding-top'),'30px');
+  for(const distance of [32,4,5]){
+    f.win.scrollBy({top:distance});
+    const top=position();
+    f.call('clearScrolledRoom');
+    assert.equal(position(),top);
+  }
+  assert.equal(f.win.scrollY,1);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 top release accounts for the browser clamping scrollY as the page shrinks',()=>{
+  const f=fixture({height:1000});
+  f.move(-80);
+  f.call('holdRoom',f.list,f.card,730,undefined,true);
+  let y=135;
+  Object.defineProperty(f.win,'scrollY',{
+    get(){return Math.min(y,f.doc.documentElement.scrollHeight-f.win.innerHeight);},
+    set(value){y=value;}
+  });
+  const top=f.top();
+  f.call('clearScrolledRoom');
+  assert.equal(f.top(),top);
+  assert.equal(f.win.scrollY,55);
+  assert.equal(f.c.roomy,null);
+});
+test('1276 explicit cleanup, replaced padding and bottom room never scroll back',()=>{
+  for(const kind of ['explicit','replaced','bottom']){
+    const f=fixture();
+    f.move(kind==='bottom'?600:-80);
+    f.call('holdRoom',f.list,f.card,730,undefined,true);
+    if(kind==='replaced')f.style.setProperty('padding-top','42px');
+    f.win.scrollBy({top:120});
+    if(kind==='explicit')f.release();
+    else f.call('clearScrolledRoom');
+    assert.equal(f.win.scrollY,120);
+    assert.equal(f.style.getPropertyValue('padding-top'),kind==='replaced'?'42px':'');
+    assert.equal(f.style.getPropertyValue('padding-bottom'),'');
+    assert.equal(f.c.roomy,null);
+  }
 });
 test('1275 stopping page anchor watcher releases room and observers',()=>{
   const f=fixture();f.move(-100);f.call('holdRoom',f.list,f.card,730);f.call('watchListAnchor');
@@ -238,4 +331,94 @@ test('838 a settled send waits for a newer held press before releasing its room'
   assert.equal(f.space(), '');
   assert.equal(f.win.scrollY, 168, 'restore the exact displacement including the list gap');
   assert.deepEqual(f.anchorResets, [], 'retain the newer reading anchor');
+});
+
+function dossierLanding(options) {
+  const f = fixture(options);
+  for (const name of ['landDossierAnchor', 'atFeedStart', 'singleDossierPlace'])
+    vm.runInContext(actual(name), f.c);
+  f.c.singleDossier = { section: () => f.card };
+  f.c.feedViewportTop = () => 0;
+  f.card.querySelectorAll = () => [f.card];
+  return f;
+}
+
+test('1475 saved landings respect both natural limits while deliberate actions can still extend the page', () => {
+  const f = dossierLanding();
+  for (const top of [1100, 1400]) {
+    f.call('landDossierAnchor', f.list, f.card, top, true);
+    assert.equal(f.win.scrollY, 0);
+    assert.equal(f.style.getPropertyValue('padding-top'), '');
+    assert.equal(f.call('singleDossierPlace').atTop, true);
+  }
+  f.call('landDossierAnchor', f.list, f.card, 15, true);
+  assert.equal(f.win.scrollY, 500);
+  assert.equal(f.style.getPropertyValue('padding-bottom'), '');
+  f.call('landDossierAnchor', f.list, f.card, 330, true);
+  assert.equal(f.top(), 330);
+  assert.equal(f.call('singleDossierPlace').cardTop, 330);
+  f.call('landDossierAnchor', f.list, f.card, 830, false);
+  assert.equal(f.top(), 830);
+  assert.equal(f.call('singleDossierPlace').atTop, true);
+});
+
+test('1475 a growing header releases retained top room without saving it or erasing prior CSS', () => {
+  const f = dossierLanding({ before: '8px', priority: 'important' });
+  for (const delta of [120, 50]) {
+    const before = f.top();
+    f.move(-delta);
+    f.call('holdRoom', f.list, f.card, before, undefined, true, true);
+  }
+  f.win.scrollBy({ top: 30 });
+  assert.equal(f.call('singleDossierPlace').atTop, true);
+  f.call('clearScrolledRoom');
+  assert.equal(f.c.roomy.topRoom, 140);
+  f.c.keepListAnchor = (paint, act, { holdHeader }) => { assert.equal(holdHeader, true); return paint(); };
+  let height = 0;
+  const panel = { getBoundingClientRect: () => ({ top: 25, height }) };
+  f.call('holdFeedPanel', panel, () => { height = 200; });
+  assert.equal(f.c.roomy, null);
+  assert.equal(f.style.getPropertyValue('padding-top'), '8px');
+  assert.equal(f.style.getPropertyPriority('padding-top'), 'important');
+  assert.equal(f.call('singleDossierPlace').atTop, true);
+});
+
+test('1475 a visible panel keeps bottom-only room and an offscreen panel still preserves reading', () => {
+  const f = dossierLanding({ y: 500, cardTop: 700 });
+  f.move(150);
+  f.call('landDossierAnchor', f.list, f.card, 700, false);
+  const headers = [];
+  f.c.topicHeaderInView = () => false;
+  f.c.keepListAnchor = (paint, act, { holdHeader }) => { headers.push(holdHeader); return paint(); };
+  let height = 50;
+  for (const [top, changingDepth] of [[10, false], [-500, false], [-10, false], [-10, true], [-500, true]]) {
+    const panel = { getBoundingClientRect: () => ({ top, height, bottom: top + height }) };
+    f.call('holdFeedPanel', panel, () => { height += 30; }, changingDepth);
+    assert.equal(f.style.getPropertyValue('padding-bottom'), '150px');
+  }
+  assert.deepEqual(headers, [true, false, false, true, false]);
+});
+
+test('1475 a saved reading line waits for real scroll range and yields to a new gesture or landing', () => {
+  for (const change of ['none', 'gesture', 'landing', 'scroll', 'hidden']) {
+    const f = dossierLanding();
+    vm.runInContext(actual('settleFeedAddress'), f.c);
+    Object.assign(f.c, { topicAgents: {}, feedAddresses: new WeakMap(), landingSerial: 1, readingGesture: 0, savedDossierHold: null,
+      authorityReviewPending: () => false });
+    f.call('watchListAnchor');
+    f.call('landDossierAnchor', f.list, f.card, 30, true);
+    assert.equal(f.win.scrollY, 500);
+    if (change === 'gesture') f.c.readingGesture++;
+    if (change === 'landing') f.c.landingSerial++;
+    if (change === 'scroll') f.win.scrollY = 440;
+    if (change === 'hidden') f.list.hidden = true;
+    const y = f.win.scrollY;
+    for (const height of [100, 200]) {
+      f.grow(height);
+      f.observers[0].cb();
+    }
+    assert.equal(f.win.scrollY, change === 'none' ? 700 : y, change);
+    assert.equal(f.c.anchorWatch.resume, null);
+    assert.deepEqual(f.writes, []);
+  }
 });

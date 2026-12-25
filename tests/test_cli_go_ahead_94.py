@@ -22,8 +22,8 @@ class GoAheadCLICase(AgentVerbCase):
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
                                     target={"workspace_id": "w1"}, expected={"workspace_revision": workspace["version"]}))
 
-    def ask(self, option="--go-ahead"):
-        code, out, err = self.run_cli("--json", "post", "t1", "--asks", "owner", option,
+    def ask(self, *options):
+        code, out, err = self.run_cli("--json", "post", "t1", "--asks", "owner", *(options or ("--go-ahead",)),
                                       "--divergence-reason", "Independent decision fixture.", "May I check the draft?")
         self.assertEqual((code, err), (0, ""), out)
         return json.loads(out.splitlines()[-1])["result"]["message_id"]
@@ -164,7 +164,7 @@ class GoAheadCLICase(AgentVerbCase):
                 self.assertEqual(receipt["error"]["code"], "NOT_ASKED")
         self.assertEqual(self.sql("SELECT id FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.waiters(), [("owner", ask)])
-        regular = self.ask("--no-go-ahead")
+        regular = self.ask("--option", "Ship", "--option", "Wait", "--default", "Wait")
         code, out, _ = self.answer(regular, "--go-ahead", "regular")
         self.assertEqual((code, json.loads(out.splitlines()[-1])["error"]["code"]), (2, "NOT_A_GO_AHEAD"))
 

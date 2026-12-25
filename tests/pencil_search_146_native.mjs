@@ -24,7 +24,7 @@ async function fresh(context, origin, errors) {
   const served = await verifyPencilBuild(page, build);
   const sheet = page.locator('#new-message-sheet');
   return { page, served, sheet, field: sheet.locator('#inline-writing-body'),
-    query: sheet.getByRole('combobox', { name: 'Search this outcome' }),
+    query: sheet.locator('#inline-search-query'),
     results: sheet.getByRole('option'),
     tab: name => sheet.getByRole('tab', { name, exact: true }) };
 }
@@ -39,8 +39,6 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   assert.equal(await sheet.evaluate(node => node.open), true);
   assert.equal(await query.evaluate(node => document.activeElement === node), true);
   await query.press('Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
-  await field.press('Tab');
   assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
   assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
     [draft, 3, 8, 'backward'], 'Option-S preserves a selection in the resting composer');
@@ -51,6 +49,8 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
   assert.equal(await query.evaluate(node => document.activeElement === node), true);
   assert.equal(await sheet.locator('#inline-mode-status').textContent(), 'Search mode');
+  await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }).click();
+  await query.focus();
   await query.fill(jump);
   await results.nth(1).waitFor();
   assert.equal(await results.nth(0).locator('strong').textContent(), 'Instrument readings from the field station.');
@@ -70,14 +70,10 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   await capture('Search results');
 
   await query.press('Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
-  await field.press('Tab');
   assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
   assert.equal(await field.evaluate(node => document.activeElement === node), true);
   assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
     [draft, 3, 8, 'backward']);
-  await field.press('Shift+Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
   await field.press('Shift+Tab');
   assert.equal(await query.inputValue(), jump);
   await query.press('Shift+Tab');
@@ -147,6 +143,7 @@ async function checkRequests({ page, sheet, query, results, tab }) {
   try {
     await page.locator('#new-message').click();
     await tab('Search').click();
+    await sheet.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'Isolated wiring', exact: true }).click();
     await query.fill('a');
     await page.waitForTimeout(200);
     assert.equal(calls.length, 0);
@@ -171,7 +168,7 @@ async function checkRequests({ page, sheet, query, results, tab }) {
     await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
     assert.deepEqual(await results.allTextContents(), ['Search everywhere']);
     assert.deepEqual(calls, ['aperture', 'unfoundpencilsearch'].map(query => ({
-      query, workspace_id: 'w1', kinds: ['dossier', 'page', 'file', 'person', 'link', 'topic'], limit: 5,
+      query, workspace_id: 'w1', kinds: ['knowledge', 'dossier', 'page', 'file', 'person', 'link', 'topic'], limit: 5,
     })));
   } finally {
     releaseOld();

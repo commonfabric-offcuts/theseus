@@ -2,8 +2,7 @@
 // its own sections in one order. The list of outcomes stays on the Outcomes
 // home and the new outcome page. Every page has the logo block (wordmark with
 // its presence dot, Turn on notifications) at the top of its rail, or of its
-// main column where it has no rail, and the rail's foot (who you are on which
-// instance, the guide's ?, Health) at the end of the same; there is no header bar.
+// main column where it has no rail. The Settings monogram ends that column.
 
 // Top to bottom. Each section shows only when it has something. The
 // conversation is an ordinary topic row. The outcome's Notebook is on the

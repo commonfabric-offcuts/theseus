@@ -12,8 +12,16 @@ export function caretRevealBy(caret, area, top, maximum) {
 // A textarea exposes its selection offsets but no caret rectangle. Lay out
 // the same text/font/width in an inert, hidden projection. The native producer
 // independently checks the result against actual painted textarea carets.
-function caretRect(field) {
+export function caretRect(field, width) {
   const doc = field.ownerDocument, view = doc.defaultView, style = view.getComputedStyle(field);
+  if (field.isContentEditable) {
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !field.contains(selection.focusNode)) return null;
+    const range = doc.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    const rect = range.getBoundingClientRect();
+    return rect.height ? rect : null;
+  }
   const mirror = doc.createElement('div'), suffix = doc.createElement('span');
   mirror.setAttribute('aria-hidden', 'true'); mirror.inert = true;
   mirror.style.cssText = 'all:initial;position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word';
@@ -22,7 +30,7 @@ function caretRect(field) {
     'textAlign', 'direction', 'wordBreak', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
     'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'boxSizing'])
     mirror.style[property] = style[property];
-  const fieldRect = field.getBoundingClientRect(); mirror.style.width = `${fieldRect.width}px`;
+  const fieldRect = field.getBoundingClientRect(); mirror.style.width = `${width ?? fieldRect.width}px`;
   const at = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
   mirror.append(doc.createTextNode(field.value.slice(0, at)));
   suffix.textContent = field.value.slice(at) || '\u200b'; mirror.append(suffix); doc.body.append(mirror);
@@ -42,6 +50,21 @@ function caretRect(field) {
     return { top: fieldRect.top + caret.top - origin.top - field.scrollTop,
       bottom: fieldRect.top + caret.bottom - origin.top - field.scrollTop };
   } finally { mirror.remove(); }
+}
+
+export function revealFieldCaret(field) {
+  const maximum = field.scrollHeight - field.clientHeight;
+  if (maximum <= 0) return;
+  const style = field.ownerDocument.defaultView.getComputedStyle(field);
+  const box = field.getBoundingClientRect();
+  const clientTop = box.top + field.clientTop;
+  const area = {
+    top: clientTop + parseFloat(style.paddingTop),
+    bottom: clientTop + field.clientHeight - parseFloat(style.paddingBottom),
+  };
+  // The mirror has no scrollbar, so give it the textarea's text width.
+  const width = Math.min(box.width, field.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth));
+  field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
 function reveal(field, host) {
@@ -96,6 +119,7 @@ export function watchNotebookCaret(field, host) {
         const tolerance = phoneSheet && at === host ? 1 : 0;
         if (Math.abs(at.scrollTop - top) > tolerance) at.scrollTop = top;
       }
+      if (field.isContentEditable) revealFieldCaret(field);
       reveal(field, host);
     });
   }, options);

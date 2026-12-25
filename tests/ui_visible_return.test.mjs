@@ -11,7 +11,13 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   const listeners = [];
   const doc = { activeElement: null, addEventListener(type, fn, capture = false) { listeners.push({ type, fn, capture }); }, getSelection: () => ({ isCollapsed: true }) };
   const noObserver = class { observe() {} disconnect() {} };
-  doc.defaultView = { innerWidth: 1280, innerHeight: 900, MutationObserver: noObserver, ResizeObserver: noObserver,
+  class ResizeObserver {
+    targets = new Set();
+    constructor(notify) { this.notify = notify; }
+    observe(target) { this.targets.add(target); }
+    disconnect() { this.targets.clear(); }
+  }
+  doc.defaultView = { innerWidth: 1280, innerHeight: 900, MutationObserver: noObserver, ResizeObserver,
     addEventListener() {}, getComputedStyle: el => ({ display: 'block', visibility: 'visible', opacity: '1', overflowX: 'visible', overflowY: 'visible',
       outlineStyle: el.ring ? 'solid' : 'none', outlineWidth: el.ring ? '2px' : '0px', outlineColor: 'rgb(0, 0, 0)', boxShadow: 'none', ...el.css }) };
   function make(tag, cls = '', parent = null) {
@@ -94,6 +100,42 @@ function fixture({ useShell = false, distinctReply = false } = {}) {
   return { doc, host, rail, link, head, a, b, h, toggle, section, dossierReply, menu, calls, press, pointerDown, make, move, native: () => native };
 }
 
+test('1611 a pointer press quiets the same focused dossier until the next navigation key', () => {
+  for (const keys of [{ key: 'Tab' }, { key: 'ArrowRight', metaKey: true }, { key: 'ArrowDown' }]) {
+    const { doc, host, toggle, pointerDown, press } = fixture();
+    const pointer = () => host.getAttribute('data-dossier-pointer') !== null;
+    doc.activeElement = toggle;
+    toggle.focusVisible = true;
+    assert.equal(pointer(), false);
+    pointerDown(toggle);
+    assert.equal(doc.activeElement, toggle);
+    assert.equal(pointer(), true);
+    press({ key: 'Meta', metaKey: true });
+    press({ key: 'ArrowRight', isComposing: true });
+    assert.equal(pointer(), true, 'a modifier or composition alone does not navigate');
+    press({ ...keys, stopped: true }); // Only the capture listener controls the ring.
+    assert.equal(pointer(), false, keys.key);
+  }
+});
+
+test('1330 the message bar tracks page geometry only while a message is lit', () => {
+  const { menu, doc, host, a, b } = fixture();
+  const { sizes } = menu;
+  assert.equal(sizes.targets.size, 0, 'a notice can grow above Agents before any message is lit');
+  menu.light(a);
+  assert.deepEqual(sizes.targets, new Set([doc.body, host, menu.buttons.more]));
+  menu.light(b);
+  host.hidden = true;
+  sizes.notify();
+  assert.equal(menu.lit, null, 'a hidden feed retires the light');
+  assert.equal(sizes.targets.size, 0);
+  host.hidden = false;
+  menu.light(a);
+  assert.equal(sizes.targets.has(doc.body), true, 'the bar follows the card again on return');
+  menu.light(null);
+  assert.equal(sizes.targets.size, 0);
+});
+
 test('784 no outline: rail hover and unringed hidden focus open current sheet without activation', () => {
   for (const focus of ['head', 'link', 'a']) {
     const f = fixture(); f.doc.activeElement = f[focus];
@@ -101,6 +143,28 @@ test('784 no outline: rail hover and unringed hidden focus open current sheet wi
     assert.deepEqual(f.calls, [['write', null]], focus);
     assert.equal(e.defaultPrevented, true); assert.equal(f.native(), 0);
   }
+});
+
+test('1331 a focused dossier title keeps the whole-dossier Return target through hover', () => {
+  const f = fixture();
+  const title = f.make('span', 'stack-head', f.h);
+  title.focus();
+  f.move(f.b);
+  assert.equal(f.doc.activeElement, title);
+  assert.equal(f.menu.lit, null);
+  f.press();
+  assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
+});
+
+test('1331 a click on tab metadata selects the whole dossier and its Reply', () => {
+  const f = fixture();
+  const tab = f.make('span', 'stack-head', f.h);
+  const details = f.make('span', 'stack-head stack-tab-details', tab);
+  const count = f.make('span', 'stack-count', details);
+  f.menu.claim(count);
+  assert.equal(f.doc.activeElement === tab, true);
+  f.press();
+  assert.deepEqual(f.calls, [['reply', 'H', 'H']]);
 });
 
 test('784 current outlined message wins over stale focus, including a suppressed rail focus ring', () => {
@@ -163,6 +227,15 @@ test('784 a visible focus-ringed control keeps its own activation even with a li
 test('784 a rail link showing its actual focus ring keeps native navigation', () => {
   const f = fixture(); f.link.focusVisible = true; f.link.ring = true; f.link.focus();
   const e = f.press(); assert.equal(e.defaultPrevented, false); assert.equal(f.native(), 1); assert.deepEqual(f.calls, []);
+});
+
+test('1465 Return on Make coordinator activates the card even with no visible focus ring', () => {
+  const f = fixture(), button = f.make('button', 'agent-card-coordinate', f.doc.body);
+  f.menu.light(f.a);
+  button.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.native(), 1);
 });
 
 test('528 the focused Cover changes disclosure owns Return without a focus ring', () => {
@@ -257,4 +330,15 @@ test('784 default no-outline route uses the existing pencil sheet on this page, 
 test('784 unringed rail focus over an inert feed opens New message, never the covered outline or rail topic', () => {
   const f = fixture(); f.menu.light(f.a); f.host.parentElement.setAttribute('inert', ''); f.doc.activeElement = f.link;
   f.press(); assert.deepEqual(f.calls, [['write', null]]); assert.equal(f.native(), 0);
+});
+
+test('1557 the visible outcome link keeps Return following a pointer press', () => {
+  const f = fixture(), link = f.make('a', 'workspace-eyebrow-link', f.doc.body);
+  link.setAttribute('href', '?conversation=w1');
+  f.menu.light(f.a);
+  f.pointerDown(link);
+  link.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.equal(f.native(), 1);
+  assert.deepEqual(f.calls, []);
 });

@@ -25,13 +25,13 @@ OUT = Path(sys.argv[1]).resolve()
 REMOTE = SETTINGS['remote']; REPO = SETTINGS['repo']; BRANCH = SETTINGS['release_branch']; WORKSPACE = SETTINGS['workspace']
 SPEC = json.loads((OUT/'SPEC.json').read_text())
 WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC['tree']; PR = SPEC['pr']
-ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
+ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC.get('review')
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
 PREFLIGHT = '--preflight' in sys.argv
 RECONCILE_GROUP = '--reconcile-group' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
-    from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes
+    from landing_path_reading import Recorder, _atomic_write, _json_bytes
     from release_group import checked_group, clear_unmerged_gate, current_options, group_folder, resumed_group
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
@@ -73,8 +73,27 @@ def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
+def clear_failed_group_merge():
+    clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
+                        identity=f'{attempt_dir}:failed-merge')
+
+def require_deploy_resources(receipt):
+    # Measure the installed guard's database and backup volumes without retiring work during preflight.
+    backup_space = deployment.backup_space
+    try:
+        reading = backup_space.guard(deploy_config.instance, database=deployment.backup_database(deploy_config),
+                                     backup_root=backup_root, cleanup=False)
+    except backup_space.InsufficientSpace as error:
+        save(receipt, error.reading)
+        raise
+    try:
+        reading['chrome'] = deployment.release_check.chrome_path()
+    finally:
+        save(receipt, reading)
+
 def before_merge(attempt):
     global pair_offer_message, group_offer
+    require_deploy_resources('DEPLOY-RESOURCES-PREMERGE.json')
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -88,15 +107,8 @@ def before_merge(attempt):
         if attempt > 1 and json.loads(path.read_text()) != packet:
             raise RuntimeError('The group choice changed before the merge retry')
         _atomic_write(path, _json_bytes(packet))
-        recorder = Recorder(SETTINGS)
-        try:
-            recorder.group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
-                           group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
-        except Refused as error:
-            if attempt > 1 and str(error).startswith('RELEASE_PLAN_STALE:'):
-                clear_unmerged_gate(OUT, SPEC, recorder, read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:refused-retry')
-            raise
+        Recorder(SETTINGS).group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
+                                 group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
         return group_offer, comparison
     require_free_group_gate(observed)
     require_offer(observed)
@@ -122,6 +134,8 @@ phase='preflight'
 group_runner_hold = ExitStack()
 waited_before_merge = False
 try:
+    if PIECE and not RECONCILE_GROUP and (not isinstance(REVIEW, str) or not REVIEW.strip()):
+        raise RuntimeError('SPEC["review"] must be a non-empty string whenever SPEC["piece"] is set')
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
     if KIND == 'judged-first':
@@ -192,8 +206,15 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
-    if GROUP_ORDINARY and not callable(getattr(releases, 'shipped_group', None)):
-        raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+    if GROUP_ORDINARY:
+        if not callable(getattr(releases, 'shipped_group', None)):
+            raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+        guard_max = getattr(train, 'MAX_ORDINARY_GROUP_ITEMS', 2)
+        if len(ITEMS) > guard_max:
+            raise RuntimeError(
+                f'Install a release guard supporting {len(ITEMS)}-item ordinary groups '
+                f'(installed guard supports at most {guard_max}) before merging'
+            )
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
@@ -254,6 +275,7 @@ try:
         land_detached.require_detached(OUT)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
     deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
+    backup_root = config.backup_setting(SETTINGS)
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
@@ -264,10 +286,16 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
+    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
+    group = None
     if GROUP_ORDINARY:
         group_carries = git('show', '-s', '--format=%P', SOURCE).split()
-        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
-        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS, group_logs)
+        group = (SOURCE, group_carries, ITEMS)
+    items, _ = deployment.shipped_between(deploy_config, BASE, pre, group=group)
+    if items != ITEMS:
+        raise RuntimeError(f'Prospective merge ships Pipeline items {items}. Landing expects {ITEMS}.')
+    if not group_resume_merge:
+        require_deploy_resources('DEPLOY-RESOURCES-PREFLIGHT.json')
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
@@ -277,7 +305,6 @@ try:
                                            'stdout':reading.stdout,'stderr':reading.stderr})
         if reading.returncode:
             print('LANDING PATH', reading.stderr.strip(), flush=True)
-    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
     if KIND == 'judged-first':
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         judgment = train.on_commit(github, REPO, JUDGMENT, SOURCE, 'the audited pull request head')
@@ -302,6 +329,8 @@ try:
     if KIND == 'judged-first' and WT == WT.resolve() and Path(SETTINGS['worktrees']).resolve() in WT.parents:
         run([sys.executable, '-I', '-B', str(KIT / 'cleanup_released_work.py'),
              '--record-judged-carry', str(OUT), str(WT)])
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     if not (OUT/'BACKUP-VERIFIED.json').exists():
         # The backup copies the live database page by page and gives up when a writer keeps it busy (DATABASE_BUSY,
         # retryable); with six seats writing, three tries a few seconds apart are what a quiet moment costs.
@@ -360,11 +389,11 @@ try:
                  '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
                 read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
                 before_merge=before_merge,
+                on_retry_refusal=clear_failed_group_merge if GROUP_ORDINARY else None,
             )
         except github_commands.CommandFailed:
             if GROUP_ORDINARY:
-                clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:failed-merge')
+                clear_failed_group_merge()
             raise
         if GROUP_ORDINARY:
             _atomic_write(merge_record, _json_bytes(pr))
@@ -373,6 +402,7 @@ try:
         merge=pr['mergeCommit']['oid']
     log = run(releases.log_argv(WT, BASE, merge))
     if GROUP_ORDINARY:
+        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
         items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS, group_logs)
     else:
         items, _ = releases.shipped(log)

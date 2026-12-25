@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DimChoices, dimmingKey } from '../web/dim-choices.mjs';
+import { DimChoices, decodeDimming, dimmingKey } from '../web/dim-choices.mjs';
 const storage = () => { const rows = new Map(); return { rows, getItem: key => rows.get(key) ?? null, setItem: (key,value) => rows.set(key,value) }; };
 function choices(kept=storage(), instance='fixture', actor='reader') { const c=new DimChoices(kept); c.bind(instance,actor); return c; }
 test('973 starts at0, a toggle edits1, and an outcome includes topics loaded later',()=>{
@@ -51,4 +51,35 @@ test('973 invalid choices or incomplete bindings change no view or storage',()=>
  for(const n of [-1,3,'1',null])assert.equal(c.select(n),false);
  for(const args of [[''],[null],['w',''],['w','t\n']])assert.equal(c.toggle(...args),false);
  assert.equal(c.selected,0); assert.equal(s.rows.size,0);
+});
+
+test('1060 legacy Dim state gains empty folder lists and keeps its topic choices', () => {
+  const old = { version: 1, selected: 1, sets: [
+    { focus: null, outcomes: [], topics: [['w', 't', true]] },
+    { focus: null, outcomes: [], topics: [] },
+  ] };
+  const current = decodeDimming(JSON.stringify(old));
+  assert.deepEqual(current, { version: 2, selected: 1, sets: old.sets.map(set => ({ ...set, folders: [] })) });
+  assert.throws(() => decodeDimming(JSON.stringify({ ...current, sets: [
+    { ...current.sets[0], folders: [['w', 'f', true], ['w', 'f', false]] }, current.sets[1],
+  ] })), /Repeated choice/);
+});
+
+test('1060 folder gestures edit only one folder list and survive changing topic focus', () => {
+  const c = choices();
+  assert.equal(c.toggleFolder('w', 'parent'), true);
+  assert.equal(c.folderDimmed('w', 'parent'), true);
+  assert.equal(c.folderDimmed('w', 'child'), false);
+  assert.equal(c.dimmed('w', 't'), false);
+  c.toggle('w', 't', true);
+  assert.equal(c.folderDimmed('w', 'parent'), true);
+  c.select(2);
+  assert.equal(c.folderDimmed('w', 'parent'), false);
+  c.toggleFolder('w', 'child');
+  c.select(1);
+  c.toggleFolder('w', 'parent');
+  assert.equal(c.folderDimmed('w', 'parent'), false);
+  assert.deepEqual(c.value.sets[0].focus, ['w', 't']);
+  c.select(2);
+  assert.equal(c.folderDimmed('w', 'child'), true);
 });

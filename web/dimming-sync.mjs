@@ -12,7 +12,8 @@ const revision = n => Number.isSafeInteger(n) && n >= 0;
 const diagnostic = words => Object.assign(Error(words), { code: 'DIM_CONFIRMATION_UNKNOWN' });
 const RETRY_BACKOFF = [100, 200, 400];
 const TRAILING_READ_RETRY = 3000;
-export const dimCacheKey = (instance, actor, authority) => `aim-next.rail-dimming.core.v1:${JSON.stringify([instance, actor, authority?.authority_id, authority?.authority_epoch])}`;
+export const dimCacheKey = (instance, actor, authority, version = 2) =>
+  `aim-next.rail-dimming.core.v${version}:${JSON.stringify([instance, actor, authority?.authority_id, authority?.authority_epoch])}`;
 
 export class DimmingSync {
   constructor({ choices, storage = choices.storage, journalFactory = openDimJournal, visible = () => true,
@@ -20,7 +21,7 @@ export class DimmingSync {
     Object.assign(this, { choices, storage, journalFactory, visible, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
   }
   get pending() { return this.prepared?.[0] ?? null; }
-  connect({ api, bootstrap, live = null, railReadOrder = null }) {
+  connect({ api, bootstrap, live = null, railReadOrder = null, newPersonMarker = null }) {
     const { instance_id, actor, authority } = bootstrap;
     const key = JSON.stringify([instance_id, actor, authority?.authority_id, authority?.authority_epoch]);
     this.api = api; this.railReadOrder = railReadOrder; this.liveOff?.();
@@ -30,9 +31,12 @@ export class DimmingSync {
       this.epoch++; this.key = key; this.bootstrap = bootstrap; this.limit = bootstrap.limits?.rail_dim_choices;
       this.choices.limit = Number.isSafeInteger(this.limit) && this.limit > 0 ? this.limit : 0;
       this.choices.bind(instance_id, actor);
-      this.cacheKey = dimCacheKey(instance_id, actor, authority); this.confirmed = null; this.intents = []; this.prepared = [];
+      this.cacheKey = dimCacheKey(instance_id, actor, authority);
+      this.legacyCacheKey = dimCacheKey(instance_id, actor, authority, 1);
+      this.confirmed = null; this.intents = []; this.prepared = [];
       this.legacyKey = dimmingKey(instance_id, actor); this.legacy = null; this.cursor = null; this.initialized = false; this.error = null; this.cacheKept = true; this.presented = null;
       try { const raw = this.storage?.getItem(this.legacyKey); if (raw) this.legacy = decodeDimming(raw); } catch { /* No valid legacy import. */ }
+      this.newPersonMarker = newPersonMarker;
       this.restore(); this.task = null; this.queuedWake = null;
       this.choices.syncEdit = action => {
         this.intents.push({ id: this.id(), action: copy(action) }); this.error = null; this.transientError=false;
@@ -49,7 +53,7 @@ export class DimmingSync {
   disconnect() { this.epoch++;if(this.retryTimer!==null)this.timers.clearTimeout(this.retryTimer);this.retryTimer=null; this.journal?.close(); this.journal = null; this.liveOff?.(); this.liveOff = null; this.choices.syncEdit = null; this.key = null; this.queuedWake = null; }
   restore() {
     try {
-      const raw = this.storage?.getItem(this.cacheKey);
+      const raw = this.storage?.getItem(this.cacheKey) ?? this.storage?.getItem(this.legacyCacheKey);
       if (raw) {
         const cached = JSON.parse(raw);
         if (cached?.version !== 1) throw diagnostic('Invalid Dim cache');
@@ -117,7 +121,7 @@ export class DimmingSync {
     try {
       if (!this.storage) throw Error('No cache');
       let prior=null;try{prior=JSON.parse(this.storage.getItem(this.cacheKey)??'null')?.confirmed;}catch{ /* Replace only the confirmed cache, never journals. */ }
-      if (this.confirmed && (!revision(prior?.dim_revision) || prior.dim_revision <= this.confirmed.dim_revision))
+      if (this.confirmed?.value.version === 2 && (!revision(prior?.dim_revision) || prior.dim_revision <= this.confirmed.dim_revision))
         this.storage.setItem(this.cacheKey,JSON.stringify({version:1,confirmed:this.confirmed}));
     }
     catch { this.cacheKept = false; }
@@ -128,7 +132,8 @@ export class DimmingSync {
     return applyDimIntent(value, action, this.limit);
   }
   projected() {
-    let value = copy(this.confirmed?.value ?? this.legacy ?? freshDimming());
+    const confirmed = this.confirmed?.value;
+    let value = confirmed?.version === 1 ? this.validValue(confirmed) : copy(confirmed ?? this.legacy ?? freshDimming());
     for (const entry of this.intents) {
       const next = this.apply(value,entry.action,this.confirmed?.dim_revision ?? 0);
       if (!next) throw diagnostic('These Dim edits exceed the view limit; the saved choice has not changed.');
@@ -147,12 +152,22 @@ export class DimmingSync {
   }
   accept(answer) {
     if (!revision(answer?.dim_revision)) throw diagnostic('The Dim revision could not be confirmed.');
-    const value = this.validValue(answer.value);
-    if (!this.confirmed || answer.dim_revision >= this.confirmed.dim_revision) this.confirmed = { value:copy(value), dim_revision:answer.dim_revision };
+    this.validValue(answer.value);
+    const previous = this.confirmed;
+    if (!previous || answer.dim_revision > previous.dim_revision ||
+        answer.dim_revision === previous.dim_revision && answer.value.version >= previous.value.version) {
+      this.confirmed = { value: copy(answer.value), dim_revision: answer.dim_revision };
+    }
   }
-  retireLegacy() {
+  retireStartupPreferences() {
     this.legacy = null;
     try { this.storage?.removeItem(this.legacyKey); } catch { /* Core already wins; a later read can retry retirement. */ }
+    if (this.newPersonMarker) {
+      try {
+        this.storage?.removeItem(this.newPersonMarker);
+        this.newPersonMarker = null;
+      } catch { /* A later start can retire it once Core confirms the saved preference. */ }
+    }
   }
   wakeBehindRail() {
     if (this.awaitingActivity) return Promise.resolve();
@@ -167,11 +182,12 @@ export class DimmingSync {
     return queued;
   }
   async readCurrent(epoch, {candidate = null, notify = true} = {}) {
-    const answer = checkedView(await this.api.view('rail_dimming',candidate ? {candidate} : {}, {readClass:'background'}),this.bootstrap.instance_id);
+    const args = candidate ? {version:2,candidate} : {version:2};
+    const answer = checkedView(await this.api.view('rail_dimming',args,{readClass:'background'}),this.bootstrap.instance_id);
     if (epoch !== this.epoch) return;
     this.accept(answer);
     if (answer.dim_revision > 0) {
-      this.retireLegacy();
+      this.retireStartupPreferences();
       if (!this.pending) this.intents = this.intents.filter(x=>x.action.kind!=='import');
     }
     this.persist(); if (notify) this.paint();
@@ -230,8 +246,11 @@ export class DimmingSync {
         this.cursor = copy(baseline.checkpoint);
         const candidate = this.pending ? null : this.intents.find(x=>x.action.kind==='import')?.action.value ?? this.legacy;
         const answer = await this.readCurrent(epoch,{candidate,notify:false}); if (epoch !== this.epoch) return;
-        if (!this.pending && answer.dim_revision === 0 && candidate) {
-          const filtered = this.validValue(answer.candidate);
+        const firstDim = this.newPersonMarker && !candidate && !this.intents.length && answer.dim_revision === 0
+          ? applyDimIntent(answer.value, { kind: 'select', selected: 1 }, this.limit) : null;
+        if (!this.pending && answer.dim_revision === 0 && (candidate || firstDim)) {
+          // Both defaults and legacy imports defer to any explicit Core revision.
+          const filtered = candidate ? this.validValue(answer.candidate) : firstDim;
           this.intents = this.intents.filter(x=>x.action.kind!=='import');
           this.intents.unshift({id:this.id(),action:{kind:'import',value:copy(filtered)}}); this.legacy = null; this.persist();
         }
@@ -267,8 +286,15 @@ export class DimmingSync {
         const r = receipt.result;
         if (receipt.recorded !== true || typeof r?.changed !== 'boolean' || !equal(r.value,envelope.args.value) ||
             r.dim_revision !== envelope.expected.dim_revision + Number(r.changed)) throw diagnostic('The Dim save receipt disagrees. Retry keeps its exact request.');
-        this.accept(r); const ids=new Set(pending.ids); this.intents=this.intents.filter(x=>!ids.has(x.id)); this.prepared.shift(); this.error = null;
-        if (r.dim_revision > 0) this.retireLegacy();
+        if (r.value.version === 1) {
+          // A retained v1 request must replay exactly. Its receipt has no
+          // folder lists, so confirm the v2 state before applying later edits.
+          await this.readCurrent(epoch, {notify:false});
+          if (epoch !== this.epoch) return;
+          if (this.confirmed.dim_revision < r.dim_revision) throw diagnostic('The saved Dim revision is not yet readable.');
+        } else this.accept(r);
+        const ids=new Set(pending.ids); this.intents=this.intents.filter(x=>!ids.has(x.id)); this.prepared.shift(); this.error = null;
+        if (r.dim_revision > 0) this.retireStartupPreferences();
       } else if (receipt.recorded === true || receipt.recorded === false && receipt.error.code === 'INVALID_ARGUMENT') {
         this.prepared.shift();
         if (receipt.error?.code === 'REVISION_CONFLICT') {

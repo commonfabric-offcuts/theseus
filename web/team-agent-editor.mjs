@@ -45,7 +45,7 @@ export class TeamAgentEditor {
     this.saveButton.disabled = true;
     this.footer.append(this.roleWrite.note, this.promptWrite.note, this.cancelButton, this.saveButton);
     if (this.inline) {
-      this.savePromptButton = button(this.doc, 'Save prompt', () => void this.savePrompt({ body: this.text.value }));
+      this.savePromptButton = button(this.doc, 'Save prompt', () => void this.savePrompt({ body: this.promptBody() }));
       this.saveRoleButton = button(this.doc, 'Save roles', () => void this.saveRoles());
     }
   }
@@ -126,7 +126,7 @@ export class TeamAgentEditor {
         this.controls();
       });
       choice.className = `team-editor-role-toggle agent-${ROLE_COLORS[role]}`;
-      if (Object.hasOwn(ROLE_DETAILS, role)) choice.title = ROLE_DETAILS[role];
+      if (Object.hasOwn(ROLE_DETAILS, role)) choice.setAttribute('aria-description', ROLE_DETAILS[role]);
       this.roleButtons.set(role, choice);
       roleGroups[this.inline && !resolved.includes(role) ? 1 : 0].append(choice);
     }
@@ -143,6 +143,33 @@ export class TeamAgentEditor {
     return section;
   }
 
+  promptBody() {
+    return this.restoredBody ?? this.text.value;
+  }
+
+  async restorePrompt(version) {
+    if (this.saving || this.restoring || this.refreshing || !this.promptReady || this.attempts.prompt || this.attempts.roles) return;
+    if (this.changes().prompt && !this.doc.defaultView.confirm('Replace your unsaved prompt?')) return;
+    this.restoring = true;
+    this.controls();
+    try {
+      const saved = await this.read('agent_prompt', { actor_id: this.actor, version });
+      if (!this.current()) return;
+      this.confirm(saved);
+      if (saved.prompt?.version !== version || saved.current_version !== this.prompt.current_version) throw Error('The prompt version could not be confirmed.');
+      this.restoredBody = saved.prompt.body;
+      this.text.value = this.restoredBody;
+      this.promptWrite.note.textContent = this.changes().prompt
+        ? `Prompt from v${version} loaded. Save to restore it.` : 'The saved prompt already matches.';
+      this.text.focus();
+    } catch (error) {
+      if (this.current()) this.promptWrite.note.textContent = message(error, 'The prompt could not be read.');
+    } finally {
+      this.restoring = false;
+      if (this.current()) this.controls();
+    }
+  }
+
   promptSection() {
     const section = el(this.doc, 'section');
     section.className = 'team-editor-section';
@@ -150,7 +177,10 @@ export class TeamAgentEditor {
     this.text = el(this.doc, 'textarea');
     this.text.rows = this.inline ? 6 : 7;
     this.text.value = this.attempts.prompt?.args.body ?? this.prompt.prompt?.body ?? '';
-    this.text.addEventListener('input', () => this.controls());
+    this.text.addEventListener('input', () => {
+      this.restoredBody = null;
+      this.controls();
+    });
     this.promptVersion = el(this.doc, 'span');
     this.promptVersion.className = 'agent-setup-version';
     const title = el(this.doc, 'strong', 'Prompt');
@@ -232,13 +262,31 @@ export class TeamAgentEditor {
     ].filter(Boolean).join(' · ');
   }
 
+  versionSource(row, comparison = false) {
+    const label = comparison ? `v${row.version} · ${row.editor_name || row.editor_id}` : this.historyLabel(row);
+    const source = el(this.doc, 'span', label);
+    source.className = 'team-history-source';
+    if (row.because_topic_id && row.because_message_id) {
+      const author = row.because_author_name?.trim() || 'Owner';
+      const link = el(this.doc, 'a', `${author}’s message`);
+      link.href = '?' + new URLSearchParams({ topic: row.because_topic_id, message: row.because_message_id });
+      // Keep the prompt draft and any unresolved operation mounted while checking the request.
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.setAttribute('aria-label', `${link.textContent} for v${row.version} (opens in a new tab)`);
+      source.append(' ', link);
+    }
+    return source;
+  }
+
   paintHistory() {
     if (this.historySummary) {
       const count = this.prompt.current_version;
       this.historySummary.textContent = `Versions and sources · ${count} version${count === 1 ? '' : 's'}`;
     }
     const rows = this.history.map(row => {
-      const item = el(this.doc, 'li', this.historyLabel(row));
+      const item = el(this.doc, 'li');
+      item.append(this.versionSource(row));
       if (row.version !== this.prompt.current_version) {
         const compare = el(this.doc, 'a', 'Compare');
         compare.href = '#' + this.comparison.id;
@@ -247,7 +295,13 @@ export class TeamAgentEditor {
           event.preventDefault();
           void this.compare(row.version);
         });
-        item.append(' ', compare);
+        const restore = button(this.doc, 'Restore', () => void this.restorePrompt(row.version));
+        restore.className = 'link-button';
+        restore.setAttribute('aria-label', `Restore prompt v${row.version}`);
+        const actions = el(this.doc, 'span');
+        actions.className = 'team-history-actions';
+        actions.append(compare, restore);
+        item.append(actions);
       }
       return item;
     });
@@ -266,10 +320,31 @@ export class TeamAgentEditor {
       this.history.push(...page.items);
       this.historyCursor = page.next_cursor;
       this.paintHistory();
+      this.controls();
     } catch (error) {
       if (this.current()) this.promptWrite.note.textContent = message(error, 'More versions could not be read.');
     } finally {
       this.historyMore.disabled = false;
+    }
+  }
+
+  showUpdates(row) {
+    this.lastRow = row;
+    // Changes can arrive while a read or a two-field save is in flight.
+    if (!this.prompt || this.saving || this.refreshing || this.refreshingRoles || this.restoring) {
+      this.pendingRow = row;
+      return;
+    }
+    if (row.prompt) this.showApplied(row.prompt.applied_version);
+    if (this.attempts.roles || this.attempts.prompt) return;
+    const pending = this.changes();
+    if (row.prompt?.version > this.prompt.current_version && this.promptReady && !this.refreshing) {
+      if (pending.prompt) {
+        this.promptReady = false;
+        this.keepPromptDraft = true;
+        this.promptWrite.note.textContent = 'Prompt changed elsewhere. Read the latest version before saving.';
+        this.controls();
+      } else void this.refreshPrompt();
     }
   }
 
@@ -280,7 +355,7 @@ export class TeamAgentEditor {
     // Keep the Compare links mounted so a live update does not move keyboard focus.
     this.history.forEach((row, index) => {
       if (row.version === previous || row.version === version) {
-        this.historyList.children[index].firstChild.nodeValue = this.historyLabel(row);
+        this.historyList.children[index].firstChild.firstChild.nodeValue = this.historyLabel(row);
       }
     });
   }
@@ -296,7 +371,9 @@ export class TeamAgentEditor {
       this.confirm(...versions);
       this.comparison.replaceChildren(...versions.map(({ prompt }) => {
         const column = el(this.doc, 'section');
-        column.append(el(this.doc, 'h4', `v${prompt.version}`), el(this.doc, 'pre', prompt.body));
+        const title = el(this.doc, 'h4');
+        title.append(this.versionSource(prompt, true));
+        column.append(title, el(this.doc, 'pre', prompt.body));
         return column;
       }));
       this.comparison.scrollIntoView({ block: 'nearest' });
@@ -360,7 +437,8 @@ export class TeamAgentEditor {
     if (this.attempts.roles) return { roles: true, prompt: false };
     if (this.attempts.prompt) return { roles: false, prompt: true };
     const roles = this.savedRoles.size !== this.roles.size || [...this.roles].some(role => !this.savedRoles.has(role));
-    return { roles, prompt: this.text.value !== savedText(this.prompt) };
+    return { roles, prompt: this.restoredBody != null
+      ? this.restoredBody !== this.prompt.prompt?.body : this.text.value !== savedText(this.prompt) };
   }
 
   get saving() {
@@ -368,7 +446,15 @@ export class TeamAgentEditor {
   }
 
   controls() {
-    const busy = this.saving;
+    const busy = Boolean(this.saving || this.refreshing || this.restoring);
+    if (!busy && this.pendingRow) {
+      const row = this.pendingRow;
+      this.pendingRow = null;
+      // Let write() apply its receipt before following a concurrent Team change.
+      setTimeout(() => {
+        if (this.current() && this.lastRow === row) this.showUpdates(row);
+      }, 0);
+    }
     this.setBusy?.(busy);
     this.cancelButton.disabled = busy;
     for (const [role, choice] of this.roleButtons) {
@@ -380,6 +466,9 @@ export class TeamAgentEditor {
 
     const locked = busy || Boolean(this.attempts.prompt) || !this.promptReady;
     this.text.readOnly = locked;
+    for (const restore of this.historyList.querySelectorAll('button')) {
+      restore.disabled = locked || Boolean(this.attempts.roles);
+    }
     this.importSeatButton.hidden = this.prompt.seat_file_imported;
     if (this.importSeatNote) this.importSeatNote.hidden = this.importSeatButton.hidden;
     this.importSeatButton.disabled = locked;
@@ -417,7 +506,7 @@ export class TeamAgentEditor {
     this.controls();
     try {
       if (pending.roles && !(await this.saveRoles())) return;
-      if (pending.prompt && this.current()) await this.savePrompt({ body: this.text.value });
+      if (pending.prompt && this.current()) await this.savePrompt({ body: this.promptBody() });
     } finally {
       this.savingChanges = false;
       if (this.current()) this.controls();
@@ -510,11 +599,11 @@ export class TeamAgentEditor {
       ? `Saved as v${result.version}.${this.hosted ? ' It applies from its next fresh turn.' : ''}`
       : `Saved v${result.version}.`;
     this.controls();
-    await this.refreshPrompt();
+    await this.refreshPrompt(false, result.version);
     if (this.current()) void this.updated();
   }
 
-  async refreshPrompt(keepDraft = false) {
+  async refreshPrompt(keepDraft = false, justSaved = null) {
     if (this.refreshing || !this.current()) return;
     this.refreshing = true;
     this.controls();
@@ -523,7 +612,11 @@ export class TeamAgentEditor {
       if (!this.current()) return;
       this.confirm(prompt, history);
       this.prompt = prompt;
-      if (!keepDraft) this.text.value = prompt.prompt?.body ?? '';
+      if (!keepDraft) {
+        if (prompt.current_version !== justSaved) this.promptWrite.note.textContent = '';
+        this.restoredBody = null;
+        this.text.value = prompt.prompt?.body ?? '';
+      }
       this.history = history.items;
       this.historyCursor = history.next_cursor;
       this.promptReady = true;
@@ -537,7 +630,10 @@ export class TeamAgentEditor {
           el(this.doc, 'pre', prompt.prompt?.body ?? ''));
       }
     } catch (error) {
-      if (this.current()) this.promptWrite.note.textContent = message(error, 'The saved prompt could not be read.');
+      if (this.current()) {
+        this.promptReady = false;
+        this.promptWrite.note.textContent = message(error, 'The saved prompt could not be read.');
+      }
     } finally {
       this.refreshing = false;
       if (this.current()) this.controls();

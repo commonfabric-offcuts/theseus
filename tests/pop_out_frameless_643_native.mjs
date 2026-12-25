@@ -205,12 +205,12 @@ try {
           assert.deepEqual(await glyphs(), ['⋯', '✕'], kind + ' folded action order');
           assert.ok((await close.boundingBox()).x > (await window.boundingBox()).x + width * .8, 'Close stays at the right when folded');
           await post(agent, 'There is a new detail about the workshop.', rootId, topic, { intent: 'tell', addressees: [actor] });
-          await window.locator('.message-window-new').filter({ hasText: /^↩ 1$/ }).waitFor();
+          await window.locator('.message-window-new').filter({ hasText: /^1 new$/ }).waitFor();
           await window.screenshot({ path: join(output, theme + '-' + kind + '-' + width + '-folded.png') });
           const more = row.locator('.message-window-more');
           await more.click();
           const menu = page.locator('.message-menu-list');
-          await menu.getByRole('menuitem', { name: 'Ask for update', exact: true }).waitFor();
+          await menu.getByRole('menuitem', { name: 'Update cover', exact: true }).waitFor();
           await page.keyboard.press('Escape');
           await menu.waitFor({ state: 'hidden' });
           await window.getByRole('button', { name: /Expand .* window/ }).click();

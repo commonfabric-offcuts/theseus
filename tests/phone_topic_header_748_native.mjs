@@ -44,10 +44,10 @@ try {
       assert.ok(await noSideways(), 'the long title and the folded roster fit');
       const heading = await header.locator('#topic-title').evaluate(node => {
         const cs = getComputedStyle(node);
-        return { content: node.textContent, tooltip: node.title, clamp: cs.webkitLineClamp, size: cs.fontSize,
+        return { content: node.textContent, titleAttribute: node.getAttribute('title'), clamp: cs.webkitLineClamp, size: cs.fontSize,
           weight: cs.fontWeight, clipped: node.scrollHeight > node.clientHeight };
       });
-      assert.deepEqual(heading, { content: title, tooltip: title, clamp: '2', size: '24px', weight: '800', clipped: true });
+      assert.deepEqual(heading, { content: title, titleAttribute: null, clamp: '2', size: '24px', weight: '800', clipped: true });
       assert.ok(await topics.isVisible());
       const eyebrow = await header.evaluate(node => {
         const controls = node.querySelector('.phone-header-controls').getBoundingClientRect();
@@ -57,10 +57,9 @@ try {
       });
       assert.ok(eyebrow, 'the outcome name sits between the controls and the title');
       assert.equal(await header.locator('#settings-open').count(), 0);
-      for (const selector of ['#new-message', '#topic-menu']) {
-        const box = await header.locator(selector).boundingBox();
-        assert.ok(box?.width >= 44 && box.height >= 44, selector);
-      }
+      assert.equal(await header.locator('#new-message').count(), 0);
+      const menuBox = await header.locator('#topic-menu').boundingBox();
+      assert.ok(menuBox?.width >= 44 && menuBox.height >= 44);
       assert.equal((await bar.boundingBox()).height, 48);
       for (const tab of await bar.getByRole('tab').all()) {
         const box = await tab.boundingBox();
@@ -137,8 +136,10 @@ try {
       const nameEdge = await edgeOf(name);
       assert.ok(nameEdge.hit && nameEdge.belowPaint && nameEdge.height === 44, JSON.stringify(nameEdge));
       await page.touchscreen.tap(nameEdge.x, nameEdge.y);
-      await bar.getByRole('tab', { name: /Agents/, selected: true }).waitFor();
-      await bar.getByRole('tab', { name: 'Feed' }).tap();
+      const sheet = page.locator('#new-message-sheet[open]');
+      await sheet.waitFor();
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
       await bar.getByRole('tab', { name: 'Feed', selected: true }).waitFor();
 
       await page.evaluate(() => window.scrollTo({ top: 1250, behavior: 'instant' }));

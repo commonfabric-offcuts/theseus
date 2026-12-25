@@ -123,7 +123,7 @@ try {
   const railImage = section.locator('img.image-thumb:not([hidden])');
   await railImage.waitFor();
   assert.equal(readsOf('fixture-rail-files-media-0').length, 0);
-  assert.equal(await tile.getAttribute('title'), name);
+  assert.equal(await tile.getAttribute('title'), null);
   assert.equal(await tile.locator('.file-name').textContent(), name.slice(0, -4));
   const style = await tile.evaluate(node => {
     const box = node.getBoundingClientRect();
@@ -184,6 +184,7 @@ try {
   const pdfButton = sheet.getByRole('button', { name: `Open ${name} in a new tab`, exact: true });
   const textButton = sheet.getByRole('button', { name: 'Open Field notes.txt in a new tab', exact: true });
   const image = sheet.locator('.notebook-image img.image-thumb:not([hidden])');
+  await press(sheet.locator('.notebook-image-fold'));
   await pdfButton.waitFor();
   await image.waitFor();
   assert.equal(await pdfButton.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
@@ -194,7 +195,9 @@ try {
   await page.screenshot({ path: out + '/notebook-attachments.png' });
   await preview(() => press(pdfButton), { page_id: pageRef.id, page_revision: '1' }, 'notebook', 'fixture-notebook-files-media-0');
   const sheetFile = await openFilePage(() => press(textButton), 'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
-  const [popup] = await Promise.all([context.waitForEvent('page'), press(image)]);
+  await press(image);
+  const [popup] = await Promise.all([context.waitForEvent('page'),
+    press(page.getByRole('menuitem', { name: 'Open in new tab', exact: true }))]);
   await popup.waitForLoadState();
   assert.match(popup.url(), /^blob:/);
   await popup.close();

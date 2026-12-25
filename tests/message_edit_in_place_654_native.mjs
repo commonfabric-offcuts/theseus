@@ -60,7 +60,7 @@ function inkBands(bytes, rgb) {
 
 async function check(page, card, value, key, press, { mobile = false, reader = false, popout = false } = {}) {
   const words = reader ? card.locator('#source-body') : card.locator(':scope > .message-preview');
-  const field = reader ? card.locator('#message-edit-field') : card.locator('.message-edit-in-card textarea');
+  const field = reader ? card.locator('#message-edit-field') : card.locator('.message-edit-in-card .message-edit-field');
   const point = await pointAt(words, word, 4);
   const before = await words.boundingBox(), author = card.locator(':scope > .message-author');
   const top = reader ? null : (await author.boundingBox()).y;
@@ -107,7 +107,7 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
     }), point);
     throw Error(JSON.stringify({ key, gesture }), { cause: error });
   }
-  assert.equal(await field.inputValue(), value);
+  assert.equal(await field.evaluate(el => el.value), value);
   assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node === document.activeElement]),
     [mobile ? value.length : caretIndex(value), mobile ? value.length : caretIndex(value), true]);
   assert.equal(await page.evaluate(() => getSelection()?.toString()), '');
@@ -122,11 +122,13 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
   if (markerBefore) {
     const markerAfter = await marker.boundingBox();
     assert.ok(markerAfter && Math.abs(markerBefore.x - markerAfter.x) <= 1 &&
-      Math.abs(markerBefore.y - markerAfter.y) <= 1, JSON.stringify({ key, markerBefore, markerAfter }));
+      Math.abs((markerBefore.y - before.y) - (markerAfter.y - after.y)) <= 1, JSON.stringify({ key, markerBefore, markerAfter }));
     assert.ok(parseFloat(await field.evaluate(node => getComputedStyle(node).textIndent)) >= markerBefore.width);
   }
   if (basePixels) {
-    const newPixels = await page.screenshot({ clip });
+    // The card toolbar sits between byline and words. Compare the same
+    // band of ink relative to the field, including every literal blank line.
+    const newPixels = await page.screenshot({ clip: reader ? clip : { ...clip, y: Math.floor(after.y) } });
     const baseRows = inkBands(basePixels, color), editRows = inkBands(newPixels, color);
     assert.ok(baseRows.length >= 2, JSON.stringify({ key, before, after, color, baseRows }));
     assert.equal(editRows.length, baseRows.length, JSON.stringify({ key, before, after, color, baseRows, editRows }));
@@ -137,14 +139,20 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
     results.push({ key, baseRows, editRows, caret: await field.evaluate(node => node.selectionStart) });
   }
   const draftLabel = card.locator('.message-edit-status');
-  const label = await draftLabel.evaluate(node => {
-    const rect = node.getBoundingClientRect(), detail = node.querySelector('.message-edit-draft-detail').getBoundingClientRect();
-    return { title: node.title, full: detail.y < rect.bottom, oneLine: rect.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 };
-  });
-  assert.equal(label.title, 'Editing · kept as a draft');
-  assert.equal(label.oneLine, true);
-  if (popout || mobile && !reader) assert.equal(label.full, false, JSON.stringify({ key, label }));
-  if (!mobile && !popout) assert.equal(label.full, true, JSON.stringify({ key, label }));
+  if (reader) {
+    const label = await draftLabel.evaluate(node => {
+      const rect = node.getBoundingClientRect(), detail = node.querySelector('.message-edit-draft-detail').getBoundingClientRect();
+      return { title: node.title, full: detail.y < rect.bottom, oneLine: rect.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 };
+    });
+    assert.equal(label.title, '');
+    assert.equal(label.oneLine, true);
+    if (!mobile) assert.equal(label.full, true, JSON.stringify({ key, label }));
+  } else {
+    assert.equal(await draftLabel.textContent(), 'Editing in place · saved as you type');
+    const tools = await card.locator('.message-edit-tools').boundingBox();
+    assert.ok(tools.y + tools.height <= after.y && tools.y >= top);
+    assert.equal(await draftLabel.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), true);
+  }
   if (popout) {
     const fullyVisible = await card.evaluate(node => {
       const body = node.closest('.message-window-body').getBoundingClientRect();
@@ -159,7 +167,7 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
     const metrics = await field.evaluate(node => ({ font: parseFloat(getComputedStyle(node).fontSize),
       coarse: matchMedia('(pointer:coarse)').matches, scale: visualViewport.scale }));
     assert.ok(metrics.font >= 16, JSON.stringify({ key, metrics }));
-    for (const name of ['Save the edit', 'Cancel']) {
+    for (const name of [reader ? 'Save the edit' : 'Done', 'Cancel']) {
       const button = card.getByRole('button', { name, exact: true });
       assert.ok((await button.boundingBox()).height >= 44);
     }
@@ -226,7 +234,7 @@ try {
         const ownCard = card(standalone);
         const background = await ownCard.evaluate(node => getComputedStyle(node).backgroundColor);
         await page.touchscreen.tap(ownPoint.x, ownPoint.y);
-        const field = ownCard.locator('textarea.message-edit-field');
+        const field = ownCard.locator('.message-edit-in-card .message-edit-field');
         await field.waitFor();
         assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd]), [plain.length, plain.length]);
         assert.equal(await ownCard.evaluate(node => node.classList.contains('lit')), false,
@@ -253,7 +261,7 @@ try {
       if (width === 1280) {
         const words = card(standalone).locator('.message-preview');
         const point = await pointAt(words, word, 4);
-        const field = card(standalone).locator('textarea.message-edit-field');
+        const field = card(standalone).locator('.message-edit-in-card .message-edit-field');
         const editCommand = kind => request => request.url().endsWith('/api/command') &&
           request.postDataJSON()?.kind === 'message.edit_' + kind;
         async function whileOpening(act) {
@@ -299,7 +307,7 @@ try {
         await page.evaluate(() => getSelection().removeAllRanges());
         const formattedWords = card(formatted).locator('.message-preview');
         const nextPoint = await pointAt(formattedWords, word, 4);
-        const nextField = card(formatted).locator('textarea.message-edit-field');
+        const nextField = card(formatted).locator('.message-edit-in-card .message-edit-field');
         await whileOpening(async release => {
           await page.mouse.click(nextPoint.x, nextPoint.y);
           release();
@@ -313,7 +321,7 @@ try {
         await page.mouse.move(lastLetter.x, lastLetter.y, { steps: 6 });
         await page.mouse.up();
         assert.equal(await page.evaluate(() => getSelection().toString()), word);
-        assert.equal(await card(standalone).locator('textarea.message-edit-field').count(), 0);
+        assert.equal(await card(standalone).locator('.message-edit-in-card .message-edit-field').count(), 0);
         await page.mouse.click(point.x, point.y);
         assert.equal(await page.evaluate(() => getSelection().toString()), '');
         assert.equal(await field.count(), 0, 'the first click only clears existing selection');
@@ -339,7 +347,7 @@ try {
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
         assert.equal(await toolbar.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
         await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
-        const pencilField = card(formatted).locator('textarea.message-edit-field');
+        const pencilField = card(formatted).locator('.message-edit-in-card .message-edit-field');
         await pencilField.waitFor();
         assert.equal(await pencilField.evaluate(node => node.selectionStart), marked.length);
         await pencilField.press('Escape');
@@ -390,6 +398,9 @@ try {
             kind: 'stack.level', message_id: root, args: { level: 'open' } });
           await go();
           await card(repeated).locator('.reply-echo-marker:visible').waitFor();
+          // Leave room for the toolbar so the viewport screenshot also
+          // contains the last line after Edit opens.
+          await card(repeated).evaluate(el => el.scrollIntoView({ block: 'center' }));
           await check(page, card(repeated), plain, key + '-repeat', mouseClick);
         }
         await go();

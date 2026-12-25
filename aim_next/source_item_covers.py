@@ -35,6 +35,7 @@ _LOCAL_TARGET = re.compile(r"/|~|file:", re.I)
 # web/topic-navigation.mjs. Local destinations also require angle brackets.
 _QUERY_FIELDS = {frozenset(fields.split()) for fields in (
     "", "topic", "topic message", "topic message land", "topic at", "topic page", "topic page revision",
+    "topic wiki page", "topic wiki wiki_page",
     "workspace", "workspace page", "workspace page revision", "workspace person",
     "conversation", "pipeline", "pipeline item", "image message", "cards", "cards view", "cards write",
     "cards write view", "cards card", "cards view card",
@@ -410,6 +411,14 @@ def _bulk_key(actor, topic):
     return 'source_cover_bulk:' + json.dumps([actor, topic], separators=(',', ':'))
 
 
+def notify_topic(store, db, reader, topic):
+    """Force a projection refresh and fence older reads even when the cover act is unchanged."""
+    store._change(db, 'actor', reader, 'source_cover', topic, 1)
+    sequence = db.execute('SELECT last_insert_rowid()').fetchone()[0]
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_bulk_key(reader, topic), str(sequence)))
+
+
 def bulk_sequence(db, actor, topic):
     row = db.execute('SELECT value FROM metadata WHERE key=?', (_bulk_key(actor, topic),)).fetchone()
     return int(row[0]) if row else 0
@@ -524,11 +533,10 @@ def notify(store, db, workspace, record, access_reader=None, source_messages=Non
                 store._change(db, 'actor', reader, 'source_cover_read', message, 1)
         # The same existing opaque topic clock covers a large added group;
         # no destination title, ID or state reaches a source-only reader.
-        store._change(db, 'actor', reader, 'source_cover', topic, 1)
         if grouped:
-            sequence = db.execute('SELECT last_insert_rowid()').fetchone()[0]
-            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                       (_bulk_key(reader, topic), str(sequence)))
+            notify_topic(store, db, reader, topic)
+        else:
+            store._change(db, 'actor', reader, 'source_cover', topic, 1)
     if bulk:
         # Public source messages can have different addressed-only readers.
         # Keep all of those recipients while sharing the topic/member lookup.
@@ -540,7 +548,4 @@ def notify(store, db, workspace, record, access_reader=None, source_messages=Non
             if (reader, topic) in heard or (reader != access_reader and (access_reader is not None or reader not in admitted)):
                 continue
             heard.add((reader, topic))
-            store._change(db, 'actor', reader, 'source_cover', topic, 1)
-            sequence = db.execute('SELECT last_insert_rowid()').fetchone()[0]
-            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                       (_bulk_key(reader, topic), str(sequence)))
+            notify_topic(store, db, reader, topic)

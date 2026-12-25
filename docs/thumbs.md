@@ -22,7 +22,7 @@ same state and report when a change is saving.
 | --- | --- | --- | --- |
 | `message.thumb` | `{message_id}` | `{thumb_revision, message_revision?}` | `{thumbed: bool}` |
 | `message.react` | `{message_id}` | `{emoji_revision}` | `{emoji: string, reacted: bool}` |
-| `message.answer` | `{message_id}` | `{answer_revision}` | `{answer: "yes" \| "no"}` |
+| `message.answer` | `{message_id}` | `{answer_revision}` | `{answer: "yes" \| "no", note?, attachments?}` |
 
 A thumb's revision is its whole state, as a mark's is: odd is thumbed, even is
 taken back, no row is 0. An answer's revision counts its changes. A toggle
@@ -30,6 +30,11 @@ adds one, rows are never deleted, and a request fenced on another
 revision is refused with `REVISION_CONFLICT` and the current one, so a late
 request never undoes a newer act. Thumbing what is thumbed, or answering the
 answer already given, changes nothing (`changed: false`).
+
+A [cover answer](asking-person-cover.md#commit-a-displayed-choice) can
+include a note and ready attachments. Replaying its operation returns the
+same reply. A new operation repeating the same answer with writing is
+refused so the reader can send the note separately.
 
 A thumb whose saved time precedes the latest edit appears in a separate chip.
 To give it to the current words, send `thumbed: true` with both the thumb
@@ -42,12 +47,13 @@ timestamps count as current.
 
 Both reach a message the way reading it does (a topic the actor reads, or a
 message sent to them by name; a whisper only its two people). A thumb is for
-someone else's message. Only a person a go-ahead ask names can answer it
-(`NOT_ASKED`), and only a message that asks for one can be answered
+someone else's message. A Go ahead Ask takes an answer from a person it
+names or, for [one proposed move](pipeline.md#the-owners-go-ahead), the
+named move approver. Others receive `NOT_ASKED`. Only a message that asks for one can be answered
 (`NOT_A_GO_AHEAD`).
 
 A thumbs-up given and an answer read the message for the actor, as opening it
-does, wherever they are pressed (the card's bar or 👍 count as well as the
+does, wherever they are pressed (the go-ahead buttons or 👍 count as well as the
 Reader): in the same act they settle the actor's own pending delivery of it
 and clear the actor's mark on it (docs/attention.md: unread is a pending
 delivery or a mark), with the next mark revision and a `mark` change, as
@@ -56,7 +62,7 @@ thumbs-up changes a wait only when it answers an ask (below). A person's
 thumbs-up leaves their fold choice unchanged (1244). Replies and manual
 `message.fold` keep their existing behavior. Giving or taking back a thumb
 neither folds nor unfolds the message. On the page a folded message's row keeps its 👍, the same
-thumbs-up as the bar's. A thumb's
+thumbs-up as the card’s. A thumb's
 result says whether it read the message (`settled`: it was unread for the
 actor, by a pending delivery or a mark, and is read now; false for a thumb
 taken back, one that changed nothing, and one on a message already read).
@@ -240,5 +246,17 @@ reaction and its change are visible only to its two participants.
 Opening the page picker reads `emoji_suggestions` with empty arguments. Its
 `emoji` list ranks up to eight current reactions on public messages in
 topics the reader can see. Whispers and retracted messages do not contribute.
-The picker fills open spaces with common choices and accepts a typed or
-pasted emoji.
+The picker fills open spaces with common choices. Its category grid uses
+Unicode Emoji 15.1 without skin-tone variants. Search matches word prefixes
+in English names and CLDR keywords. On a keyboard, typing a letter opens
+search, arrows move between emoji, and Return chooses the focused emoji.
+Escape clears search or closes the picker. On a phone it opens as a bottom
+sheet, and the search button opens the keyboard.
+
+Choosing a reaction closes the picker and updates the chip while the same
+revision-fenced command is in flight. A slow confirmation shows a dot. If
+the picker opens again during that write, its choices are unavailable until
+confirmation and the emoji being saved has a quiet dot. Search and browsing
+remain available. A failed write restores the last confirmed chip state and
+shows a notice when the requested change could not be confirmed. Existing
+skin-tone reactions remain usable on their chips.

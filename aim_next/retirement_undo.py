@@ -9,6 +9,7 @@ from . import owner_signal
 from .contract import LIMITS, Refusal, _identifier, _json
 from .delivery import _now_ms
 from .message_edit import holding
+from .operation_records import spent_confirmation
 from .removal import ACTIVE
 from .retirement_handoff import PLAN_PREFIX, RetirementHandoff
 
@@ -189,6 +190,8 @@ class RetirementUndo(RetirementHandoff):
 
     @staticmethod
     def _retirement_open_ask(db, ask, topic):
+        if spent_confirmation(db, ask):
+            return False
         return db.execute(
             "SELECT 1 FROM messages m WHERE m.id=? AND m.topic_id=? AND m.intent='ask' AND " + ACTIVE +
             ' AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id) '
@@ -276,6 +279,8 @@ class RetirementUndo(RetirementHandoff):
                 self._set_linked_wait(db, recipient, ask, True, by=owner, notify_writer=False)
             self._restore_retirement_wait(db, source['wait'], said=bool(source['wait']['said']), replace=True)
             restored_signals.setdefault(topic, set()).add(recipient)
+        for topic_id in sorted(readable | restored_signals.keys()):
+            self._sync_blocked_pieces_in_topic(db, topic_id)
         return readable, restored_signals
 
     def _restore_retired_deliveries(self, db, retirement, now):
@@ -349,6 +354,11 @@ class RetirementUndo(RetirementHandoff):
         if hold['state'] != 'holding' or _now_ms() >= hold['undo_until_ms']:
             raise Refusal('RETIREMENT_UNDO_CLOSED', 'The retirement’s Undo minute has ended')
         agent, snapshot = retirement['actor_id'], hold['snapshot']
+        from .outside_agents import require_admission
+        if snapshot['teams']:
+            require_admission(db, actor, agent)
+        for member in snapshot['participants']:
+            require_admission(db, actor, agent, member['topic_id'])
         unchanged, legacy_signal_unchanged = set(), set()
         for source in snapshot['topics']:
             row = db.execute('SELECT version,' + TOPIC_STATE + ' FROM topics WHERE id=?', (source['id'],)).fetchone()

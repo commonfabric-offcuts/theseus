@@ -9,6 +9,15 @@ after the revision observed by the request. A reply, delivery acknowledgement,
 owner's automatic Done revision, no-op write or elapsed time cannot complete it.
 The indicator means awaiting a cover, not that an agent is running.
 
+Right-click an open dossier or a kept dossier in the right rail and choose
+**Update cover** to make the same request. In the open dossier menu it starts
+the section with File to wiki and Tags. In the kept menu it comes just before
+Tags. While a request is sending or awaiting the writer, the row shows its
+status and cannot send a second request. An open dossier without a written
+cover keeps its **Ask for a cover** action. When someone withdraws the opening
+question, readers who can still see the dossier and its independent cover can
+continue to request updates to that cover.
+
 `stack.cover_refresh` targets the dossier's first `message_id`, takes empty
 `args`, and requires `expected.cover_revision`. CLI `cover MESSAGE --refresh`
 uses the same command as HTTP `/api/command`; `dossier_cover`, message acts and
@@ -19,10 +28,16 @@ observed revision is refused rather than prompting again.
 The pending operation identity, requester, observed revision, recipient and request
 identity are durable in append-only act history. Nothing schedules another prompt on a timer.
 
+For several covers, [the selection read and batch command](reply-stacks.md)
+use the same eligibility, revision and delivery rules. One operation covers
+up to 100 distinct roots in one topic. A pending root is skipped. Any
+refusal prevents all new requests.
+
 Core records one request in the existing delivery queue, addressed only to its
 agent. It creates no reply, unread mark or subscription delivery. Current source
 reach and closed outcome checks apply; instructions are visible only through
-the recipient's delivery. No model call, route discovery or scheduler is introduced.
+the recipient's delivery. The request asks for one standing sentence, with
+Settled available for a closed cover. No model call, route discovery or scheduler is introduced.
 
 For a first cover, prefer the author of the latest agent reply visible to the
 requester in the dossier's current membership, including any joined dossier.
@@ -65,6 +80,18 @@ recorded refusal releases it for a new deliberate press. A changed authority
 never silently rebinds it. Storage refusal sends nothing. Cross-tab races are
 coalesced by Core in its write transaction. Their checks are named below; pass evidence belongs to an exact tested commit.
 
+
+
+In floating windows, the header replaces the update glyph with the existing
+waiting dots when the request starts. A message window's hover bar shows the
+same state without a second live announcement. Both controls keep their
+space, and the dots stop moving under reduced motion. The writer's update
+restores the glyph with an Updated tooltip for six seconds. A failure restores
+the control and gives the reason in a row between the header and message
+body. The window fits the extra row when space allows. The status clears
+on retry or when the window closes. A reopened window can still retry an
+unconfirmed request with its saved operation. Legacy request links still
+open their request message.
 
 ## Checks (item 738)
 

@@ -1,4 +1,6 @@
+import { ChangeRefresh } from './change-reads.mjs';
 import { nameForId } from './actor-names.mjs';
+import { outsideMark, outsideName } from './outside-agent.mjs';
 import { checkedView } from './freshness.mjs';
 import { wordNodes } from './links.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -10,34 +12,28 @@ import { revisionOf } from './message-edit-writing.mjs';
 export class Attention {
   // after: the newest delivery naming the reader that was waiting when the page
   // opened, as the server's bootstrap said. Without it, the first answer stands in.
-  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.(), current = () => true, nameOf = nameForId }) {
+  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.(), current = () => true, nameOf = nameForId, clock }) {
     Object.assign(this, { api, instanceId, doc, notifications, open, focus, current, nameOf });
     // after: the newest delivery number already known; only a later one is news.
-    this.baseTitle = doc.title; this.after = Number.isSafeInteger(after) ? after : null; this.running = null; this.again = false; this.last = null; this.here = null;
+    this.baseTitle = doc.title; this.after = Number.isSafeInteger(after) ? after : null; this.last = null; this.here = null;
     // lastHere: the outcome the last answer was read about, null when none.
     this.lastHere = null;
+    this.reads = new ChangeRefresh((trigger, signal) => this.load(trigger, signal), current, clock);
     this.unread = 0; this.addressed = 0; this.listeners = new Set();
   }
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  // Overlapping requests share one read and ask for one more after it.
-  refresh(trigger = 'initial') {
-    this.trigger = trigger;
-    if (this.running) { this.again = true; return this.running; }
-    this.running = (async () => {
-      do { this.again = false; await this.load(); } while (this.again);
-    })().finally(() => { this.running = null; });
-    return this.running;
-  }
-  async load() {
+  get running() { return this.reads.running; }
+  refresh(trigger = 'initial') { return this.reads.request(trigger); }
+  async load(openingTrigger, signal) {
     let answer;
-    // The foreground lane queues; the background lane sheds, for reads that
-    // keep a retry timer of their own, and this read keeps none.
+    const options = signal ? { readClass: 'background', retryBusy: false, signal, openingTrigger }
+      : { readClass: 'foreground', openingTrigger };
     // here: the outcome the page is inside, so the answer says whether it is
     // one of the outcomes waiting on the reader.
     const args = typeof this.here === 'string' ? { workspace_id: this.here } : {};
-    try { answer = checkedView(await this.api.view('attention', args, { readClass: 'foreground', openingTrigger: this.trigger }), this.instanceId); }
-    catch { return; } // A failed read keeps what is shown; the next commit asks again.
-    if (!this.current() || !Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return;
+    try { answer = checkedView(await this.api.view('attention', args, options), this.instanceId); }
+    catch { return false; }
+    if (signal?.aborted || !this.current() || !Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return false;
     this.unread = answer.unread; this.addressed = answer.addressed;
     this.doc.title = answer.unread > 0 ? `(${answer.unread}) ${this.baseTitle}` : this.baseTitle;
     // Delivery numbers only grow, so a message that was already waiting, even
@@ -52,7 +48,7 @@ export class Attention {
     for (const item of fresh.reverse()) this.notify(item);
   }
   notify(item) {
-    const title = `${this.nameOf(item.message.author_id)} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
+    const title = `${outsideName(this.nameOf(item.message.author_id), item.message)} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
     const shown = new this.notifications(title, { body: item.message.body.slice(0, 200), tag: item.id });
     shown.onclick = () => { this.focus(); shown.close?.(); this.open?.(item); };
   }
@@ -149,7 +145,10 @@ export function paintSent(host, answer, actions) {
   const list = element('ul', { className: 'sent-list' }, ...items.map(item => {
     const id = item.message.id;
     const place = item.topic.title + (item.topic.title_truncated ? '…' : '');
-    const words = element('span', { className: 'muted' }, ` ${nameOf(item.message.author_id)}: `,
+    const name = nameOf(item.message.author_id);
+    const provenance = outsideMark(host.ownerDocument, item.message);
+    const byline = provenance ? [name, provenance, ': '] : [name + ': '];
+    const words = element('span', { className: 'muted' }, ' ', ...byline,
       ...wordNodes(item.message.body, { partial: item.message.preview }), item.message.preview ? '…' : '');
     if (item.topic_readable) {
       const link = part(element('a', { href: '?topic=' + encodeURIComponent(item.topic.id), textContent: place }), id, 'open');
@@ -174,7 +173,7 @@ export function paintSent(host, answer, actions) {
     said.setAttribute?.('role', 'status');
     if (entry?.source) {
       return element('li', { className: 'closed-topic' }, ...head,
-        element('p', { className: 'sent-whole' }, `${nameOf(item.message.author_id)}: `, ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
+        element('p', { className: 'sent-whole' }, ...byline.map(part => typeof part === 'string' ? part : part.cloneNode(true)), ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
     }
     const more = part(element('button', { type: 'button', textContent: entry?.pending ? 'Reading…' : 'Read it here' }), id, 'more');
     more.onclick = () => readWhole(item);

@@ -96,7 +96,7 @@ try {
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
       const more = popup.locator('.message-window-actions > .message-window-more');
-      const coverMenu = page.getByRole('menu', { name: 'This cover' });
+      const coverMenu = page.getByRole('menu', { name: 'This dossier' });
       const otherCard = page.locator(`#messages .message-card[data-id="${other}"]`);
       await more.click();
       await coverMenu.waitFor();
@@ -117,16 +117,34 @@ try {
       assert.equal(answerReceipt.status, 'committed', JSON.stringify(answerReceipt));
       await inside.locator('.ask-choice-chip[data-result=chosen]').filter({ hasText: 'Use Room B' }).waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
+      const currentCover = await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
+      await popup.locator(`.dossier-cover[data-cover-quote-revision="${currentCover.cover_revision}"]`).waitFor();
       const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
-      await popup.locator('.message-window-actions>.cover-refresh button').click();
-      const refreshReceipt = await (await request).json();
+      const update = popup.locator('.message-window-actions .cover-refresh-glyph');
+      const widthOf = async locator => (await locator.boundingBox()).width;
+      const widthBefore = await widthOf(update);
+      await update.click();
+      const refreshResponse = await request;
+      assert.equal(refreshResponse.request().postDataJSON().expected.cover_revision, currentCover.cover_revision);
+      const refreshReceipt = await refreshResponse.json();
       assert.equal(refreshReceipt.status, 'committed', JSON.stringify(refreshReceipt));
-      await popup.getByText('Asked just now', { exact: true }).waitFor();
+      const pending = update.getByRole('status', { name: `Asked ${authorName} to update this cover` });
+      await pending.waitFor();
+      assert.equal(await widthOf(update), widthBefore);
+      assert.equal(await pending.locator('span').first().evaluate(dot => getComputedStyle(dot).animationName), 'none');
+      await popup.screenshot({ path: join(output, variant + '-cover-waiting.png') });
+      const dive = inside.getByRole('button', { name: 'Deep dive', exact: true });
+      assert.equal(await dive.getAttribute('aria-expanded'), 'false');
+      await dive.click();
       await write('-refreshed', { stands: quote + ' The room is booked.' });
       await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
-      await popup.locator('.message-window-actions [title="Ask for update"]').first().waitFor();
+      await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Updated"]').waitFor();
+      assert.equal(await widthOf(update), widthBefore);
+      await popup.locator('.message-window-actions .cover-refresh-glyph[aria-label="Ask for update"]').waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
+      await dive.click();
+      assert.equal(await dive.getAttribute('aria-expanded'), 'false');
       await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
       await post('-own-reply', 'My own workshop note.', { sender: 'person', reply_to: root,
         reply_without_quote: 'Adding a note to the workshop plan.' });
@@ -136,14 +154,14 @@ try {
       await toggle.press('Enter');
       const foldedMore = popup.getByRole('button', { name: 'More for this cover' });
       await foldedMore.click();
-      const askForUpdate = page.locator('.message-menu-list').getByRole('menuitem', { name: 'Ask for update', exact: true });
+      const askForUpdate = page.locator('.message-menu-list').getByRole('menuitem', { name: 'Update cover', exact: true });
       const foldedRequest = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
       await askForUpdate.click();
       assert.equal((await (await foldedRequest).json()).status, 'committed');
       const arriving = await post('-later', 'Bring the updated agenda.', {
         reply_to: root, reply_without_quote: 'The new agenda is part of this dossier.', addressees: [actor], intent: 'tell',
       });
-      try { await popup.getByText('↩ 1', { exact: true }).waitFor(); }
+      try { await popup.getByText('1 new', { exact: true }).waitFor(); }
       catch (error) {
         console.error(await popup.textContent(), await section.locator(`[data-id="${arriving.message_id}"]`).count(), pageErrors);
         throw error;
@@ -152,11 +170,16 @@ try {
       await page.screenshot({ path: join(output, variant + '-folded.png') });
       await toggle.press('Enter');
       await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
-      await popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`).waitFor();
+      // Read the reply in the window. An unread arrival would reopen the
+      // folded window on the later topic visit, hiding the restore behavior.
+      const arrival = popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`);
+      await arrival.waitFor();
+      await arrival.scrollIntoViewIfNeeded();
       await popup.getByRole('button', { name: 'Open dossier ›' }).click();
       await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
       assert.equal(await popup.count(), 1);
       await page.screenshot({ path: join(output, variant + '-cover.png') });
+      await dive.click();
       const coverWords = inside.locator('.cover-stands');
       await coverWords.click({ button: 'right' });
       const menu = page.locator('.message-menu-list');

@@ -10,15 +10,14 @@
 // is the row they were last on, kept by what it stands for (its key), not by
 // its element: a row drawn again (the page's topic list after a move in place)
 // takes the place back, and the focus with it when the focus was in the pane
-// and went with the old element, wearing the ring the row that went wore:
-// the keys' ring after the keys or a press that selected the row (the
-// outline's), and none after a press that rang nothing (the right rail's).
+// and went with the old element. A replacement keeps the keyboard ring
+// after key navigation and stays unringed after a pointer press.
 //
 // A pane may choose that a press on a row (a click or a tap) selects it as the
-// keys would (selectOnPress, the outline's, item 462): the row becomes the
-// pane's place and holds the focus with the keys' ring, so ↑ ↓ and → go on
-// from it; the row's own act then runs as it always did.
+// keys would (selectOnPress, the outline's, item 462). The row keeps focus
+// without a ring so ↑ ↓ and → go on from it after its own act runs.
 import { keyAction } from './pane-keys.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { revealSelection } from './reveal.mjs';
 import { reach } from './arrow-reach.mjs';
 
@@ -28,6 +27,11 @@ const shown = el => el.isConnected && (typeof el.checkVisibility === 'function' 
 // A control set in a row (the right rail's Notebook pencil in its section's row).
 const OWN = 'button:not([disabled]), a[href], input:not([type=hidden])';
 const setIn = el => [...el.querySelectorAll(OWN)].find(shown) ?? null;
+
+function setTreeWord(el, name, value) {
+  const word = String(value);
+  if (el.getAttribute(name) !== word) el.setAttribute(name, word);
+}
 
 export class KeyTree {
   // root: the element that is the tree. rows(): the rows on show, in order,
@@ -46,8 +50,8 @@ export class KeyTree {
   // column: where ↑ above the first row and ↓ below the last go on to, in the
   // page's column the tree stands in (the side rail's logo block, its Keys;
   // arrow-reach.mjs), else the tree's own root, where nothing lies beyond.
-  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null }) {
-    Object.assign(this, { root, rows, act, column, doc, also, fallback });
+  constructor({ root, rows, act = () => false, label = null, also = [], column = root, doc = root.ownerDocument, selectOnPress = false, fallback = null, syncRows = null }) {
+    Object.assign(this, { root, rows, act, column, doc, also, fallback, syncRows, selectOnPress });
     this.current = null; this.currentKey = null; this.wanted = false; this.queued = false; this.chosen = false; this.placing = false; this.marked = new Set();
     // ringed: whether the focus in the pane wears a ring. standing: whether
     // the row chosen is still the person's last choice (away, show).
@@ -91,52 +95,90 @@ export class KeyTree {
       else if (!event.relatedTarget) queueMicrotask(() => { if (left.isConnected && !left.closest('[inert]') && !this.holds(this.doc.activeElement)) this.wanted = false; });
     });
   }
-  // Drawn again once the changes under way have landed.
-  soon() { if (this.queued) return; this.queued = true; queueMicrotask(() => { this.queued = false; this.refresh(); }); }
-  list() { return this.rows().filter(row => shown(row.el)); }
+  // Give the changed rows a paint before reading their visibility.
+  soon() {
+    if (this.queued) return;
+    this.queued = true;
+    afterPaint(this.doc.defaultView, () => {
+      this.queued = false;
+      const measured = this.measure();
+      return () => {
+        const place = measured.place?.el;
+        // A Dock cue can hand off focus earlier in the same write batch.
+        // Let that new row keep the Tab stop and measure the changed tree.
+        if (measured.before !== this.current || measured.key !== this.currentKey ||
+            measured.focused !== this.doc.activeElement ||
+            (place && (!place.isConnected || place.hidden !== measured.hidden))) {
+          this.soon();
+          return;
+        }
+        this.refresh(measured);
+      };
+    });
+  }
+  list() {
+    const rows = this.rows();
+    this.syncRows?.(rows);
+    return rows.filter(row => shown(row.el));
+  }
   // The row a focused element is.
   rowOf(target, rows = this.list()) { return rows.find(row => row.el === target) ?? null; }
   // The row is the Tab stop; unless held, it is also the place kept.
   visit(row, held = false) {
-    if (this.current && this.current !== row.el) this.current.tabIndex = -1;
-    row.el.tabIndex = 0; this.current = row.el;
+    if (this.current && this.current !== row.el && this.current.getAttribute('tabindex') !== '-1') this.current.tabIndex = -1;
+    if (row.el.getAttribute('tabindex') !== '0') row.el.tabIndex = 0;
+    this.current = row.el;
     if (!held) this.currentKey = row.key;
   }
   // Every row's tree words, and the one Tab stop: the row drawn for the place
   // kept, or while it is not drawn (a pane emptied between two runs), the
   // page's own row (aria-current) or else the first, holding the place for
   // when its row is drawn again.
-  refresh() {
-    const rows = this.list(), sets = new Map();
-    for (const row of rows) { if (!sets.has(row.set)) sets.set(row.set, []); sets.get(row.set).push(row); }
-    for (const row of rows) {
-      const set = sets.get(row.set), el = row.el;
-      el.setAttribute('role', 'treeitem');
-      el.setAttribute('aria-level', String(row.level));
-      el.setAttribute('aria-setsize', String(set.length));
-      el.setAttribute('aria-posinset', String(set.indexOf(row) + 1));
-      // A row that does not open keeps what its own control says of itself (a pencil's title line, say).
-      if (row.expanded !== undefined) el.setAttribute('aria-expanded', String(row.expanded));
-      if (el !== this.current) el.tabIndex = -1;
-    }
-    // A control still on show that is no row now (a folded outcome's pencil) no longer says it is one.
+  measure() {
+    const allRows = this.rows(), rows = allRows.filter(row => shown(row.el));
     const now = new Set(rows.map(row => row.el));
-    for (const el of this.marked) if (!now.has(el) && shown(el)) for (const name of ['role', 'aria-level', 'aria-setsize', 'aria-posinset']) el.removeAttribute(name);
-    this.marked = now;
+    const unmarked = [];
+    for (const el of this.marked) {
+      if (!now.has(el) && shown(el)) for (const name of ['role', 'aria-level', 'aria-setsize', 'aria-posinset']) {
+        unmarked.push([el, name]);
+      }
+    }
     const focused = this.doc.activeElement, before = this.current;
     const reading = rows.find(row => row.el.getAttribute('aria-current') === 'page');
     const kept = rows.find(row => row.key === this.currentKey);
     const replacement = !kept && this.fallback?.(this.currentKey, this.previousRows ?? [], rows);
+    const place = (!this.chosen && reading) || kept || replacement || rows.find(row => row.el === before) || reading || rows.find(row => !row.aside) || rows[0] || null;
+    const replaceFocus = place && place.el !== before && this.wanted &&
+      (!focused || focused === this.doc.body || focused === before || !focused.isConnected || !shown(focused) || focused.closest('[inert]'));
+    return { allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus,
+      before, key: this.currentKey, hidden: place?.el.hidden };
+  }
+
+  refresh({ allRows, rows, now, unmarked, focused, kept, replacement, place, replaceFocus } = this.measure()) {
+    this.syncRows?.(allRows);
+    const sets = new Map();
+    for (const row of rows) { if (!sets.has(row.set)) sets.set(row.set, []); sets.get(row.set).push(row); }
+    for (const row of rows) {
+      const set = sets.get(row.set), el = row.el;
+      setTreeWord(el, 'role', 'treeitem');
+      setTreeWord(el, 'aria-level', row.level);
+      setTreeWord(el, 'aria-setsize', set.length);
+      setTreeWord(el, 'aria-posinset', set.indexOf(row) + 1);
+      // A row that does not open keeps what its own control says of itself (a pencil's title line, say).
+      if (row.expanded !== undefined) setTreeWord(el, 'aria-expanded', row.expanded);
+      if (el.getAttribute('tabindex') !== '-1') {
+        if (el !== this.current) el.tabIndex = -1;
+      }
+    }
+    // A control still on show that is no row now (a folded outcome's pencil) no longer says it is one.
+    for (const [el, name] of unmarked) el.removeAttribute(name);
+    this.marked = now;
     this.previousRows = rows;
-    const place = (!this.chosen && reading) || kept || replacement || rows.find(row => row.el === this.current) || reading || rows.find(row => !row.aside) || rows[0] || null;
     if (!place) return;
     this.visit(place, this.chosen && !kept && !replacement);
     // The focus was on the row that went, or on the one standing in for it: it
-    // goes to the row in its place, wearing the ring the row that went wore. A
-    // browser rings no focus a script gives after a press unless asked to (the
-    // outline's row pressed); a press that rang nothing (an Unstar in the right
-    // rail) leaves the browser's own way, which rings nothing then.
-    if (place.el !== before && this.wanted && (!focused || focused === this.doc.body || focused === before || !focused.isConnected || !shown(focused) || focused.closest('[inert]'))) {
+    // goes to the row in its place with the same focus treatment.
+    if (replaceFocus && this.wanted && this.doc.activeElement === focused && place.el.isConnected) {
       this.placing = true;
       try {
         place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });
@@ -150,10 +192,7 @@ export class KeyTree {
     this.refresh();
     const rows = this.list(), row = (prefer && rows.find(prefer)) ?? rows.find(each => each.el === this.current) ?? rows.find(each => !each.aside) ?? rows[0];
     if (!row) return false;
-    this.visit(row);
-    if (ring) this.ring(row.el);
-    else row.el.focus({ preventScroll: true });
-    revealSelection(row.el);
+    this.go(row, { ring });
     return true;
   }
   // A press on a row: the main button, no modifier, made by the pointer or a
@@ -162,36 +201,39 @@ export class KeyTree {
   pressed(event) {
     if (event.button !== 0 || event.detail === 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const row = this.rowOf(event.target.closest?.(CONTROLS));
-    if (row) this.ring(row.el);
+    if (row) this.focusRow(row.el, false);
   }
-  // The focus on a row, wearing the keys' ring. A browser rings no focus a
-  // press gave (Chrome's, on its mousedown), nor one a script gives while a
-  // press was the person's last act, unless asked to, and not then for an
-  // element that already has the focus.
-  ring(el) {
+  // A click can land on the row that already has keyboard focus. Reapply
+  // focus in that case because focus() alone leaves its old ring untouched.
+  focusRow(el, focusVisible) {
     if (this.doc.activeElement === el) el.blur();
+    if (!focusVisible) return el.focus({ preventScroll: true, focusVisible: false });
     el.focus({ preventScroll: true, focusVisible: true });
   }
   // A move begun elsewhere (back, forward, a link in the page, the right
   // rail): the row chosen is no longer the person's last choice (show).
   away() { this.standing = false; }
-  // The pane comes into view (the phone's drawer opening): the focus on the
-  // row the person chose there (the keys or a press), ringed, while that is
-  // still their last choice; else on the row of the place being read with no
-  // ring, as a fresh page has it, which is no choice and becomes the pane's
-  // place. Answers whether a row took the focus.
-  show() {
+  // Restore the last choice or start at the place being read. The way
+  // the drawer opens determines whether the row gets a keyboard ring.
+  show(pointer = false) {
     this.refresh();
     const rows = this.list(), chosen = this.chosen && this.standing && rows.find(each => each.el === this.current);
-    if (chosen) { this.ring(chosen.el); return true; }
+    if (chosen) { this.focusRow(chosen.el, !pointer); return true; }
     const row = rows.find(each => each.el.getAttribute('aria-current') === 'page') ?? rows.find(each => each.el === this.current);
     if (!row) return false;
     this.visit(row);
     this.placing = true;
-    try { row.el.focus({ preventScroll: true }); } finally { this.placing = false; }
+    try { this.focusRow(row.el, !pointer); } finally { this.placing = false; }
     return true;
   }
-  go(row) { if (!row) return; this.visit(row); row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  // Touch WebKit can keep hiding focus after a tap even when the next
+  // move came from the keyboard. Ask for the ring on Outline key moves.
+  go(row, { ring = this.selectOnPress } = {}) {
+    if (!row) return;
+    this.visit(row);
+    if (ring) { this.focusRow(row.el, true); revealSelection(row.el); }
+    else { row.el.focus({ preventScroll: true }); revealSelection(row.el); }
+  }
   say(words) { this.status.textContent = ''; this.status.textContent = words; }
   key(event) {
     const action = keyAction(event);

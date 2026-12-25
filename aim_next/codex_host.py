@@ -24,11 +24,13 @@ import stat
 import subprocess
 import time
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 from . import broker_routes, codex_quota, hosted_notice
 from .hosted_cli import HostedCLI
 from .hosted_tool_usage import ToolUsage
 from .hosted_recovery import REASON as RECOVERY_REASON
+from .hosted_connector_health import connector_label
 from .hosted_permissions import (permission_profile, validate_workspace, startup_overrides,
                                  proxy_configuration, proxy_probe, proxy_result)
 from .codex_broker import handshake_refusal
@@ -122,7 +124,15 @@ def answer(request):
     if method == "item/tool/requestUserInput":
         return "ask_in_theseus", {"id": request["id"], "error": {
             "code": -32601,
-            "message": "No answer was supplied. Ask the person in Theseus using your bound CLI: post TOPIC --asks PERSON --reply-to MESSAGE --ask-wait JSON --quote-revision N --quote-start S --quote-end E -. Choose the actual raw-Markdown passage and current revision from source (offsets count Unicode code points), or use --without-quote REASON to explain its omission. Core inserts the quote or reason. Read `cover MESSAGE` first; JSON names root_id, cover_revision and questions [{actor_id,text,options,default,reason}]. Supply literal choices/default; explicitly use []/null with a reason when none are offered or promised. Read the post back, acknowledge the handled delivery separately, and finish this turn. Their reply arrives as a new delivery in this same saved thread. Never assume consent or an answer."}}
+            "message": "No answer was supplied. Ask one question in Theseus using your bound CLI. "
+                       "Use post TOPIC --asks PERSON --reply-to MESSAGE --option 'FIRST CHOICE' --option 'SECOND CHOICE' "
+                       "--default 'DEFAULT' --quote-revision N --quote-start S --quote-end E -. "
+                       "Replace the placeholders with the choices and default. The person can press Other… "
+                       "and write their own answer. Use --go-ahead for permission to act. "
+                       "Choose the actual raw-Markdown passage and current revision from source (offsets count Unicode code points), "
+                       "or use --without-quote REASON to explain its omission. Core inserts the quote or reason. "
+                       "Read the post back, acknowledge the handled delivery separately, and finish this turn. "
+                       "Their reply arrives as a new delivery in this same saved thread. Never assume consent or an answer."}}
     if method in ANSWERS:
         label, result = ANSWERS[method]
         return label, {"id": request["id"], "result": result}
@@ -489,7 +499,11 @@ def thread_settings(config, endpoint=None):
         settings['config'] = {'permissions': {name: policy}, 'features': {'network_proxy': True}, 'agents': {'enabled': False}}
         settings['developerInstructions'] = hosted_notice.developer_instructions(config.profile.actor_id, config.cli, config.profile_path, endpoint)
     effort = getattr(config, "reasoning_effort", None)
-    settings['developerInstructions'] += '\n\n' + seat_bootstrap(config)
+    settings['developerInstructions'] += (
+        "\n\nA Brief reply to a person might start like this.\n"
+        "**I recommend delaying the import because this backup omits saved replies.**"
+        "\n\n" + seat_bootstrap(config)
+    )
     if effort is not None:
         settings["config"]["model_reasoning_effort"] = effort
     instructions = getattr(config, "instructions", "")
@@ -544,22 +558,31 @@ def mcp_status_checks(thread_id, servers):
         yield {'threadId': thread_id, 'serverName': name, 'detail': 'toolsAndAuthOnly'}, settings
 
 
-def mcp_settings_applied(result, params, settings):
+def _matching_mcp_status(result, params, settings):
     if type(result) is not dict or result.get('nextCursor') is not None:
-        return False
+        return None
     data = result.get('data')
     if type(data) is not list or len(data) != 1 or type(data[0]) is not dict:
-        return False
+        return None
     server = data[0]
-    if server.get('name') != params['serverName'] or server.get('runtimeStatus') != 'connected':
-        return False
+    if server.get('name') != params['serverName']:
+        return None
     origin = server.get('httpOrigin', '')
     if 'url' not in settings:
-        return origin is None
+        return server.get('runtimeStatus') if origin is None else None
     try:
-        return broker_routes.mcp_http_origin(origin) == broker_routes.mcp_http_origin(settings['url'])
+        if broker_routes.mcp_http_origin(origin) != broker_routes.mcp_http_origin(settings['url']):
+            return None
     except ValueError:
-        return False
+        return None
+    status = server.get('runtimeStatus')
+    if status == 'authenticationRequired' and (urlsplit(origin).path not in ('', '/') or '?' in origin):
+        return None
+    return status
+
+
+def mcp_settings_applied(result, params, settings):
+    return _matching_mcp_status(result, params, settings) == 'connected'
 
 
 class HostedThread:
@@ -573,6 +596,7 @@ class HostedThread:
         self.proxy_verified, self.applied_mode = False, None
         self.applied_permissions = None
         self.attached = self.attaching = False
+        self.connectors_needing_sign_in = ()
         self.waiters = []
         self.status = None
         self.active_turn = None
@@ -863,17 +887,21 @@ class Host:
 
     def _verify_mcp(self, request, thread_id, servers, ready, failed):
         checks = iter(mcp_status_checks(thread_id, servers))
+        missing = []
 
         def advance():
             check = next(checks, None)
             if check is None:
-                return ready()
+                return ready(tuple(missing))
             params, settings = check
 
             def checked(result, error):
                 if error is GONE:
                     return failed('child_exited')
-                if error is not None or not mcp_settings_applied(result, params, settings):
+                status = _matching_mcp_status(result, params, settings) if error is None else None
+                if status == 'authenticationRequired' and 'url' in settings:
+                    missing.append(params['serverName'])
+                elif status != 'connected':
                     return failed('mcp_settings_not_applied')
                 advance()
 
@@ -955,7 +983,13 @@ class Host:
                 return self._settle(work, 'unavailable', None, 'invalid_cwd')
             if selected != thread.applied_permissions:
                 return self._settle(work, 'unavailable', None, 'workspace_policy_not_attached')
-        params = {"threadId": thread.id, "input": notice["input"], "clientUserMessageId": work.client_id}
+        inputs = notice["input"]
+        if thread.connectors_needing_sign_in:
+            names = ", ".join(connector_label(name) for name in thread.connectors_needing_sign_in)
+            inputs = [*inputs, {"type": "text", "text_elements": [], "text":
+                               f"Theseus: These connectors are unavailable until signed in: {names}. "
+                               "A new sign-in takes effect at the next host restart."}]
+        params = {"threadId": thread.id, "input": inputs, "clientUserMessageId": work.client_id}
         if notice["additionalContext"] is not None:
             params["additionalContext"] = notice["additionalContext"]
         if "builder_wake" in work.claim:
@@ -1050,9 +1084,10 @@ class Host:
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
 
-    def _prompt_replied(self, work):
+    def _prompt_replied(self, work, *, unsent=False):
         if work.prompt_child is not None:
-            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id, work.prompt_child)
+            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id,
+                      work.prompt_child, unsent)
 
     def _start(self, work, params):
         thread, config = work.thread, work.thread.config
@@ -1068,7 +1103,7 @@ class Host:
         observation = self.core('begin_hosted_observation', thread.actor, config.destination,
                                 work.claim['claim_token'], capable, recovery_fingerprint(config))
         if observation.get('status') != 'observed':
-            self._prompt_replied(work)
+            self._prompt_replied(work, unsent=True)
             reason = 'builder_restart_pending' if observation.get('status') == 'restart_pending' else 'observation_stale'
             return self._settle(work, 'unavailable', None, reason)
         # Sent on every start, so nothing depends on overrides persisting (P2).
@@ -1137,7 +1172,7 @@ class Host:
                 'type':'message', 'role':'developer', 'content':[{'type':'input_text', 'text':reason}]}]}, persisted)
         def verify_connectors(ready):
             self._verify_mcp(lambda method, params, handler: self._request(work, method, params, handler),
-                             intent['new']['thread_id'], servers, ready, unavailable)
+                             intent['new']['thread_id'], servers, lambda _missing: ready(), unavailable)
 
         def resume_candidate(ready):
             params = dict(thread_settings(config, thread.bridge.path if thread.bridge else None),
@@ -1481,19 +1516,30 @@ class Host:
             # A thread whose sandbox or policy is not what was sent is never used.
             self.log.write("resume_settings_refused", thread=thread.id)
             return self._attach_failed(thread, "settings_not_applied")
-        def ready():
+        def ready(missing):
             if thread.config != config or thread.bridge is not bridge:
                 return self._attach_failed(thread, 'route_configuration_changed')
             thread.applied_mode, thread.applied_permissions = config.permission_mode, permissions
             thread.proxy_verified = verified
             thread.status = _thread_status(result["thread"].get("status"))
             thread.active_turn = None
-            child.request("thread/turns/list", dict(LAST_TURN, threadId=thread.id),
-                          lambda value, problem: self._reconciled(child, thread, value, problem))
+            def reconciled(value, problem):
+                if problem is not GONE:
+                    if thread.config != config or thread.bridge is not bridge:
+                        return self._attach_failed(thread, 'route_configuration_changed')
+                    if not thread.ending:
+                        receipt = self.core('record_hosted_connector_health', child.child_id, thread.actor,
+                                            config.destination, missing)
+                        if receipt['status'] == 'stale':
+                            return self._attach_failed(thread, 'route_configuration_changed')
+                    thread.connectors_needing_sign_in = missing
+                self._reconciled(child, thread, value, problem)
+
+            child.request("thread/turns/list", dict(LAST_TURN, threadId=thread.id), reconciled)
 
         def connectors_failed(reason):
             if thread.ending and reason == 'mcp_settings_not_applied':
-                return ready()
+                return ready(())
             self._attach_failed(thread, reason)
 
         # End only reconciles native turn state. An unavailable connector must

@@ -140,11 +140,37 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
   assert.deepEqual(options[1].items, items);
   assert.equal(options[1].blocker, 'Waiting for 8’s approval.');
   assert.equal(options[1].savings, '1 fewer deploy if grouped');
+  const [batch] = releaseOptionWords({ group: {
+    items: [...items, { number: 9, title: 'Third fix' }, { number: 10, title: 'Fourth fix' }],
+    estimated_live_ms: null, deploys_saved: 3, blocker: 'combined_evidence',
+  } }, NOW);
+  assert.equal(batch.savings, '3 fewer deploys if grouped');
   const [group] = releaseOptionWords({ group: {
     items, estimated_live_ms: at(7, 48), evidence: { fallback_at_ms: at(7, 50) },
   } }, NOW);
   assert.equal(group.estimate, 'Live about 7:48 AM');
   assert.equal(group.fallback, 'If the group isn’t cleared to merge by 7:50 AM, ship 7 on its own.');
+  const [optimistic] = releaseOptionWords({
+    single: null,
+    group: {
+      items: [{ number: 10 }, { number: 11 }, { number: 12 }],
+      deploys_saved: 2,
+      estimated_live_ms: at(7, 48),
+      evidence: { fallback_at_ms: at(7, 50), sources: [{ node_comparison_sha256: null }] },
+    },
+  }, NOW);
+  assert.equal(optimistic.savings, '2 fewer deploys if grouped');
+  assert.equal(optimistic.fallback, 'This group check expires at 7:50 AM.');
+  const [, bisect] = releaseOptionWords({
+    single: { items: [{ number: 1 }], estimated_live_ms: at(7, 45), deploys_saved: 0, blocker: null },
+    group: {
+      items: [{ number: 2 }, { number: 3 }, { number: 4 }],
+      deploys_saved: 2,
+      estimated_live_ms: at(7, 48),
+      evidence: { fallback_at_ms: at(7, 50), sources: [{ node_comparison_sha256: null }] },
+    },
+  }, NOW);
+  assert.equal(bisect.fallback, 'If the group isn’t cleared to merge by 7:50 AM, ship 1 on its own.');
 });
 
 test('the approval blocker names the pending items in Core’s projection', () => {
@@ -184,7 +210,7 @@ test('the rail’s Pipeline row shows while the pipeline is on, with Waiting on 
   answer = { pipeline: { title: 'Release pipeline', asks: 1, work: null } };
   await row.load();
   const [link] = host.children;
-  assert.deepEqual([section.hidden, row.on, link.text, link.href, link['aria-current']], [false, true, 'Release pipelineWaiting on you', '?pipeline=w1', 'page']);
+  assert.deepEqual([section.hidden, row.on, link.text, link.dataset.href, link['aria-current']], [false, true, 'Release pipelineWaiting on you', '?pipeline=w1', 'page']);
   answer = { error: { message: 'busy' } };
   assert.equal(await row.load(), false);
   assert.equal(host.children[0], link, 'a failed read keeps what was shown');
@@ -1133,4 +1159,76 @@ test('864 item record description admits authored query links and keeps surround
   const links = [...header.description.descendants()].filter(node => node.tag === 'a');
   assert.equal(links.length, 1); assert.equal(links[0].text, 'The smoke checks');
   assert.equal(header.description.text, 'Keep **literal**: The smoke checks');
+});
+
+test('1699 selects and remembers pipeline sections without sending a Core change', async t => {
+  const originalStorage = globalThis.localStorage;
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  t.after(() => { globalThis.localStorage = originalStorage; });
+  const core = busyTheseus();
+  const { page, host } = busyPage(core);
+  await page.load();
+  page.answer.pipeline.section_words = { next: 'Queued' };
+  page.paint();
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const byId = id => walk(host).find(node => node.id === id);
+  assert.equal(byId('pl-tab-now')['aria-selected'], 'true');
+  assert.equal(byId('pl-panel-now').hidden, false);
+  assert.equal(byId('pl-panel-next').hidden, true);
+  assert.match(byId('pl-tab-next').text, /^Queued/);
+  assert.equal(byId('pl-tab-all').text, 'All');
+
+  byId('pl-tab-next').onclick();
+  assert.equal(byId('pl-panel-next').hidden, false);
+  assert.equal(byId('pl-panel-now').hidden, true);
+  assert.equal(byId('pl-tab-next').tabindex, '0');
+  const reopened = new PipelinePage({ host, header: {}, instanceId: 'i1', workspace: 'w1' });
+  assert.equal(reopened.sectionTab, 'next');
+  const sibling = new PipelinePage({ host, header: {}, instanceId: 'i1', workspace: 'w2' });
+  const otherInstance = new PipelinePage({ host, header: {}, instanceId: 'i2', workspace: 'w1' });
+  assert.equal(sibling.sectionTab, 'now');
+  assert.equal(otherInstance.sectionTab, 'now');
+
+  byId('pl-tab-all').onclick();
+  assert.equal(byId('pl-panel-all').role, 'tabpanel');
+  for (const name of ['now', 'next', 'later', 'candidates']) {
+    assert.equal(byId(`pl-panel-${name}`).hidden, false);
+  }
+  assert.equal(core.sends, 0);
+});
+
+test('1699 explicitly choosing a tab replaces the stale item fragment', async t => {
+  const { location: previousLocation, history: previousHistory, localStorage: previousStorage } = globalThis;
+  t.after(() => Object.assign(globalThis, { location: previousLocation, history: previousHistory, localStorage: previousStorage }));
+  const location = new URL('https://theseus.example/?pipeline=w1#pipeline-item-2');
+  const state = { aimPlace: 4 };
+  const replacements = [];
+  const saved = new Map();
+  Object.assign(globalThis, {
+    location,
+    history: {
+      state,
+      replaceState(nextState, title, href) {
+        replacements.push([nextState, title, href]);
+        location.href = new URL(href, location).href;
+      },
+    },
+    localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
+  });
+
+  const { page, host } = busyPage(busyTheseus());
+  await page.load();
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const select = name => walk(host).find(node => node.id === `pl-tab-${name}`).onclick();
+  select('later');
+  assert.equal(page.savedSection(), 'later');
+  assert.equal(location.hash, '');
+  assert.equal(page.revealNumber, null);
+  assert.deepEqual(replacements, [[state, '', '/?pipeline=w1']]);
+
+  location.hash = '#pl-panel-candidates';
+  select('now');
+  assert.equal(location.hash, '#pl-panel-candidates');
+  assert.equal(replacements.length, 1);
 });

@@ -1,8 +1,9 @@
 // A cover selection opens the existing reply under the dossier's root.
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
+import { swipeLanding } from './after-paint.mjs';
 import { coverPeekSpan, coverQuoteSource } from './dossier-cover.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
-import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
+import { copyDrawnPassage, drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
 import { LightTableRows } from './light-table-rows.mjs';
 import { clearLitField, lineDistance } from './lit-field.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
@@ -16,27 +17,25 @@ const SHAPED_ROW = '.cover-slot-box,.cover-track-step,.cover-bar-readout';
 const PASSAGE_CONTEXT = '.cover-section,.cover-criterion';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
-// Evidence controls carry the authored link range. They can be crossed by a
-// row quote and still take their own pointer and keyboard activation.
-const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
+// Evidence toggles carry the authored link range and code Copy controls
+// have zero source length. A selection can cross both without activating them.
+const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle):not(.fence-copy):not(.inline-code-copy)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
 function yieldsToPassage(passage, control) {
-  if (control.matches('.cover-bar-button'))
-    return passage?.closest('.cover-bar-readout') === control.nextElementSibling;
-  const section = passage?.closest('details.cover-section');
-  return section?.open && control.matches('summary') && section.firstElementChild === control;
+  return control.matches('.cover-visual-more') && control.previousElementSibling?.contains(passage);
 }
 
 function selectionSection(words, range) {
+  if (words.dataset.coverPeekPart === 'section.how') return 'How';
   const field = fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
   if (field && field !== fieldNames.stands) return field;
-  const label = words.closest('.cover-structured-section')?.querySelector('summary > .cover-section-label') ??
+  const label = words.closest('.cover-structured-section')?.querySelector('.cover-section-heading > .cover-section-label') ??
     words.closest('.cover-criterion')?.querySelector('.cover-label');
   if (label) return label.textContent;
   const section = element(range.commonAncestorContainer)?.closest('.cover-section');
-  const summary = section && words.contains(section) ? section.querySelector(':scope > summary') : null;
+  const summary = section && words.contains(section) ? section.querySelector(':scope > .cover-section-heading') : null;
   const heading = (summary?.querySelector(':scope > .md-heading') ?? summary)?.textContent.trim();
   const name = heading?.replace(/\s+/g, ' ') || field || fieldNames.stands;
   return Array.from(name).slice(0, 160).join('').trimEnd();
@@ -177,6 +176,9 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
         doc.getSelection()?.isCollapsed === false) { clear(); return; }
     const surface = activeHost(target);
     if (!surface?.contains(cover)) { clear(); return; }
+    // WebKit can report a pointer move when the next cover slides under
+    // a stationary pointer. Do not hit-test a passage in the moving feed.
+    if (!pressing && surface === host && swipeLanding(win)) { clear(); return; }
     if (lit && lit.cover !== cover) clear();
     const words = target.closest(FIELD + ',' + PEEK);
     if (!words) {
@@ -285,6 +287,9 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked, true);
     else if (hover && returning) { clear(); choose(hover.words, hover.excerpt, true); }
-    else if (hover && copying) copy(tableLight.copied() ?? hover.excerpt.text);
+    else if (hover && copying) {
+      const words = tableLight.copied() ?? copyDrawnPassage(hover.words, hover.excerpt.start, hover.excerpt.end);
+      if (words) copy(words);
+    }
   }, { capture: true });
 }

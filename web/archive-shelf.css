@@ -1,10 +1,17 @@
 /* Archived dossiers follow the rail's other sections and scroll with them. */
 .archive-shelf,.tag-shelf{margin:.75rem 0 0;padding:.75rem 0 0;border-top:1px solid var(--line)}
 .archive-shelf[hidden],.tag-shelf[hidden]{display:none}
-.archive-shelf-head,.tag-shelf-head{display:flex;align-items:baseline;gap:.45rem;margin-bottom:.55rem}
-.archive-shelf-head[hidden]{display:none}
-.archive-shelf-head h2,.tag-shelf-head h2{margin:0;font-size:.72rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.archive-shelf-count,.tag-shelf-count{font-size:.72rem;color:var(--muted)}
+.archive-shelf-head{position:relative;margin-inline-start:-.3rem;margin-bottom:.55rem}
+.archive-shelf-head .archive-view{margin-inline-start:auto}
+.archive-shelf .ol-footer-count:empty{display:none}
+.archive-shelf .archive-view-menu{width:min(200px,100%);line-height:1.35}
+.archive-view-menu[data-above]{inset:auto 0 calc(100% + 4px) auto}
+.archive-view-menu .wh-cadence:is(:hover,:focus-visible){background:var(--row-current)}
+.archive-panel:not([hidden])~:is(.archive-panel,.archive-trash):not([hidden]){margin-top:.55rem}
+.archive-panel:not([hidden])+.archive-panel:not([hidden]){border-top:1px solid var(--line);padding-top:.55rem}
+.tag-shelf-head{display:flex;align-items:baseline;gap:.45rem;margin-bottom:.55rem}
+.tag-shelf-head h2{margin:0;font-size:.72rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.tag-shelf-count{font-size:.72rem;color:var(--muted)}
 :root .archive-shelf-more{display:block;width:100%;margin:.3rem 0 0;padding:.4rem .35rem;border:0;border-radius:.35rem;
   background:transparent;color:var(--muted);font-size:.8rem;text-align:left;cursor:pointer}
 :root .archive-shelf-more[hidden]{display:none}
@@ -36,6 +43,7 @@
 .shelf-attribution[hidden]{display:none}
 .archive-shelf[data-view=grid] .shelf-label{align-self:stretch}
 .archive-shelf[data-view=grid] .shelf-attribution:not([hidden]){display:-webkit-box;white-space:normal;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.shelf-done{color:var(--muted);font-size:.66rem;white-space:nowrap;flex:none}
 .shelf-title{display:-webkit-box;white-space:normal;max-width:100%;margin-top:.38rem;overflow:hidden;font-size:.7rem;line-height:1.2;text-align:center;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .shelf-dossier[data-archive-starred=true] .shelf-title::before{content:"★︎ " / "";color:var(--stack-star)}
 .shelf-ghost{box-shadow:0 12px 32px rgb(0 0 0 / .4)}
@@ -45,53 +53,29 @@
 body[data-archive-shelf=on] .stack-more{display:none}
 body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden]))){display:none}
 
-/* The shelf's views (1055): the switch, in the look picker's shape, at the heading's right. */
-.shelf-views{display:inline-flex;gap:1px;margin-left:auto;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel);align-self:center}
-.shelf-views[hidden]{display:none}
-:root .shelf-views .shelf-view{display:inline-grid;place-items:center;min-width:0;min-height:0;height:1.25rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem;line-height:1;cursor:pointer}
-:root .shelf-views .shelf-view:hover{color:var(--ink);background:transparent}
-:root .shelf-views .shelf-view[aria-pressed=true]{background:var(--row-current);color:var(--ink);font-weight:600}
-:root .shelf-views .shelf-view[data-current=true]{color:var(--ink)}
-.shelf-view svg{display:block}
 .shelf-size{display:none}
-/* List: one row each, as the left rail's topics: the folder small at the left, the title on one line, the count
-   flush right. */
+/* Match the Dossiers rows in List. Grid keeps the full replicas. */
+.archive-shelf[data-view=grid] .shelf-list-icon,.archive-shelf[data-view=list] .shelf-folder{display:none}
 .archive-shelf[data-view=list] .archive-shelf-row{display:flex;flex-direction:column;gap:1px}
-:root .archive-shelf[data-view=list] .shelf-dossier{flex-direction:row;align-items:center;gap:.55rem;min-height:0;height:1.5rem;padding:0 .4rem 0 .35rem;border-radius:.35rem;
-  color:color-mix(in srgb,var(--rail-ink-2,var(--ink)) 88%,transparent)}
-.archive-shelf[data-view=list] .shelf-dossier:hover,.archive-shelf[data-view=list] .shelf-dossier:focus-visible{color:var(--ink)}
-.archive-shelf[data-view=list] .shelf-folder{flex:none;width:.95rem;height:.7rem;margin:.12rem 0 0;border-radius:.16rem}
-.archive-shelf[data-view=list] .shelf-dossier[data-folder=true] .shelf-folder::before{top:-.16rem;height:.2rem;border-radius:.12rem .12rem 0 0}
-.archive-shelf[data-view=list] .shelf-sheet:nth-child(-n+2){display:none}
-.archive-shelf[data-view=list] .shelf-sheet:nth-child(3){left:.14rem;right:.14rem;top:.16rem;bottom:.12rem;padding:0;border-radius:.1rem;box-shadow:none}
-.archive-shelf[data-view=list] .shelf-dossier[data-folder=false] .shelf-sheet{left:0;right:0;top:0;bottom:0}
-.archive-shelf[data-view=list] .shelf-line{display:none}
+:root .archive-shelf[data-view=list] .shelf-dossier{flex-direction:row;align-items:center;gap:.45rem;min-height:2rem;
+  padding:.26rem .4rem;border:1px solid transparent;border-radius:.35rem;text-align:left;font-size:.82rem;line-height:1.24}
+.archive-shelf[data-view=list] .shelf-dossier:hover{background:var(--row-hover);border-color:var(--muted)}
+.archive-shelf[data-view=list] .shelf-list-icon{flex:none;color:var(--muted)}
 .archive-shelf[data-view=list] .shelf-label{flex:1}
-.archive-shelf[data-view=list] .shelf-title{display:block;min-width:0;margin:0;font-size:.77rem;line-height:1.5rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:unset}
+.archive-shelf[data-view=list] .shelf-title{display:block;min-width:0;margin:0;font:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:unset}
 .archive-shelf[data-view=list] .shelf-attribution{text-align:left;margin-top:0}
 :root .archive-shelf[data-view=list] .shelf-dossier[data-delegated-archive=true]{height:auto;min-height:2.75rem;padding-block:.25rem}
 .archive-shelf[data-view=list] .shelf-dossier[data-delegated-archive=true] .shelf-title{line-height:1.1rem}
 .archive-shelf[data-view=list] .shelf-size{display:block;flex:none;color:var(--muted);font-size:.66rem;font-variant-numeric:tabular-nums}
-/* On a coarse pointer the switch and the list's rows are finger-sized (1055, as look-touch.css does for the look switches). */
-@media (pointer:coarse){
-  :root .shelf-views .shelf-view{height:2.75rem;min-height:44px;min-width:44px;padding:0 .8rem;font-size:.8rem}
-  :root .archive-shelf[data-view=list] .shelf-dossier{height:2.75rem;min-height:44px}
-  .archive-shelf[data-view=list] .shelf-title{line-height:2.75rem}
+@media (pointer:coarse),(max-width:760px){
+  .archive-view-menu .wh-cadence{min-height:44px;padding-block:4px}
+  :root .archive-shelf[data-view=list] .shelf-dossier{min-height:44px}
   :root .archive-shelf-more{min-height:44px}
 }
 
 /*1053: the feed’s New/count mark, quiet on the replica in either view. */
 .shelf-new{flex:none;color:var(--highlight-text);font-size:.7rem;font-weight:700;white-space:nowrap}
 
-.archive-trash{margin:.55rem 0 0;border-top:1px solid var(--line)}
-.archive-shelf-head[hidden]~.archive-trash{margin-top:0;border-top:0}
-.archive-trash>summary{display:flex;align-items:center;gap:.32rem;min-height:2rem;padding:0 .2rem;color:var(--muted);
-  list-style:none;font-size:.8rem;font-weight:600;cursor:pointer;border-radius:.35rem;-webkit-tap-highlight-color:transparent}
-.archive-trash>summary::-webkit-details-marker{display:none}
-.archive-trash>summary:hover{color:var(--ink)}
-.archive-trash>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.archive-trash[open]>summary>svg{transform:rotate(90deg)}
-.archive-trash>summary>.archive-shelf-count{font-weight:400}
 .archive-trash-rows{margin:0;padding:0;list-style:none}
 .archive-trash-rows li{display:flex;align-items:center;gap:.35rem;padding:.28rem .35rem .28rem .65rem;
   font-size:.78rem;color:var(--muted)}
@@ -99,7 +83,7 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 .archive-trash-rows .message-retracted{font-size:.72rem;white-space:nowrap}
 .archive-trash-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .archive-trash>.archive-shelf-notice{margin:.2rem .35rem .35rem 1.35rem}
-@media (pointer:coarse),(max-width:760px){.archive-trash>summary,.archive-trash-rows li{min-height:44px}}
+@media (pointer:coarse),(max-width:760px){.archive-trash-rows li{min-height:44px}}
 
 :root .archive-trash-action,
 :root .shelf-menu{border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;border-radius:.35rem;-webkit-tap-highlight-color:transparent}

@@ -47,10 +47,10 @@ is not read. A sent message's images in the Reader keep their Open button;
 its read does not take a turn, so it can still meet a busy refusal while
 thumbnails load.
 
-A sent message's images also show as thumbnails in its card on the topic
-page and in a dossier, read in the same turns but behind every other read,
-so a composer's thumbnails never wait for a topic's cards, and only once the
-card is drawn near the window (docs/topic-reading.md, "Images in a card").
+Pictures also show in the message's card once it comes near the window.
+Pictures from people use the available width, and agents' pictures use small
+squares. These reads queue behind the composer's. See
+[Images in a card](topic-reading.md#images-in-a-card-474) for the layout.
 
 A narrower row, on a phone, shows no thumbnail. Beside one, the row's words
 would have so little room that their lines change as Check confirmation or
@@ -61,7 +61,10 @@ finger; without one, the row lays out as it did before thumbnails.
 
 A message image opens in a floating window on a desktop with a fine pointer.
 This works from a message or its Reader, a cover, Files, and an agent’s Outputs.
-A phone or coarse pointer opens the full-screen image page. Command-click,
+A phone or coarse pointer opens the full-screen image page. The image canvas
+spans the viewport with the title and actions above it. **Actual size**
+appears if the picture was scaled to fit. Scroll the picture to see the rest,
+and choose **Fit** to see the whole picture again. Command-click,
 Ctrl-click, Shift-click, Option-click, and middle-click open that page in a
 new tab. The image address
 names its attachment and message, which the viewer checks before showing bytes.
@@ -69,10 +72,20 @@ A picture inside an active composer sheet opens in a new tab, leaving the
 composer open with its writing.
 
 Click the window’s header to fold or unfold it. Drag the header to move it and
-drag the lower-right grip to resize it. A press raises the window, and the page
-remembers its size, position and fold. Double-click the picture or use the
-footer’s **Fit** button to show it at actual size. Drag the picture at actual
-size to pan it. **Open message** returns to its source.
+drag the lower-right grip to change its width and height independently.
+A press raises the window, and the page
+remembers its size, position and fold. Double-click the picture to switch
+between **Fit** (0) and **Screen size** (1). Drag a zoomed picture to pan it.
+Use + or − to zoom. Choose **Fit** to see the whole picture. Choose it again
+to fit the picture in a window that fills the available viewport. The height
+button restores the previous window size.
+
+**Copy image** puts a PNG on the clipboard. On an agent’s public picture,
+**Ask for update** posts a reply naming the picture and asking its author
+for a new drawing. The window closes when the reply is confirmed. Reopen
+the image in this browser to see waiting dots while the request is open.
+The **⋯** menu includes these actions, copying the link, downloading,
+opening a new tab and returning to the source with **Open message**.
 
 Notebook cards expand their images in place. Pictures being added to writing
 can still open in a separate tab. In `#img`, pressing the row’s words or using

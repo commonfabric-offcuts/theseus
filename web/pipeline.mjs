@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { literalLinkNodes } from './message-format.mjs';
 // The pipeline page, an item's record, the steer menu, the one-line add at the top
@@ -10,7 +11,6 @@ import { agentColor } from './author-colors.mjs';
 import { isBusy, unconfirmed } from './api.mjs';
 import { shell } from './in-place-navigation.mjs';
 import { clock, datedTime, shownTime } from './times.mjs';
-import { workNote } from './topic-state.mjs';
 import { glyph as menuGlyph } from './glyphs.mjs';
 import {
   BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, landingPathWords, listWords, missedWords,
@@ -37,7 +37,7 @@ function el(tag, attrs, ...kids) {
   node.append(...kids.flat().filter(present));
   return node;
 }
-const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), title: datedTime(ms), 'data-ms': String(ms), text: shownTime(ms, now) });
+const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), 'data-ms': String(ms), text: shownTime(ms, now) });
 
 function landingPath(piece, pipeline, workspace, now) {
   const words = landingPathWords(piece, pipeline, now);
@@ -62,12 +62,42 @@ function who(id, reader) {
 function safeColor(id) { try { return agentColor(id); } catch { return 'olive'; } }
 
 const SECTION_ORDER = ['now', 'next', 'later', 'candidates'];
+const SECTION_TABS = [...SECTION_ORDER, 'all'];
+const SECTION_LABELS = { now: 'Now', next: 'Next', later: 'Later', candidates: 'Candidates', all: 'All' };
+const BOARD_ITEM_HASH = /^#pipeline-item-([1-9][0-9]{0,8})$/;
+const boardItemHref = (workspace, number) => `${pipelineHref(workspace)}#pipeline-item-${number}`;
+
+function keepTabInView(list, tab) {
+  if (list.scrollWidth <= list.clientWidth) return;
+  const edge = list.getBoundingClientRect(), button = tab.getBoundingClientRect();
+  const right = edge.right - (.18 * list.clientWidth);
+  if (button.left < edge.left) list.scrollLeft += button.left - edge.left;
+  else if (button.right > right) list.scrollLeft += button.right - right;
+}
 
 export class PipelinePage {
   constructor({ host, header, reader, instanceId, workspace, item = null, read, send }) {
     Object.assign(this, { host, header, reader, instanceId, workspace, itemNumber: item, read, send });
     this.open = new Set(); this.closed = new Set(); this.menu = null; this.confirming = null; this.asiding = null; this.errors = new Map();
     this.answer = null; this.serial = 0; this.editing = false; this.chain = Promise.resolve();
+    this.sectionStorageKey = `pipeline-section:${JSON.stringify([instanceId, workspace])}`;
+    this.sectionTab = this.savedSection();
+    if (item === null) {
+      this.readItemHash();
+      globalThis.addEventListener?.('hashchange', () => {
+        if (!this.host.isConnected || !this.answer?.pipeline?.enabled) return;
+        this.readItemHash();
+        if (this.revealNumber === null) return;
+        this.selectSectionForReveal();
+        this.paint();
+        this.revealItem();
+      });
+      globalThis.addEventListener?.('pageshow', event => {
+        if (!event.persisted || !this.host.isConnected || !this.answer?.pipeline?.enabled) return;
+        const section = this.savedSection();
+        if (section !== this.sectionTab) this.selectSection(section, { focus: false });
+      });
+    }
     // A busy Theseus (item 192): the Try again per place whose act it was too busy to
     // take; the read that did not go through, kept until a read is shown ({ key, busy }:
     // the place whose act that read followed, or null, and whether Theseus was too busy
@@ -138,11 +168,18 @@ export class PipelinePage {
     }
     this.missed = null; this.shownAt = serial;
     if (!this.unshown()) this.sent.clear();
-    if (this.itemNumber !== null) this.record = answer; else this.answer = answer;
+    if (this.itemNumber !== null) {
+      if (!this.record && this.sectionTab !== 'all') this.rememberSection(answer.item.section);
+      this.record = answer;
+    } else {
+      this.answer = answer;
+      this.selectSectionForReveal();
+    }
     if (this.pendingReleaseChoice?.operation_id === answer.facts?.release_options?.selected?.operation_id) {
       this.pendingReleaseChoice = null;
     }
     this.paint();
+    this.revealItem();
     return true;
   }
 
@@ -161,6 +198,151 @@ export class PipelinePage {
 
   // The page's last act saved after the read it shows began.
   unshown() { return this.savedAt !== null && this.savedAt >= this.shownAt; }
+
+  savedSection() {
+    try {
+      const value = globalThis.localStorage?.getItem(this.sectionStorageKey);
+      if (SECTION_TABS.includes(value)) return value;
+    } catch { /* Browsing may have storage disabled. */ }
+    return 'now';
+  }
+
+  rememberSection(name) {
+    if (SECTION_TABS.includes(name)) {
+      try { globalThis.localStorage?.setItem(this.sectionStorageKey, name); }
+      catch { /* The current view still works without storage. */ }
+    }
+    return name;
+  }
+
+  selectSection(name, { focus = true } = {}) {
+    if (this.sectionTab !== name) {
+      this.sectionTab = this.rememberSection(name);
+      this.menu = null;
+      this.paint();
+    }
+    if (focus) this.host.querySelector(`#pl-tab-${name}`)?.focus({ preventScroll: true });
+  }
+
+  sectionTabs(words, counts) {
+    const list = el('div', { class: 'pl-tab-list', role: 'tablist', 'aria-label': 'Pipeline sections', 'data-key': 'pipeline-tabs',
+      'data-keyboard-focus': this.sectionTabsKeyboard,
+      onpointerdown: () => {
+        this.sectionTabsKeyboard = false;
+        list.removeAttribute('data-keyboard-focus');
+      },
+    });
+    const updateFade = () => list.classList.toggle('pl-tab-fade', list.scrollLeft + list.clientWidth < list.scrollWidth - 1);
+    list.onscroll = updateFade;
+    const buttons = SECTION_TABS.map((name, index) => {
+      const selected = this.sectionTab === name, count = counts[name];
+      return el('button', { class: 'pl-section-tab', type: 'button', id: `pl-tab-${name}`, role: 'tab',
+        'data-role': `tab-${name}`, 'aria-controls': `pl-panel-${name}`, 'aria-selected': String(selected), tabindex: selected ? '0' : '-1',
+        onclick: () => {
+          this.clearItemReveal();
+          this.selectSection(name);
+        },
+        onfocus: event => keepTabInView(list, event.currentTarget),
+        onkeydown: event => {
+          if (event.altKey || event.ctrlKey || event.metaKey) return;
+          const next = {
+            Home: 0, End: SECTION_TABS.length - 1,
+            ArrowRight: (index + 1) % SECTION_TABS.length,
+            ArrowLeft: (index + SECTION_TABS.length - 1) % SECTION_TABS.length,
+          }[event.key];
+          const move = Number.isInteger(next);
+          if (!move && event.key !== 'Enter' && event.key !== ' ') return;
+          // WebKit can keep pointer focus styling after a script focuses the next tab.
+          this.sectionTabsKeyboard = true;
+          list.setAttribute('data-keyboard-focus', '');
+          if (move) {
+            event.preventDefault();
+            buttons[next].focus({ preventScroll: true });
+          }
+        },
+      }, words[name] ?? SECTION_LABELS[name], count === undefined ? null : el('span', { class: 'pl-tab-count', text: String(count) }));
+    });
+    list.append(...buttons);
+    const previousScroll = this.host.querySelector?.('.pl-tab-list')?.scrollLeft;
+    globalThis.requestAnimationFrame?.(() => {
+      if (!list.isConnected) return;
+      if (previousScroll !== undefined) list.scrollLeft = previousScroll;
+      keepTabInView(list, list.querySelector('[role=tab]:focus') ?? buttons[SECTION_TABS.indexOf(this.sectionTab)]);
+      updateFade();
+    });
+    return el('div', { class: 'pl-section-tabs' }, list);
+  }
+
+  sectionPanel(name, node, empty) {
+    node.id = `pl-panel-${name}`;
+    if (empty) node.append(el('p', { class: 'muted pl-section-empty', text: 'No items.' }));
+    this.showSectionPanel(name, node);
+    node.addEventListener('beforematch', () => this.showSearchMatch(name));
+    return node;
+  }
+
+  showSectionPanel(name, node) {
+    const all = this.sectionTab === 'all';
+    if (all) {
+      node.removeAttribute('role');
+      node.removeAttribute('aria-labelledby');
+    } else {
+      node.setAttribute('role', 'tabpanel');
+      node.setAttribute('aria-labelledby', `pl-tab-${name}`);
+    }
+    const hidden = !all && this.sectionTab !== name;
+    node.hidden = hidden;
+    if (hidden && 'onbeforematch' in node) node.setAttribute('hidden', 'until-found');
+  }
+
+  showSearchMatch(name) {
+    if (this.sectionTab === 'all' || this.sectionTab === name) return;
+    this.sectionTab = this.rememberSection(name);
+    // Keep the matched DOM in place so browser Find can finish revealing its range.
+    for (const section of SECTION_ORDER) this.showSectionPanel(section, this.host.querySelector(`#pl-panel-${section}`));
+    for (const tab of this.host.querySelectorAll('.pl-section-tab')) {
+      const selected = tab.id === `pl-tab-${name}`;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    const list = this.host.querySelector('.pl-tab-list');
+    keepTabInView(list, list.querySelector('[aria-selected=true]'));
+  }
+
+  readItemHash() {
+    const match = BOARD_ITEM_HASH.exec(globalThis.location?.hash ?? '');
+    this.revealNumber = match ? Number(match[1]) : null;
+  }
+
+  clearItemReveal() {
+    this.revealNumber = null;
+    const { history, location } = globalThis;
+    if (history && BOARD_ITEM_HASH.test(location?.hash ?? '')) {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+  }
+
+  selectSectionForReveal() {
+    if (this.revealNumber === null || this.sectionTab === 'all') return;
+    const section = this.findItem(this.revealNumber)?.section;
+    if (SECTION_ORDER.includes(section)) this.sectionTab = this.rememberSection(section);
+  }
+
+  revealItem() {
+    if (this.revealNumber === null || this.revealNumber === undefined) return;
+    const item = this.host.querySelector(`[data-number="${this.revealNumber}"]`);
+    if (!item || item.closest('[hidden]')) return;
+    this.revealNumber = null;
+    const group = item.closest('.pl-group');
+    if (group) {
+      group.open = true;
+      this.open.add(group.dataset.key);
+      this.closed.delete(group.dataset.key);
+    }
+    const title = item.querySelector('.pl-title, a');
+    title?.focus({ preventScroll: true });
+    item.scrollIntoView({ block: 'center' });
+  }
 
   // ---- painting ----------------------------------------------------------------
 
@@ -181,10 +363,17 @@ export class PipelinePage {
     if (focused) {
       const row = this.host.querySelector(`[data-key="${CSS.escape(focused)}"]`);
       const target = row && (focusedRole ? row.querySelector(`[data-role="${CSS.escape(focusedRole)}"]`) : null) || row?.querySelector('a,button');
-      target?.focus({ preventScroll: true });
+      this.restoreFocus(target);
       // What is being typed keeps its caret: a repaint never moves it.
       if (caret && isField(target)) try { target.setSelectionRange(...caret); } catch { /* a field with no caret */ }
     }
+  }
+
+  restoreFocus(target) {
+    if (target?.closest?.('[hidden]') && this.itemNumber === null) {
+      target = this.host.querySelector(`#pl-tab-${this.sectionTab}`);
+    }
+    target?.focus({ preventScroll: true });
   }
 
   // With `inPlace` (the owner's pipeline), the title is a line edited where it stands.
@@ -234,7 +423,7 @@ export class PipelinePage {
         landingPath(piece, pipeline, this.workspace, now),
         el('div', { class: 'pl-head' }, glyph('building'), el('span', { class: 'pl-title', text: `Release ${piece.release_number}, being put together` })),
         el('p', { class: 'pl-meta', text: `${piece.items.length} item${piece.items.length === 1 ? '' : 's'}, combined from their approved pieces:` }),
-        el('ul', { class: 'pl-meta pl-release-items' }, ...piece.items.map(number => el('li', {}, el('span', { class: 'pl-num', text: String(number) }), ' ',
+        el('ul', { class: 'pl-meta pl-release-items' }, ...piece.items.map(number => el('li', { 'data-number': String(number) }, el('span', { class: 'pl-num', text: String(number) }), ' ',
           el('a', { href: pipelineHref(this.workspace, number), text: piece.titles?.[String(number)] ?? byNumber.get(number)?.title ?? '' }),
           ...(byNumber.get(number) ? this.origin(byNumber.get(number)) : [])))),
         this.stageBox(piece, pipeline, now, false))));
@@ -279,23 +468,31 @@ export class PipelinePage {
     const inPiece = new Set(pieces.flatMap(piece => piece.items).concat(answer.release_piece?.items ?? []));
     const nowRows = sections.now.filter(item => !inPiece.has(item.number));
     // Each section opens with its one line: a title and Return adds an item there.
-    page.push(section(words.now ?? 'Now', sized ? 'Being built, and what is planned for this release.' : 'Being prepared, soonest first.',
+    const nowCount = nowRows.length + pieces.reduce((count, piece) => count + piece.items.length, 0);
+    page.push(this.sectionTabs(words, {
+      now: nowCount, next: sections.next.length, later: sections.later.length, candidates: sections.candidates.length,
+    }));
+    const tabs = [];
+    tabs.push(this.sectionPanel('now', section(words.now ?? SECTION_LABELS.now, sized ? 'Being built, and what is planned for this release.' : 'Being prepared, soonest first.',
       this.addLine(pipeline, 'now'),
       ...pieces.map((piece, index) => this.pieceCard(piece, byNumber, pipeline, now, index === 0)),
       nowRows.length && pieces.length ? el('p', { class: 'muted pl-planned', text: 'Planned for this release, not started yet' }) : null,
-      nowRows.length ? this.rows(nowRows, pipeline, now) : null));
+      nowRows.length ? this.rows(nowRows, pipeline, now) : null), nowCount === 0));
     const coordinator = pipeline.coordinator ? sentenceName(pipeline.coordinator === this.reader ? 'you' : pipeline.coordinator) : 'The owner';
-    page.push(section(words.next ?? 'Next', sized ? `The release after Now. ${coordinator} order${pipeline.coordinator === this.reader ? '' : 's'} it; steer with ⋯.` : 'Not started; steer with ⋯.',
-      this.addLine(pipeline, 'next'), sections.next.length ? this.rows(sections.next, pipeline, now) : null));
-    page.push(section(words.later ?? 'Later', null, this.addLine(pipeline, 'later'), sections.later.length ? this.rows(sections.later, pipeline, now) : null));
+    tabs.push(this.sectionPanel('next', section(words.next ?? SECTION_LABELS.next, sized ? `The release after Now. ${coordinator} order${pipeline.coordinator === this.reader ? '' : 's'} it; steer with ⋯.` : 'Not started; steer with ⋯.',
+      this.addLine(pipeline, 'next'), sections.next.length ? this.rows(sections.next, pipeline, now) : null), !sections.next.length));
+    tabs.push(this.sectionPanel('later', section(words.later ?? SECTION_LABELS.later, null,
+      this.addLine(pipeline, 'later'), sections.later.length ? this.rows(sections.later, pipeline, now) : null), !sections.later.length));
     const groups = [...new Set(sections.candidates.map(item => item.candidate_group))];
-    page.push(section(words.candidates ?? 'Candidates', 'Not ordered yet.', this.addLine(pipeline, 'candidates'), ...groups.map(group => {
+    tabs.push(this.sectionPanel('candidates', section(words.candidates ?? SECTION_LABELS.candidates, 'Not ordered yet.', this.addLine(pipeline, 'candidates'), ...groups.map(group => {
       const items = sections.candidates.filter(item => item.candidate_group === group);
       const key = `group:${group}`;
       const asked = items.some(item => item.glyph === 'decide');
       return el('details', { class: 'pl-group', 'data-key': key, open: this.open.has(key) || (asked && !this.closed.has(key)) },
         el('summary', {}, sentenceName(group || 'Ungrouped'), el('span', { class: 'muted', text: ` · ${items.length}` })), this.rows(items, pipeline, now));
-    })));
+    })), !sections.candidates.length));
+    const allSelected = this.sectionTab === 'all';
+    page.push(el('div', { id: 'pl-panel-all', role: allSelected ? 'tabpanel' : null, 'aria-labelledby': allSelected ? 'pl-tab-all' : null }, ...tabs));
     page.push(this.stagesSection(pipeline));
     page.push(this.timesSection(answer, pipeline));
     page.push(this.shippedSection(answer, pipeline, now));
@@ -318,7 +515,7 @@ export class PipelinePage {
       const known = byNumber.get(number);
       const item = known ?? { number, title: piece.titles?.[String(number)] ?? '', glyph: 'building', sources: null, raised_by: null, raised_note: '', size: null, asks: [] };
       const ring = index === 0 && piece.topic?.work?.observed
-        ? el('span', { class: 'topic-work', 'aria-hidden': 'true', title: workNote(piece.topic.work, this.reader) }) : null;
+        ? el('span', { class: 'topic-work', 'aria-hidden': 'true' }) : null;
       // Each item being built keeps its own ⋯ (9.1.3, D3): Open its record, Set aside to Later… (183) when the server would
       // take it from this reader, and Drop…, which asks first.
       const key = `item:${number}`;
@@ -354,7 +551,7 @@ export class PipelinePage {
       ...piece.ahead.map(name => ['ahead', name, 'Not reached yet']),
     ];
     box.append(el('ol', { class: 'pl-stages', 'aria-label': 'Stages' }, ...chips.map(([kind, words, title], index) => el('li', {},
-      el('span', { class: `pl-chip ${kind}`, title, 'aria-current': kind === 'now' ? 'step' : null, text: words }),
+      el('span', { class: `pl-chip ${kind}`, 'aria-description': title, 'aria-current': kind === 'now' ? 'step' : null, text: words }),
       index < chips.length - 1 ? el('span', { class: 'pl-sep', 'aria-hidden': 'true', text: '›' }) : null))));
     const line = stageLine(stage, now);
     const current = el('p', { class: 'pl-current' }, el('strong', { text: line.name }), ` ${line.since} · ${line.soFar}`);
@@ -384,7 +581,7 @@ export class PipelinePage {
   }
 
   head(item, glyphKind, extra) {
-    const words = el('span', { class: 'pl-words' }, el('a', { class: 'pl-title', href: pipelineHref(this.workspace, item.number), title: item.description || null, text: item.title }));
+    const words = el('span', { class: 'pl-words' }, el('a', { class: 'pl-title', href: pipelineHref(this.workspace, item.number), text: item.title }));
     if (glyphKind === 'decide' || item.glyph === 'decide') words.append(el('span', { class: 'topic-state mine', 'data-state': 'waiting', text: 'Waiting on you' }));
     if (extra) words.append('⁠', extra);
     return el('div', { class: 'pl-head' }, glyph(glyphKind ?? item.glyph), el('span', { class: 'pl-num', text: String(item.number) }), words);
@@ -402,7 +599,7 @@ export class PipelinePage {
   origin(item) {
     if (!item.sources) return [];
     const runs = sourceRuns(item.sources, this.reader);
-    const linked = runs.parts.map(part => part.message ? el('a', { href: topicHref(part.message.topic_id), title: `Open ${part.message.topic_title}`, text: part.text }) : part.text);
+    const linked = runs.parts.map(part => part.message ? el('a', { href: topicHref(part.message.topic_id), text: part.text }) : part.text);
     const nodes = [];
     if (!runs.parts.length) return nodes;
     if (!runs.folds) nodes.push(el('p', { class: 'pl-origin' }, el('span', { class: 'sr-only', text: 'Where this came from: ' }), 'From ', ...linked));
@@ -618,7 +815,7 @@ export class PipelinePage {
       if (role === false) return;
       const scope = `[data-key="${CSS.escape(key)}"]`;
       const target = (role ? this.host.querySelector(`${scope} [data-role="${CSS.escape(role)}"]`) : null) ?? this.host.querySelector(`${scope} a, ${scope} button`);
-      target?.focus({ preventScroll: true });
+      this.restoreFocus(target);
     };
     this.chain = this.chain.then(run, run);
     return this.chain;
@@ -762,9 +959,9 @@ export class PipelinePage {
     const stages = pipeline.stages, owner = sentenceName(pipeline.owner === this.reader ? 'you' : pipeline.owner), mine = pipeline.you_own;
     const list = el('ol', { class: 'pl-stagedefs pl-stage-lines', 'aria-label': 'Change stages' }, ...stages.map((stage, index) => {
       const id = stage.stage_id, key = `stage:${id}`, name = stage.name || `stage ${index + 1}`;
-      const chip = (role, words, pressed, title, change) => el('button', { type: 'button', class: 'pl-pick', 'data-role': role, 'aria-pressed': pressed ? 'true' : 'false', title, text: words,
+      const chip = (role, words, pressed, title, change) => el('button', { type: 'button', class: 'pl-pick', 'data-role': role, 'aria-pressed': pressed ? 'true' : 'false', 'aria-description': title, text: words,
         onclick: () => { if (change) this.stageAct(id, change, role); } });
-      const move = (role, words, label, change, saved) => el('button', { type: 'button', class: 'pl-stage-move', 'data-role': role, 'aria-label': label, title: label, text: words,
+      const move = (role, words, label, change, saved) => el('button', { type: 'button', class: 'pl-stage-move', 'data-role': role, 'aria-label': label, text: words,
         onclick: () => this.stageAct(id, change, role, saved) });
       // Where the missed read's line says the change is saved (missedLine), its quiet Saved does not say it again.
       const note = this.stageNote?.id === id && !this.missedSaidAt(key) ? el('p', { class: 'pl-stage-note muted', role: 'status', text: this.stageNote.text }) : null;
@@ -781,7 +978,7 @@ export class PipelinePage {
             mine ? chip('gate-owner', `${owner === 'You' ? 'Your' : `${owner}’s`} word`, !!stage.gate?.owner,
               stage.gate?.owner ? `Only ${owner === 'You' ? 'you move' : `${owner} moves`} an item past this stage. Tap to let it pass without.` : `Tap so that only ${owner === 'You' ? 'you move' : `${owner} moves`} an item past this stage.`,
               list => { const gate = stageIn(list, id).gate; gate.owner = !gate.owner; })
-              : stage.gate?.owner ? el('span', { class: 'pl-word muted', 'data-role': 'gate-owner', title: `Only ${owner} moves an item past this stage, and only ${owner} changes that.`, text: `${owner}’s word` }) : null,
+              : stage.gate?.owner ? el('span', { class: 'pl-word muted', 'data-role': 'gate-owner', 'aria-description': `Only ${owner} moves an item past this stage, and only ${owner} changes that.`, text: `${owner}’s word` }) : null,
             this.stageField(stage, 'checks', { 'aria-label': `Who or what checks ${name}`, placeholder: 'Checked by…', maxlength: '1000' }),
             el('span', { class: 'pl-stage-moves' },
               index ? move('stage-up', '↑', `Move ${name} up`, list => { list.splice(index - 1, 0, list.splice(index, 1)[0]); }) : null,
@@ -953,7 +1150,7 @@ export class PipelinePage {
       panel.append(el('div', { class: 'pl-sizes', role: 'group', 'aria-label': `Size of ${number}` }, el('span', { class: 'muted', text: 'Size' }),
         ...['small', 'medium', 'large'].map(size => el('button', {
           type: 'button', class: 'pl-size', 'data-role': `size-${size}`, 'aria-pressed': item.size === size ? 'true' : 'false', 'aria-label': SIZE_WORDS[size],
-          title: item.size === size ? `${SIZE_WORDS[size]}. Tap again for no size.` : SIZE_WORDS[size], text: size[0].toUpperCase(),
+          text: size[0].toUpperCase(),
           onclick: () => this.act(key, () => this.edit(number, { size: item.size === size ? null : size }), `size-${size}`),
         }))));
     }
@@ -961,7 +1158,7 @@ export class PipelinePage {
       panel.append(el('div', { class: 'pl-sizes' }, el('span', { class: 'muted', text: 'Forecast' }),
         el('button', { type: 'button', class: 'pl-size pl-work-kind', 'data-role': 'hands-on',
           'aria-pressed': String(Boolean(item.hands_on)), text: 'Hands-on',
-          title: 'Use the size estimate for work without a code landing',
+          'aria-description': 'Use the size estimate for work without a code landing',
           onclick: () => this.act(key, () => this.edit(number, { hands_on: !this.current(number)?.hands_on }), 'hands-on'),
         })));
     }
@@ -1017,8 +1214,7 @@ export class PipelinePage {
   // The owner's title, edited where it stands in the page header: Return or blur saves it,
   // Escape saves too. The same element stays across repaints, so typing is never lost.
   titleInPlace(pipeline) {
-    const field = this.titleField ??= el('input', { type: 'text', class: 'pl-title-input', 'aria-label': 'Pipeline title', title: 'Return or Escape saves',
-      autocomplete: 'off', enterkeyhint: 'done', maxlength: '200', spellcheck: 'true' });
+    const field = this.titleField ??= el('input', { type: 'text', class: 'pl-title-input', 'aria-label': 'Pipeline title', autocomplete: 'off', enterkeyhint: 'done', maxlength: '200', spellcheck: 'true' });
     field.oninput = () => { this.titleDraft = field.value; this.settingsNote = null; };
     field.onblur = () => this.saveTitle();
     field.onkeydown = event => {
@@ -1053,7 +1249,7 @@ export class PipelinePage {
   settingsLine(pipeline) {
     return el('div', { class: 'pl-settings', 'data-key': 'settings' },
       el('button', { type: 'button', class: 'pl-pick', 'data-role': 'sized', 'aria-pressed': pipeline.sized ? 'true' : 'false',
-        title: pipeline.sized ? 'Items can be small, medium or large. Tap to stop sizing them.' : 'Tap so that items can be small, medium or large.',
+        'aria-description': pipeline.sized ? 'Items can be small, medium or large. Tap to stop sizing them.' : 'Tap so that items can be small, medium or large.',
         text: 'Sized S · M · L',
         onclick: () => this.act('settings', async () => {
           const now = this.answer.pipeline;
@@ -1069,7 +1265,7 @@ export class PipelinePage {
   paintRecord(now) {
     const answer = this.record, item = answer.item, pipeline = answer.pipeline;
     this.paintHeader(`${answer.workspace_title} · ${pipeline.title}`, `${item.number}. ${item.title}`, item.description);
-    const page = [el('p', {}, el('a', { href: pipelineHref(this.workspace), text: `← ${pipeline.title}` }))];
+    const page = [el('p', {}, el('a', { href: boardItemHref(this.workspace, item.number), text: `← ${pipeline.title}` }))];
     const status = item.shipped ? (item.shipped.release ? `Shipped in release ${item.shipped.release}, ${shownTime(item.shipped.deployed_ms, now)}.`
       : item.shipped.note ? `Shipped ${item.shipped.note}.` : `Done ${shownTime(item.shipped.done_ms, now)}.`)
       : item.section === 'dropped' ? 'Dropped. Kept with its number, so it can come back.' : `In ${pipeline.section_words?.[item.section] ?? item.section}.`;
@@ -1128,7 +1324,7 @@ export function titleLine({ key, value = '', label, hint, placeholder = 'Add an 
 
 function glyph(kind) {
   const [mark, words] = glyphWords(kind);
-  return el('span', { class: 'pl-glyph', 'data-glyph': kind, role: 'img', 'aria-label': words, title: words, text: mark });
+  return el('span', { class: 'pl-glyph', 'data-glyph': kind, role: 'img', 'aria-label': words, text: mark });
 }
 
 function section(title, note, ...kids) {
@@ -1177,10 +1373,10 @@ export class PipelineRow {
     this.on = !!row;
     this.section.hidden = !row;
     if (!row) { this.host.replaceChildren(); return true; }
-    const link = el('a', { class: 'nav-item', href: pipelineHref(this.workspace), 'aria-current': this.current ? 'page' : null }, row.title);
+    const link = el('a', { class: 'nav-item', 'aria-current': this.current ? 'page' : null }, row.title);
+    railLink(link, pipelineHref(this.workspace));
     if (row.asks) link.append(el('span', { class: 'topic-state mine', 'data-state': 'waiting', text: 'Waiting on you' }));
     if (row.work?.observed) {
-      link.title = workNote(row.work, this.reader);
       link.append(el('span', { class: 'topic-work', 'aria-hidden': 'true' }), el('span', { class: 'sr-only', text: ` · ${link.title}` }));
     }
     this.host.replaceChildren(link);

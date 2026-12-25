@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SeatAddition, seatWords } from '../web/headless-seat.mjs';
+import { seatModels } from '../web/seat-journal.mjs';
 
 const bootstrap = { instance_id: 'seat-fixture', actor: 'owner', authority: { authority_id: 'a1', authority_epoch: 'e1' } };
 const workspace = { id: 'w1', version: 4 };
@@ -55,7 +56,10 @@ test('a lost answer reloads the same request and checks its operation before an 
 
 test('seat settings and the single template stay bound across an unconfirmed Add', async () => {
   const template = { id: 'template-' + '1'.repeat(64), model: 'gpt-6.2-sol', reasoning_effort: 'high' };
-  const choices = { model: 'gpt-6.1-terra', reasoning_effort: 'xhigh' };
+  assert.deepEqual([...seatModels], [
+    ['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'], ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+  ]);
+  const choices = { model: 'gpt-6.3-astra', reasoning_effort: 'xhigh' };
   const first = setup(() => { throw Error('lost reply'); });
   first.owner.templates = { available: true, items: [template] };
   await first.owner.load();

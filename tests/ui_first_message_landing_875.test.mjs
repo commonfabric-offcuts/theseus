@@ -63,16 +63,17 @@ test('875 full first-message landing keeps the earlier row closed and shows the 
   assert.deepEqual(f.visible(), newest);
   assert.equal(f.earlier().querySelector('.stack-earlier-words').textContent, '6 earlier replies');
   assert.equal(f.earlier().querySelector('.stack-fresh').textContent, ' · 1 new', 'the visible first message is not counted as hidden new');
-  assert.equal(f.earlier().title, 'Show all 6, for this visit');
+  assert.equal(f.earlier().getAttribute('title'), null);
   f.draw(); f.land(); assert.deepEqual(f.visible(), newest, 'a repeated landing and redraw do not expand the row');
 });
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
-const landingSource = app.slice(app.indexOf('function revealLanding('), app.indexOf('// The header New act'));
+const landingSource = app.slice(app.indexOf('function coveredLanding('), app.indexOf('function dossierSection(')) +
+  app.slice(app.indexOf('function revealLanding('), app.indexOf('// The header New act'));
 test('875 actual starred rail handler and app landing draw newest seven and the earlier-replies row', async () => {
   const f = fixture(); let result, requested, scope;
   const stackFeed = Object.assign(Object.create(StackFeed.prototype), { list: f.list });
-  const context = vm.createContext({ desktopTopicBar: null, entries, reveal, opened, stackFeed, $: () => f.list, releaseTopArrivals() {},
+  const context = vm.createContext({ desktopTopicBar: null, singleDossier: null, messageEntries: f.cards, entries, reveal, opened, stackFeed, $: () => f.list, releaseTopArrivals() {},
     windowReadSerial: 0, messageWindows: null, anchorHold: null, rememberListAnchor() {}, listAccessEpoch: 1,
     registry: { generation: 1, disposed: false, cleanup: { foreground: () => ({ read: work => work({}), release() {} }) } },
     retired: false, topicUnavailable: false, topic: { id: 'isolated-topic' }, windowTargets: new Set(),
@@ -132,7 +133,7 @@ test('875 pressing the remaining earlier row opens it and targets the first hidd
 test('875 one hidden reply uses singular words and an eight-message dossier keeps no empty row', () => {
   const nine = fixture(9); nine.land();
   assert.equal(nine.earlier()?.querySelector('.stack-earlier-words').textContent, '1 earlier reply');
-  assert.equal(nine.earlier().title, 'Show it, for this visit');
+  assert.equal(nine.earlier().getAttribute('title'), null);
   for (const count of [7, 8]) {
     const f = fixture(count); f.land(); assert.equal(f.earlier(), null);
     assert.equal(f.section().dataset.headOpen, 'true');

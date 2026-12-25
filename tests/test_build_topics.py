@@ -108,7 +108,7 @@ class BuildTopicsCase(PipelineCase):
         self.assertEqual(row, {key: listed[key] for key in row})
         self.committed(self.on(enabled=False))
         without_build = self.store.view("owner", "workspace_counts", {"workspace_ids": ["w1"]})["items"][0]
-        self.assertEqual(without_build["build"], {"unread": 0, "addressed": 0})
+        self.assertEqual(without_build["build"], {"unread": 0, "addressed": 0, "needs_you": 0})
         self.assertEqual(without_build["unread"], row["unread"])
 
     def test_human_topic_stays_in_the_sidebar_when_an_agent_links_finishes_and_reuses_it(self):
@@ -154,7 +154,7 @@ class BuildTopicsCase(PipelineCase):
         answer = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
         self.assertEqual([item["id"] for item in answer["items"]], ["t1"])
         self.assertEqual([item["id"] for item in answer["building"]], ["t1"])
-        self.assertEqual(answer["builds"], {"unread": 0, "addressed": 0})
+        self.assertEqual(answer["builds"], {"unread": 0, "addressed": 0, "needs_you": 0})
         self.assertEqual(self.build_count(), answer["builds"])
         ordinary = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": False})
         human = next(item for item in ordinary["items"] if item["id"] == "human")
@@ -199,7 +199,7 @@ class BuildTopicsCase(PipelineCase):
         self.assertEqual((topic["creator_id"], topic["kind"], topic["build"]), ("owner", "conversation", False))
         self.assertNotIn(conversation, self.ids(build=False), "Conversation retains its separate row")
         self.assertNotIn(conversation, self.ids(build=True))
-        self.assertEqual(self.build_count(), {"unread": 0, "addressed": 0})
+        self.assertEqual(self.build_count(), {"unread": 0, "addressed": 0, "needs_you": 0})
 
     def test_a_build_topic_ready_for_review_stays_apart_until_done_then_is_in_the_done_list(self):
         self.topic("t2", "Plain talk")
@@ -260,24 +260,24 @@ class BuildTopicsCase(PipelineCase):
                   reply_without_quote="The fixture checks the reply's recipient.")
         self.post("Plain words", topic="t2")
         item = next(item for item in self.store.view("owner", "workspaces", {})["items"] if item["id"] == "w1")
-        self.assertEqual(item["build"], {"unread": 2, "addressed": 1}, "the named Tell and the reply to the reader")
+        self.assertEqual(item["build"], {"unread": 2, "addressed": 1, "needs_you": 1}, "the named Tell and the reply to the reader")
         self.assertEqual(item["unread"], 3, "also count the unaddressed post in the reader's ordinary topic")
         # The right rail's list carries the same, for all the open Build topics, not only its page.
         answer = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
-        self.assertEqual((len(answer["items"]), answer["builds"]), (1, {"unread": 2, "addressed": 1}))
+        self.assertEqual((len(answer["items"]), answer["builds"]), (1, {"unread": 2, "addressed": 1, "needs_you": 1}))
         self.assertNotIn("builds", self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": False}), "the outline's list counts its own rows")
         # Each reader their own: agent-b was sent nothing.
         self.assertEqual(self.build_count("agent-b")["addressed"], 0)
         # Done, the topic is in the outline's Done list, and its messages are no Build topic's.
         self.say("t1", state="done")
-        self.assertEqual(self.build_count(), {"unread": 1, "addressed": 0}, "only the other Build topic's")
+        self.assertEqual(self.build_count(), {"unread": 1, "addressed": 0, "needs_you": 0}, "only the other Build topic's")
         self.say("t1", state="active")
-        self.assertEqual(self.build_count(), {"unread": 2, "addressed": 1}, "reopened, they are again")
+        self.assertEqual(self.build_count(), {"unread": 2, "addressed": 1, "needs_you": 1}, "reopened, they are again")
         self.committed(self.on(enabled=False))
-        self.assertEqual(self.build_count(), {"unread": 0, "addressed": 0}, "off, no topic is a Build topic")
+        self.assertEqual(self.build_count(), {"unread": 0, "addressed": 0, "needs_you": 0}, "off, no topic is a Build topic")
         self.committed(self.on())
         self.say("t1", archived=True)
-        self.assertEqual(self.build_count(), {"unread": 1, "addressed": 0}, "archived, it is under Archived")
+        self.assertEqual(self.build_count(), {"unread": 1, "addressed": 0, "needs_you": 0}, "archived, it is under Archived")
 
     def test_an_outcome_without_a_pipeline_lists_its_topics_as_before(self):
         self.committed(self.start(numbers=(1,), topic="t1"))
@@ -335,7 +335,7 @@ class BuildTopicsCase(PipelineCase):
         # from the page of Build topics it reads, where a quiet topic falls past the first 20.
         self.committed(self.start(numbers=(1,), topic="t1"))
         question = "Which one ships first?"
-        self.post(question, topic="t1", addressees=["owner"], intent="ask",
+        ask = self.post(question, topic="t1", addressees=["owner"], intent="ask",
                   ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                       "actor_id": "owner", "text": question, "options": ["Now 1", "Later"],
                       "default": "Later", "reason": None}]})
@@ -348,11 +348,36 @@ class BuildTopicsCase(PipelineCase):
         self.assertEqual([item["id"] for item in answer["items"]], ["t-2"], "the page holds the newest Build topic alone")
         self.assertEqual([item["id"] for item in answer["building"]], ["t1"], "t1, past the page, is the one being built")
         now = answer["building"][0]
+        self.assertEqual(answer["builds"], {"unread": 1, "addressed": 1, "needs_you": 1})
+        self.assertEqual(now["needs_you"], 1)
+        self.assertEqual(self.build_count()["needs_you"], 1)
+        self.assertEqual(answer["items"][0]["needs_you"], 0)
         self.assertEqual((now["id"], now["unread"], now["addressed"], [ask["actor_id"] for ask in now["asks"]], now["build"]), ("t1", 1, 1, ["owner"], True),
                          "t1, with what its row carries")
+        full = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True})
+        listed = next(item for item in full["items"] if item["id"] == "t1")
+        self.assertEqual(listed["needs_you"], 1)
+        self.assertEqual((listed["home"], listed["aliases"]), (None, []))
+        self.assertEqual((full["building"][0]["home"], full["building"][0]["aliases"]), (None, []))
         later = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1, "cursor": answer["next_cursor"]})
         self.assertEqual([item["id"] for item in later["building"]], ["t1"], "on every page")
         self.assertNotIn("building", self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": False}), "the outline's list has no Now")
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": seq}, target={"topic_id": "t1"}))
+        read = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
+        self.assertEqual(read["builds"], {"unread": 0, "addressed": 0, "needs_you": 1})
+        self.assertEqual(self.build_count(), read["builds"])
+        self.assertEqual(read["building"][0]["needs_you"], 1)
+        # A finished piece can still have a pending Ask on an open topic
+        # outside both the visible page and Now.
+        self.post(question, topic="t-0", addressees=["owner"], intent="ask",
+                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                      "actor_id": "owner", "text": question, "options": ["Now 1", "Later"],
+                      "default": "Later", "reason": None}]})
+        partial = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1})
+        self.assertNotIn("t-0", {item["id"] for item in partial["items"] + partial["building"]})
+        self.assertEqual(partial["builds"], {"unread": 1, "addressed": 1, "needs_you": 2})
+        self.assertEqual(self.build_count(), partial["builds"])
         # A finished piece's topic is no row of Now; a Done topic is the outline's, its piece under way or not.
         self.say("t1", state="done")
         self.assertEqual(self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True})["building"], [])

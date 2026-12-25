@@ -44,8 +44,14 @@ try {
       const receipt = notice.locator('.agent-send-receipt');
       const open = notice.getByRole('link', { name: 'Open ›', exact: true });
       const button = day.getByRole('button', { name: /^(Send|Tell)/ });
-      const send = async words => {
+      const send = async (words, recipients = 'To Builder') => {
         await message.fill(words);
+        const to = day.locator('#inline-writing-to');
+        assert.equal(await to.textContent(), recipients);
+        assert.ok(await to.evaluate(node => node.scrollWidth <= node.clientWidth), variant);
+        if (recipients === 'To Builder and Reviewer') {
+          await page.screenshot({ path: join(output, variant + '-recipients.png') });
+        }
         const response = page.waitForResponse(reply => reply.url().endsWith('/api/command') &&
           reply.request().postDataJSON()?.kind === 'message.send');
         if (phone) await press(button);
@@ -56,17 +62,16 @@ try {
         return answer.result.message_id;
       };
 
-      await message.fill('@Reviewer The fixed recipient cannot change.');
-      await press(button);
-      await notice.getByText('Start with the message text. This form already addresses the agent.', { exact: true }).waitFor();
-      assert.equal(await open.count(), 0, 'an unsuccessful send has no receipt link');
+      assert.equal(await open.count(), 0, 'the receipt stays hidden before sending');
 
-      await send('First receipt has time to read.');
+      // Start the desktop timer with the pointer outside the future receipt.
+      if (!phone) await page.mouse.move(0, 0);
+      const firstWords = '@Reviewer First receipt has time to read.';
+      await send(firstWords, 'To Builder and Reviewer');
       assert.equal(await receipt.locator('.sr-only').textContent(), `Sent to Builder in “${topic}”.`);
       assert.equal(await open.locator('..').textContent(), 'The reply comes back in that dossier. Open ›');
       const layout = await receipt.evaluate(node => {
         const [, destination, reply] = node.children;
-        const [name, title] = destination.querySelectorAll('span');
         const link = reply.querySelector('a');
         const range = document.createRange();
         range.selectNodeContents(reply);
@@ -74,18 +79,15 @@ try {
         return {
           replyOneLine: Math.max(...tops) - Math.min(...tops) < 3,
           wraps: reply.getBoundingClientRect().top > destination.getBoundingClientRect().top + 5,
-          agentVisible: name.scrollWidth <= name.clientWidth,
-          visibleTitle: title.textContent,
-          fullTitle: title.title,
-          titleFits: title.scrollWidth <= title.clientWidth,
+          fullDestination: destination.textContent,
+          lineLimit: getComputedStyle(destination).webkitLineClamp,
+          titleFits: destination.scrollWidth <= destination.clientWidth,
           linkRects: link.getClientRects().length,
           noOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
         };
       });
-      assert.equal(layout.agentVisible, true, variant);
-      assert.equal(layout.fullTitle, topic, variant);
-      assert.match(layout.visibleTitle, /\S…$/u, 'the ellipsis directly follows visible title text');
-      assert.ok(topic.startsWith(layout.visibleTitle.slice(0, -1)), 'the displayed title is a prefix');
+      assert.equal(layout.fullDestination, `Sent to Builder in “${topic}”.`, variant);
+      assert.equal(layout.lineLimit, '2');
       assert.equal(layout.titleFits, true, variant);
       assert.equal(layout.linkRects, 1, variant);
       assert.equal(layout.noOverflow, true, variant);
@@ -106,7 +108,8 @@ try {
       await page.clock.runFor(1400);
       await notice.waitFor({ state: 'hidden' });
 
-      await send('A receipt disappears when writing resumes.');
+      const secondWords = '@Reviewer A receipt disappears when writing resumes.';
+      await send(secondWords, 'To Builder and Reviewer');
       await message.press('a');
       await notice.waitFor({ state: 'hidden' });
       assert.equal(await message.inputValue(), 'a');
@@ -138,6 +141,10 @@ try {
       await sent.waitFor();
       assert.match(await sent.textContent(), /The receipt opens this exact sent message/);
       const records = await fixture.control({ method: 'agent-day-messages' });
+      assert.deepEqual(records.filter(record => [firstWords, secondWords].includes(record.body)), [
+        { body: firstWords, to: ['agent-a', 'agent-b'], reply_to: null, topic: 't1' },
+        { body: secondWords, to: ['agent-a', 'agent-b'], reply_to: null, topic: 't1' },
+      ]);
       assert.deepEqual(records.filter(record => record.body === words),
         [{ body: words, to: ['agent-a'], reply_to: null, topic: 't1' }]);
       await page.screenshot({ path: join(output, variant + '-landed.png') });
@@ -155,16 +162,15 @@ try {
         const rail = page.getByRole('separator', { name: 'Rail width' });
         const railBox = await rail.boundingBox();
         assert.ok(railBox, 'the app rail can resize without a viewport change');
-        const title = receipt.locator('.agent-send-destination > span:last-child');
+        const title = receipt.locator('.agent-send-destination');
         const beforeDrag = await title.textContent();
         await page.mouse.move(railBox.x + railBox.width / 2, railBox.y + 140);
         await page.mouse.down();
         await page.mouse.move(479, railBox.y + 140, { steps: 6 });
         await page.mouse.up();
         await page.waitForFunction(oldTitle => {
-          const title = document.querySelector('.agent-send-destination > span:last-child');
-          return title?.textContent.length < oldTitle.length &&
-            /\S…$/u.test(title.textContent) && title.scrollWidth <= title.clientWidth;
+          const title = document.querySelector('.agent-send-destination');
+          return title?.textContent === oldTitle && title.scrollWidth <= title.clientWidth;
         }, beforeDrag);
       }
       await open.focus();

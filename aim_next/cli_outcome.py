@@ -7,11 +7,14 @@ calls to add their arguments. Times are absolute local times.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import time
 from . import audit_copies, work_copies
+from .design_approval import compare_design, design_receipt
 from .judgment import source_diff, source_test_bodies
+from .team_calendar import HISTORY_ZONE
 
 # What an excerpt or line of a held message shows in place of its words (docs/message-edit.md): its author has it open
 # in Edit. Every printer of an entry that carries `withheld` prints it through _words.
@@ -49,6 +52,10 @@ def register(verb):
     pipeline = verb("pipeline")
     pipeline.add_argument("outcome")
     pipeline.add_argument("--section", choices=("now", "next", "later", "candidates", "shipped", "dropped"))
+    report = verb("pipeline-report")
+    report.add_argument("report_outcome", metavar="OUTCOME")
+    report.add_argument("--day", required=True)
+    report.add_argument("--window", metavar="HH:MM-HH:MM")
     item = verb("item")
     item.add_argument("outcome")
     item.add_argument("number", type=int)
@@ -59,6 +66,9 @@ def register(verb):
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
     edit.add_argument("--needs", type=_numbers)
+    slices = edit.add_mutually_exclusive_group()
+    slices.add_argument("--bundle-slices", type=_numbers)
+    slices.add_argument("--track-slices", type=_numbers)
     edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
@@ -68,9 +78,25 @@ def register(verb):
     on.add_argument("--unsized", action="store_true")
     on.add_argument("--releases", action="store_true")
     on.add_argument("--off", action="store_true")
+    approver = verb("move-approver")
+    approver.add_argument("outcome")
+    choice = approver.add_mutually_exclusive_group()
+    choice.add_argument("approver", nargs="?")
+    choice.add_argument("--clear", action="store_true")
+    choice.add_argument("--day")
+    approver.add_argument("--because")
     stages = verb("stages")
     stages.add_argument("outcome")
     stages.add_argument("--set", dest="stages_file")
+    watch = verb("watch-checks")
+    watch.add_argument("outcome")
+    watch.add_argument("run_id", type=int)
+    watch.add_argument("--repo", required=True)
+    watch.add_argument("--head", required=True)
+    watch.add_argument("--timeout", type=int, default=7200)
+    watch.add_argument("--check-run", action="store_true")
+    watch.add_argument("--attempt", type=int, default=1)
+    watch.add_argument("--operation")
     audit_window = verb("audit-window")
     audit_window.add_argument("outcome")
     audit_window.add_argument("state", nargs="?", choices=("open", "closed"))
@@ -108,18 +134,20 @@ def register(verb):
     piece = verb("piece")
     piece.add_argument("outcome")
     piece.add_argument("numbers")
-    piece.add_argument("--topic", required=True)
+    piece.add_argument("--topic")
     piece.add_argument("--stage", required=True)
     piece.add_argument("--size")
     piece.add_argument("--ask")
     piece.add_argument("--from-release", action="store_true")
     piece.add_argument("--clock", dest="clock_file")
     piece.add_argument("--take-next", action="store_true")
+    piece.add_argument("--operation")
     freeze = verb("freeze")
     freeze.add_argument("piece")
     freeze.add_argument("--repo", required=True)
     freeze.add_argument("--base", required=True)
     freeze.add_argument("--head", required=True)
+    freeze.add_argument("--check-design", action="store_true")
     freeze.add_argument("--work-copy", action="append", default=[])
     freeze.add_argument("--keep-evidence", action="append", default=[])
     move_piece = verb("move-piece")
@@ -187,6 +215,98 @@ class PipelineVerbs:
             self.out.plain("     from " + "; ".join(shown) + (" and %d more" % more if more > 0 else ""))
         for ask in item.get("asks") or []:
             self.out.plain("     %s asked you %s in %s: %s" % (ask["by"], _at(ask["since_ms"]), ask["topic_title"], _words(ask, "excerpt")[:120]))
+
+    def do_pipeline_report(self):
+        args = {"workspace_id": self.options.report_outcome, "day": self.options.day}
+        if self.options.window is not None:
+            args["window"] = self.options.window
+        answer = self.view("pipeline_report", args)
+        counts = answer["counts"]
+
+        def stamp(ms, *, show_date=False):
+            try:
+                moment = datetime.fromtimestamp(ms / 1000, HISTORY_ZONE)
+            except (OverflowError, OSError, ValueError):
+                return f"{ms} ms since epoch"
+            return moment.strftime("%Y-%m-%d %H:%M:%S %Z" if show_date else "%H:%M:%S %Z")
+
+        def minutes(ms):
+            return f"{ms / 60000:.2f} min"
+
+        window = f" · {answer['window']}" if answer["window"] is not None else ""
+        self.out.plain(f"{answer['workspace_id']} · {answer['day']}{window} ({answer['time_zone']})")
+        self.out.plain(f"Shipped {counts['shipped_items']} items")
+        for release in answer["shipments"]:
+            if release["items"]:
+                self.out.plain(f"  Release {release['release']} at {stamp(release['deployed_ms'])} · {_and(release['items'])}")
+        drift = answer.get("speed_window_card_drift")
+        if drift is not None:
+            def release_range(cohort):
+                first, last = cohort["first_release"], cohort["last_release"]
+                if first is None:
+                    return "no measured releases"
+                span = f"R{first}" if first == last else f"R{first}–R{last}"
+                count = cohort["count"]
+                return f"{span} ({count} measured)"
+
+            recent = release_range(drift["recent"])
+            baseline = release_range(drift["baseline"])
+            label = "Load-adjusted speed-window-card drift"
+            if drift["status"] == "insufficient_data":
+                self.out.plain(f"{label} · insufficient data · recent {recent} · baseline {baseline}")
+            else:
+                warning = "WARNING · " if drift["status"] == "warning" else ""
+                self.out.plain(f"{warning}{label} {drift['drift_ms']:+.2f} ms · "
+                               f"SE {drift['standard_error_ms']:.2f} ms · {recent} vs {baseline} · "
+                               f"warning threshold +{drift['threshold_ms']} ms")
+        self.out.plain(f"Wait arrivals {counts['wait_arrivals']}")
+        for wait in answer["wait_arrivals"]:
+            self.out.plain(f"  {stamp(wait['entered_ms'])} · round {wait['round']} · {_and(wait['items'])}")
+        self.out.plain(f"First Wait arrivals {len(answer['first_wait_arrivals'])}")
+        for first in answer["first_wait_arrivals"]:
+            self.out.plain(f"  {stamp(first['entered_ms'])} · {first['number']}")
+        self.out.plain(f"Build starts {counts['build_starts']}")
+        for start in answer["build_starts"]:
+            live = start["live_release"]
+            release = f"Release {live}" if live is not None else "no earlier release"
+            self.out.plain(f"  {stamp(start['started_ms'])} · {release} · {start['by'] or 'unknown actor'}")
+            for item in start["items"]:
+                if item["requires"] is None:
+                    self.out.plain(f"    {item['number']} · prerequisites uncertain because an edit shares the Build timestamp")
+                    continue
+                needs = ", ".join(
+                    f"{need['number']} in R{need['release']}" if need["release"] is not None
+                    else f"{need['number']} unshipped" for need in item["requires"])
+                lag = item["start_minus_ready_ms"]
+                if lag is not None:
+                    relation = "before" if lag < 0 else "after"
+                    needs += f" · {minutes(abs(lag))} {relation} the last prerequisite"
+                self.out.plain(f"    {item['number']}" + (f" · needs {needs}" if needs else ""))
+        self.out.plain("Stage times")
+        for stage in answer["stages"]:
+            self.out.plain(f"  {stage['name']} · {stage['count']} closed · "
+                           f"median {minutes(stage['median_ms'])} · worst {minutes(stage['worst_ms'])} · "
+                           f"{minutes(stage['inside_audit_ms'])} inside Audit · "
+                           f"{minutes(stage['outside_audit_ms'])} outside Audit")
+        cycle = answer["build_to_live"]
+        unit = "item" if cycle["count"] == 1 else "items"
+        self.out.plain(f"Build to Live · {cycle['count']} {unit} · median {minutes(cycle['median_ms'])}")
+        stage_names = {row["stage_id"]: row["name"] for row in answer["stages"]}
+        for stage in cycle["stages"]:
+            name = stage_names.get(stage["stage_id"], stage["stage_id"])
+            self.out.plain(f"  {name} · {stage['share']:.1%} · {minutes(stage['duration_ms'])}")
+        if cycle["unrecorded_ms"]:
+            share = cycle["unrecorded_ms"] / cycle["total_ms"]
+            self.out.plain(f"  Unrecorded stage time · {share:.1%} · {minutes(cycle['unrecorded_ms'])}")
+        self.out.plain(f"Forecasts {counts['forecasts_scored']} scored · {counts['original_forecast_misses']} "
+                       f"original misses · {counts['latest_forecast_misses']} latest misses")
+        for forecast in answer["forecasts"]:
+            original = stamp(forecast["original_deadline_ms"], show_date=True)
+            latest = stamp(forecast["latest_deadline_ms"], show_date=True)
+            self.out.plain(f"  {forecast['piece_id']} · {forecast['milestone']} · {forecast['id']} · "
+                           f"actual {stamp(forecast['actual_ms'])} · original {original} "
+                           f"({minutes(forecast['original_error_ms'])} error) · latest {latest} "
+                           f"({minutes(forecast['latest_error_ms'])} error)")
 
     def do_pipeline(self):
         options = self.options
@@ -258,12 +378,16 @@ class PipelineVerbs:
             args["candidate_group"] = options.group
         if options.needs is not None:
             args["needs"] = options.needs
+        if options.bundle_slices is not None:
+            args["slices"] = {"mode": "bundle", "children": options.bundle_slices}
+        if options.track_slices is not None:
+            args["slices"] = {"mode": "tracking", "children": options.track_slices}
         if options.file is not None:
             args["description"] = self.page_words()
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --work-kind or --words to edit this item")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --bundle-slices, --track-slices, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})
@@ -279,6 +403,8 @@ class PipelineVerbs:
         if item.get("description"):
             self.out.plain("     " + item["description"])
         for piece in item.get("pieces") or []:
+            if piece.get("build_base"):
+                self._print_build_base(piece["build_base"])
             for entry in piece.get("stages_so_far") or []:
                 left = entry.get("left_outcome") or ""
                 if left == "set aside":
@@ -292,6 +418,10 @@ class PipelineVerbs:
             what = "set aside to %s" % payload["after"]["section"] if aside else event["kind"]
             word = (" on %s's word%s" % (payload["go_ahead"], " (%s)" % because["message_id"] if because.get("readable") else "")
                     if payload.get("go_ahead") else "")
+            if payload.get("because_grant_seq"):
+                word += " under grant event %d" % payload["because_grant_seq"]
+                if payload.get("because_approval_message_id"):
+                    word += " (%s)" % payload["because_approval_message_id"]
             self.out.plain("     event %d: %s by %s %s%s%s" % (event["seq"], what, event["by"], _at(event["ms"]), word,
                                                           ": " + aside["note"] if aside else ""))
             advance = payload.get("lane_advance")
@@ -299,6 +429,44 @@ class PipelineVerbs:
                 for passed in advance["passed"]:
                     self.out.plain("       Passed item %d while it waits for %s." %
                                    (passed["number"], _and(passed["unfinished_needs"])))
+
+    def do_move_approver(self):
+        options = self.options
+        if options.because is not None and options.approver is None:
+            self.refuse("INVALID_ARGUMENT", "--because accompanies a grant to a named member")
+        target = {"workspace_id": options.outcome}
+        if options.day is not None:
+            from .pipeline_report import report_bounds
+            from .team_calendar import calendar_date
+            start, end = report_bounds(calendar_date(options.day), None)
+            query = dict(target, window=dict(from_ms=start, until_ms=end), include_move_approvals=True)
+            while True:
+                page = self.view("pipeline_events", query)
+                for event in page["items"]:
+                    if "because_grant_seq" in event:
+                        self.out.plain("Item %d to %s by %s (event %d) on %s's word under grant event %d" % (
+                            event["items"][0], event["section"], event["by"], event["move_event"],
+                            event["because_author_id"], event["because_grant_seq"]))
+                if not page["has_more"]:
+                    return
+                query = dict(target, cursor=page["cursor"])
+        current = self.view("pipeline", dict(target, limit=1)).get("pipeline")
+        if not current:
+            self.refuse("PIPELINE_OFF", "This outcome has no pipeline")
+        if options.approver is None and not options.clear:
+            grant = current.get("move_approver")
+            if not grant:
+                self.out.plain("No move approver")
+                return
+            citation = (grant.get("approval") or {}).get("message_id")
+            self.out.plain("Move approver %s under grant event %d%s" % (
+                grant["approver_id"], grant["event"], " (%s)" % citation if citation else ""))
+            return
+        args = {"approver_id": options.approver}
+        if options.because is not None:
+            args["approval_message_id"] = options.because
+        result = self.command("pipeline.move_approver", target, args, {"pipeline_revision": current["version"]})
+        self.out.plain("Move approver %s (event %d)" % (result["approver_id"] or "cleared", result["event"]))
 
     def do_pipeline_on(self):
         options = self.options
@@ -329,6 +497,15 @@ class PipelineVerbs:
                 "`stages %s` lists them" % options.outcome)
         for position, stage in enumerate((answer.get("pipeline") or {}).get("stages", []), 1):
             self.out.plain("%d %s (%s, %s): %s" % (position, stage["name"], stage["stage_id"], stage["rounds"], stage["done_when"]))
+
+    def do_watch_checks(self):
+        options = self.options
+        receipt = self.command("pipeline.checks_watch", {"workspace_id": options.outcome}, {
+            "repo": options.repo, "run_id": options.run_id, "head": options.head,
+            "run_attempt": options.attempt, "timeout": options.timeout, "kind": "check" if options.check_run else "workflow",
+        }, {}, operation=self.operation_of())
+        status = receipt.get("conclusion") or "watching until " + _at(receipt["deadline_ms"])
+        self.out.plain(f"Checks run {receipt['run_id']} at {receipt['head']} · {status}")
 
     def do_audit_window(self):
         options = self.options
@@ -406,7 +583,11 @@ class PipelineVerbs:
 
     def do_piece(self):
         options = self.options
-        args = {"numbers": _numbers(options.numbers), "topic_id": options.topic, "stage_id": options.stage}
+        if options.topic is None and not options.take_next:
+            self.refuse("INVALID_ARGUMENT", "Use --topic to start a piece without --take-next")
+        args = {"numbers": _numbers(options.numbers), "stage_id": options.stage}
+        if options.topic is not None:
+            args["topic_id"] = options.topic
         if options.size:
             args["size"] = options.size
         if options.ask:
@@ -420,14 +601,36 @@ class PipelineVerbs:
                 args["clock"] = json.loads(self.read_file(options.clock_file, 65536))
             except (ValueError, UnicodeError):
                 self.refuse("INVALID_ARGUMENT", "The initial clock is one JSON object")
-        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args)
+        result = self.command("pipeline.piece_start", {"workspace_id": options.outcome}, args, operation=self.operation_of())
         self.out.plain("started piece %s with %s in %s" % (result["piece_id"], ", ".join(map(str, result["numbers"])), result["stage_id"]))
+        if result.get("opening_message_id"):
+            self.out.plain("     Build topic %s with opening %s." % (result["topic_id"], result["opening_message_id"]))
+        if result.get("build_base"):
+            self._print_build_base(result["build_base"])
+
+    def _print_build_base(self, base):
+        numbers = [need["number"] for need in base["needs"]]
+        self.out.plain("     Build base %s from Audit-approved %s." % (base["head_commit"], _and(numbers)))
+        if base.get("needs_recheck"):
+            self.out.plain("     Approved base needs rechecking after changes to %s." % _and(base["needs_recheck"]))
+        if base.get("waiting_for_live"):
+            self.out.plain("     Landing waits for %s to go Live." % _and(base["waiting_for_live"]))
 
     def do_freeze(self):
         options = self.options
-        observed = self.view('pipeline_freeze', {'piece_id': options.piece})
+        observed = self.view('pipeline_freeze', {'piece_id': options.piece, 'include_design': True})
         try:
             files = source_diff(options.repo, options.base, options.head)
+        except ValueError as error:
+            self.refuse('INVALID_ARGUMENT', str(error))
+        comparison = compare_design(options.repo, options.base, options.head, observed['design_source'])
+        if options.check_design:
+            approval = (design_receipt(comparison, options.base, options.head) if comparison is not None
+                        else {'status': 'review_needed'})
+            self.out.raw({'design_approval': approval})
+            self._show_design_approval(approval)
+            return
+        try:
             test_sources = source_test_bodies(options.repo, options.head, files)
         except ValueError as error:
             self.refuse('INVALID_ARGUMENT', str(error))
@@ -442,15 +645,30 @@ class PipelineVerbs:
             if options.work_copy or options.keep_evidence:
                 self.refuse('INVALID_ARGUMENT', str(error))
             self.out.plain(f'Could not record this hosted work copy: {error}')
-        result = self.command('pipeline.freeze', {'piece_id': options.piece},
-            {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources},
-            {'piece_revision': observed['piece_revision']})
+        args = {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources}
+        if comparison is not None:
+            args['design_comparison'] = comparison
+        result = self.command('pipeline.freeze', {'piece_id': options.piece}, args,
+                              {'piece_revision': observed['piece_revision']})
         try:
             work_copies.save_source(prepared, result['freeze']['piece_revision'])
         except (OSError, ValueError, KeyError) as error:
             self.out.plain(f'The source is frozen. Could not record its hosted work copies: {error}')
         self.out.plain('froze %s at %s · %s' % (options.piece, options.head,
             'judged' if result['freeze']['judged'] else 'ordinary'))
+        if comparison is not None:
+            self._show_design_approval(design_receipt(comparison, options.base, options.head))
+        elif result['freeze'].get('design_approval') or observed['design_source'] is not None:
+            self._show_design_approval({'status': 'review_needed'})
+
+    def _show_design_approval(self, approval):
+        if approval['status'] == 'carried':
+            self.out.plain('Design approval carries from %s to %s' %
+                           (approval['source']['head_commit'], approval['head_commit']))
+        elif approval['status'] == 'approved':
+            self.out.plain('Design approved %s' % approval['head_commit'])
+        else:
+            self.out.plain('Design review needed')
 
     def do_enter_stage(self):
         options = self.options

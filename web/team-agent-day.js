@@ -1,13 +1,17 @@
-import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
+import { mixedWaitWords } from './dossier-waits.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { inlineNodes } from './message-format.mjs';
+import { askNodes, wireCodeWords } from './message-format.mjs';
 import { cardActivity, cardDuration } from './team-agent-cards.js';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { AgentDayReplies } from './agent-day-replies.mjs';
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const sections = { waiting: 'Waiting on you', working: 'Working in' };
+const sections = { with_you: 'With you', waiting: 'Waiting on you', working: 'Working in' };
+const OPENING_PAGE_SIZE = 3;
+const OPENING_PREVIEW_CHARS = 1024;
+const emptyOpenings = () => ({ items: [], count: 0, next_cursor: null, through_seq: 0 });
 
 function element(doc, tag, className, text) {
   const node = doc.createElement(tag);
@@ -31,8 +35,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead });
+  constructor({ host, actor, current, read, navigate, openWindow, back, backLabel, feedBack, backFocus, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, openWindow, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -43,6 +47,7 @@ export class TeamAgentDay {
       return button;
     };
     this.back = this.control(backLabel, back);
+    if (feedBack) this.back.dataset.topicFeedBack = '';
     this.pill = element(this.doc, 'h2', 'person-pill agent-pill agent-day-pill');
     this.turn = element(this.doc, 'p', 'agent-day-turn');
     this.location = element(this.doc, 'p', 'agent-day-location');
@@ -59,6 +64,9 @@ export class TeamAgentDay {
     this.message.append(this.composerHost, this.openWriting);
     this.feedback = element(this.doc, 'p', 'agent-day-feedback', 'Loading dossiers…');
     this.feedback.setAttribute('role', 'status');
+    this.with_you = this.group('with_you');
+    this.openings = emptyOpenings();
+    this.sentOpenings = new Map();
     this.waiting = this.group('waiting');
     this.working = this.group('working');
     this.other = element(this.doc, 'div', 'agent-day-other');
@@ -67,7 +75,7 @@ export class TeamAgentDay {
       this.topicGroup('joined', 'Added, not yet active:'),
     ];
     const main = element(this.doc, 'div', 'agent-day-main');
-    main.append(this.feedback, this.waiting.host, this.working.host, this.other);
+    main.append(this.feedback, this.with_you.host, this.waiting.host, this.working.host, this.other);
 
     this.activity = element(this.doc, 'aside', 'agent-day-activity');
     this.now = element(this.doc, 'section', 'agent-day-panel');
@@ -85,8 +93,18 @@ export class TeamAgentDay {
     columns.append(main, this.activity, this.setupPanel);
     this.host.append(this.nav, this.message, columns);
     host.append(this.host);
-    this.back.focus({ preventScroll: true });
+    this.readEvents = new AbortController();
+    const { signal } = this.readEvents;
+    this.openingReading = () => this.scheduleOpeningReading();
+    for (const type of ['scroll', 'focus', 'resize'])
+      this.doc.defaultView.addEventListener(type, this.openingReading, { signal, passive: true });
+    this.doc.addEventListener('visibilitychange', this.openingReading, { signal });
+    this.backTarget().focus({ preventScroll: true });
     this.tick = this.doc.defaultView.setInterval(() => this.paintTurn(), 60_000);
+  }
+
+  backTarget() {
+    return this.backFocus?.() ?? this.back;
   }
 
   paintComposer() {
@@ -98,11 +116,13 @@ export class TeamAgentDay {
 
   group(section) {
     const host = element(this.doc, 'section', 'agent-day-group');
+    host.dataset.agentDaySection = section;
     const heading = element(this.doc, 'h3', 'agent-day-label', sections[section]);
     heading.tabIndex = -1;
     const items = element(this.doc, 'div', 'agent-day-covers');
     const empty = element(this.doc, 'p', 'agent-day-empty',
-      section === 'waiting' ? 'Nothing waiting on you.' : 'No open dossiers here.');
+      section === 'waiting' ? 'Nothing waiting on you.' :
+        section === 'with_you' ? 'No open dossiers with you.' : 'No open dossiers here.');
     empty.hidden = true;
     const more = this.control('More covers', () => void this.more(section));
     more.hidden = true;
@@ -160,7 +180,6 @@ export class TeamAgentDay {
     this.location.hidden = !where;
     if (where) {
       const topic = link(this.doc, where.title, where.topic_id);
-      topic.title = where.title;
       topic.replaceChildren(element(this.doc, 'span', 'agent-day-location-title', where.title));
       this.location.append(active ? 'Working in ' : 'Last wrote in ', topic);
     }
@@ -177,16 +196,23 @@ export class TeamAgentDay {
     this.setupPanel.hidden = false;
     const host = element(this.doc, 'section', 'team-inline-setup');
     this.setupPanel.replaceChildren(host);
-    this.inlineSetup = this.side.setup(this.row, host, () => {
+    const opened = this.inlineSetup = this.side.setup(this.row, host, () => {
       this.setupOpen = false;
       this.inlineSetup = null;
       this.retirementPending = false;
       this.gear.setAttribute('aria-expanded', 'false');
-      if (!this.row) { this.unavailable(); this.back.focus({ preventScroll: true }); return; }
+      if (!this.row) { this.unavailable(); this.backTarget().focus({ preventScroll: true }); return; }
       this.activity.hidden = false;
       this.setupPanel.hidden = true;
       host.remove();
       this.gear.focus({ preventScroll: true });
+    });
+    void opened.loading.then(() => {
+      if (this.inlineSetup !== opened || !this.current() || !host.contains(this.doc.activeElement)) return;
+      const { top, bottom } = opened.done.getBoundingClientRect();
+      if (top < 0 || bottom > this.doc.defaultView.innerHeight - 48) {
+        this.setupPanel.scrollIntoView({ block: 'start', behavior: 'instant' });
+      }
     });
   }
 
@@ -197,10 +223,11 @@ export class TeamAgentDay {
     card.dataset.dossier = root;
     card.dataset.waitSource = source;
     const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
-    heading.append(...inlineNodes(wait.text, { doc: this.doc }));
+    heading.append(...askNodes(wait.text, { doc: this.doc }));
+    wireCodeWords(heading, { doc: this.doc });
     card.append(heading);
     if (wait.ask_context?.body && wait.ask_context.body.trim() !== wait.text)
-      drawChoiceMessage(this.doc, card, wait.ask_context, topic, source);
+      drawChoiceMessage(this.doc, card, wait.ask_context, topic, source, { ask: true });
 
     const context = { viewer: this.viewer, topicId: topic, nameOf: this.nameOf, replyAfterEdit: true,
       current: () => this.current() && card.isConnected };
@@ -213,7 +240,6 @@ export class TeamAgentDay {
     const destination = link(this.doc, `in ${title} ›`, topic, source);
     destination.href = routeHref({ ...topicTarget(topic, source), land: 'question' });
     destination.className = 'agent-day-question-link';
-    destination.title = title;
     destination.onclick = event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -239,6 +265,96 @@ export class TeamAgentDay {
     return card;
   }
 
+  openingCard(item, prior) {
+    const card = prior?.card ?? element(this.doc, 'article', 'agent-day-cover agent-day-own-opening');
+    card.dataset.dossier = item.root_id;
+    const opening = prior?.opening ?? element(this.doc, 'div', 'agent-day-opening');
+    opening.replaceChildren(element(this.doc, 'p', 'agent-day-opening-author', this.nameOf(this.viewer)));
+    if (item.opening?.body) drawChoiceMessage(this.doc, opening, item.opening, item.topic_id, item.root_id);
+    const destination = link(this.doc, 'Open in topic ›', item.topic_id, item.root_id);
+    destination.onclick = event => {
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.altKey) {
+        if (this.openWindow?.(item.topic_id, item.root_id, destination)) event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      this.navigate(item.topic_id, item.root_id, destination);
+    };
+    const footer = element(this.doc, 'p', 'agent-day-cover-topic', `In ${item.topic_title} · `);
+    footer.append(destination);
+    opening.append(footer);
+    if (!prior) card.append(opening);
+    const replies = prior?.replies ?? new AgentDayReplies(card, item, this);
+    return { card, opening, replies };
+  }
+
+  // Preserve the position of an existing card when content grows above it.
+  holdOpeningPlace(paint) {
+    const win = this.doc.defaultView;
+    if (win.scrollY === 0) return paint();
+    const anchors = [...this.host.querySelectorAll('.agent-day-opening, [data-agent-day-reply], .agent-day-label')];
+    const visible = anchors.flatMap(node => {
+      const box = node.getBoundingClientRect();
+      return box.height > 0 && box.bottom > 0 && box.top < win.innerHeight ? [{ node, top: box.top }] : [];
+    });
+    paint();
+    const anchor = visible.find(({ node }) => node.isConnected);
+    if (anchor) {
+      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= 1) win.scrollBy({ top: delta, behavior: 'instant' });
+    }
+  }
+
+  scheduleOpeningReading() {
+    if (this.readFrame || !this.current()) return;
+    this.readFrame = this.doc.defaultView.requestAnimationFrame(() => {
+      this.readFrame = 0;
+      if (!this.current() || !this.inside.canRead()) return;
+      for (const { replies } of this.with_you.cards.values()) replies.readShown();
+    });
+  }
+
+  refreshOpeningReplies() {
+    return Promise.all([...this.with_you.cards.values()].map(({ replies }) => replies.load()));
+  }
+
+  containsOpeningReply(id) {
+    return [...this.with_you.cards.values()].some(({ replies }) => replies.rows.has(id));
+  }
+
+  openingReplySurface(card) {
+    const root = card.closest('.agent-day-own-opening')?.dataset.dossier;
+    const row = this.with_you.cards.get(root)?.replies.rows.get(card.dataset.id);
+    if (row?.card !== card) return null;
+    return { card, current: row.current, get item() { return row.item; }, hold: paint => this.holdOpeningPlace(paint) };
+  }
+
+  sent(topic, receipt, body) {
+    const { message_id: root_id, seq } = receipt;
+    if (!this.current() || !root_id || !Number.isSafeInteger(seq) || seq <= this.openings.through_seq ||
+        this.sentOpenings.has(root_id)) return;
+    const chars = Array.from(body);
+    this.sentOpenings.set(root_id, {
+      root_id, seq, topic_id: topic.id, topic_title: topic.title,
+      opening: { body: chars.slice(0, OPENING_PREVIEW_CHARS).join(''), truncated: chars.length > OPENING_PREVIEW_CHARS },
+    });
+    this.paintOpenings(this.openings);
+  }
+
+  paintOpenings(page) {
+    this.openings = page;
+    for (const [id, item] of this.sentOpenings) {
+      if (item.seq <= page.through_seq) this.sentOpenings.delete(id);
+    }
+    const sent = [...this.sentOpenings.values()].sort((left, right) => right.seq - left.seq);
+    const items = [...sent, ...page.items];
+    const shown = items.slice(0, this.with_you.pages * OPENING_PAGE_SIZE);
+    const cursor = shown.length < items.length ? [0, -shown.at(-1).seq] : page.next_cursor;
+    this.holdOpeningPlace(() =>
+      this.paintGroup('with_you', { items: shown, count: page.count + sent.length, next_cursor: cursor }));
+  }
+
   paintGroup(section, page, append = false) {
     const group = this[section], previous = group.rows, rows = append ? new Map(previous) : new Map();
     for (const item of page.items) rows.set(item.wait?.message_id ?? item.root_id, item);
@@ -246,6 +362,11 @@ export class TeamAgentDay {
     for (const [id, item] of rows) {
       const prior = group.cards.get(id), key = JSON.stringify(item);
       if (prior?.key === key) { seen.set(id, prior); continue; }
+      if (section === 'with_you') {
+        const stable = prior?.replies.opening.topic_id === item.topic_id ? prior : null;
+        seen.set(id, { ...this.openingCard(item, stable), key });
+        continue;
+      }
       if (item.wait) {
         seen.set(id, { card: this.waitCard(item), key });
         continue;
@@ -260,7 +381,6 @@ export class TeamAgentDay {
         event.preventDefault();
         this.navigate(item.topic_id, root, titleLink);
       };
-      titleLink.title = title;
       titleLink.replaceChildren(element(this.doc, 'span', 'agent-day-cover-title', title));
       const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
       heading.append(titleLink);
@@ -276,8 +396,9 @@ export class TeamAgentDay {
       seen.set(id, { card, key, drawing });
     }
     let lostFocus = false;
-    for (const [id, old] of group.cards) if (old !== seen.get(id)) {
+    for (const [id, old] of group.cards) if (old.card !== seen.get(id)?.card) {
       lostFocus ||= old.card.contains(this.doc.activeElement);
+      old.replies?.dispose();
       old.card.remove();
     }
     let after = group.items.firstChild;
@@ -291,11 +412,25 @@ export class TeamAgentDay {
     group.cursor = page.next_cursor;
     const split = section === 'waiting' && mixedWaitWords(page.wait_counts);
     group.heading.textContent = `${sections[section]} · ${split || page.count}`;
-    group.heading.title = section === 'waiting' ? waitWords(page.wait_counts) : '';
     group.empty.hidden = Boolean(page.count);
     group.more.hidden = page.next_cursor == null;
-    group.more.disabled = false;
+    if (section === 'with_you') group.more.textContent = `+${Math.max(0, page.count - rows.size)} more`;
+    group.more.disabled = Boolean(group.loadingMore);
     if (lostFocus) group.heading.focus({ preventScroll: true });
+  }
+
+  repaintPictureTitles() {
+    for (const group of [this.waiting, this.working]) {
+      for (const [id, item] of group.rows) {
+        if (!item.title_from) continue;
+        const card = group.cards.get(id)?.card;
+        const destination = card?.querySelector('.agent-day-question-link, .agent-day-cover-heading a');
+        if (!destination) continue;
+        const title = this.cover.title(item);
+        if (item.wait) destination.textContent = `in ${title} ›`;
+        else destination.querySelector('.agent-day-cover-title').textContent = title;
+      }
+    }
   }
 
   topicGroup(name, label) {
@@ -348,7 +483,6 @@ export class TeamAgentDay {
         entry = { row, dot, anchor };
       }
       if (entry.anchor.textContent !== item.title) entry.anchor.textContent = item.title;
-      entry.anchor.title = item.title;
       entry.dot.hidden = index === items.length - 1 && group.more === 0;
       links.set(item.topic_id, entry);
       if (entry.row !== after) group.items.insertBefore(entry.row, after);
@@ -361,7 +495,7 @@ export class TeamAgentDay {
     group.button.textContent = group.open ? 'Show fewer' : `+${group.more} more`;
     if (hadFocus) {
       const available = !group.line.hidden && group.items.contains(focused) && !focused.hidden;
-      const target = available ? focused : !group.button.hidden ? group.button : links.values().next().value?.anchor ?? this.back;
+      const target = available ? focused : !group.button.hidden ? group.button : links.values().next().value?.anchor ?? this.backTarget();
       if (this.doc.activeElement !== target) target.focus({ preventScroll: true });
     }
   }
@@ -437,6 +571,42 @@ export class TeamAgentDay {
     }
   }
 
+  invalidateJoinedTopics(group) {
+    // A read started before the write must not put its old membership back.
+    this.revision = (this.revision ?? 0) + 1;
+    group.request++;
+    group.loading = group.refresh = false;
+    group.snapshot = null;
+    group.notice.textContent = '';
+  }
+
+  removeJoinedTopic(topicId) {
+    const group = this.topicGroups.find(group => group.name === 'joined');
+    const first = group.first.findIndex(item => item.topic_id === topicId);
+    const extra = group.extra.findIndex(item => item.topic_id === topicId);
+    this.invalidateJoinedTopics(group);
+    const item = first >= 0 ? group.first.splice(first, 1)[0] : group.extra[extra];
+    if (extra >= 0) {
+      group.extra.splice(extra, 1);
+      group.more = Math.max(0, group.more - 1);
+    }
+    this.paintTopicGroup(group);
+    return item && { item, index: first >= 0 ? first : extra, extra: first < 0 };
+  }
+
+  restoreJoinedTopic(joined) {
+    if (!joined) return;
+    const { item, index, extra } = joined;
+    const group = this.topicGroups.find(group => group.name === 'joined');
+    if ([...group.first, ...group.extra].some(entry => entry.topic_id === item.topic_id)) return;
+    this.invalidateJoinedTopics(group);
+    if (extra) {
+      group.more++;
+      if (group.open) group.extra.splice(index, 0, item);
+    } else group.first.splice(index, 0, item);
+    this.paintTopicGroup(group);
+  }
+
   paintOutgoing(waits) {
     const rows = waits.map(wait => {
       const row = element(this.doc, 'li');
@@ -450,7 +620,10 @@ export class TeamAgentDay {
     this.row = null;
     this.composer.unmount(this.composerHost);
     this.recentTopic = null;
-    for (const group of [this.waiting, this.working]) {
+    this.openings = emptyOpenings();
+    this.sentOpenings.clear();
+    for (const group of [this.with_you, this.waiting, this.working]) {
+      for (const { replies } of group.cards.values()) replies?.dispose();
       group.items.replaceChildren();
       group.rows.clear();
       group.cards.clear();
@@ -464,7 +637,7 @@ export class TeamAgentDay {
     this.feedback.textContent = 'This agent is unavailable.';
     this.turn.replaceChildren();
     this.location.replaceChildren();
-    this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.activity.hidden =
+    this.message.hidden = this.with_you.host.hidden = this.waiting.host.hidden = this.working.host.hidden = this.activity.hidden =
       this.setupPanel.hidden = this.other.hidden = this.gear.hidden = true;
     this.setupOpen = false;
     this.inlineSetup = null;
@@ -476,7 +649,7 @@ export class TeamAgentDay {
       if (teamReadable && this.retirementPending && this.inlineSetup) {
         this.row = null;
         this.composer.unmount(this.composerHost);
-        this.message.hidden = this.waiting.host.hidden = this.working.host.hidden =
+        this.message.hidden = this.with_you.host.hidden = this.waiting.host.hidden = this.working.host.hidden =
           this.other.hidden = this.gear.hidden = true;
         this.turn.replaceChildren();
         this.location.replaceChildren();
@@ -485,7 +658,7 @@ export class TeamAgentDay {
       this.unavailable();
       return false;
     }
-    this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.other.hidden = false;
+    this.message.hidden = this.with_you.host.hidden = this.waiting.host.hidden = this.working.host.hidden = this.other.hidden = false;
     this.activity.hidden = Boolean(this.setupOpen);
     this.gear.setAttribute('aria-expanded', String(Boolean(this.setupOpen)));
     this.paintIdentity(row);
@@ -493,7 +666,7 @@ export class TeamAgentDay {
       const answer = await this.read();
       if (!this.current() || revision !== this.revision) return false;
       const pages = await Promise.all(Object.keys(sections).map(async section => {
-        const page = answer[section];
+        const page = answer[section] ?? emptyOpenings();
         for (let i = 1; i < this[section].pages && page.next_cursor != null; i++) {
           const more = await this.read(section, page.next_cursor);
           if (!this.current() || revision !== this.revision) return;
@@ -506,21 +679,25 @@ export class TeamAgentDay {
       this.feedback.textContent = '';
       this.recentTopic = answer.recent_topic;
       this.paintLocation();
-      this.paintGroup('waiting', pages[0]);
-      this.paintGroup('working', pages[1]);
+      this.paintOpenings(pages[0]);
+      this.paintGroup('waiting', pages[1]);
+      this.paintGroup('working', pages[2]);
       this.paintOther(answer);
       this.paintOutgoing(answer.waiting_on_others);
       const onFirstRead = this.onFirstRead;
       this.onFirstRead = null;
       onFirstRead?.();
-      return true;
+      await this.refreshOpeningReplies();
+      return this.current() && revision === this.revision;
     } catch (error) {
       if (this.current() && revision === this.revision) {
         const code = error?.details?.error?.code ?? error?.code;
         if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) this.unavailable();
         else {
           this.feedback.textContent = 'The agent’s dossiers could not be read.';
-          this.waiting.more.disabled = this.working.more.disabled = false;
+          for (const section of Object.keys(sections)) {
+            this[section].more.disabled = Boolean(this[section].loadingMore);
+          }
         }
       }
       return false;
@@ -529,20 +706,39 @@ export class TeamAgentDay {
 
   async more(section) {
     const group = this[section], revision = this.revision, cursor = group.cursor;
-    if (cursor == null || group.more.disabled) return;
-    group.more.disabled = true;
+    if (cursor == null || group.loadingMore) return;
+    group.loadingMore = group.more.disabled = true;
     group.pages++;
     try {
-      const answer = await this.read(section, cursor);
-      if (!this.current() || revision !== this.revision) return;
-      this.paintGroup(section, answer[section], true);
+      let answer;
+      if (section !== 'with_you' || !this.sentOpenings.size) {
+        answer = await this.read(section, cursor);
+        if (!this.current() || revision !== this.revision) return;
+      }
+      if (section === 'with_you') {
+        if (this.sentOpenings.size) {
+          const load = this.load(this.row);
+          const ownedRevision = this.revision;
+          if (!await load && this.current() && this.revision === ownedRevision) {
+            group.pages = Math.max(1, group.pages - 1);
+          }
+          return;
+        }
+        const page = answer[section];
+        this.paintOpenings({
+          ...page, through_seq: this.openings.through_seq,
+          items: [...this.openings.items, ...page.items],
+        });
+        await this.refreshOpeningReplies();
+      } else this.paintGroup(section, answer[section], true);
       if (group.more.hidden && this.doc.activeElement === group.more) group.heading.focus();
     } catch {
       if (this.current() && revision === this.revision) {
         group.pages--;
-        group.more.disabled = false;
         this.feedback.textContent = 'More dossiers could not be read. Try again.';
       }
+    } finally {
+      group.loadingMore = group.more.disabled = false;
     }
   }
 
@@ -559,7 +755,10 @@ export class TeamAgentDay {
 
   dispose() {
     this.doc.defaultView.clearInterval(this.tick);
+    this.readEvents.abort();
+    this.doc.defaultView.cancelAnimationFrame(this.readFrame);
     this.row = null;
+    for (const { replies } of this.with_you.cards.values()) replies.dispose();
     this.composer.unmount(this.composerHost);
     this.side.dispose();
     this.host.remove();

@@ -13,10 +13,13 @@ import uuid
 from .contract import Refusal, _body, _identifier, _json, _page_size, _bounded_page, organises
 from .delivery import _now_ms
 from .outcome_kind import _clock
+from .agent_tldr import receipt_fields
 
 PREFIX = 'assessment.v1:'
 THREAD = 'assessment_thread.v1:'
+ROLLOUT_RETIREMENT = 'hosted_rollout_retirement.v1:'
 ACTIVE = 'assessment_active.v1:'
+REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr', 'long_reason')
 RECOMMENDATIONS = frozenset(('continue', 'remove-blocker', 'clarify-scope', 'add-help',
                              'refresh-context', 'replace-member', 'replace-team'))
 DECISIONS = frozenset(('retain', 'remove-blocker', 'clarify-scope', 'add-help', 'refresh', 'replace', 'end'))
@@ -166,9 +169,11 @@ class Assessments:
             if record['thread_id'] != thread or record['runtime_digest'] != digest:
                 raise Refusal('ASSESSMENT_THREAD_MISMATCH', 'Resume the recorded assessment thread; never rebind it')
             return {'assessment_id':record['id'], 'thread_id':thread}, []
-        used = db.execute('SELECT value FROM metadata WHERE key=?', (THREAD+thread,)).fetchone()
+        # The runner records retirement under the same SQLite writer lock.
+        used = db.execute('SELECT 1 FROM metadata WHERE key IN (?,?)',
+                          (THREAD+thread, ROLLOUT_RETIREMENT+thread)).fetchone()
         if used is not None:
-            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Another assessment already owns this thread')
+            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Use a fresh thread for this assessment')
         # Also refuse all standing seats, including the assessor's own route.
         pinned = db.execute("SELECT 1 FROM metadata WHERE key>='route_pin.v1:' AND key<'route_pin.v1;' AND "
                             "json_valid(value) AND json_extract(value,'$.destination.thread_id')=? LIMIT 1", (thread,)).fetchone()
@@ -184,7 +189,7 @@ class Assessments:
         args = envelope['args']
         if actor != record['assessor_id']:
             raise Refusal('FORBIDDEN', 'Only the assigned assessor records its report')
-        if set(args) - {'reply_passage', 'reply_without_quote'} != {'thread_id','body','recommendation','evidence_message_ids','next_checkpoint'}:
+        if set(args) - set(REPORT_OPTIONS) != {'thread_id','body','recommendation','evidence_message_ids','next_checkpoint'}:
             raise Refusal('INVALID_ARGUMENT', 'Name the assessment thread, report, recommendation, evidence and next checkpoint')
         if record['state'] == 'abandoned':
             raise Refusal('ASSESSMENT_ABANDONED', 'This request was abandoned; its late report cannot be published')
@@ -194,6 +199,8 @@ class Assessments:
             raise Refusal('ASSESSMENT_THREAD_MISMATCH', 'The report belongs to another native thread')
         if not isinstance(args['recommendation'], str) or args['recommendation'] not in RECOMMENDATIONS:
             raise Refusal('INVALID_ARGUMENT', 'Unknown assessment recommendation')
+        if 'no_tldr' in args and not isinstance(args['no_tldr'], str):
+            raise Refusal('INVALID_ARGUMENT', 'An assessment TL;DR exception is a text reason')
         body = text(args['body'], 'report', 65536)
         checkpoint = text(args['next_checkpoint'], 'next_checkpoint')
         # A report of unavailable source access must not fabricate a citation.
@@ -203,18 +210,26 @@ class Assessments:
         if record['report_message_id']:
             if fingerprint != record['report_fingerprint']:
                 raise Refusal('ASSESSMENT_REPORT_MISMATCH', 'This assessment already has a different report')
-            return {'assessment_id':record['id'], 'message_id':record['report_message_id']}, []
+            return {'assessment_id':record['id'], 'message_id':record['report_message_id'], **record.get('report_advisory', {})}, []
         post = dict(envelope, kind='message.post', target={'topic_id':record['topic_id']}, args={
             'body':body, 'intent':'tell', 'addressees':list(dict.fromkeys((record['requested_by'],record['operator_id']))),
             'reply_to':record['source_message_ids'][0]})
-        post['args'].update({key: args[key] for key in ('reply_passage', 'reply_without_quote') if key in args})
+        post['args'].update({key: args[key] for key in REPORT_OPTIONS if key in args})
         snapshot = self._writing(post['args'])
         result, affected = self._publish(db, actor, envelope['operation_id'], record['topic_id'], snapshot, record_only=True)
         record.update(state='reported', reported_ms=_now_ms(), report_message_id=result['message_id'],
                       report_fingerprint=fingerprint, recommendation=args['recommendation'],
                       evidence_message_ids=evidence, next_checkpoint=checkpoint)
+        advisory = receipt_fields(result)
+        if advisory:
+            record['report_advisory'] = advisory
+        # The native result's original reasons are part of the report fingerprint.
+        for key in ('no_tldr', 'long_reason'):
+            if key in args:
+                record['report_' + key] = args[key]
         self._save_assessment(db, record)
-        return {'assessment_id':record['id'], 'message_id':result['message_id'], 'reply_basis':result.get('reply_basis')}, affected
+        return {'assessment_id':record['id'], 'message_id':result['message_id'],
+                'reply_basis':result.get('reply_basis'), **advisory}, affected
 
     def _command_assessment_abandon(self, db, actor, envelope):
         record = self._assessment_target(db, actor, envelope)

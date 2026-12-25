@@ -41,8 +41,8 @@ class WaitingQuestions372Case(reader_fixture.ReaderCase):
                 cover = self.store.view(actor, "dossier_cover", {"message_id": parent}) if parent else None
                 args["ask_wait"] = {"root_id": cover["root_id"] if cover else None,
                     "cover_revision": cover["cover_revision"] if cover else 0,
-                    "questions": [{"actor_id": who, "text": body, "options": [], "default": None,
-                        "reason": "Synthetic factual question without choices or default"} for who in people]}
+                    "questions": [{"actor_id": who, "text": body, "options": ["Proceed", "Wait"], "default": "Wait",
+                        "reason": None} for who in people]}
         return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor=actor))["message_id"]
 
     def light(self):

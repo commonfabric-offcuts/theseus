@@ -36,6 +36,8 @@ import { Reader as RealReader } from '../web/reader.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { TeamPage, followTeamCommits } from '../web/team-page.mjs';
+import { MentionPick } from '../web/mention-pick.mjs';
 import * as answerFeedbackModule from '../web/answer-feedback.mjs';
 import { MessageEdit as RealMessageEdit } from '../web/message-edit.mjs';
 import { MessageEditWriting as RealMessageEditWriting } from '../web/message-edit-writing.mjs';
@@ -86,7 +88,7 @@ function loadPageScope(context, root) {
       return entries.map(([name,alias]) => `const ${alias} = ${overrides.has(alias) ? `globalThis[${JSON.stringify(alias)}]` : `globalThis.__pageModules[${JSON.stringify(from)}]${name==='*'?'':`[${JSON.stringify(name)}]`}`};`);
     });
     const body = imports.join('\n') + '\n'
-      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(const|let|class|function|async function) )/gm, '');
+      + source.replace(/^import [^;]*;\n/gm, '').replace(/^export (?=(?:const|let|class|(?:async )?function\*?) )/gm, '');
     const exports = [...webSource(file).matchAll(/^export (?:const|let|class|function|async function) ([\w$]+)/gm)].map(match => match[1]);
     const namespace = vm.runInContext('(() => {\n' + body + '\nreturn { ' + exports.join(', ') + ' }; })()', context, { filename: file });
     context.__pageModules[file] = namespace;
@@ -227,21 +229,52 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       if (s === '[data-unreached]') return [...elements.values()].filter(el => 'unreached' in el.dataset);
       if (s === '[data-answer-feedback]') return [...new Set([...elements.values()].flatMap(el => el.querySelectorAll(s)))];
       return [];
-    }, querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
+    }, querySelector: s => {
+      if (s === 'dialog:modal') return null;
+      return s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1));
+    },
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+    get defaultView() { return { navigator: { platform: 'MacIntel' }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  // Mount the actual Settings initializer against the parts of index.html
+  // it binds at startup. This fixture's default selector list is the inline
+  // composer, whose buttons must stay outside the dialog.
+  const initial = document.createElement('span');
+  initial.className = 'person-initial';
+  get('settings-open').append(initial);
+  const settings = get('settings-dialog');
+  const appearance = document.createElement('button');
+  appearance.dataset.section = 'Appearance';
+  settings.append(document.createElement('input'), appearance, get('health-link'), get('notify'));
+  get('notify').previousElementSibling = document.createElement('b');
+  settings.querySelectorAll = selector => selector === '[data-section]' ? [appearance] : [];
   const phoneForYou = get('phone-for-you');
   phoneForYou.hidden = true;
   phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
+  // Both the Dossiers action and the outcome pencil borrow drawings from
+  // the shared new-message button in index.html.
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.dataset[drawing] = '';
+    get('new-message').append(svg);
+  }
   get('reader-aside').append(readerArchive(document));
+  // The Reader menu reuses the two navigation buttons from the header.
+  get('reader-stepping').append(
+    Object.assign(get('next-message'), { 'aria-label': 'Previous message (above)', textContent: '↑' }),
+    Object.assign(get('previous-message'), { 'aria-label': 'Next message (below)', textContent: '↓' }));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
   const api = { bootstrap: async () => bootstrap, view: async (name, args) => {
     calls.push({ name, args });
-    if (name === 'topic') return { instance_id: 'fixture', topic, participants: [] };
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
+    if (name === 'topic') return { instance_id: 'fixture', topic, participants: [],
+      summary: { topic_id: topic.id, latest_message_id: [...views.messages.values()].at(-1)?.id ?? null } };
+    if (name === 'topic_dossiers') return { instance_id: 'fixture', topic_id: args.topic_id, items: [],
+      dossiers: [], next_cursor: null, newest_seq: views.newest, commit_seq: 1,
+      relevant_versions: { topic: 1 }, counts: { open: 0, archived: 0 } };
     if (name === 'workspace') return { instance_id: 'fixture', workspace: { title: 'Workspace' } };
     if (name === 'workspace_counts') return { instance_id: 'fixture', items: args.workspace_ids.map(id => ({ id, unread: 0, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null })) };
     if (name === 'marks') return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
@@ -277,11 +310,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     validateState(state, ref, topicId) { assert.equal(state.source_ref.id, ref.id); assert.equal(state.destination.topic_id, topicId); },
     pending() { return { items: [], next_cursor: null }; }, cancelOpen() { return false; },
     recoveryCandidates: async () => ({ items: [], nextCursor: null }), neighbors: async () => null,
-    // Which replies are in doubt, and the Review buttons, are the registry's own answers, read over this fake's registered writings and pages.
-    doubt(editor) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions, asides: this.asides }, editor); },
-    asidesOf(editor) { return EditorRegistry.prototype.asidesOf.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor); },
-    get keptAside() { return Object.getOwnPropertyDescriptor(EditorRegistry.prototype, 'keptAside').get.call(this); },
-    get inDoubt() { return Object.getOwnPropertyDescriptor(EditorRegistry.prototype, 'inDoubt').get.call(this); },
+    doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
       list: action => action({ readClass: 'foreground' }) },
@@ -290,15 +319,20 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
   const views = { scope: {}, messages: new Map(), retain() {}, messagesPage() { paints.push('messages'); }, memoryPage() { paints.push('memory'); }, readUnread: async () => true, readState: async () => true, placeAfresh() {}, sighted() {}, opened() {}, refreshKeys: () => [], refresh: async () => {}, keys: () => [], runOf: () => 1, showAlone: () => false, aloneItem: () => null };
   Object.assign(views, { instanceId: bootstrap.instance_id, topicId: topic.id, starRoots: new Set(), starSerial: 0,
-    resetStars: TopicViews.prototype.resetStars, readStarred: TopicViews.prototype.readStarred, paint() {}, invalidate() {} });
-  const fresh = { enabled: true, invalidate: (...args) => events.push(['invalidate', ...args]), request: async () => events.push(['request']), setVisible: () => events.push(['freshness-enabled']), schedule() {} };
+    resetStars: TopicViews.prototype.resetStars, readStarred: TopicViews.prototype.readStarred, paint() {}, invalidate() {},
+    reader: bootstrap.actor, dossierSeen: new Map(), dossierSightings: new Map(),
+    dossierRead: TopicViews.prototype.dossierRead, dossierReading: TopicViews.prototype.dossierReading,
+    confirmDossierReading: TopicViews.prototype.confirmDossierReading, unreadForDossier: TopicViews.prototype.unreadForDossier,
+    settleDossierMessage: TopicViews.prototype.settleDossierMessage, learnDossierReply: TopicViews.prototype.learnDossierReply });
+  const fresh = { enabled: true, invalidate: (...args) => events.push(['invalidate', ...args]), request: async () => events.push(['request']), setVisible: () => events.push(['freshness-enabled']), schedule() {}, restartLag() {} };
   class IntersectionObserver {
     constructor(callback, options) { this.callback = callback; this.options = options; this.targets = []; observers.push(this); }
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
-  const scope = { ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { partner: null, ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     headerNote: get('phone-note'),
+    performance,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -321,7 +355,13 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       load() { events.push(['opening-load']); return Promise.resolve('editing'); } loadSource() { return Promise.resolve(); } leave() {} follow() { events.push(['opening-follow']); return Promise.resolve(true); } cancelSave() {} },
     OpeningView: class { constructor() { this.title = { focus() {} }; } run(action) { return Promise.resolve().then(action); } loadMembers() { return Promise.resolve(); } },
     UnfinishedOpenings: class { constructor(o) { events.push(['unfinished', o.workspace]); this.o = o; } load() { return this.o.read({ workspace_id: this.o.workspace, limit: 20 }); } } };
-  const context = vm.createContext(Object.assign(scope, { AbortController, listen: documentListen }, overrides));
+  // This fixture models the feed painters. Native layout and the active
+  // scroll port are exercised by arrival_anchor_932_native.
+  const interactionLayout = {
+    trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
+    observeFlowChildren: () => () => {},
+  };
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen, setTimeout: () => 0, clearTimeout: () => {} }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -345,7 +385,6 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
 // that owner beside the actual app initializer for the checks which follow
 // its reads; the generic inline fixture otherwise mounts no shell rail.
 function mountOutcomeOutline(f) {
-  f.get('new-message').append(f.document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
   f.get('topic-navigation').append(f.get('topics'), f.get('topics-status'), f.get('retry-topics'));
   return f.runObservation(`(() => {
     const outline = new OutlineRail({ host: document.getElementById('outline'),
@@ -695,9 +734,9 @@ test('More versions adds its page to the listed copies, and a fresh discovery re
   await f.showVersions(f.editor,f.get('opener'),f.p);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'});
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  await find(f.get('review-content'),'More versions').onclick();
+  await find(f.get('review-content'),'More recovery actions').onclick();
   assert.deepEqual(asked,[null,'c1']);
-  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More versions');
+  assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null},'the first page stays listed after More recovery actions');
   await f.discover(f.p,f.editor);
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('c')],nextCursor:null},'a fresh discovery replaces the list');
 });
@@ -705,26 +744,26 @@ test('a refused More versions page is reported in the review, keeps the list, an
   const f=fixture(),{candidates}=f.owners(),row=id=>({id,stamp:id});let refuse=true;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
-    if(options.cursor&&refuse)throw Error('These saved versions changed. Review versions again.');
+    if(options.cursor&&refuse)throw Error('These saved versions changed. Try again.');
     const page=options.cursor?{items:[row('b')],nextCursor:null}:{items:[row('a')],nextCursor:'c1'};
     shown(page,Boolean(options.cursor));return page;
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const more=find(f.get('review-content'),'More versions');
+  const more=find(f.get('review-content'),'More recovery actions');
   await more.onclick();
-  assert.equal(f.get('review-status').textContent,'These saved versions changed. Review versions again.');
+  assert.equal(f.get('review-status').textContent,'These saved versions changed. Try again.');
   assert.equal(f.get('review-status').hidden,false);assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(more.disabled,false,'More versions can be tried again');
-  assert.ok(find(f.get('review-content'),'More versions'),'the button stays in the list');
+  assert.equal(more.disabled,false,'More recovery actions can be tried again');
+  assert.ok(find(f.get('review-content'),'More recovery actions'),'the button stays in the list');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a')],nextCursor:'c1'},'the listed copies are unchanged');
   refuse=false;await more.onclick();
-  assert.equal(find(f.get('review-content'),'More versions'),undefined,'a page with no further cursor removes the button');
+  assert.equal(find(f.get('review-content'),'More recovery actions'),undefined,'a page with no further cursor removes the button');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))),{items:[row('a'),row('b')],nextCursor:null});
 });
 test('a More versions page the registry applied is drawn even when its settle fails, and its button is spent',async()=>{
-  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),{candidates}=f.owners(),asked=[],row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     asked.push(options.cursor);
@@ -736,18 +775,18 @@ test('a More versions page the registry applied is drawn even when its settle fa
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
-  const first=all(f.get('review-content'),'More versions')[0];
+  const first=all(f.get('review-content'),'More recovery actions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
-  const more=all(f.get('review-content'),'More versions');
+  const more=all(f.get('review-content'),'More recovery actions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
   assert.deepEqual(asked,[null,'c1','c2'],'the next page continues from the applied page\'s cursor');
   assert.deepEqual(JSON.parse(JSON.stringify(candidates.get(f.editor.key))).items.map(item=>item.id),['a','b','c']);
 });
 test('a More versions page that fails after its review was replaced leaves the new review alone',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});let fail;
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});let fail;
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{
     if(options.cursor)return new Promise((_resolve,reject)=>{fail=reject;});
@@ -755,7 +794,7 @@ test('a More versions page that fails after its review was replaced leaves the n
   };
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const find=(element,text)=>element.textContent===text?element:element.children.map(child=>find(child,text)).find(Boolean);
-  const pending=find(f.get('review-content'),'More versions').onclick();
+  const pending=find(f.get('review-content'),'More recovery actions').onclick();
   await f.showVersions(f.editor,f.get('opener'),f.p);
   f.get('review-retry').hidden=true;
   fail(Error('old page failed'));await pending;
@@ -779,14 +818,14 @@ test('a runtime review shows the saved version it read, ready or blocked, and ca
   }
 });
 test('the first page of a review is drawn when the registry applied it and its settle then failed',async()=>{
-  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab'});
+  const f=fixture(),row=id=>({id,stamp:id,availability:'open-in-another-tab',uploadPresent:true});
   f.get('version-review').showModal=function(){this.open=true;};
   f.registry.recoveryCandidates=async(editor,options,shown)=>{shown({items:[row('a')],nextCursor:'c1'},false);throw Error('editor_state read failed');};
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
   assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
-  assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
+  assert.equal(all(f.get('review-content'),'More recovery actions').length,1,'with its More recovery actions');
   assert.equal(f.get('review-retry').hidden,false);
 });
 test('actual home wordmark, Outcomes and topic links preserve dirty writing before same-tab departure',async()=>{
@@ -930,12 +969,13 @@ const restartable = renewals => {
   // reopen: the real one lets its socket go and says the feed is down until a new one answers.
   const live = { ...stream(), wakes: 0, reopens: 0, token: null, start() {}, wake() { this.wakes++; }, reopen() { this.reopens++; this.emit({ kind: 'state', state: 'down' }); } };
   const answers = [];
+  let sessionNumber = 0;
   const f = fixture('https://fixture/?topic=t1', {
     Live: class { constructor({ token }) { live.token = token; return live; } },
     // 'renewed' gives the page's reads a new session, as the real renewal does.
     SessionRenewal: class { constructor(options) { renewals.push(options); this.api = options.api; }
       // The server answering with its session is an answer, as session-renewal.mjs records it.
-      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + renewals.length + '-' + answers.length; return Promise.resolve(answer); } } });
+      renew() { const answer = answers.shift() ?? null; if (answer) apiExports.answered(); if (answer === 'renewed') this.api.token = 'session-' + (++sessionNumber); return Promise.resolve(answer); } } });
   f.bootstrap.transport = { ...f.bootstrap.transport, live: { version: 2, path: '/api/live', protocol: 'theseus-live.v1' } };
   return { f, live, answers };
 };
@@ -1174,7 +1214,7 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
 // for one still out when the feed came back; for one begun after, at the next
 // answer of any kind, never only at a reconnection.
 test('a connection line shows only while the page is not connected and nothing has answered since; what it held up goes at the next answer', async () => {
-  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const timedOut = 'Reader request timed out. Your writing is kept.', lost = 'Couldn’t refresh this topic.';
   const renewals = [], { f, live } = restartable(renewals);
   await f.initialize(); await drain();
   const said = id => f.get(id).hidden ? '' : f.get(id).textContent;
@@ -1311,7 +1351,7 @@ test('a request that gets no answer while the feed still reads live says so, and
   const { f, sockets, pages, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   f.registry.open = () => new RealApi('fixture-session', async () => { throw new TypeError('Failed to fetch'); }).view('source', {});
   f.registry.current = null;
   await f.openSource({ kind: 'message', id: 'm1' }); await drain();
@@ -1329,7 +1369,7 @@ test('a connection line hidden while the feed was up shows again when it goes do
   const { f, sockets, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const lost = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
+  const lost = 'Couldn’t refresh this item.';
   // A request still out when the feed named a commit (and the reads the commit
   // asked for were answered), which then gets no answer.
   const gate = defer();
@@ -1358,23 +1398,27 @@ test('a refusal of the page\'s session while the feed reads live says so, renews
   const { f, sockets, pages, held, said, socket, number } = realPage();
   await f.initialize(); await drain();
   number(1); await drain();
-  const refused = 'Open this instance to establish a session.';
-  held.server = async () => sessionRefusal();
+  const attempts = [];
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return sessionRefusal();
+  };
   f.registry.open = () => held.api.view('source', {});
   f.registry.current = null;
-  await f.openSource({ kind: 'message', id: 'm1' }); await drain();
-  assert.deepEqual([said('app-status'), pages.length], [refused, 1], `the open was refused for the page's session, yet the status line says ${JSON.stringify(said('app-status'))} and the renewal was asked ${pages.length} times`);
-  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the socket opened under the refused session is let go, and the feed opened again');
-  // The new socket is refused too (the old session): the renewal under way is the one.
+  const opening = f.openSource({ kind: 'message', id: 'm1' }); await drain();
+  assert.deepEqual([said('app-status'), pages.length], ['', 1], 'the interrupted read waits behind the shared renewal');
+  assert.deepEqual([sockets.length, sockets[0].closed, held.live.state], [2, true, 'down'], 'the refused session is let go');
   socket().onclose(); await drain();
+  const joined = f.runObservation('reconnect()');
   assert.equal(pages.length, 1, 'renewals asked while one is under way share it');
-  // The server hands out its new session: the line goes, and the feed opens under it.
   const before = sockets.length;
-  held.server = null;
-  pages[0].resolve(pageWith('restarted-session')); await drain(); await drain();
-  assert.equal(said('app-status'), '', 'the server answered with its session');
-  assert.deepEqual([held.api.token, sockets.length > before, socket().protocols], ['restarted-session', true, ['theseus-live.v1', 'bearer.restarted-session']],
-    `renewed after a restart, yet the feed opened no socket under the new session (sockets ${before} -> ${sockets.length})`);
+  held.server = async (path, init) => {
+    if (JSON.parse(init.body)?.name === 'source') attempts.push(new Headers(init.headers).get('authorization'));
+    return Response.json({ instance_id: 'fixture', source_ref: { kind: 'message', id: 'm1' } });
+  };
+  pages[0].resolve(pageWith('restarted-session')); await drain(); await opening; await joined; await drain();
+  assert.deepEqual(attempts, ['Bearer fixture-session', 'Bearer restarted-session']);
+  assert.deepEqual([held.api.token, sockets.length - before, socket().protocols], ['restarted-session', 1, ['theseus-live.v1', 'bearer.restarted-session']]);
   number(2); await drain();
   assert.equal(held.live.state, 'live', 'messages arrive again');
 });
@@ -1452,8 +1496,8 @@ test('property: after every step of any interleaving of requests, the live feed 
     proxy: () => new Response('', { status: 502 }),
     session: () => new Response(JSON.stringify({ recorded: false, error: { code: 'SESSION_REQUIRED', message: 'Open this instance to establish a session.' } }), { status: 401 }),
   };
-  const words = { refusal: 'This topic is closed.', nothing: 'Connection interrupted. Confirmation is unknown; your writing is kept.',
-    proxy: 'AIM returned an unreadable response. Confirmation is unknown.', session: 'Open this instance to establish a session.', ranOut: timedOut };
+  const words = { refusal: 'This topic is closed.', nothing: 'Couldn’t refresh this topic.',
+    proxy: 'Couldn’t refresh this topic.', session: 'Open this instance to establish a session.', ranOut: timedOut };
   // Leave one of the document's four foreground places for renewal/bootstrap.
   // Held reads still overlap; an arbitrary queued read cannot finish before
   // the earlier gates which this same sequential driver alone can release.
@@ -1534,6 +1578,7 @@ test('property: after every step of any interleaving of requests, the live feed 
     }
     for (const entry of pending) { entry.ending = 'success'; entry.gate.resolve(); }
     await new Promise(resolve => setTimeout(resolve, 2)); await Promise.all(pending.map(entry => entry.done)); await drain();
+    f.runObservation('releaseToasts.dispose()');
   }
   assert.equal(checked, SEEDS * STEPS);
   assert.equal(peakHeld, MAX_HELD_READS, 'the driver still reaches overlapping held reads');
@@ -1561,16 +1606,17 @@ test('updates refused for the session say so, reconnect by themselves, and retry
   let before = requests();
   answers.push('renewed');
   f.updateStatus({ kind: 'reconnect' }); await drain();
-  assert.equal(f.get('updates-message').textContent, 'Reconnecting to Theseus. Your writing is kept. ');
-  assert.equal(f.get('updates-retry').textContent, 'Reconnect');
+  assert.equal(f.get('updates-message').textContent, '');
+  assert.equal(f.runObservation("releaseToasts.warnings.get('updates').text"), 'Reconnecting to Theseus');
+  assert.equal(f.runObservation('releaseToasts.updateAction.textContent'), 'Retry updates');
   assert.equal(requests() - before, 1, 'the stopped updates are tried again');
   // Refused again with the same session: not tried again by itself.
   before = requests(); answers.push('current');
   f.updateStatus({ kind: 'reconnect' }); await drain();
   assert.equal(requests() - before, 0);
-  // The Reconnect button tries again on demand.
+  // The panel's retry uses the same reconnect handler.
   before = requests(); answers.push('current');
-  await f.get('updates-retry').onclick(); await drain();
+  await f.runObservation('releaseToasts.updateAction.onclick()'); await drain();
   assert.equal(requests() - before, 1);
   // Once updates have run again, a later refusal of the same session is tried again once.
   f.updateStatus({ kind: 'current' });
@@ -1647,70 +1693,41 @@ test('superseded inline check cannot clear a newer check or accept for a replace
 // The writing registered under its key, as the registry holds it.
 const registered = (f, editor, underWay = () => false) => f.registry.sessions.set(editor.key, { editor, underWay });
 
-test('inline pending stays beside inline only; modal pending remains in the topic summary', () => {
-  const f = fixture(); f.editor.submissions.push({ id: 'inline-submission' });
-  f.registry.inline = null; f.changed(f.editor);
-  assert.equal(f.get('topic-pending').children.length, 0, 'restoring a topic editor before its presentation is installed must not create the duplicate');
-  f.registry.inline = f.p; f.changed(f.editor);
-  assert.equal(f.get('inline-pending').children.length, 1); assert.equal(f.get('topic-pending').children.length, 0);
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [{ id: 'modal-submission' }] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.changed(modal);
-  assert.equal(f.get('topic-pending').children.length, 1); assert.equal(f.get('topic-pending').children[0].dataset.key, 'modal');
+test('a newly confirmed reply forces an acts read alongside the topic, once per local version', () => {
+  for (const source of ['message', 'topic']) {
+    const f = fixture();
+    const confirm = (version, reply_to) => {
+      f.editor.submissions.push({ id: 'reply-' + version, status: 'confirmed', authority: f.bootstrap.authority,
+        snapshot: { reply_to }, receipt: { result: { topic: { version } } } });
+      f.events.length = 0;
+      f.changed(f.editor);
+      f.changed(f.editor);
+      return f.events.filter(([name]) => ['invalidate', 'request'].includes(name));
+    };
+    assert.deepEqual(confirm(1, null), [['invalidate', 'topic', 1], ['request']]);
+    f.editor.context.sourceRef = { kind: source, id: source === 'message' ? 'm1' : 't1' };
+    for (const version of [2, 3]) assert.deepEqual(confirm(version, source === 'message' ? null : 'm1'),
+      [['invalidate', 'acts', 0, true], ['invalidate', 'topic', version], ['request']]);
+  }
 });
 
+// Interrupted, refused and server-only replies never add manual recovery
+// controls, whether the editor is in the Reader or a composer.
+for (const status of ['preparing', 'prepared', 'refused', 'confirmed', 'unknown']) {
+  test(`1402 no reply history or manual confirmation controls for ${status} replies`, () => {
+    const f = fixture();
+    const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } },
+      submissions: [{ id: 'held', status }] };
+    registered(f, modal); f.registry.current = { editors: { reply: modal } };
+    f.registry.pending = () => ({ items: [{ id: 'other', send_status: 'unknown' }], next_cursor: 1, through: 5 });
+    f.editor.submissions = [{ id: 'here', status }];
+    f.changed(f.editor); f.changed(modal);
+    for (const host of ['topic-pending', 'pending-submissions', 'inline-pending']) {
+      assert.deepEqual(reviewLabels(f.get(host)), [], host);
+    }
+  });
+}
 
-// Item 118: a "Review N reply" button under a topic's title counts only
-// replies still in doubt, so a reply that went leaves no button behind.
-test('a Review button under the title shows only while a reply is in doubt: one confirmed sent, here or on the server, leaves none', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  modal.submissions = [{ id: 'went', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply this device saw confirmed has no button');
-  modal.submissions = [{ id: 'held', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a reply not yet confirmed has one');
-  modal.submissions = [{ id: 'held', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'once it is confirmed its button goes');
-  modal.submissions = [{ id: 'refused', status: 'refused' }, { id: 'unknown', status: 'unknown' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'refused and unconfirmed replies are both in doubt');
-  // The server's record of each send: one committed is sent, whatever this device last saw.
-  modal.submissions = [{ id: 'refused', status: 'refused' }, { id: 'late', status: 'prepared' }];
-  f.registry.pending = () => ({ items: [{ id: 'late', send_status: 'committed' }, { id: 'earlier', send_status: 'committed' }, { id: 'lost', send_status: 'unknown' }, { id: 'refused', send_status: 'rejected' }], next_cursor: null });
-  f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'the refused reply and the unconfirmed one from the server, not the two it records as sent');
-  f.registry.pending = () => ({ items: [{ id: 'late', send_status: 'committed' }], next_cursor: null });
-  modal.submissions = [{ id: 'late', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply the server records as sent needs no button');
-});
-
-// Item 118: a reply still on its way is not in doubt. Its button would come
-// and go on every reply, moving the composer, and the page under a Reader's
-// title, twice; only a send that ended unconfirmed, or a refusal, leaves one.
-test('a reply on its way has no Review button; one whose send ended without a confirmation does', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  const going = new Set();
-  registered(f, modal, id => going.has(id)); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  going.add('next'); modal.submissions = [{ id: 'next', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'a reply being prepared to go has none');
-  modal.submissions = [{ id: 'next', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor while its send is out');
-  f.registry.pending = () => ({ items: [{ id: 'next', send_status: 'prepared' }], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor when the server lists it as prepared while it goes');
-  going.delete('next'); f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'its send ended unconfirmed: now it is in doubt');
-  // One going beside one in doubt: the button counts only the one in doubt.
-  going.add('another'); modal.submissions = [{ id: 'next', status: 'prepared' }, { id: 'another', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a second reply on its way leaves the count at one');
-  modal.submissions = [{ id: 'next', status: 'confirmed' }, { id: 'another', status: 'preparing' }];
-  f.registry.pending = () => ({ items: [], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'the first confirmed and the second on its way: no button');
-});
-
-// Item 118: a refusal that was prepared again is carried by its correction, so
-// the two are one reply: in doubt while the correction is, and not once it went.
 test('preparing a reply again keeps its confirmation through busy destination reads', async () => {
   const f = fixture();
   const ref = { kind: 'message', id: 'correction-source' };
@@ -1737,11 +1754,14 @@ test('preparing a reply again keeps its confirmation through busy destination re
     assert.equal(options.replyArchiveConfirmed, false);
     throw rawBusy;
   } });
+  const recipient = 'p-' + '3'.repeat(32);
+  f.views.participants = [{ actor_id: recipient, kind: 'human', name: 'Sam' }];
   await f.runObservation(`showCorrection(registry.inline.editors.reply, {
     sourceRef: registry.inline.editors.reply.sourceRef, topicId: topic.id,
-    snapshot: { body: 'Earlier reply', attachments: [] }
+    snapshot: { body: 'Earlier reply', attachments: [], addressees: ['${recipient}'] }
   }, $('review-versions'), registry.inline)`);
   const controls = f.get('review-content').children;
+  assert.match(controls[0].querySelector('p').textContent, /Addressed to Sam ·/);
   const prepare = controls.find(node => node.textContent === 'Prepare this reply again');
   const acknowledgement = controls.find(node => node.tagName === 'LABEL').children[0];
   assert.equal(prepare.disabled, true);
@@ -1753,150 +1773,15 @@ test('preparing a reply again keeps its confirmation through busy destination re
   assert.equal(f.get('review-status').textContent, 'Try again in a moment.');
 });
 
-test('a refused reply prepared again shows a Review button only while its correction is in doubt, here or from an earlier runtime', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  const going = new Set();
-  registered(f, modal, id => going.has(id)); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const refused = { id: 'orig', status: 'refused', receipt: { kind: 'submission.prepare', status: 'rejected' } };
-  modal.submissions = [refused]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'the refusal alone is in doubt');
-  going.add('fix'); modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'preparing' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'its correction is on its way, so its words are');
-  going.delete('fix'); modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'the correction went, so the refusal leaves no button');
-  modal.submissions = [{ id: 'old', status: 'prepared', detached: true, correctedBy: 'fix' }, { id: 'fix', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'nor does an earlier runtime\'s reply whose correction went');
-  f.registry.pending = () => ({ items: [{ id: 'old', send_status: 'unknown' }], next_cursor: null }); f.changed(modal);
-  assert.deepEqual(shown(), [], 'even while the server lists that earlier reply unconfirmed');
-  f.registry.pending = () => ({ items: [], next_cursor: null });
-  modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'refused', correctedBy: 'again' }, { id: 'again', status: 'prepared' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a twice-corrected reply whose last correction ended unconfirmed is one reply in doubt');
-  modal.submissions = [{ ...refused, correctedBy: 'fix' }, { id: 'fix', status: 'refused', receipt: { kind: 'message.send', status: 'rejected' } }, { id: 'other', status: 'unknown' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 2 replies'], 'a correction refused in its turn is in doubt, beside another reply');
-  modal.submissions = [{ ...refused, correctedBy: 'missing' }]; f.changed(modal);
-  assert.deepEqual(shown(), ['Review 1 reply'], 'a correction this device does not hold answers for nothing: the refusal stays in doubt');
-  modal.submissions = [{ id: 'other', status: 'confirmed' }]; f.changed(modal);
-  assert.deepEqual(shown(), [], 'and the button goes once none is');
-});
-
-// Item 118: the server's list of replies not sent answers for the replies it
-// could see only once it is read to its end. A list not read to its end, or
-// not read at all, is never an answer of none.
-test('a Review button counts a reply prepared here as sent only from a complete read that could see it, and an unread list keeps a button', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const page = (items, next_cursor, through) => { f.registry.pending = () => ({ items, next_cursor, through }); f.changed(modal); return shown(); };
-  const held = { id: 'held', status: 'prepared', preparationConfirmed: true, prepareReceipt: { result: { seq: 5 } } };
-  modal.submissions = [held];
-  assert.deepEqual(page([], null, 5), [], 'the whole list of replies not sent was read after it was prepared and does not hold it: it went');
-  assert.deepEqual(page([], null, 9), [], 'a read later still');
-  assert.deepEqual(page([], null, 4), ['Review 1 reply'], 'a read that could not see it answers nothing for it');
-  assert.deepEqual(page([{ id: 'held', send_status: 'unknown' }], null, 5), ['Review 1 reply'], 'listed as not sent, it is in doubt');
-  assert.deepEqual(page([], 3, 5), ['Review 1+ replies'], 'a list not read to its end answers nothing, and more may be in doubt');
-  modal.submissions = [{ ...held, prepareReceipt: { result: {} } }];
-  assert.deepEqual(page([], null, 5), ['Review 1 reply'], 'a prepare answer with no place in the list answers nothing');
-  modal.submissions = [{ ...held, status: 'preparing', preparationConfirmed: false, prepareReceipt: undefined }];
-  assert.deepEqual(page([], null, 5), ['Review 1 reply'], 'a reply whose preparation is not confirmed is in doubt');
-  modal.submissions = [];
-  assert.deepEqual(page([{ id: 'x', send_status: 'unknown' }], 21, 40), ['Review 1+ replies'], 'one known, more unread');
-  assert.deepEqual(page([], 21, 40), ['Review more replies'], 'none known, more unread');
-  f.registry.pending = () => undefined; f.changed(modal);
-  assert.deepEqual(shown(), ['Review more replies'], 'a list never read is not an answer of none');
-  assert.deepEqual(page([], null, 40), [], 'a whole list with nothing in it is');
-});
-
-// Item 548: a reply this page set aside is in doubt no more, even one prepared
-// here whose prepare answered no place in the list, and setting aside one
-// leaves the others in doubt.
-test('a reply set aside here has no Review button, and the others keep theirs', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => host.firstElementChild?.textContent);
-  const page = (items, next_cursor, through) => { f.registry.pending = () => ({ items, next_cursor, through }); f.changed(modal); return shown(); };
-  modal.submissions = [{ id: 'held', status: 'prepared', preparationConfirmed: true, prepareReceipt: { result: {} } }];
-  const listed = [{ id: 'other', send_status: 'unknown' }, { id: 'third', send_status: 'unknown' }];
-  assert.deepEqual(page(listed, null, 5), ['Review 3 replies']);
-  f.registry.asides = new Set(['held']);
-  assert.deepEqual(page(listed, null, 5), ['Review 2 replies'], 'the reply set aside is not counted; the others are');
-  f.registry.asides.add('other');
-  assert.deepEqual(page(listed, null, 5), ['Review 1 reply']);
-  f.registry.asides = new Set();
-  assert.deepEqual(page(listed, null, 5), ['Review 3 replies'], 'put back, it is in doubt again');
-});
-
-// Item 548: a reply set aside with its words kept only on its line has a quiet
-// Set aside chip where its Review button was, so the line stays one press away;
-// the departure guard never names it, and one whose words went back into the
-// writing has none.
-test('a reply set aside with its words kept has a Set aside chip the guard does not name', () => {
-  const f = fixture();
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } };
-  const shown = () => f.get('topic-pending').children.map(host => [host.firstElementChild?.textContent, Boolean(host.firstElementChild?.title)]);
-  const page = (aside, items = []) => { f.registry.pending = () => ({ items, next_cursor: null, through: 5, aside }); f.changed(modal); return shown(); };
-  const kept = (id, restored) => ({ id, restored, body: 'Words of ' + id, attachments: [], topic_id: 't1' });
-  assert.deepEqual(page([kept('a', false)]), [['Set aside 1', true]], 'its words kept only on its line: a named chip with a tooltip');
-  assert.deepEqual(f.registry.inDoubt, [], 'nothing is in doubt, so the guard names nothing');
-  assert.deepEqual(page([kept('a', false), kept('b', true)]), [['Set aside 1', true]], 'one whose words went back into the writing is not counted');
-  assert.deepEqual(page([kept('b', true)]), [], 'with every reply set aside back in the writing there is no chip');
-  assert.deepEqual(page([kept('a', false)], [{ id: 'other', send_status: 'unknown' }]), [['Review 1 reply', false]], 'a reply in doubt keeps its Review button, which opens the same list');
-});
-
-// Item 118: "Review 2 replies" opens those two. A reply checked as sent
-// while the list is open says so in its place.
-test('the Review list shows the replies its button counts, and keeps one checked as sent while it is open', async () => {
-  const f = fixture(), settle = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
-  f.get('version-review').showModal = function () { this.open = true; };
-  const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('went', 'confirmed'), kept('held', 'prepared')] };
-  registered(f, modal); f.registry.current = { editors: { reply: modal } }; f.registry.pendingReason = () => null;
-  f.registry.pending = () => ({ items: [{ id: 'old', send_status: 'committed', topic_id: 't1' }, { id: 'lost', send_status: 'unknown', topic_id: 't1' }], next_cursor: null, through: 9 });
-  f.registry.checkPending = async (editor, id) => { editor.submissions.find(item => item.id === id).status = 'confirmed'; f.changed(editor); };
-  f.changed(modal);
-  const control = f.get('topic-pending').children[0].firstElementChild;
-  assert.equal(control.textContent, 'Review 2 replies');
-  await control.onclick(); await settle();
-  const cards = () => f.get('review-content').children.filter(card => card.dataset.id).map(card => [card.dataset.id, card.querySelector('h3').textContent]);
-  assert.deepEqual(cards(), [['held', 'Confirmation unknown'], ['lost', 'Confirmation unknown']], 'the two in doubt, not the two that went');
-  await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
-  assert.equal(control.textContent, 'Review 1 reply', 'checked as sent, it is no longer counted');
-  assert.deepEqual(cards(), [['held', 'Sent to Theseus'], ['lost', 'Confirmation unknown']], 'but its card stays, and says so in place');
-});
-
-// The Review list belongs to the writing registered under its button's key:
-// a writing replaced while the list is open is not the one it acts on.
-test('the Review list acts on the writing registered under its key, even one replaced while the list is open', async () => {
-  const f = fixture(), settle = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
-  f.get('version-review').showModal = function () { this.open = true; };
-  const kept = (id, status) => ({ id, status, topicId: 't1', snapshot: { body: id, attachments: [] } });
-  const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [kept('held', 'prepared')] };
-  registered(f, modal); f.registry.pendingReason = () => null; f.registry.pending = () => ({ items: [], next_cursor: null, through: 0 });
-  const checked = []; f.registry.checkPending = async editor => { checked.push(editor); };
-  f.changed(modal);
-  await f.get('topic-pending').children[0].firstElementChild.onclick(); await settle();
-  const replacement = { ...modal, submissions: [kept('held', 'prepared')] };
-  registered(f, replacement); f.changed(modal);
-  await f.get('review-content').children[0].children.find(child => child.textContent === 'Check confirmation').onclick(); await settle();
-  assert.deepEqual(checked.map(editor => editor === replacement), [true], 'Check confirmation goes to the registered writing');
-});
-
-// Items 272 and 131: each page is a run of the shell that keeps the rails and
-// the phone drawer across moves (in-place-navigation.mjs, which wires the
-// drawer; tests/ui_rail_drawer.test.mjs presses it). The page begins its run
-// as it starts, handing the shell its own way to open a place and to retire.
 test('the page begins its run of the shell as it starts, with its own way to open a place and to retire', () => {
   const begun = [];
   fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
   assert.equal(begun.length, 1, 'once, as the page starts');
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
-  assert.deepEqual(Object.keys(begun[0]).sort(), ['open', 'refused', 'retire', 'updated']);
-  assert.ok(begun.every(page => ['open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
+  assert.equal(begun[0].connectionNotice('Opening'), false, 'startup retains its own notice until the dot exists');
+  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated']);
+  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated'].every(name => typeof page[name] === 'function')));
 });
 
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
@@ -1925,7 +1810,7 @@ test('a move that found another build says Theseus updated with a Reload that re
     const said = id => { const line = f.get(id); return [line.textContent, line.children.filter(c => typeof c === 'object' && c.tagName === 'BUTTON')]; };
     const [words, [button]] = said('topic-navigation-status');
     assert.equal(words, 'Theseus updated.', open);
-    assert.deepEqual([button.textContent, button.className, button.title, button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
+    assert.deepEqual([button.textContent, button.className, button.getAttribute('aria-label'), button.type], ['Reload', 'updated-reload', 'Reload Theseus', 'button']);
     button.onclick();
     assert.deepEqual(reloads, ['reload'], 'Reload asks for the load');
     const near = { reader: 'reader-notice', 'new-message-sheet': 'inline-notice' }[open];
@@ -2503,7 +2388,7 @@ const add = async (host, id) => {
   await drain();
 };
 const addToTopic = async (host, id) => {
-  const opener = walk(host).find(node => node.className === 'choice-chip add-chip');
+  const opener = walk(host).find(node => node.classList?.contains('topic-empty-seat'));
   if (opener['aria-expanded'] !== 'true') opener.onclick();
   const chip = walk(host).find(node => node.dataset?.id === id);
   assert.ok(chip, `the team offers ${id}`);
@@ -2555,21 +2440,26 @@ test('a conflict that persists is said plainly, and a disabled person is not off
   assert.equal(sentOf(f, 'participation.set', 'topic_revision').length, 2, 'one more send, never a loop');
 });
 
-test('a topic\'s creator who does not own the outcome manages its participants; a participant who is neither does not', async () => {
+test('a creator can add and remove topic participants, and another reader can add', async () => {
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
-  const opener = walk(creator.get('participants')).find(node => node.className === 'choice-chip add-chip');
-  assert.ok(opener, 'its manager is offered "+ Add"');
+  const opener = walk(creator.get('participants')).find(node => node['aria-label'] === 'Add to this topic');
+  assert.ok(opener, 'its manager is offered Add to this topic');
+  assert.equal(opener.getAttribute('aria-label'), 'Add to this topic');
   assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
   opener.onclick();
+  assert.equal(opener['aria-label'], 'Done');
+  assert.equal(opener.getAttribute('aria-label'), 'Done');
   assert.ok(removeButton(creator.get('participants'), 'fable'));
+  opener.onclick();
+  assert.equal(opener['aria-label'], 'Add to this topic');
 
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, true]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
@@ -2662,7 +2552,10 @@ test('an outcome\'s owner changes its team on the outcome page; the owner cannot
   pickerApi(other, { workspace: { owner_id: 'tony' } });
   await other.initialize();
   assert.equal(walk(other.get('team-people')).find(node => node.className === 'people-add').hidden, true);
-  assert.equal(walk(other.get('team-people')).some(node => node.textContent === '+ Add'), true, 'a member can open Coordinator; team management and Invite keep their existing rights');
+  assert.equal(walk(other.get('team-people')).some(node => node.textContent === '+ Add'), false,
+    'a member has no management opener after the coordinator picker moves to the cards');
+  assert.equal(other.get('team-heading').href, '?team=w1', 'a member can reach the team cards from the outcome');
+  assert.equal(other.runObservation('teamInvite.opener.hidden'), true, 'Invite keeps its existing rights');
   assert.deepEqual([f.get('outcome-purpose').hidden, other.get('outcome-purpose').hidden], [false, true], 'its owner sets the purpose in place; a member reads it');
 
   // Its coordinator organises it beside the owner, so they set the purpose too.
@@ -2844,7 +2737,7 @@ test('a change to who is in the topic or the team repaints the open reader\'s re
   assert.equal(painted(), 2, 'a team read on focus reaches it too');
 });
 
-test('a reader who cannot change the participants is told who could, and a team that cannot be read marks nobody', async () => {
+test('a reader can add an unreachable recipient, and a team that cannot be read leaves reach unknown', async () => {
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
@@ -2852,7 +2745,7 @@ test('a reader who cannot change the participants is told who could, and a team 
   nameIn(f, 'inline-recipient-input', 'stranger');
   const chip = f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'stranger');
   assert.equal(chip.className, 'chip unreachable');
-  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), false);
+  assert.equal(walk(chip).some(node => node.textContent?.startsWith('Add to topic')), true);
   nameIn(f, 'inline-recipient-input', 'tony');
   assert.equal(f.get('inline-recipient-chips').children.find(node => node.dataset.name === 'tony').className, 'chip',
     'the topic\'s owner can always be sent to, participant or not');
@@ -2897,7 +2790,7 @@ test('a card in the topic log says when its message was sent, and a message from
   assert.deepEqual(parts('m2'), ['fable']);
   assert.deepEqual(parts('m3'), ['fable', ' · Yesterday 9:12 PM']);
   assert.deepEqual(parts('m4'), ['fable', ' · 7:41 AM Tue Nov 3'], 'earlier: dated as before');
-  assert.equal(times('m1').children[1].title, '5:44 AM Thu Nov 5', 'a time\'s title keeps its date');
+  assert.equal(times('m1').children[1].dateTime, new Date(sent).toISOString());
 });
 
 test('the page watches the viewer\'s day once, and at a new day repaints every shown time with the list held in place', async () => {
@@ -3073,7 +2966,8 @@ test('an outcome page does not list what waits on the reader, even as attention 
 });
 
 test('the Outcomes home lists what waits on the reader, and follows each new attention answer', async () => {
-  const f = fixture('https://fixture/');
+  let now = 0;
+  const f = fixture('https://fixture/', { performance: { now: () => now } });
   f.inject({ api: f.api, bootstrap: f.bootstrap });
   pickerApi(f);
   let waiting = [{ id: 't7', title: 'First', title_truncated: false, note: '', state_by: 'fable', state_ms: null }];
@@ -3092,6 +2986,7 @@ test('the Outcomes home lists what waits on the reader, and follows each new att
   await settle();
   assert.deepEqual(titles(), ['Second', 'First'], 'a commit brings the new list');
   assert.equal(f.get('waiting-on-you').hidden, false);
+  now += 1000;
   waiting = [];
   for (const listener of live.listeners) listener({ kind: 'commit', seq: 10 });
   await settle();
@@ -3157,19 +3052,24 @@ test('on an outcome page a commit refreshes the shared outline and republishes i
   f.api.view = async (name, args, options) => {
     if (name === 'workspace') { f.calls.push({ name, args }); return { instance_id: 'fixture', workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 1 } }; }
     if (name === 'workspaces') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ id: 'w1', title: 'Outcome', title_truncated: false, owner_id: 'fixture-person', version: 1 }], next_cursor: null }; }
-    if (name === 'workspace_topics') { f.calls.push({ name, args }); return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1 }], next_cursor: null }; }
+    if (name === 'workspace_topics') {
+      f.calls.push({ name, args });
+      return { instance_id: 'fixture', items: [{ ...f.topic, title, list_position: 1, activity_ms: 1, home: null, aliases: [] }],
+        next_cursor: null, conversation_topic: null, folders: [] };
+    }
     return view(name, args, options);
   };
   await f.initialize(); await drain();
   const count = name => f.calls.filter(call => call.name === name).length;
   const before = { workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') };
-  assert.equal(before.topics, 1, 'only the outline owns the outcome topic read');
+  assert.equal(before.topics, 1, 'a folded outline needs only the outcome home’s top-level cards read');
   assert.deepEqual(outcomeCardTitles(f), ['Before the commit']);
   title = 'After the commit';
   live.emit({ kind: 'commit', seq: 9 }); await drain();
   assert.deepEqual({ workspaces: count('workspaces'), workspace: count('workspace'), topics: count('workspace_topics') },
     { workspaces: before.workspaces + 1, workspace: before.workspace + 1, topics: before.topics + 1 });
-  assert.equal(outline.outcomes.get('w1').rail.pages.items[0].title, title);
+  assert.ok(f.calls.filter(call => call.name === 'workspace_topics').every(call => call.args.scope === 'root' && !call.args.folder_id));
+  assert.equal(outline.cardRail.pages.items[0].title, title);
   assert.deepEqual(outcomeCardTitles(f), ['After the commit'], 'the outline republishes its new state to the cards');
   assert.equal(f.get('rail').hidden, false, 'the outcome page keeps the shared rail');
   assert.equal(f.get('outcome-navigation').hidden, true, 'and shows no list of outcomes');
@@ -3191,6 +3091,7 @@ const lightAndLine = async (waits, listed) => {
     : { light: 'quiet', label: 'Quiet', short: { kind: 'since', ms: 1 }, unreadable: false };
   f.api.view = async (name, args) => {
     f.calls.push({ name, args });
+    if (name === 'unfollowed_outcomes') return { instance_id: 'fixture', outcomes: [], stand_ins: {}, unfollow_revision: 0 };
     if (name === 'attention') return { instance_id: 'fixture', unread: 0, addressed: 0, latest_addressed: [], waiting_on_me: 0, latest_waiting: [],
       waiting_outcomes: { count: state.waits.length, here: state.waits.includes(args?.workspace_id) } };
     if (name === 'workspaces') {
@@ -3499,7 +3400,21 @@ test('attention is read again when the stream comes back, and not when it goes d
 test('clicking an agent\'s name on its card opens Agents and setup color changes still recolor its cards', async () => {
   const opened = [];
   const cards = defer();
-  const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; }, loadTeamCardViews: () => cards.promise });
+  let agentCard;
+  const f = fixture(undefined, {
+    openColorPicker: options => { opened.push(options); return {}; },
+    loadTeamCardViews: () => cards.promise,
+    WindowAgentCard: class {
+      constructor(options) { this.options = options; agentCard = this; }
+      anchor() { return this.options.anchor(); }
+      paint() {}
+      close() { this.options.onClose(); }
+    },
+  });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => name === 'workspace_members'
+    ? { instance_id: 'fixture', items: [{ actor_id: 'fable', kind: 'agent', enabled: true }], next_cursor: null }
+    : view(name, args, options);
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3513,12 +3428,17 @@ test('clicking an agent\'s name on its card opens Agents and setup color changes
   const opens = () => f.calls.filter(c => c.name === 'source' || c.name === 'editor_state').length;
   const before = opens();
   await card('m3').onclick({ target: name('m3') }); await settle();
+  assert.equal(agentCard.options.agent, 'fable');
+  assert.equal(agentCard.anchor(), name('m3'), 'the agent card opens at the byline');
+  const openAgent = agentCard.options.topicAgents.openAgent({ actor_id: 'fable' }, { opener: agentCard.anchor() });
+  await settle();
   assert.equal(f.get('topic-team-link')['aria-expanded'], 'true', 'the Agents pane opened');
-  assert.equal(f.runObservation('topicAgents.opener.dataset.id'), 'm3');
+  assert.equal(f.runObservation('topicAgents.opener'), name('m3'));
   assert.equal(opened.length, 0, 'opening Agents leaves setup closed');
   assert.equal(opens(), before, 'the message was not opened');
   f.runObservation('closeTopicAgents(false)');
   cards.resolve({});
+  await openAgent;
   await f.pickColor('fable', name('m3'), card('m3'));
   assert.equal(opened.length, 1, 'the setup color control opens the picker');
   assert.deepEqual([opened[0].anchor, opened[0].agent, opened[0].own, opened[0].chosen, opened[0].palette], [name('m3'), 'fable', 'green', null, AGENT_PALETTE]);
@@ -3562,7 +3482,7 @@ test('the topic participants’ names target their Team cards and retain their p
   f.paintViews('topic');
   const row = f.get('participants').children[0].children;
   assert.equal(row.at(-1).id, 'topic-team-link');
-  const chips = row.slice(0, -1);
+  const chips = row.filter(isPill);
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
@@ -3574,10 +3494,10 @@ test('the topic participants’ names target their Team cards and retain their p
     'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
   ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
-  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
-  const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
+  const repainted = f.get('participants').children[0].children.filter(isPill).map(chip => chip.children[0]);
   for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
@@ -3585,6 +3505,7 @@ test('a message between others is one quiet line that opens and folds its card; 
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
+  f.views.participants = ['aim-core', 'aim-ux', 'warp'].map(actor_id => ({ actor_id, name: actor_id, kind: 'agent' }));
   const me = f.bootstrap.actor, say = (id, seq, more) => f.views.messages.set(id, { id, seq, author_id: 'aim-core', author_kind: 'agent', body: 'Body', topic_id: 't1', addressees: [], ...more });
   say('m1', 1, { addressees: ['aim-ux', 'warp'], body: '\n  the wake check fails on\nthe second line' });
   say('m2', 2, { addressees: [me] });
@@ -3609,6 +3530,32 @@ test('a message between others is one quiet line that opens and folds its card; 
   assert.equal(f.observers[0].targets.includes(fold), true, 'the fold is what is seen on screen');
   f.paintViews('messages');
   assert.equal(entries(f.get('messages')).filter(child => child.dataset.id === 'm1').length, 1, 'a repaint keeps one fold');
+});
+
+test('a late team and directory update rename both sides of an existing fold in place', async () => {
+  const f = fixture();
+  pickerApi(f);
+  Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  await f.initialize(); await drain();
+  const author = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: author, author_kind: 'human',
+    body: 'See you soon.', topic_id: 't1', addressees: [recipient] });
+  f.paintViews('messages');
+  const entry = entryIn(f, 'm1'), [line, card] = entry.children;
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  assert.equal(text(line), 'Person to Person: See you soon.');
+  line.onclick();
+  f.pickers.members.push({ actor_id: author, kind: 'human', name: 'Lee', enabled: true },
+    { actor_id: recipient, kind: 'human', name: 'Sam', enabled: true });
+  await f.runObservation('refreshMembers()');
+  assert.equal(text(line), 'Lee to Sam: See you soon.');
+  for (const name of ['Alex', 'Jo']) {
+    f.pickers.actors = [{ id: author, kind: 'human', name: 'Leslie' }, { id: recipient, kind: 'human', name }];
+    await f.runObservation('refreshDirectory(true)');
+    assert.equal(text(line), 'Leslie to ' + name + ': See you soon.');
+    assert.equal(entryIn(f, 'm1'), entry);
+    assert.equal(card.hidden, false);
+  }
 });
 
 // Core settles a message between others only for a person; for an agent it is
@@ -3865,6 +3812,9 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
     Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
     await f.initialize(); await settle();
+    const header = f.document.createElement('header');
+    header.className = 'topic-header';
+    f.get('main').append(header);
     const list = f.get('messages'), cards = () => entries(list), visible = () => cards().filter(card => !card.hidden);
     const proto = Object.getPrototypeOf(list), originalRect = proto.getBoundingClientRect;
     proto.getBoundingClientRect = function() {
@@ -3879,7 +3829,7 @@ test('785 a document-top arrival waits behind New above; below the header its di
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
     add(26);
-    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.runObservation("visitNew.arrive([views.messages.get('m26')]); arrivalsForFeed = new Set(['m26'])");
     f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
@@ -4056,7 +4006,7 @@ test('B3 More keeps one cover sheet per dossier with no duplicate pills through 
 const unreadDisclosureOf = stack => stack.children.find(node => node.classList.contains('stack-replies'))
   ?.children.find(node => node.classList.contains('stack-unread-disclosure'));
 
-test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies wait for disclosure', async () => {
+test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies show in place', async () => {
   const { f } = await readingPage();
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => f.paintViews(kind), invalidate() {} });
   f.inject({ api: f.api, bootstrap: f.bootstrap, registry: f.registry, reader: f.reader, inline: f.owners().inline, topic: f.topic, views, freshness: f.fresh });
@@ -4074,12 +4024,8 @@ test('folded, a stack gathered under a first message not loaded shows its head\'
   assert.deepEqual([look('m2'), look('m20'), look('m40')], [['m2', 'folded', 'true'], ['m20', 'folded', 'true'], ['m40', 'folded', 'false']],
     'folded, each gathered stack shows its head\'s card whole, unread or read; the stack headed by its own first message shows its tab alone');
   const gatheredReplies = () => [2, 3, 4, 5].map(seq => entryIn(f, 'm' + seq).hidden);
-  assert.deepEqual(gatheredReplies(), [false, true, true, false], 'the loaded head and latest reply show');
-  const newReplies = unreadDisclosureOf(section('m2'));
-  assert.equal(newReplies.textContent, '3 new');
-  newReplies.onclick();
-  await settle();
-  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the disclosure adds the other unread replies');
+  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the loaded head and each unread reply show');
+  assert.equal(unreadDisclosureOf(section('m2')), undefined);
   // A press on the head's words does what it does on any card (opens the Reader), as it did on that reply's own card
   // before 550; a press on its tab opens the dossier. The negative: a head folded to its tab opens the dossier wherever
   // it is pressed.
@@ -4542,10 +4488,15 @@ test('the version review closes on a press outside it, as Keep both for now does
   f.registry.recoveryCandidates = async (editor, options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(review.open, true);
-  const listened = f.events.find(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
-  assert.ok(listened, 'the page listens for a press outside the version review');
-  const [, , down] = listened;
-  const press = (x, y) => { const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true }; down(event); review.handlers.click(event); };
+  // Settings and version review both listen on the window. Dispatch
+  // to all listeners as the browser does, regardless of mount order.
+  const listeners = f.events.filter(e => e[0] === 'window-handler' && e[1] === 'pointerdown');
+  assert.ok(listeners.length, 'the page listens for a press outside the version review');
+  const press = (x, y) => {
+    const event = { target: review, clientX: x, clientY: y, button: 0, isPrimary: true };
+    for (const [, , down] of listeners) down(event);
+    review.handlers.click(event);
+  };
   press(700, 400);
   assert.equal(review.open, true, 'a press inside keeps it open');
   press(50, 400);
@@ -4553,10 +4504,8 @@ test('the version review closes on a press outside it, as Keep both for now does
   assert.equal(f.document.activeElement, f.get('opener'), 'the focus goes back to what opened it');
 });
 
-// The Review buttons are drawn from the registry alone: one for each
-// registered writing with a reply in doubt. The topic's own writing has its
-// button in the composer while the composer shows, loaded or failed, and under
-// the title until then. Leaving goes at once, and the buttons stay (item 547).
+// Exercise the legacy cases with the same pending records. None of these
+// states should recreate a manual recovery control or trap the reader.
 function doubtful(f, { composer = 'shown' } = {}) {
   f.registry.inline = null;
   f.registry.pending = () => ({ items: [{ id: 'from-phone', send_status: 'unknown' }], next_cursor: null, through: 1 });
@@ -4564,7 +4513,7 @@ function doubtful(f, { composer = 'shown' } = {}) {
   // The page's own HTML hides the composer until it loads or fails.
   if (composer === 'loading') f.get('inline-composer').hidden = true;
 }
-const reviewLabels = el => el.children.flatMap(c => [c.textContent, ...reviewLabels(c)]).filter(t => /^Review/.test(t ?? ''));
+const reviewLabels = el => el.children.flatMap(c => [c.textContent, ...reviewLabels(c)]).filter(t => /^(Review .+ repl|Check confirmation|Set aside)/.test(t ?? ''));
 const leaving = f => f.owners().topicNavigation.openTarget({ kind: 'topic', id: 't2' }, 'Second').then(() => null, error => error.message);
 
 test('a topic composer that failed after registering shows its reply\'s Review button in the composer, and leaving goes at once', async () => {
@@ -4572,10 +4521,10 @@ test('a topic composer that failed after registering shows its reply\'s Review b
   f.registry.initializeInline = async () => { throw Error('This device could not read its saved versions'); };
   await f.initialize();
   assert.match(f.get('inline-notice').textContent, /New message is unavailable/);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the button is beside the failed composer');
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'and only there');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'the title stays clear too');
   assert.equal(await leaving(f), null, 'leaving goes at once, the reply in doubt kept');
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'and its button stays');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
 });
 
 test('while the topic composer is still loading, its reply in doubt has its Review button under the title, then in the composer, and leaving goes at once', async () => {
@@ -4584,19 +4533,19 @@ test('while the topic composer is still loading, its reply in doubt has its Revi
   f.registry.initializeInline = () => { asked.resolve(); return held.promise; };
   const started = f.initialize(); await asked.promise;
   f.changed(f.editor); // registered, so the page is told; the composer is not there yet
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply'], 'under the title while the composer loads');
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
-  // A message's writing in doubt has its button under the title too, after the topic's.
+  // Neither source gets a manual confirmation control.
   const message = { ...f.editor, key: 'm1', context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'message', id: 'm1' } } };
   registered(f, message); f.changed(message);
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['inline', 'm1']);
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), []);
   assert.equal(await leaving(f), null, 'leaving goes at once with both in doubt');
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['inline', 'm1'], 'and both buttons stay');
-  // The composer shows: the topic's button moves into it, and is in one place only.
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), [], 'the title still holds no buttons');
+  // Showing the composer cannot revive those controls.
   f.registry.inline = f.p; f.owners().inline.show(f.p);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
-  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), ['m1']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(f.get('topic-pending').children.map(host => host.dataset.key), []);
   held.resolve(f.p); await started;
 });
 
@@ -4606,8 +4555,8 @@ test('a loaded topic composer and a message\'s writing each show their Review bu
   registered(f, message);
   f.registry.initializeInline = async () => { f.registry.inline = f.p; f.owners().inline.show(f.p); return f.p; };
   await f.initialize(); f.changed(message);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.equal(await leaving(f), null);
 });
 
@@ -4620,7 +4569,8 @@ test('leaving with replies in doubt goes at once, sends nothing and discards not
   f.registry.send = () => assert.fail('leaving sends nothing');
   f.registry.discard = (...args) => { discarded.push(args); };
   assert.equal(await leaving(f), null, 'leaving goes at once');
-  assert.deepEqual([discarded, f.registry.inDoubt.map(entry => entry.label)], [[], ['Review 2 replies']], 'nothing discarded; both replies still in doubt');
+  assert.deepEqual([discarded, [...f.registry.doubt(f.editor).ids]], [[], ['a', 'b']], 'nothing discarded; both replies still in doubt');
+  assert.equal(f.registry.doubt(f.editor, { localOnly: true }).count, 0, 'foreign sends cannot hold the local box open');
   f.registry.send = sent;
 });
 
@@ -4636,10 +4586,10 @@ test('a notice about an editor that is not the registered writing draws the regi
   registered(f, restored); f.p.editors.reply = restored;
   const stranger = { ...f.editor, key: 'm9', submissions: [{ id: 'x', status: 'refused' }], context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'message', id: 'm9' } } };
   const replacedWithDoubt = { ...f.editor, submissions: [{ id: 'kept-there', status: 'refused' }] };
-  assert.deepEqual([replacedWithDoubt, stranger].map(editor => f.registry.doubt(editor).label), [null, null], 'an editor not registered, under its key or none, is in doubt about nothing');
+  assert.deepEqual([replacedWithDoubt, stranger].map(editor => f.registry.doubt(editor).count), [0, 0], 'an editor not registered, under its key or none, is in doubt about nothing');
   for (const told of [f.editor, stranger, restored]) {
     f.changed(told);
-    assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the recovered writing\'s refused reply keeps its button');
+    assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
     assert.deepEqual(reviewLabels(f.get('topic-pending')), [], 'and an editor never registered draws none');
   }
   assert.equal(await leaving(f), null);
@@ -4650,7 +4600,7 @@ test('a notice about writing whose registration failed, still in the composer, d
   const f = fixture(); doubtful(f);
   f.registry.initializeInline = async () => { f.registry.inline = f.p; f.owners().inline.show(f.p); return f.p; };
   await f.initialize();
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply']);
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   const { uploads } = f.registry.sessionFor(f.editor);
   f.registry.sessionFor = editor => { if (f.registry.sessions.get(editor.key)?.editor !== editor) throw Error('This writing is not registered in this document.'); return { uploads }; };
   f.registry.sessions.delete(f.editor.key); // Recover this version took it out, and the recovered copy could not register
@@ -4671,7 +4621,7 @@ test('a message\'s Reader shows its writing\'s Review button as it opens', async
     editors: { reply: modal }, mode: 'reply', opener: null, mark: null };
   f.registry.current = reading;
   await f.registry.options.present(reading);
-  assert.equal(f.get('pending-submissions').firstElementChild?.textContent, 'Review 1 reply');
+  assert.equal(f.get('pending-submissions').children.length, 0);
 });
 
 // Recover this version (EditorRegistry.adoptCandidate, its real call order:
@@ -4701,7 +4651,7 @@ test('Recover this version in the topic composer keeps the Review button of the 
   f.registry.present = f.registry.options.present;
   assert.equal(await EditorRegistry.prototype.adoptCandidate.call(f.registry, f.editor, { id: 'c1', stamp: 's1' }, f.p), restored);
   await new Promise(setImmediate);
-  assert.deepEqual(reviewLabels(f.get('inline-pending')), ['Review 1 reply'], 'the refused reply in the recovered writing shows its Review button');
+  assert.deepEqual(reviewLabels(f.get('inline-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
 });
 
@@ -4717,18 +4667,12 @@ test('Recover this version in a message\'s Reader keeps the refused reply\'s Rev
   recovering(f, old); f.registry.present = () => {};
   await EditorRegistry.prototype.adoptCandidate.call(f.registry, old, { id: 'c1', stamp: 's1' }, reading);
   f.registry.current = null; // the Reader closes
-  assert.deepEqual(reviewLabels(f.get('topic-pending')), ['Review 1 reply'], 'the refused reply in the recovered writing shows its Review button under the title');
+  assert.deepEqual(reviewLabels(f.get('topic-pending')), []);
   assert.equal(await leaving(f), null, 'leaving goes at once');
 });
 
-// The property behind item 118's Review buttons (docs/replies-in-doubt.md):
-// after every step of a random run, the buttons the page draws are
-// EditorRegistry.inDoubt over what the registry holds at that moment, and
-// leaving waits only for a send under way or writing not yet safe, never for a
-// reply in doubt (item 547). It runs the page's own app.mjs, its composer
-// and its guard, over a real EditorRegistry and EditorSession, an in-memory
-// recovery journal, and the small Core below; only the Reader is a stand-in
-// that draws its writing's button as the real one does.
+// Exercise transitions on the real registry, composer and navigation guard.
+// Leaving waits only for an active send or writing that is not yet safe.
 
 // The server's record for the run: each source's draft and replies, and every
 // recorded operation. Each prepare and send waits for the run to answer it,
@@ -4867,20 +4811,14 @@ async function reviewRun(seed, tally, steps = 30) {
   const check = async () => {
     await settle();
     const why = `seed ${seed} after: ${trail.join(' → ')}`;
-    const entries = registry.inDoubt, composer = !f.get('inline-composer').hidden;
-    const inComposer = entry => composer && entry.editor.context.sourceRef.kind === 'topic';
-    const button = host => host.firstElementChild?.textContent ?? null;
-    assert.deepEqual(f.get('topic-pending').children.map(host => [host.dataset.key, button(host)]),
-      entries.filter(entry => !inComposer(entry)).map(entry => [entry.editor.key, entry.label]), `under the title: ${why}`);
-    assert.equal(button(f.get('inline-pending')), entries.find(inComposer)?.label ?? null, `in the composer: ${why}`);
-    // The open Reader shows its writing's button too.
-    const reading = registry.current?.editors.reply?.key;
-    if (reading) assert.equal(button(f.get('pending-submissions')), entries.find(entry => entry.editor.key === reading)?.label ?? null, `in the Reader: ${why}`);
+    for (const host of ['topic-pending', 'pending-submissions', 'inline-pending']) {
+      assert.equal(f.get(host).children.length, 0, `no manual controls in ${host}: ${why}`);
+    }
     // The guard, to a topic not chosen before.
     const going = registry.hasInFlightSend, title = `Topic ${++leaves}`;
     const words = await f.owners().topicNavigation.openTarget({ kind: 'topic', id: `t-${leaves}` }, title).then(() => null, error => error.message);
     await settle();
-    const now = registry.inDoubt;
+    const now = writings().filter(editor => registry.doubt(editor).count);
     if (going) assert.equal(words, 'Wait for the send to finish before changing topics.', `leaving waits: ${why}`);
     else if (words === null) {
       // Free to leave, it goes at once, replies in doubt or none (item 547).
@@ -4890,8 +4828,7 @@ async function reviewRun(seed, tally, steps = 30) {
       assert.doesNotMatch(words, /Review/, `leaving held for the writing: ${why}`);
       tally.held++;
     }
-    assert.deepEqual(f.get('topic-pending').children.map(host => [host.dataset.key, button(host)]),
-      now.filter(entry => !inComposer(entry)).map(entry => [entry.editor.key, entry.label]), `under the title once leaving asked: ${why}`);
+    assert.equal(f.get('topic-pending').children.length, 0, `under the title once leaving asked: ${why}`);
   };
   await check();
   for (let n = 0; n < steps; n++) {
@@ -4916,12 +4853,12 @@ async function reviewRun(seed, tally, steps = 30) {
       core.phone(ref, status); trail.push(`a reply from the phone to ${ref.id}, ${status}`);
     } else if (kind === 'check') {
       const editor = pick(writings()), fail = chance(0.2);
-      const ids = editor ? [...registry.pending(editor).items.map(item => item.id), ...editor.submissions.map(item => item.id)] : [];
+      const ids = editor?.submissions.filter(item => !item.detached) ?? [];
       if (ids.length) {
         if (fail) core.failing.add('operation');
         // A check of a reply still going waits behind its send, as on the page.
         const name = `check confirmation in ${editor.context.sourceRef.id}${fail ? ' (its read fails)' : ''}`;
-        await attempt(name, () => { registry.checkPending(editor, pick(ids)).catch(error => trail.push(`(${name} ended: ${error.message})`)).finally(() => core.failing.delete('operation')); });
+        await attempt(name, () => { registry.checkConfirmation(editor, pick(ids), { background: true }).catch(error => trail.push(`(${name} ended: ${error.message})`)).finally(() => core.failing.delete('operation')); });
       }
     } else if (kind === 'more') {
       const editor = writings().find(editor => registry.pending(editor).next_cursor !== null), fail = chance(0.2);
@@ -4955,7 +4892,7 @@ async function reviewRun(seed, tally, steps = 30) {
       const old = pick(replaced);
       if (old) {
         assert.doesNotThrow(() => registry.changed(old), `a notice about a replaced writing: seed ${seed}`);
-        await assert.rejects(registry.checkPending(old, registry.pending(old).items[0]?.id ?? old.submissions[0]?.id ?? 'none'), /not registered/, `Check confirmation through a replaced writing: seed ${seed}`);
+        assert.throws(() => registry.checkConfirmation(old, {}), /not registered/, `Confirmation through a replaced writing: seed ${seed}`);
         await assert.rejects(registry.morePending(old), /not registered/, `More through a replaced writing: seed ${seed}`);
         trail.push(`a notice, Check confirmation and More through a replaced ${old.context.sourceRef.id}`);
       }
@@ -5014,11 +4951,14 @@ test('cards inside a reply stack count as read on screen, and a range breaks at 
 async function conversationPage(list, { waits = [], href = 'https://fixture/?topic=t1', folded = [], legacyPositions = false } = {}) {
   const painted = { tags: new Map(), asks: new Map(), about: new Map() }, renames=[];
   const f = fixture(href, { history: { state: null, replaceState(_state,_title,url) {renames.push(url);} },
-    paintItemTags: (card, item, shownWaits, _reader, open) => painted.tags.set(card.dataset.id, { card, item, waits: shownWaits, open }),
+    paintConversationItem: (card, item, open) => {
+      if (item.item) painted.tags.set(card.dataset.id, { card, item, open });
+    },
     paintAsksYou: (author, item, shownWaits, reader) => painted.asks.set(item.id, (shownWaits ?? []).some(wait => wait.on === reader && wait.ask_message_id === item.id)),
     paintAbout: (card, item, _reader, open) => painted.about.set(card.dataset.id, { item, open }) });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.topic.kind = 'conversation';
+  f.topic.outcome_title = 'Workspace';
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   const opens = [];
   f.registry.open = async (ref, options) => {
@@ -5088,10 +5028,12 @@ test('a covered dossier keeps its first sheet above every message through an edi
     const [cover, head, toggle, tools, replies] = parts();
     assert.equal(head.dataset.id, 'm1');
     assert.equal(cover.className, 'dossier-cover');
-    assert.equal(cover.children[0].children[0].textContent, stands);
+    const standingWords = cover.querySelector(':scope > .cover-heading > .cover-stands');
+    assert.equal(standingWords.textContent || standingWords.children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool ?? button.getAttribute('aria-label')),
+      ['reply', 'archive', 'menu', 'keep']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5128,7 +5070,7 @@ test('on the conversation page replies stack under the message they answer, as i
   assert.equal(unreadDisclosureOf(stack), undefined);
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.className, 'stack-toggle');
-  assert.equal(painted.tags.size, 0, 'the retired item-tag painter is never called');
+  assert.deepEqual([...painted.tags.keys()].sort(), ['m1', 'm3', 'm6'], 'item outcomes follow their own cards');
   assert.ok(['m1','m2','m3','m4','m5','m6'].every(id => entryIn(f,id).dataset.item === undefined), 'no Only new markers');
   assert.deepEqual([painted.asks.get('m4'), painted.asks.get('m2')], [true, false], '"Asks you" on the stacked ask, and on no other');
 });
@@ -5141,7 +5083,7 @@ test('on the conversation page a link from a tag or the address lands on a reply
   for (const id of ['m2', 'm4']) entryIn(f, id).scrollIntoView = () => scrolled.push(id);
   assert.equal(entryIn(f, 'm2').hidden, true, 'the reply the item\'s Answered tag names is folded away');
   // "agent-a's reply" on m1's Answered tag.
-  painted.about.get('m1').open('message', 'm2'); await settle();
+  painted.tags.get('m1').open('message', 'm2'); await settle();
   assert.equal(stackOf('m2').dataset.fold, 'folded', 'the dossier stays closed');
   assert.equal(entryIn(f, 'm3').hidden, true, 'the other folded replies stay hidden');
   assert.deepEqual([entryIn(f, 'm2').hidden, scrolled, opens.at(-1)], [false, ['m2'], ['m2', 'm2']],
@@ -5194,15 +5136,12 @@ test('on the conversation page More messages brings a stack\'s first message: th
   assert.equal(current.painted.about.get('m1').item.id, 'm1');
 });
 
-test('on the conversation page a folded context reply is never reported read after disclosure', async () => {
+test('on the conversation page a folded context reply is never reported read while its child shows', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').unread = true;
   const { f, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
-  assert.equal(entryIn(f, 'm2').hidden, true);
-  const disclosure = unreadDisclosureOf(stackOf('m1'));
-  assert.equal(disclosure.textContent, '1 new');
-  disclosure.onclick();
-  await settle();
+  assert.equal(unreadDisclosureOf(stackOf('m1')), undefined);
+  assert.equal(entryIn(f, 'm5').hidden, false);
   const ranges = () => f.calls.filter(c => c.kind === 'topic.read_through').map(c => [c.envelope.args.from_seq, c.envelope.args.seq]);
   // On screen, as a browser sees it: every entry shown, and none folded away.
   const [observer] = f.observers;
@@ -5220,16 +5159,32 @@ test('on the conversation page a folded context reply is never reported read aft
 
 // This suite's old sheet double only toggled `open`. 1026 waits for the
 // browser's queued close event; preserve its installed handler and once waiter.
-function closeSheet673(sheet) {
+function closeSheet673(sheet, schedule = queueMicrotask) {
   const installed = sheet.handlers.close, add = sheet.addEventListener.bind(sheet), waiters = [];
   sheet.addEventListener = (type, fn, options) => {
     if (type === 'close' && options?.once) waiters.push(fn); else add(type, fn, options);
   };
   sheet.close = function () {
     this.open = false;
-    queueMicrotask(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
+    schedule(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
   };
 }
+
+test('a queued pencil close keeps a newer opening’s notice', () => {
+  const f = fixture('https://fixture/?topic=t1', { window: {
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
+  } });
+  const sheet = f.get('new-message-sheet');
+  const notices = [];
+  f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
+  sheet.open = true;
+  const opening = f.inline.opening;
+  f.inline.notice('A notice for the current opening.');
+  sheet.handlers.close();
+  assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
+  assert.equal(f.inline.opening, opening, 'the delayed close leaves the newer opening active');
+});
 
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
   const f = fixture('https://fixture/?topic=t1', { window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
@@ -5315,6 +5270,90 @@ test('item 655 B1 unloaded unnamed roots and replies use the first line while si
   setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
   await f.present(p);
   assert.equal(f.readerDossierName(source), 'The unnamed first line.', 'a reply uses its root, not its own words');
+});
+
+test('a standalone picture keeps its Reader title when the dossier position arrives', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const titleFrom = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  Object.assign(source, { body: '', dossier: { root_id: 'old-root', name: null, alone: true,
+    first: { body: '', title_from: titleFrom } } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), 'Harbor map');
+  source.removal = { kind: 'retracted' };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  assert.equal(f.readerDossierName(source), null);
+});
+
+test('a cleared name or a split reveals the standalone picture title in Reader', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '\u0085', attachments };
+  Object.assign(source, { body: opening.body,
+    dossier: { root_id: 'old-root', name: { text: 'Harbor map' }, alone: true, first: opening } });
+  const apiView = f.api.view;
+  let reads = 0;
+  f.api.view = async (kind, args, options) => {
+    if (kind !== 'topic_messages' || !args.message_ids) return apiView(kind, args, options);
+    assert.deepEqual(Array.from(args.message_ids), ['old-root']);
+    reads++;
+    return { instance_id: 'fixture', items: [{ ...opening, id: 'old-root', title_from }] };
+  };
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: { text: 'Harbor map' } });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.enableFreshness({});
+  const refresh = () => f.fresh.options.refresh('acts', 2, (name, args) => f.api.view(name, args), () => true);
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  source.dossier = { root_id: 'former-root', name: null, alone: false, first: { body: 'Former opening', attachments: [] } };
+  await refresh();
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+  assert.equal(reads, 3);
+});
+
+test('editing the Reader opening replaces its standalone attachment title', async () => {
+  const { f, p, source, setPosition } = await starred655();
+  const attachments = [{ id: 'picture', content_type: 'image/png' }];
+  const title_from = { sender: 'Tony', sent_ms: new Date(2026, 10, 5, 7, 9).getTime(), pictures: 1 };
+  const opening = { body: '', attachments, title_from };
+  Object.assign(source, { body: opening.body, title_from, revision: 1,
+    dossier: { root_id: 'old-root', name: null, alone: true, first: opening } });
+  setPosition({ root_id: 'old-root', has_other_messages: false, name: null });
+  await f.present(p);
+  await settle();
+  source.attachments = attachments;
+  f.reader.source = source;
+  f.reader.sourceBody = f.get('source-body');
+  f.reader.redrawSource = () => {};
+  f.enableFreshness({});
+  const read = latest => (name, args) => name === 'source' ? latest : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 2, read({ revision: 2, body: 'Harbor map', attachments }), () => true);
+  assert.equal(f.readerDossierName(source), null);
+  await f.fresh.options.refresh('edit:old-root', 3, read({ revision: 3, ...opening }), () => true);
+  assert.equal(f.readerDossierName(source), 'Tony, 7:09 AM');
+
+  source.source_ref.id = 'old-reply';
+  setPosition({ root_id: 'old-root', has_other_messages: true, name: null });
+  const readRoot = latest => (name, args) => name === 'topic_messages'
+    ? { instance_id: 'fixture', items: [{ id: 'old-root', ...latest }] } : f.api.view(name, args);
+  await f.fresh.options.refresh('edit:old-root', 4, readRoot({ ...opening, revision: 4, title_from: undefined, body: 'Harbor map' }), () => true);
+  assert.equal(f.readerDossierName(source), 'Harbor map');
 });
 
 test('item 655 B2 freshness follows unloaded rename clear join split and loaded singleton without a stale cached name', async () => {
@@ -5495,7 +5534,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.owners().registry.inline.editors.reply.context.topicId,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.draft.body,'kept');
   assert.equal(f.get('topic-menu').hidden,true,'Core still refuses conversation settings');
-  assert.equal(f.get('topic-title').textContent,'Fixture');
+  assert.equal(f.get('topic-title').textContent,'Workspace');
   assert.equal(f.get('conversation-show').children.length,0);
   assert.equal(f.get('conversation-row').children.length,0);
 });
@@ -5529,7 +5568,7 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   await f.initialize();await drain();
   assertOutcomeTeamHeader(f);
   const ids=f.get('outcome-page').children.map(node=>node.id);
-  assert.deepEqual(ids,['outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-aside','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
+  assert.deepEqual(ids,['outcome-wheelhouse','outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-aside','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
   assert.ok(f.get('outcome-page').children.find(node=>node.id==='outcome-aside').children.includes(f.get('outcome-tools')));
   assert.equal(f.get('new-topic').children[0]?.id,pencil.id);
   assert.notEqual(f.get('new-topic').children[0],pencil);
@@ -5870,6 +5909,25 @@ test('880 confirmed topic precedes the startup join; the existing color read kee
 });
 
 const startup886 = (t, options = {}) => startup880(t, { ...options, prerequisites: true });
+test('1557 team changes and resync recheck Conversation access only for an open ordinary topic', async t => {
+  const s = startup886(t);
+  s.releaseAll(); assert.equal((await s.started).ok, true); await drain();
+  const { f } = s;
+  f.enableFreshness({});
+  const { keys, refreshKeys } = f.fresh.options;
+  const changed = () => keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
+  const header = entries => entries.find(entry => entry.key === 'topic_workspace');
+  assert.equal(header(changed())?.version, 8);
+  assert.equal(header(refreshKeys())?.version, 0);
+  assert.equal(header(keys({ resource_kind: 'topic', resource_id: 't1', version: 9 })), undefined);
+  for (const state of ['here.conversation = true', 'here = null']) {
+    f.runObservation(state);
+    assert.equal(header(changed()), undefined);
+    assert.equal(header(refreshKeys()), undefined);
+    assert.ok(changed().some(entry => entry.key === 'workspace_members'));
+  }
+});
+
 test('886 all independent topic reads start before any answer, after topic and baseline, with unchanged bounds', async t => {
   const s = startup886(t); await drain();
   assert.deepEqual(s.asked.map(x => x.name).sort(), [...s.names].sort());
@@ -5938,7 +5996,7 @@ test('886 actual dossier adapter keeps batched reads background and checks the i
 test('886 Landing-shaped opening counts actual full-feed arrangements and identifies later repaint triggers', async t => {
   const roots = ['head-886-a', 'head-886-b', 'head-886-c', 'head-886-d'];
   const position = (id, revision = 0) => ({ root_id: id, at: { acts: revision, messages: 130 }, order_key: roots.indexOf(id), order_tie: 1,
-    cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
+    cover_read_seq: [revision, 0, 0], cover_revision: revision, cover: revision ? { stands: `Cover revision ${revision}`, waiting: [], payload: null } : null });
   const messages = Array.from({ length: 30 }, (_, index) => ({ id: `reply-886-${index}`, seq: 101 + index, topic_id: 't1', author_id: 'fixture-writer', body: `Landing-shaped reply ${index}`, sent_ms: null,
     reply_to: roots[index % 4], stack_position: position(roots[index % 4]),
     attachments: index === 0 ? [{ id: 'image-886', inline: true, content_type: 'image/png', name: 'Fixture image' }] : [] }));
@@ -5948,7 +6006,10 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
   // not a DossierHeads.changed count: full arrangements render real stacks.
   const trace = s.f.runObservation(`(() => {
     const trace = { phase: 'opening', events: [] }, paint = paintViews, arrange = StackFeed.prototype.arrange;
-    paintViews = function(kind) { trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack }); return paint(kind); };
+    paintViews = function(kind, ...args) {
+      trace.events.push({ owner: 'paintViews', kind, phase: trace.phase, stack: new Error().stack });
+      return paint(kind, ...args);
+    };
     StackFeed.prototype.arrange = function(...args) {
       const stack = new Error().stack, result = arrange.apply(this, args);
       trace.events.push({ owner: 'StackFeed.arrange', phase: trace.phase, stacks: this.state.stacks.length, entries: entries(this.list).length, stack });
@@ -5999,8 +6060,22 @@ test('886 Landing-shaped opening counts actual full-feed arrangements and identi
     await s.f.fresh.options.refresh('acts', revision, read, () => true); await drain();
   };
   await refresh('freshness unchanged', 0); assert.equal(count('freshness unchanged'), 0);
-  await refresh('cover positions changed', 1); assert.equal(count('cover positions changed'), 1);
-  await refresh('acts and positions changed', 2, true); assert.equal(count('acts and positions changed'), 2, 'existing readPositions and readActs each paint the changed feed');
+  const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
+  const shownCover = () => text(entryIn(s.f, roots[0]).closest('.reply-stack')
+    .querySelector(':scope > .dossier-cover > .cover-heading > .cover-stands'));
+  const actsPaints = phase => trace.events.filter(event =>
+    event.owner === 'paintViews' && event.kind === 'acts' && event.phase === phase).length;
+  await refresh('cover positions changed', 1);
+  assert.equal(shownCover(), 'Cover revision 1');
+  assert.equal(actsPaints('cover positions changed'), 1);
+  assert.equal(count('cover positions changed'), 0, 'cover-only positions reuse the existing sections');
+  await refresh('acts and positions changed', 2, true);
+  assert.equal(shownCover(), 'Cover revision 2');
+  assert.equal(actsPaints('acts and positions changed'), 1);
+  assert.equal(count('acts and positions changed'), 1, 'a rename and cover positions share one full arrangement');
+  const changed = s.f.runObservation("feedMessages().get('head-886-a')");
+  assert.equal(changed.acts.name.text, 'Changed dossier name');
+  assert.equal(changed.stack_position.cover.stands, 'Cover revision 2');
   t.diagnostic('886 repaint trace ' + JSON.stringify({ openingAfterFirst, counts: Object.fromEntries(['opening', 'marks', 'image', 'heads', 'freshness unchanged', 'cover positions changed', 'acts and positions changed'].map(phase => [phase, count(phase)])), requests, events: trace.events }));
 });
 
@@ -6084,6 +6159,7 @@ async function decisionPage889(options) {
 // to the app's existing callback. Only event/transport/device ports are fake.
 async function foldPage908(acts = {}) {
   const d = await decisionPage889(), { f } = d;
+  f.runObservation('globalThis.getComputedStyle = window.getComputedStyle;');
   f.views.ownAct = TopicViews.prototype.ownAct;
   const item = f.views.messages.get(d.item.id); item.acts = { fold_revision: 3, ...acts };
   d.presentation.source.topic_id = 't1';
@@ -6377,12 +6453,14 @@ async function editClick890(options = {}) {
   options.beforeInitialize?.(f);
   await f.initialize(); await settle();
   const item = { id: 'm890', seq: 1, topic_id: 't1', author_id: options.author ?? 'fixture-person', author_kind: 'human', body: 'My exact words', revision: 1 };
+  if (options.excerpt) item.preview = true;
   f.views.messages.set(item.id, item); f.paintViews('messages');
   const entry = entryIn(f, item.id), card = f.runObservation('cardIn')(entry), words = card.children.find(child => child.classList?.contains('message-preview'));
   assert.ok(words, 'actual painted message body: ' + card.children.map(child => child.className).join(', '));
   const overlay = f.get('reader'); overlay.tagName = 'DIALOG';
   const closest = function(selector) {
     for (let at = this; at; at = at.parent) for (const part of selector.split(',').map(s => s.trim())) {
+      if (part === '[data-designed-words]' && at.hasAttribute('data-designed-words')) return at;
       if (part.startsWith('#') ? at.id === part.slice(1) : part.startsWith('.') ? at.classList.contains(part.slice(1)) : part === '[role="button"]' ? at.getAttribute('role') === 'button' : part === '[contenteditable]' ? at.hasAttribute('contenteditable') : at.tagName?.toLowerCase() === part) return at;
     }
     return null;
@@ -6422,6 +6500,63 @@ async function editClick890(options = {}) {
   return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens,
     cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
+
+test('1731 pointer replies start inside this card’s plain or designed text and skip controls', async () => {
+  for (const designed of [false, true]) {
+    const x = await editClick890({ author: 'another-person' });
+    const body = designed ? x.control('div', x.card) : x.words;
+    if (designed) body.setAttribute('data-designed-words', '');
+    for (const tag of ['a', 'button', 'select', 'input', 'textarea', 'img']) x.click(x.control(tag, body));
+    const editable = x.control('span', body), button = x.control('span', body);
+    editable.setAttribute('contenteditable', 'true');
+    button.setAttribute('role', 'button');
+    x.click(x.control('strong', editable));
+    x.click(x.control('em', button));
+    assert.equal(x.inlineOpens(), 0, 'interactive text remains independent');
+    x.click(x.control('strong', body));
+    await settle();
+    assert.equal(x.inlineOpens(), 1);
+    x.click(x.card, { timeStamp: 1500 });
+    await settle();
+    assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 the excerpt cue on a truncated card opens the Reader directly', async () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const x = await editClick890({ author: 'another-person', excerpt: true });
+    const cue = x.card.children.find(child => child.classList?.contains('message-preview-cue'));
+    assert.ok(cue);
+    cue.closest = x.words.closest;
+    x.click(cue, { pointerType });
+    await settle();
+    assert.equal(x.opened(), 1);
+    assert.equal(x.inlineOpens(), 0);
+  }
+});
+
+test('1731 Ask gaps, card padding and footer clicks do not start a reply', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  const area = (name, parent = x.card) => {
+    const node = x.control('div', parent);
+    node.classList.add(name);
+    return node;
+  };
+  const panel = area('ask-choice-panel'), group = area('ask-choice-group', panel);
+  const controls = area('ask-choice-controls', group), row = area('ask-choice-row', controls);
+  x.control('button', row);
+  const nested = area('message-card');
+  const foreignDesign = x.control('div', nested);
+  foreignDesign.setAttribute('data-designed-words', '');
+  for (const target of [x.card, panel, group, controls, row, area('message-reactions'), area('attachments'),
+    area('reply-wait'), area('message-preview', nested), foreignDesign]) {
+    x.click(target, { pointerType: 'mouse' });
+    assert.equal(x.inlineOpens(), 0, target.className);
+    assert.equal(x.opened(), 0, target.className);
+  }
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.inlineOpens(), 1);
+});
 
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
   const x=await editClick890({ author: 'another-person' });
@@ -6528,7 +6663,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
@@ -6548,29 +6683,26 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2
     } finally { f.runObservation('messageEdit?.writing.close()'); }
   }
 });
-test('890 Build2 a late outcome_light answer removes the stale pencil when its shared Edit recheck refuses', async () => {
+test('890 Build2 a late outcome_light answer blocks Edit when its shared recheck refuses', async () => {
   const light = defer();
   const x = await editClick890({ beforeInitialize(f) {
     const read = f.api.view; f.api.view = (name, args, options) => name === 'outcome_light' ? light.promise : read(name, args, options);
   } }), { f } = x, menu = f.runObservation('menu');
   try {
-    // The bar borrows the page's New message SVG; this check is eligibility,
-    // while the shared glyph fixture owns drawing assertions.
-    f.get('new-message').append(f.document.createElement('svg'));
-    menu.lit = x.card; menu.paintBar(); assert.equal(menu.buttons.edit.hidden, false);
+    menu.lit = x.card; menu.paintBar(); assert.ok(menu.editChoice(x.item, x.card));
     light.resolve({ instance_id: 'fixture', lead: { kind: 'reached' } }); await settle();
     assert.equal(f.runObservation('outcomeReached'), true, 'actual background read changed shared rights');
-    assert.equal(menu.buttons.edit.hidden, false, 'no background repaint: this is the stale control');
-    await menu.buttons.edit.onclick(); await settle();
-    assert.equal(x.edits.length, 0); assert.equal(menu.buttons.edit.hidden, true, 'the rejected stale press repaints the bar');
+    await menu.act('edit'); await settle();
+    assert.equal(x.edits.length, 0); assert.equal(x.cardEdits.length, 0);
+    assert.ok(!menu.editChoice(x.item, x.card));
   } finally { light.resolve({ instance_id: 'fixture' }); }
 });
 
-// Item899 exercises actual + Add, command adapter, outcome refresh and topic
+// Items 899 and 1465 exercise the team cards, command adapter, refresh and topic
 // projection owners. Transport records/receipts and DOM are in memory only.
 async function coordinatorPage899({ owner = 'fixture-person', coordinator = 'ally', member = true, prepare = () => {} } = {}) {
   const f = fixture('https://fixture/?workspace=w1');
-  // This picker is removed and reoffered as permissions change. Native
+  // The Add opener is removed and reoffered as permissions change. Native
   // remove() clears parentNode; the generic inline fake only unlists it.
   const create = f.document.createElement.bind(f.document);
   f.document.createElement = tag => {
@@ -6582,7 +6714,7 @@ async function coordinatorPage899({ owner = 'fixture-person', coordinator = 'all
   Object.assign(f.bootstrap.authority, { authority_id: 'a899', authority_epoch: 'e899' });
   pickerApi(f, { workspace: { owner_id: owner, coordinator_id: coordinator } });
   if (!member) f.pickers.members = f.pickers.members.filter(row => row.actor_id !== 'fixture-person');
-  f.pickers.members.push({ actor_id: 'other899', name: 'Other member', kind: 'human', enabled: true });
+  f.pickers.members.push({ actor_id: 'other899', name: 'Other member', kind: 'agent', enabled: true });
   f.pickers.actors.push({ id: 'outside899', name: 'Not on team', kind: 'agent' });
   const receipts = new Map();
   const exact = (request, more) => ({ instance_id: 'fixture', operation_id: request.operation_id, kind: request.kind, recorded: true, ...more });
@@ -6601,260 +6733,429 @@ async function coordinatorPage899({ owner = 'fixture-person', coordinator = 'all
   f.api.command = async request => { f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); return apply(request); };
   await prepare(f, { apply, exact });
   await f.initialize(); await drain();
-  const panel = () => f.runObservation('teamPanel');
-  const row = () => walk(f.get('team-people')).find(node => node.classList?.contains('coordinator-choice'));
-  const choices = () => walk(f.get('team-people')).filter(node => node.dataset?.coordinator !== undefined);
-  const notice = () => walk(f.get('team-people')).find(node => node.classList?.contains('coordinator-notice'));
-  const open = () => {
-    assert.ok(panel().opener.parentNode, 'this team member can open + Add');
-    panel().toggle(true); assert.ok(row(), 'Coordinator row is offered'); row().onclick();
-    return choices();
+  // Keep the actual page read, commit follower and command adapter. The
+  // activity/calendar bodies aren't needed for these status-line actions.
+  const doc = miniDocument(), createElement = doc.createElement;
+  doc.createElement = tag => {
+    const node = Object.assign(createElement(tag), { ownerDocument: doc });
+    const remove = node.remove.bind(node);
+    node.remove = () => { if (node === doc.activeElement) doc.activeElement = doc.body; remove(); };
+    return node;
   };
-  const choose = async id => {
-    const button = choices().find(node => node.dataset.coordinator === (id ?? ''));
-    assert.ok(button, 'only an offered member or Nobody can be picked');
-    await button.onclick(); await drain();
+  Object.assign(doc, { body: doc.byId('body'), visibilityState: 'visible', addEventListener() {}, removeEventListener() {} });
+  const view = f.api.view;
+  f.api.view = async (name, args) => {
+    if (name !== 'workspace_team') return view(name, args);
+    f.calls.push({ name, args });
+    const { members, membersRefused, workspace } = f.pickers;
+    if (membersRefused) throw Error('Team could not be read.');
+    if (!members.some(row => row.actor_id === f.bootstrap.actor)) throw Error('Outcome access was removed.');
+    return { instance_id: 'fixture', workspace_id: workspace.id, owner_id: workspace.owner_id,
+      workspace_revision: workspace.version, coordinator_id: workspace.coordinator_id,
+      hosted_seats: { in_use: 0, limit: 8 }, directory_agents: 2,
+      items: members.map(row => ({ ...row, kind: row.kind === 'human' ? 'person' : 'mac' })) };
   };
+  const cards = {
+    mounts: new Map(), observe() {},
+    render(page, row) {
+      const id = row.actor_id;
+      if (!this.mounts.has(id)) {
+        const card = doc.createElement('article'), status = doc.createElement('div'), name = doc.createElement('button');
+        card.dataset.teamActor = id;
+        card.className = 'team-agent-card';
+        status.append(doc.createElement('span'));
+        card.append(name, status);
+        this.mounts.set(id, { card, status, buttons: new Map([['agent', name]]) });
+      }
+      const entry = this.mounts.get(id);
+      entry.row = row;
+      entry.name = page.identityName(row);
+      entry.buttons.get('agent').textContent = entry.name;
+      page.coordinator.paint(entry);
+      page.buttons.set(id, entry.buttons);
+      return entry.card;
+    },
+  };
+  const live = stream();
+  let current = true, now = 0;
+  const page = new TeamPage({ host: Object.assign(doc.byId('team'), { ownerDocument: doc }), workspace: 'w1',
+    doc, cards, personChoice: f.runObservation('personChoice'), bootstrap: f.bootstrap, current: () => current, read: (...args) => f.api.view(...args),
+    send: f.runObservation('pipelineSend'), reload: () => refresh.afterAction() });
+  const refresh = followTeamCommits({ live, doc, load: () => page.load(), now: () => now += 5100 });
+  await refresh.refresh();
+  const choice = (id = 'other899') => page.buttons.get(id)?.get('coordinator');
+  const choose = async (id = 'other899') => { assert.ok(choice(id), 'only an offered agent can be picked'); await choice(id).onclick(); await drain(); };
   const sent = () => f.calls.filter(call => call.kind === 'workspace.coordinator_set').map(call => call.envelope);
-  return { f, panel, row, choices, notice, open, choose, sent, apply, exact };
+  const selected = () => page.grid.querySelector('.agent-card-coordinator')?.closest('.team-agent-card').dataset.teamActor;
+  const choices = () => page.grid.querySelectorAll('.agent-card-coordinate');
+  const reads = () => f.calls.filter(call => call.name === 'workspace_team').length;
+  return { f, page, doc, live, selected, choices, choice, choose, sent, reads, apply, exact, refresh,
+    fence(value) { current = !value; }, leave() { current = false; refresh.dispose(); }, notice: page.coordinator.notice };
 }
 
-test('899 Coordinator row names current member above Invite and offers only team plus Nobody', async () => {
-  const p = await coordinatorPage899(); p.open();
-  assert.equal(p.row().textContent, 'Coordinator: Ally');
-  assert.deepEqual(p.choices().map(node => [node.dataset.coordinator, node.textContent]), [['', 'Nobody'], ['fixture-person', 'Fixture'], ['ally', 'Ally'], ['other899', 'Other member']]);
-  const extra = p.panel().choices.children.filter(choice => !choice.hidden);
-  const creation = p.f.runObservation('teamInvite.opener');
-  assert.ok(extra.indexOf(p.row()) >= 0);
-  assert.ok(extra.indexOf(p.row()) < extra.indexOf(creation), 'Coordinator comes before agent creation');
-  assert.equal(extra.at(-1), creation, 'New agent is the last visible choice');
-  assert.equal(p.sent().length, 0, 'opening makes no change');
+test('1465 status lines replace the Coordinator row and leave New agent in Add', async () => {
+  const p = await coordinatorPage899();
+  const panel = p.f.runObservation('teamPanel');
+  panel.toggle(true);
+  assert.equal(walk(p.f.get('team-people')).some(node => node.classList?.contains('coordinator-choice')), false);
+  assert.equal(panel.choices.children.filter(choice => !choice.hidden).at(-1), p.f.runObservation('teamInvite.opener'));
+  assert.equal(p.selected(), 'ally');
+  assert.equal(p.choice().textContent, 'Make coordinator');
+  assert.equal(p.choices().length, 1);
+  assert.equal(p.sent().length, 0);
 });
 
 test('899 ordinary member may choose coordinator without management controls or Invite', async () => {
-  const p = await coordinatorPage899({ owner: 'someone-else' }); p.open();
-  assert.equal(p.panel().input.hidden, true);
-  assert.equal(walk(p.f.get('team-people')).some(node => node.textContent === '×'), false);
+  const p = await coordinatorPage899({ owner: 'someone-else' });
+  assert.equal(p.f.runObservation('teamPanel.opener.parentNode'), null);
   assert.equal(p.f.runObservation('teamInvite.opener.hidden'), true);
   assert.equal(p.f.get('outcome-purpose').hidden, true);
-  await p.choose('other899'); assert.equal(p.row().textContent, 'Coordinator: Other member');
+  await p.choose();
+  assert.equal(p.selected(), 'other899');
 });
 
 test('899 nonmember receives no coordinator capability', async () => {
-  const p = await coordinatorPage899({ owner: 'someone-else', coordinator: 'ally', member: false });
-  assert.equal(p.panel().opener.parentNode === null, true);
-  assert.ok(!p.row() || p.row().hidden); assert.equal(p.sent().length, 0);
+  const p = await coordinatorPage899({ owner: 'someone-else', member: false });
+  assert.equal(p.choices().length, 0);
+  assert.equal(p.sent().length, 0);
+  assert.match(p.page.note.textContent, /access was removed/);
 });
 
 test('899 a pick sends one exact viewed-revision authority command then rereads actual coordinator', async () => {
-  const p = await coordinatorPage899(); p.open(); await p.choose('other899');
+  const p = await coordinatorPage899();
+  await p.choose();
   assert.equal(p.sent().length, 1);
   const request = p.sent()[0];
   assert.deepEqual([request.kind, request.target, request.expected, request.args], ['workspace.coordinator_set', { workspace_id: 'w1' }, { workspace_revision: 5, authority: { authority_id: 'a899', authority_epoch: 'e899' } }, { actor_id: 'other899' }]);
-  assert.ok(request.operation_id); assert.equal(p.row().textContent, 'Coordinator: Other member');
-  assert.equal(p.f.calls.filter(call => call.name === 'workspace').length >= 2, true);
+  assert.ok(request.operation_id);
+  assert.equal(p.selected(), 'other899');
+  assert.equal(p.reads(), 2);
+  await p.choose('ally');
+  assert.equal(p.selected(), 'ally');
+  assert.equal(p.sent()[1].expected.workspace_revision, 6);
+  assert.notEqual(p.sent()[1].operation_id, request.operation_id);
 });
 
-test('899 Nobody clears coordinator immediately with null', async () => {
-  const p = await coordinatorPage899(); p.open(); await p.choose(null);
-  assert.equal(p.sent()[0].args.actor_id, null); assert.equal(p.row().textContent, 'Coordinator: Nobody');
+test('1465 an explicit clear shows the empty strip and offers agents only', async () => {
+  const p = await coordinatorPage899();
+  assert.equal(p.page.coordinator.empty.hidden, true);
+  p.f.pickers.workspace.coordinator_id = null;
+  await commit(p.live, 8);
+  assert.equal(p.page.coordinator.empty.hidden, false);
+  assert.equal(p.page.coordinator.empty.textContent, "Nobody answers the conversation yet. Pick a coordinator on an agent's card.");
+  assert.deepEqual(p.choices().map(node => node.dataset.teamMember).sort(), ['ally', 'other899']);
+  assert.equal(p.sent().length, 0);
 });
 
 test('899 stale pick refuses once, preserves reason and shows actual current coordinator', async () => {
-  const p = await coordinatorPage899(); p.open();
-  p.f.pickers.workspace.version++; p.f.pickers.workspace.coordinator_id = 'fixture-person';
-  await p.choose('other899');
-  assert.equal(p.sent().length, 1, 'no setPresence conflict auto-retry');
-  assert.equal(p.notice().textContent, 'Someone else changed this at the same moment. Try again.'); assert.equal(p.notice().hidden, false);
-  assert.equal(p.row().textContent, 'Coordinator: Fixture');
+  const p = await coordinatorPage899();
+  p.f.pickers.workspace.version++;
+  p.f.pickers.workspace.coordinator_id = 'fixture-person';
+  await p.choose();
+  assert.equal(p.sent().length, 1, 'no automatic conflict retry');
+  assert.equal(p.notice.textContent, 'Someone else changed this at the same moment. Try again.');
+  assert.equal(p.page.answer.coordinator_id, 'fixture-person');
+  assert.equal(p.page.coordinator.empty.hidden, true);
+  assert.equal(p.selected(), undefined);
+  await p.choose();
+  assert.equal(p.sent()[1].expected.workspace_revision, 6);
+  assert.notEqual(p.sent()[1].operation_id, p.sent()[0].operation_id);
 });
 
 test('899 a target who left the team is refused and removed from refreshed choices', async () => {
-  const p = await coordinatorPage899(); p.open();
+  const p = await coordinatorPage899();
+  const detached = p.choice();
   p.f.pickers.members = p.f.pickers.members.filter(row => row.actor_id !== 'other899');
-  await p.choose('other899');
-  assert.match(p.notice().textContent, /must belong/); assert.equal(p.row().textContent, 'Coordinator: Ally');
-  p.open(); assert.equal(p.choices().some(node => node.dataset.coordinator === 'other899'), false);
+  await p.choose();
+  assert.match(p.notice.textContent, /must belong/);
+  assert.equal(p.selected(), 'ally');
+  assert.equal(p.choices().length, 0);
+  await detached.onclick();
+  assert.equal(p.sent().length, 1);
 });
 
-test('899 pending pick never relabels coordinator or sends a double pick', async () => {
+async function pendingCoordinator899(options = {}) {
   const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => { f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return apply(request); }; } });
-  p.open(); const target = p.choices().find(node => node.dataset.coordinator === 'other899');
-  const pending = target.onclick(); await settle(); const second = target.onclick(); await settle();
-  try {
-    assert.equal(p.sent().length, 1); assert.equal(p.row().textContent, 'Coordinator: Ally');
-    assert.ok(p.choices().every(node => node.disabled));
-  } finally { gate.resolve(); await Promise.all([pending, second]); await drain(); }
-  assert.equal(p.row().textContent, 'Coordinator: Other member');
+  const p = await coordinatorPage899({ ...options, prepare(f, { apply }) {
+    f.api.command = async request => {
+      f.calls.push({ kind: request.kind, envelope: structuredClone(request) });
+      await gate.promise;
+      return apply(request);
+    };
+  } });
+  const target = p.choice();
+  target.focus();
+  const pending = target.onclick();
+  return { ...p, target, async finish() { gate.resolve(); await pending; await drain(); } };
+}
+
+test('899 pending pick never relabels coordinator or sends a double pick', async () => {
+  const p = await pendingCoordinator899({ coordinator: null });
+  await p.target.onclick();
+  await p.choice('ally').onclick();
+  assert.equal(p.sent().length, 1);
+  assert.equal(p.selected(), undefined);
+  assert.ok(p.choices().every(node => node.getAttribute('aria-disabled') === 'true'));
+  await p.finish();
+  assert.equal(p.selected(), 'other899');
 });
 
 test('899 lost response retry keeps exact operation without claiming success', async () => {
   let attempts = 0;
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => { f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); if (++attempts === 1) throw Error('Fixture connection lost'); return apply(request); }; } });
-  p.open(); await p.choose('other899'); assert.match(p.notice().textContent, /connection lost/);
-  assert.equal(p.row().textContent, 'Coordinator: Ally');
-  p.open(); await p.choose('other899');
-  assert.deepEqual(p.sent()[1], p.sent()[0]); assert.equal(p.row().textContent, 'Coordinator: Other member');
+  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => {
+    f.calls.push({ kind: request.kind, envelope: structuredClone(request) });
+    if (++attempts === 1) throw Error('Fixture connection lost');
+    return apply(request);
+  }; } });
+  await p.choose();
+  assert.match(p.notice.textContent, /connection lost/);
+  assert.equal(p.selected(), 'ally');
+  await p.choose();
+  assert.deepEqual(p.sent()[1], p.sent()[0]);
+  assert.equal(p.selected(), 'other899');
 });
 
 test('899 unconfirmed receipt never claims success and a failed reread stays visible', async () => {
-  const p = await coordinatorPage899(); p.open();
-  p.f.api.command = async request => { p.f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); return p.exact(request, { status: 'committed', operation_id: 'some-other-operation', result: { workspace_id: 'w1', coordinator_id: 'other899', version: 6 } }); };
-  const view = p.f.api.view;
-  p.f.api.view = async (name, args) => { if (name === 'workspace') throw Error('Fixture refresh offline'); return view(name, args); };
-  await p.choose('other899');
-  assert.equal(p.row().textContent, 'Coordinator: Ally'); assert.match(p.notice().textContent, /not confirmed/i); assert.match(p.notice().textContent, /refresh offline/);
+  const p = await coordinatorPage899();
+  p.f.api.command = async request => p.exact(request, { status: 'committed', operation_id: 'some-other-operation',
+    result: { workspace_id: 'w1', coordinator_id: 'other899', version: 6 } });
+  p.f.api.view = async () => { throw Error('Fixture refresh offline'); };
+  await p.choose();
+  assert.equal(p.choices().length, 0);
+  assert.match(p.notice.textContent, /not confirmed/i);
+  assert.match(p.page.note.textContent, /refresh offline/);
 });
 
-test('899 actual picker key handlers reach choices and Escape returns to Coordinator then Add', async () => {
-  const p = await coordinatorPage899(); p.panel().toggle(true); assert.ok(p.row(), 'Coordinator row is offered');
-  const key = (node, key) => { const event = { key, isComposing: false, target: p.f.document.activeElement, preventDefault() {}, stopPropagation() {} }; (node.onkeydown ?? node.handlers.keydown)(event); };
-  p.row().focus(); key(p.row(), 'ArrowDown'); assert.equal(p.f.document.activeElement, p.choices()[0]);
-  const list = walk(p.f.get('team-people')).find(node => node.classList?.contains('coordinator-choices'));
-  key(list, 'ArrowDown'); assert.equal(p.f.document.activeElement, p.choices()[1]);
-  key(list, 'End'); assert.equal(p.f.document.activeElement, p.choices().at(-1));
-  key(list, 'Escape'); assert.equal(list.hidden, true); assert.equal(p.f.document.activeElement, p.row());
-  key(p.row(), 'Escape'); assert.equal(p.panel().row.hidden, true); assert.equal(p.f.document.activeElement, p.panel().opener);
+test('1465 card actions exclude disabled, ended, retired, human and outside rows', async () => {
+  const p = await coordinatorPage899({ coordinator: null });
+  const rows = p.f.pickers.members;
+  rows.push({ actor_id: 'offline', kind: 'agent', enabled: false },
+    { actor_id: 'ended', kind: 'agent', enabled: true, seat_state: 'ended' },
+    { actor_id: 'retired', kind: 'agent', enabled: true, retired: true });
+  await p.refresh.afterAction();
+  for (const actor_id of ['offline', 'ended', 'retired', 'fixture-person', 'outside899']) {
+    const entry = { row: { actor_id }, buttons: new Map(), status: p.doc.createElement('div') };
+    p.page.coordinator.paint(entry);
+    assert.equal(entry.status.childElementCount, 0);
+    await p.page.coordinator.choose(actor_id);
+  }
   assert.equal(p.sent().length, 0);
 });
 
 test('899 existing commit refresh updates another open outcome page', async () => {
-  const p = await coordinatorPage899(), other = await coordinatorPage899(); other.open();
-  p.open(); await p.choose('other899');
+  const p = await coordinatorPage899(), other = await coordinatorPage899();
+  await p.choose();
   other.f.pickers.workspace = { ...p.f.pickers.workspace };
-  await commit(other.f.live, 7);
-  assert.equal(other.row().textContent, 'Coordinator: Other member');
+  await commit(other.live, 7);
+  assert.equal(other.selected(), 'other899');
 });
 
 test('899 duplicate displayed names use the same distinct team labels', async () => {
-  const p = await coordinatorPage899({ prepare(f) { f.pickers.members[1].name = 'Alex'; f.pickers.members[2].name = 'Alex'; } });
-  p.open(); assert.equal(p.row().textContent, 'Coordinator: Alex · olive');
-  assert.deepEqual(p.choices().filter(node => node.dataset.coordinator === 'ally' || node.dataset.coordinator === 'other899').map(node => node.textContent), ['Alex · olive', 'Alex · 1']);
+  const p = await coordinatorPage899({ coordinator: null, prepare(f) {
+    f.pickers.members[1].name = f.pickers.members[2].name = 'Alex';
+  } });
+  const people = p.f.pickers.members, choice = p.f.runObservation('personChoice');
+  const labels = new Map(people.slice(1).map(row => [row.actor_id, choice(row, people)]));
+  assert.deepEqual([...labels.values()], ['Alex · olive 1', 'Alex · olive 2']);
+  const check = selected => {
+    assert.equal(p.selected(), selected);
+    for (const [id, label] of labels) {
+      assert.equal(p.page.buttons.get(id).get('agent').textContent, label);
+      const current = selected === id;
+      const control = current ? p.page.grid.querySelector('.agent-card-coordinator') : p.choice(id);
+      const action = current ? 'Coordinator' : 'Make coordinator';
+      assert.equal(control.textContent, action);
+      assert.equal(control.getAttribute('aria-label'), action + ' · ' + label);
+    }
+  };
+  check(undefined);
+  for (const id of labels.keys()) {
+    await p.choose(id);
+    assert.equal(p.sent().at(-1).args.actor_id, id);
+    check(id);
+  }
+  // Participant and color refreshes may arrive in either order.
+  p.page.topicAgents = {};
+  p.f.runObservation("colors = { color: id => id === 'other899' ? 'blue' : null }");
+  p.page.paint();
+  p.page.paintIdentityColors();
+  labels.set('ally', 'Alex · olive');
+  labels.set('other899', 'Alex · blue');
+  check('other899');
+  assert.match(p.page.explanation.textContent, /Alex · blue answers here/);
+  p.f.runObservation('colors = null');
+  p.page.paintIdentityColors();
+  assert.match(p.page.explanation.textContent, /Alex · olive 2 answers here/);
+  // A directory peer outside this team can arrive after both cards.
+  p.page.topicAgents = null;
+  p.f.runObservation("directoryPeople.push({ id: 'aa-outside', name: 'Alex', kind: 'agent' })");
+  p.page.refreshIdentityNames();
+  labels.set('ally', 'Alex · olive 2');
+  labels.set('other899', 'Alex · olive 3');
+  check('other899');
+  assert.equal(p.reads(), 3);
 });
 
 test('899 late command result cannot repaint or refresh a replacement page choice', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { exact }) { f.api.command = async request => { f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return exact(request, { status: 'committed', result: { workspace_id: 'w1', coordinator_id: request.args.actor_id, version: 6 } }); }; } });
-  p.open(); const pending = p.choices().find(node => node.dataset.coordinator === 'other899').onclick();
-  p.f.runObservation("coordinatorChoice.paint({id:'w2',version:9,coordinator_id:null}, [{actor_id:'new-member',name:'Replacement'}], true)");
-  const reads = p.f.calls.filter(call => call.name === 'workspace').length;
-  gate.resolve(); await pending; await drain();
-  assert.equal(p.row().textContent, 'Coordinator: Nobody');
-  assert.equal(p.f.calls.filter(call => call.name === 'workspace').length, reads, 'the old command does not refresh a different page');
-  assert.equal(p.notice().hidden, true); assert.equal(p.row().disabled, false);
+  const p = await pendingCoordinator899();
+  const before = p.reads();
+  p.leave();
+  const next = await coordinatorPage899({ coordinator: null });
+  await p.finish();
+  assert.equal(next.selected(), undefined);
+  assert.equal(p.reads(), before);
+  assert.equal(next.notice.hidden, true);
+  assert.equal(next.choice().getAttribute('aria-disabled'), 'false');
 });
 
 test('899 older team read cannot restore an obsolete coordinator or choices', async () => {
-  const p = await coordinatorPage899(); p.open(); const gate = defer(), view = p.f.api.view; let count = 0;
-  p.f.api.view = async (name, args) => name === 'workspace_members' && ++count === 1 ? gate.promise : view(name, args);
-  const older = p.f.runObservation("paintTeam({id:'w1',version:6,owner_id:'fixture-person',coordinator_id:'ally'}, async()=>{})");
+  const p = await coordinatorPage899(), view = p.f.api.view, gate = defer();
+  let count = 0;
+  p.f.api.view = async (name, args) => {
+    const result = await view(name, args);
+    if (name === 'workspace_team' && ++count === 1) await gate.promise;
+    return result;
+  };
+  const older = p.refresh.refresh();
   await settle();
   p.f.pickers.members = p.f.pickers.members.filter(row => row.actor_id !== 'ally');
-  await p.f.runObservation("paintTeam({id:'w1',version:7,owner_id:'fixture-person',coordinator_id:'other899'}, async()=>{})");
-  gate.resolve({ instance_id: 'fixture', items: [{ actor_id: 'fixture-person', name: 'Fixture' }, { actor_id: 'ally', name: 'Old Ally' }], next_cursor: null });
-  await older;
-  assert.equal(p.row().textContent, 'Coordinator: Other member'); p.open();
-  assert.equal(p.choices().some(node => node.dataset.coordinator === 'ally'), false);
+  Object.assign(p.f.pickers.workspace, { version: 7, coordinator_id: 'other899' });
+  const newer = p.refresh.afterAction();
+  gate.resolve();
+  await Promise.all([older, newer]);
+  assert.equal(count, 2);
+  assert.equal(p.selected(), 'other899');
+  assert.equal(p.choices().length, 0);
 });
 
 test('899 losing membership on refusal keeps its reason visible outside the closed Add popover', async () => {
-  const p = await coordinatorPage899({ owner: 'someone-else' }); p.open();
-  p.f.api.command = async request => { p.f.pickers.members = p.f.pickers.members.filter(row => row.actor_id !== 'fixture-person'); return p.exact(request, { status: 'rejected', error: { message: 'You are no longer on this team.' } }); };
-  await p.choose('other899'); assert.equal(p.panel().opener.parentNode, null);
-  assert.match(p.notice().textContent, /no longer on this team/);
-  for (let at = p.notice(); at && at !== p.f.get('team-people'); at = at.parentElement) assert.equal(at.hidden, false, 'refusal remains readable after the capability goes away');
+  const p = await coordinatorPage899({ owner: 'someone-else' });
+  p.f.api.command = async request => {
+    p.f.pickers.members = p.f.pickers.members.filter(row => row.actor_id !== 'fixture-person');
+    return p.exact(request, { status: 'rejected', error: { message: 'You are no longer on this team.' } });
+  };
+  await p.choose();
+  assert.equal(p.choices().length, 0);
+  assert.match(p.notice.textContent, /no longer on this team/);
+  assert.equal(p.notice.hidden, false);
 });
 
-test('899 closing Add while a pick is pending keeps dismissal focus after success', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => { await gate.promise; return apply(request); }; } });
-  p.open(); p.choices()[3].focus(); const pending = p.choices()[3].onclick();
-  p.panel().toggle(false); assert.equal(p.f.document.activeElement, p.panel().opener);
-  gate.resolve(); await pending; await drain();
-  assert.equal(p.panel().row.hidden, true); assert.equal(p.f.document.activeElement === p.panel().opener, true);
+test('1465 leaving the cards while a pick is pending preserves dismissal focus', async () => {
+  const p = await pendingCoordinator899();
+  p.leave();
+  p.doc.body.focus();
+  await p.finish();
+  assert.equal(p.doc.activeElement, p.doc.body);
+});
+
+test('1465 a temporary reader check during a switch releases the same page for the next choice', async () => {
+  const p = await pendingCoordinator899();
+  p.fence(true);
+  await p.finish();
+  p.fence(false);
+  assert.equal(p.notice.hidden, true);
+  assert.equal(p.choice().getAttribute('aria-disabled'), 'false');
+  await p.refresh.afterAction();
+  assert.equal(p.selected(), 'other899');
+  await p.choose('ally');
+  assert.equal(p.selected(), 'ally');
 });
 
 test('899 changed authority drops an obsolete pending presentation without freezing the new one', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { exact }) { f.api.command = async request => { f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return exact(request, { status: 'committed', result: { workspace_id: 'w1', coordinator_id: request.args.actor_id, version: 6 } }); }; } });
-  p.open(); const pending = p.choices()[3].onclick();
+  const p = await pendingCoordinator899();
   p.f.bootstrap.authority.authority_epoch = 'new-epoch';
-  p.f.runObservation('coordinatorChoice.paint()');
-  gate.resolve(); await pending; await drain();
-  assert.equal(p.row().textContent, 'Coordinator: Ally'); assert.equal(p.row().disabled, false);
-  assert.equal(p.notice().hidden, true);
+  await p.refresh.afterAction();
+  await p.finish();
+  assert.equal(p.selected(), 'ally');
+  assert.equal(p.choice().getAttribute('aria-disabled'), 'false');
+  assert.equal(p.notice.hidden, true);
+  await p.choose();
+  assert.equal(p.sent()[1].expected.authority.authority_epoch, 'new-epoch');
+  assert.notEqual(p.sent()[0].operation_id, p.sent()[1].operation_id);
 });
 
 test('899 mismatched committed target is not treated as saved', async () => {
-  const p = await coordinatorPage899(); p.open();
+  const p = await coordinatorPage899();
   p.f.api.command = async request => p.exact(request, { status: 'committed', result: { workspace_id: 'different-outcome', coordinator_id: 'other899', version: 6 } });
-  await p.choose('other899'); assert.equal(p.row().textContent, 'Coordinator: Ally');
-  assert.match(p.notice().textContent, /not confirmed/i);
+  await p.choose();
+  assert.equal(p.selected(), 'ally');
+  assert.match(p.notice.textContent, /not confirmed/i);
 });
 
 test('899 existing workspace change key refreshes topic management through actual TopicViews', async () => {
   const f = fixture(); pickerApi(f, { topic: { owner_id: 'someone-else', creator_id: 'someone-else', coordinator_id: null } });
   await f.initialize(); await drain();
   const canAdd = () => Boolean(f.runObservation('participantsPanel.opener.parentNode'));
-  assert.equal(canAdd(), false);
+  const canRemove = () => f.runObservation('participantsPanel.removers.has("fable")');
+  f.runObservation('participantsPanel.toggle(true)');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), false);
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => { if (kind === 'topic') { Object.assign(f.views, { topic: views.topic, participants: views.participants }); f.paintViews('topic'); } }, invalidate() {} });
   const keys = views.keys({ resource_kind: 'workspace', resource_id: 'w1', version: 8 });
   assert.deepEqual(keys, [{ key: 'topic', version: 0 }]);
   const read = async (name, args) => { assert.equal(name, 'topic'); assert.deepEqual(args, { topic_id: 't1' }); return { instance_id: 'fixture', topic: { ...f.pickers.topic, coordinator_id: 'fixture-person' }, participants: f.pickers.participants, summary: { topic_id: 't1', latest_message_id: null } }; };
   await views.refresh(keys[0].key, keys[0].version, read, () => true);
-  assert.equal(canAdd(), true, 'existing topic refresh grants current coordinator management');
+  assert.equal(canAdd(), true);
+  assert.equal(canRemove(), true, 'existing topic refresh grants the coordinator Remove');
 });
 
 test('899 loss of outcome access keeps the refused pick reason on the surviving page notice', async () => {
-  const p = await coordinatorPage899({ owner: 'someone-else' }); p.open();
-  const view = p.f.api.view; let denied = false;
-  p.f.api.command = async request => { denied = true; return p.exact(request, { status: 'rejected', error: { message: 'You are no longer on this team.' } }); };
-  p.f.api.view = async (name, args) => {
-    if (denied && name === 'workspace') throw Object.assign(Error('Outcome access was removed.'), { code: 'FORBIDDEN' });
-    return view(name, args);
+  const p = await coordinatorPage899({ owner: 'someone-else' });
+  p.f.api.command = async request => {
+    p.f.api.view = async () => { throw Object.assign(Error('Outcome access was removed.'), { code: 'FORBIDDEN' }); };
+    return p.exact(request, { status: 'rejected', error: { message: 'You are no longer on this team.' } });
   };
-  await p.choose('other899');
-  assert.equal(p.f.get('outcome-team').hidden, true);
-  assert.match(p.f.get('app-status').textContent, /no longer on this team/);
-  assert.match(p.f.get('app-status').textContent, /Outcome access was removed/);
+  await p.choose();
+  assert.equal(p.page.answer, null);
+  assert.match(p.notice.textContent, /no longer on this team/);
+  assert.match(p.page.note.textContent, /Outcome access was removed/);
 });
 
-test('899 lost committed response rereads actual state and retry preserves the same operation', async () => {
-  let attempts = 0;
+test('1465 lost committed response rereads the mark and prevents a duplicate write', async () => {
   const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => {
-    f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); const receipt = apply(request);
-    if (++attempts === 1) throw Error('Fixture response lost after record'); return receipt;
+    f.calls.push({ kind: request.kind, envelope: structuredClone(request) });
+    const receipt = apply(request);
+    if (request.expected.workspace_revision === 5) throw Error('Fixture response lost after record');
+    return receipt;
   }; } });
-  p.open(); await p.choose('other899');
-  assert.equal(p.row().textContent, 'Coordinator: Other member', 'the refreshed record, not the transport failure, owns the displayed coordinator');
-  assert.match(p.notice().textContent, /not confirmed/i); const version = p.f.pickers.workspace.version;
-  p.open(); await p.choose('other899');
-  assert.deepEqual(p.sent()[1], p.sent()[0]); assert.equal(p.f.pickers.workspace.version, version);
-  assert.equal(p.notice().hidden, true);
+  const old = p.choice();
+  await p.choose();
+  assert.equal(p.selected(), 'other899');
+  assert.match(p.notice.textContent, /not confirmed/i);
+  await old.onclick();
+  assert.equal(p.sent().length, 1);
+  assert.equal(p.f.pickers.workspace.version, 6);
+  Object.assign(p.f.pickers.workspace, { version: 7, coordinator_id: 'ally' });
+  await commit(p.live, 9);
+  await p.choose();
+  assert.equal(p.sent()[1].expected.workspace_revision, 7);
+  assert.notEqual(p.sent()[1].operation_id, p.sent()[0].operation_id);
+  assert.equal(p.selected(), 'other899');
 });
 
 test('899 failed membership read offers no stale choices and a later commit restores the capability', async () => {
-  const p = await coordinatorPage899(); p.open();
-  p.f.pickers.membersRefused = true; await commit(p.f.live, 11);
-  assert.equal(p.row().hidden, true); assert.equal(p.choices().length, 0);
-  assert.match(p.panel().notice.textContent, /team could not be read/i);
+  const p = await coordinatorPage899();
+  p.f.pickers.membersRefused = true;
+  await commit(p.live, 11);
+  assert.equal(p.choices().length, 0);
+  assert.match(p.page.note.textContent, /team could not be read/i);
   assert.equal(p.sent().length, 0);
-  p.f.pickers.membersRefused = false; await commit(p.f.live, 12); p.open();
-  assert.equal(p.row().hidden, false); assert.equal(p.choices().length, 4);
+  p.f.pickers.membersRefused = false;
+  await commit(p.live, 12);
+  assert.equal(p.selected(), 'ally');
+  assert.equal(p.choices().length, 1);
 });
 
 test('899 a newer actual coordinator wins over the older successful receipt', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { exact }) { f.api.command = async request => {
-    f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise;
-    return exact(request, { status: 'committed', result: { workspace_id: 'w1', coordinator_id: request.args.actor_id, version: 6 } });
-  }; } });
-  p.open(); const pending = p.choices()[3].onclick();
-  p.f.pickers.workspace.coordinator_id = 'fixture-person'; p.f.pickers.workspace.version = 8;
-  gate.resolve(); await pending; await drain();
-  assert.equal(p.row().textContent, 'Coordinator: Fixture');
-  assert.equal(p.f.pickers.workspace.version, 8);
+  const p = await coordinatorPage899();
+  p.f.api.command = async request => {
+    Object.assign(p.f.pickers.workspace, { version: 8, coordinator_id: 'fixture-person' });
+    return p.exact(request, { status: 'committed', result: { workspace_id: 'w1', coordinator_id: request.args.actor_id, version: 6 } });
+  };
+  await p.choose();
+  assert.equal(p.page.answer.coordinator_id, 'fixture-person');
+  assert.equal(p.page.answer.workspace_revision, 8);
+  assert.equal(p.selected(), undefined);
 });
 
 // 894: actual composer, editor, creation owner and memory command adapter.
@@ -6871,7 +7172,7 @@ function pencil894(answer, { popped = true } = {}) {
   f.inline.callbacks.edit = e => { saved.push(e.draft.body); return Promise.resolve(); };
   const sheet = f.inline.sheet; sheet.open = false;
   sheet.showModal = () => { sheet.open = true; };
-  sheet.close = () => { sheet.open = false; sheet.handlers.close?.(); };
+  closeSheet673(sheet, run => run());
   sheet.getBoundingClientRect = () => ({ height: 80 }); sheet.before = () => {};
   sheet.style.removeProperty = name => delete sheet.style[name]; sheet.style.setProperty = (name, value) => { sheet.style[name] = value; };
   f.document.defaultView.getComputedStyle = () => ({ marginTop: '0px', marginBottom: '0px' });
@@ -6911,6 +7212,55 @@ function receipt894(request) {
   return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind, status: 'committed', recorded: true,
     result: { item_id: request.target.item_id, revision: 1, owner_scope: request.target.owner_scope } };
 }
+
+test('1007 supplies a new prefill to an empty Tell and preserves writing already underway', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', topic_id: 't1', keeper: { id: 'keeper' } };
+  const sam = { id: 'kp-sam', name: 'Sam Rivera', topic_id: 't1' };
+  const jordan = { id: 'kp-jordan', name: 'Jordan Rivera', topic_id: 't1' };
+  f.inline.popWikiMessage(wiki, { ...sam, topic_id: 'other-topic' });
+  assert.equal(f.sheet.open, false, 'a caller cannot open a Tell for a page from another topic');
+  f.inline.popWikiMessage(wiki, sam);
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'What should go on this page?' });
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id, page_id: jordan.id });
+  assert.equal(f.editor.draft.body, 'What should go on this page?');
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'Do not overwrite this draft.' });
+  assert.equal(f.editor.draft.body, 'What should go on this page?');
+  f.write('');
+  f.inline.popWikiMessage(wiki, jordan, { prefill: 'Ask about Jordan.' });
+  assert.equal(f.editor.draft.body, 'Ask about Jordan.');
+  f.sheet.close();
+  assert.equal(f.editor.draft.body, 'Ask about Jordan.');
+  assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+});
+
+test('1404 changing the Wiki subject keeps writing and uses the new keeper instead of a prefill', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage(wiki, null);
+  f.write('Keep my note about the harbor.');
+  const other = { ...wiki, id: 'wiki-maps', keeper: { id: 'maps' } };
+  f.inline.popWikiMessage(other, null, { prefill: 'A default question.' });
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: other.id });
+  assert.deepEqual(f.editor.draft.addressees, ['maps']);
+  assert.equal(f.editor.draft.body, 'Keep my note about the harbor.');
+});
+
+test('1237 Tell from a Wiki front page keeps the Wiki subject and existing writing', () => {
+  const f = pencil894(null, { popped: false });
+  f.write('');
+  const wiki = { id: 'wiki-records', name: 'Harbor records', topic_id: 't1', keeper: { id: 'keeper' } };
+  f.inline.popWikiMessage({ ...wiki, topic_id: 'other-topic' }, null);
+  assert.equal(f.sheet.open, false);
+  f.inline.popWikiMessage(wiki, null);
+  assert.deepEqual(f.editor.draft.wiki_subject, { wiki_id: wiki.id });
+  assert.deepEqual(f.editor.draft.addressees, [wiki.keeper.id]);
+  f.write('Keep this message.');
+  f.inline.popWikiMessage(wiki, null, { prefill: 'Do not replace the message.' });
+  assert.equal(f.editor.draft.body, 'Keep this message.');
+});
 
 function target911(f, value) {
   const select = f.get('inline-note-page'); select.value = value;
@@ -7014,7 +7364,7 @@ test('925 two choices use one writing field, keep caret and default to Message o
   assert.equal(f.requests.length, 0);
   const html = webSource('index.html');
   assert.match(html, /id="inline-kind"[^>]*role="tablist"[^>]*aria-label="Pencil mode"/);
-  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 4);
+  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 3);
 });
 
 test('894 pencil arrows and Home/End select tabs and stop at the ends', () => {
@@ -7051,7 +7401,8 @@ for (const kind of ['note-card']) test(`894 ${kind} sends only memory.create and
   assert.deepEqual(Object.keys(request.args).sort(), ['attachments', 'body', 'references', 'title']);
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.saved, ['']); assert.equal(f.sheet.open, false);
   assert.equal(f.opened.length, 1); assert.equal(f.opened[0].id, request.target.item_id);
-  assert.equal(f.opened[0].options.mode, kind === 'note-card' ? 'cards' : 'text'); assert.equal(f.opened[0].options.beside, true);
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
+  assert.equal(f.opened[0].options.beside, true);
 });
 
 for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`, async () => {
@@ -7059,6 +7410,50 @@ for (const kind of ['note-card']) test(`894 empty ${kind} starts Notebook page`,
   assert.equal(f.get('inline-send').disabled, false);
   await f.inline.send(); assert.equal(f.requests.length, 1); assert.equal(f.requests[0].args.title, 'Notebook page');
   assert.equal(f.requests[0].args.body, kind === 'note-card' ? '## Notebook page\n' : '');
+});
+
+async function commandReturn1507(f) {
+  const { pencilKey } = await import('../web/pencil-keys.mjs');
+  const query = f.document.querySelector;
+  f.document.querySelector = selector =>
+    selector === 'dialog[open]:not(#new-message-sheet):not(.notebook-docked)' ? null : query(selector);
+  const send = f.inline.sendFromPencil.bind(f.inline);
+  let saving;
+  f.inline.sendFromPencil = () => { saving = send(); };
+  const field = f.inline.field;
+  field.focus();
+  assert.equal(pencilKey({
+    key: 'Enter', metaKey: true, target: field, preventDefault() {}, stopPropagation() {},
+  }, f.inline), true);
+  await saving;
+}
+
+test('1507 Command-Return uses the page default and focuses the editor for an untargeted Note', async () => {
+  for (const body of ['Title\nBody', '']) {
+    const f = pencil894();
+    f.inline.callbacks.notebook.start = () => assert.fail('Command-Return must save directly with the naming draft available');
+    f.write(body); f.choose('note-card');
+    await commandReturn1507(f);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].kind, 'memory.create');
+    assert.equal(f.requests[0].args.title, body ? 'Title' : 'Notebook page');
+    assert.equal(f.opened[0].id, f.requests[0].target.item_id);
+    assert.equal(f.opened[0].options.mode, undefined);
+    assert.equal(f.opened[0].options.write, 'first');
+    assert.equal(f.opened[0].options.card, undefined);
+  }
+});
+test('1507 Command-Return with an existing destination opens the added card in Cards', async () => {
+  const f = pencil894(), added = destinations911(f);
+  f.inline.callbacks.notebook.start = () => assert.fail('Add card must keep its selected destination');
+  f.choose('note-card'); await drain(); target911(f, 'n-older');
+  await commandReturn1507(f);
+  assert.equal(f.requests.length, 0);
+  assert.equal(added.length, 1);
+  assert.equal(f.opened[0].id, 'n-older');
+  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.card, 'c-added');
+  assert.equal(f.opened[0].options.write, undefined);
 });
 
 test('894 Notebook recipient controls stay hidden; 926 image controls remain available', async () => {
@@ -7130,7 +7525,7 @@ test('926 changing kind preserves the shared file reservation for the same writi
 test('894 real app constructor wires the existing command client and bootstrap into Notebook creation', () => {
   const f = fixture(), app = webSource('app.mjs');
   const owner = app.slice(app.indexOf('  inline = new InlineComposer({'), app.indexOf('  reader = new Reader({'));
-  const capability = f.runObservation('(() => { const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = { reader_may_write: true }; ' + owner + '; return inline.callbacks.notebook; })()');
+  const capability = f.runObservation('(() => { here = { conversation: false }; const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = { reader_may_write: true }; ' + owner + '; return inline.callbacks.notebook; })()');
   assert.ok(capability, 'topic pencil receives Notebook creation capability');
   assert.equal(capability.api, f.api); assert.equal(capability.bootstrap, f.bootstrap); assert.equal(typeof capability.open, 'function'); assert.equal(capability.mayWrite, true);
 });
@@ -7352,7 +7747,7 @@ for (const permission of [false, undefined]) test(`894 B3 actual app wiring deni
   const f = fixture(), app = webSource('app.mjs');
   const owner = app.slice(app.indexOf('  inline = new InlineComposer({'), app.indexOf('  reader = new Reader({'));
   const memoryAnswer = JSON.stringify(permission === undefined ? {} : { reader_may_write: permission });
-  const capability = f.runObservation('(() => { const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = ' + memoryAnswer + '; ' + owner + '; return inline.callbacks.notebook; })()');
+  const capability = f.runObservation('(() => { here = { conversation: false }; const topicImages = () => {}, imageBytes = () => {}, memoryAnswer = ' + memoryAnswer + '; ' + owner + '; return inline.callbacks.notebook; })()');
   assert.equal(capability.mayWrite, false);
   assert.equal(capability.api, f.api); assert.equal(capability.bootstrap, f.bootstrap);
 });
@@ -7378,7 +7773,9 @@ test('925 resting composer starts on Message; a press on Note starts a new page 
   await f.get('inline-send').onclick();
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].kind, 'memory.create');
   assert.equal(f.requests[0].args.body, '## Title\n\nBody\n');
-  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, 'cards');
+  // The full-suite comparison uses this case's original name. The new page now uses its default view.
+  assert.equal(f.opened.length, 1); assert.equal(f.opened[0].options.mode, undefined);
+  assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, '');
 });
 
@@ -7476,31 +7873,12 @@ async function conversationReader905() {
   return { f, label, defaults, refresh };
 }
 
-test('905 keyboard pick returns focus to Coordinator after disabling the focused choice', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => {
-    f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return apply(request);
-  }; } });
-  p.panel().toggle(true);
-  const key = (node, value) => node.onkeydown({ key: value, preventDefault() {}, stopPropagation() {} });
-  key(p.row(), 'ArrowDown'); const list = p.choices()[0].parentNode;
-  key(list, 'End'); const choice = p.f.document.activeElement;
-  assert.equal(choice.dataset.coordinator, 'other899');
-  // Native disabling removes focus from this button. Keep that DOM behavior
-  // local; the generic fixture and all its existing controls remain unchanged.
-  let disabled = choice.disabled;
-  Object.defineProperty(choice, 'disabled', { configurable: true, get: () => disabled, set(value) {
-    disabled = value;
-    if (value && p.f.document.activeElement === choice) p.f.document.activeElement = p.f.document.body;
-  } });
-  const pending = choice.onclick(); // Native Return activates this same handler; no native gesture claim.
-  try { await drain(); assert.equal(choice.disabled, true); assert.equal(p.f.document.activeElement === p.f.document.body, true); }
-  finally { gate.resolve(); await pending; await drain(); }
-  assert.equal(p.row().textContent, 'Coordinator: Other member');
-  assert.equal(list.hidden, true);
-  assert.equal(p.f.document.activeElement === p.row(), true, 'settled keyboard pick returns to the Coordinator row');
-  key(p.row(), 'Escape');
-  assert.equal(p.panel().row.hidden, true); assert.equal(p.f.document.activeElement === p.panel().opener, true);
+test('1465 keyboard switch returns focus to the same agent when the button becomes a mark', async () => {
+  const p = await pendingCoordinator899();
+  assert.equal(p.doc.activeElement, p.target);
+  await p.finish();
+  assert.equal(p.selected(), 'other899');
+  assert.equal(p.doc.activeElement, p.page.buttons.get('other899').get('agent'));
 });
 
 test('905 conversation refresh repaints the real Reader Answered by default', async () => {
@@ -7519,77 +7897,50 @@ test('905 conversation refresh repaints the real Reader answers there note', asy
 });
 
 test('905 a page-learned workspace revision is sent by the next pick and commits its row', async () => {
-  const p = await coordinatorPage899(); p.open();
-  p.f.pickers.workspace.version = 7; p.f.pickers.workspace.coordinator_id = 'fixture-person';
-  await commit(p.f.live, 7);
-  assert.equal(p.row().textContent, 'Coordinator: Fixture', 'the page actually learned the intervening workspace');
-  await p.choose('other899');
+  const p = await coordinatorPage899();
+  const retained = p.choice();
+  p.f.pickers.workspace.version = 7;
+  await commit(p.live, 7);
+  assert.equal(p.choice(), retained);
+  await p.choose();
   assert.equal(p.sent().length, 1);
-  assert.equal(p.sent()[0].expected.workspace_revision, 7, 'use the newer page-learned revision, not the opening revision');
+  assert.equal(p.sent()[0].expected.workspace_revision, 7);
   assert.equal(p.f.pickers.workspace.version, 8);
-  assert.equal(p.row().textContent, 'Coordinator: Other member', 'the asserted revision allowed the real adapter to commit');
+  assert.equal(p.selected(), 'other899');
 });
 
 test('905 a pending pick preserves focus moved to a different control', async () => {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => {
-    f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return apply(request);
-  }; } });
-  p.open(); const choice = p.choices().find(node => node.dataset.coordinator === 'other899'); choice.focus();
-  const elsewhere = p.f.document.createElement('button'); elsewhere.textContent = 'Another control'; p.f.document.body.append(elsewhere);
-  const pending = choice.onclick();
-  try {
-    await drain(); assert.equal(choice.disabled, true);
-    elsewhere.focus(); assert.equal(p.f.document.activeElement === elsewhere, true);
-    assert.equal(p.panel().row.hidden, false, 'the panel was not dismissed');
-  } finally { gate.resolve(); await pending; await drain(); }
-  assert.equal(p.sent().length, 1); assert.equal(p.row().textContent, 'Coordinator: Other member');
-  assert.equal(p.panel().row.hidden, false);
-  assert.equal(p.f.document.activeElement === elsewhere, true, 'settled pick must not take focus from another control');
+  const p = await pendingCoordinator899();
+  const elsewhere = p.doc.createElement('button');
+  elsewhere.focus();
+  await p.finish();
+  assert.equal(p.selected(), 'other899');
+  assert.equal(p.doc.activeElement, elsewhere);
 });
 
-// 905 Build2: actual picker command/refresh and key handlers, with native
-// disabled-button focus represented only on this case's chosen button.
 async function refusedKeyboardPick905B2({ moveFocus = false } = {}) {
-  const gate = defer();
-  const p = await coordinatorPage899({ prepare(f, { apply }) { f.api.command = async request => {
-    f.calls.push({ kind: request.kind, envelope: structuredClone(request) }); await gate.promise; return apply(request);
-  }; } });
-  const key = (node, value) => node.onkeydown({ key: value, preventDefault() {}, stopPropagation() {} });
-  p.panel().toggle(true); key(p.row(), 'ArrowDown');
-  const list = p.choices()[0].parentNode; key(list, 'End');
-  const choice = p.f.document.activeElement; assert.equal(choice.dataset.coordinator, 'other899');
-  let disabled = choice.disabled;
-  Object.defineProperty(choice, 'disabled', { configurable: true, get: () => disabled, set(value) {
-    disabled = value;
-    if (value && p.f.document.activeElement === choice) p.f.document.activeElement = p.f.document.body;
-  } });
-  const elsewhere = p.f.document.createElement('button'); elsewhere.textContent = 'Another control'; p.f.document.body.append(elsewhere);
-  const pending = choice.onclick();
-  try {
-    await drain(); assert.equal(choice.disabled, true); assert.equal(p.f.document.activeElement === p.f.document.body, true);
-    p.f.pickers.workspace.version++; p.f.pickers.workspace.coordinator_id = 'fixture-person';
-    if (moveFocus) { elsewhere.focus(); assert.equal(p.f.document.activeElement === elsewhere, true); }
-    assert.equal(p.panel().row.hidden, false);
-  } finally { gate.resolve(); await pending; await drain(); }
-  assert.equal(p.sent().length, 1, 'a refused revision is not automatically retried');
-  assert.equal(p.notice().textContent, 'Someone else changed this at the same moment. Try again.');
-  assert.equal(p.notice().hidden, false); assert.equal(p.row().textContent, 'Coordinator: Fixture');
-  assert.equal(list.hidden, false); assert.equal(p.choices()[0].disabled, false);
-  return { p, list, key, elsewhere };
+  const p = await pendingCoordinator899();
+  const elsewhere = p.doc.createElement('button');
+  assert.equal(p.doc.activeElement, p.target);
+  assert.equal(p.target.getAttribute('aria-disabled'), 'true');
+  p.f.pickers.workspace.version++;
+  if (moveFocus) elsewhere.focus();
+  await p.finish();
+  assert.equal(p.sent().length, 1);
+  assert.equal(p.notice.textContent, 'Someone else changed this at the same moment. Try again.');
+  assert.equal(p.notice.hidden, false);
+  assert.equal(p.target.getAttribute('aria-disabled'), 'false');
+  return { p, elsewhere };
 }
 
-test('905 B2 refused keyboard pick restores the first eligible choice and Escape works', async () => {
-  const { p, list, key } = await refusedKeyboardPick905B2();
-  assert.equal(p.f.document.activeElement === p.choices()[0], true, 'refused pick returns focus to its first eligible choice');
-  key(list, 'Escape'); assert.equal(list.hidden, true); assert.equal(p.f.document.activeElement === p.row(), true);
-  key(p.row(), 'Escape'); assert.equal(p.panel().row.hidden, true); assert.equal(p.f.document.activeElement === p.panel().opener, true);
+test('1465 a refused keyboard action leaves focus on the same available button', async () => {
+  const { p } = await refusedKeyboardPick905B2();
+  assert.equal(p.doc.activeElement, p.choice());
 });
 
 test('905 B2 refused pick preserves focus moved to a different control', async () => {
   const { p, elsewhere } = await refusedKeyboardPick905B2({ moveFocus: true });
-  assert.equal(p.panel().row.hidden, false);
-  assert.equal(p.f.document.activeElement === elsewhere, true, 'a refusal must not take focus from a different control');
+  assert.equal(p.doc.activeElement, elsewhere);
 });
 
 // Actual Reader callbacks remember their completed paint.
@@ -7670,6 +8021,171 @@ for (const close of [false, true]) test(`753 a pencil Send waits from image capt
   assert.equal(f.editor.draft.attachments.length, 1);
 });
 
+for (const change of ['none', 'body', 'offer', 'hide', 'opening', 'failed capture']) {
+  test(`1315 sending a picture from the Feed while capture is pending — ${change}`, async () => {
+    const f = await imageNote926(null, { popped: false });
+    f.choose('message');
+    f.write('');
+    f.editor.offerAddressing(['station'], 'ask');
+    const release = defer(), capture = f.uploads.journal.capture, sent = [];
+    f.uploads.journal.capture = async (...args) => {
+      await release.promise;
+      if (change === 'failed capture') throw Error('No device space');
+      return capture(...args);
+    };
+    f.inline.callbacks.send = async editor => { sent.push(structuredClone(editor.draft)); };
+    const paste = f.inline.field.handlers.paste({ clipboardData: { files: [f.file] }, preventDefault() {} });
+    const sending = f.inline.send();
+    assert.equal(f.inline.waitingImageSend(), true, 'the first keystroke can precede the capture task');
+    assert.equal(f.inline.state().sendDisabled, true);
+    await f.inline.send();
+    assert.deepEqual(sent, []);
+    // A late read for another tab does not change this message's recipient.
+    f.inline.noteTarget = 'last-notebook-page';
+    if (change === 'body') f.editor.edit({ body: 'Updated text' });
+    if (change === 'offer') f.editor.offerAddressing(['someone-else'], 'tell');
+    if (change === 'hide') f.inline.root.hidden = true;
+    if (change === 'opening') f.inline.opening = Symbol();
+    release.resolve();
+    await Promise.all([paste, sending]);
+    assert.equal(f.inline.waitingImageSend(), false);
+    assert.equal(sent.length, change === 'none' ? 1 : 0);
+    if (sent.length) {
+      assert.deepEqual(sent[0].addressees, ['station']);
+      assert.equal(sent[0].intent, 'ask');
+      assert.equal(sent[0].attachments.length, 1);
+    }
+  });
+}
+
+test('1561 the first pencil shortcut can precede the upload notification repaint', async () => {
+  const f = await imageNote926(), sent = [];
+  f.choose('message');
+  f.write('');
+  f.inline.paintStatus();
+  assert.equal(f.get('inline-send').disabled, true);
+  f.inline.callbacks.send = async editor => { sent.push(structuredClone(editor.draft)); };
+  const paste = f.inline.field.handlers.paste({ clipboardData: { files: [f.file] }, preventDefault() {} });
+  assert.ok(f.inline.state().imageWork);
+  assert.equal(f.get('inline-send').disabled, true, 'the button still shows the empty state');
+  const sending = f.inline.sendFromPencil();
+  await Promise.all([paste, sending]);
+  assert.deepEqual(sent.map(draft => draft.attachments.length), [1]);
+});
+
+test('1561 a recipient offer and an already addressed draft keep every name once on attachment', async () => {
+  const f = await imageNote926();
+  f.editor.edit({ addressees: ['existing', 'station'] });
+  // Exercise the offer/attachment boundary independently of when a surface offers names.
+  Object.defineProperty(f.editor, 'offeredAddressees', { value: ['station', 'dispatcher'] });
+  const upload = f.uploads.add(f.file);
+  const ready = writing.imagesReadyForSend(f.editor, f.uploads.selectionWork());
+  await upload;
+  assert.deepEqual(f.editor.draft.addressees, ['station', 'dispatcher', 'existing']);
+  assert.equal(await ready, true);
+});
+
+for (const change of ['none', 'body', 'removed', 'added', 'mode', 'step', 'close', 'cycle', 'failed', 'invalid file',
+  'add and remove', 'change recipient and undo', 'unreadable paste', 'add and resend', 'readdress and resend',
+  'remove and resend', 'only unreadable', 'only empty']) {
+  test('1561 Reader queues one send from the first paste until both images finish — ' + change, async () => {
+    const f = await imageNote926(), { editor, uploads, file } = f;
+    const sent = [], gate = defer(), capture = uploads.journal.capture;
+    uploads.journal.capture = async (...args) => {
+      await gate.promise;
+      if (change === 'failed' && args[3] === first) throw Error('Device full');
+      return capture(...args);
+    };
+    editor.edit({ body: 'Two pictures' });
+    const reader = Object.assign(Object.create(RealReader.prototype), {
+      mode: 'reply', sessions: { reply: editor }, presentation: f.p, viewToken: 1,
+      dialog: { open: true }, writingReadOnly: () => false, disarm() {}, notice() {}, paintStatus() {}, $: () => ({ children: [] }),
+      compose: { holdSend: () => false }, names: () => [], answering: () => ({}),
+      callbacks: { uploads: () => uploads, send: editor => sent.push(structuredClone(editor.draft)),
+        error: error => { throw error; } },
+    });
+    const empty = new File([], 'empty.png', { type: 'image/png' });
+    if (change.startsWith('only')) {
+      const paste = reader.addImages([change === 'only empty' ? empty : null]);
+      await Promise.all([paste, reader.send(false)]);
+      assert.deepEqual(sent, [], 'a rejected paste cannot send only the caption');
+      const [failure] = writing.imageChoices(uploads);
+      assert.equal(failure.needsAttention, true);
+      await uploads.remove(failure.id);
+      await reader.send(false);
+      assert.equal(sent.length, 1, 'removing the refusal allows sending the caption');
+      return;
+    }
+    const paste = reader.addImages([file, change === 'invalid file' ? empty : file]);
+    const [first] = uploads.current();
+    assert.equal(uploads.current().length, change === 'invalid file' ? 1 : 2);
+    const send = reader.send(false);
+    await reader.send(false);
+    assert.deepEqual(sent, []);
+    if (change === 'body') editor.edit({ body: 'Later' });
+    if (change === 'change recipient and undo') {
+      editor.edit({ addressees: ['dispatcher'] });
+      editor.edit({ addressees: [] });
+    }
+    if (change === 'removed') first.selected = false;
+    const another = ['added', 'add and remove'].includes(change) && uploads.add(file);
+    if (change === 'unreadable paste') await reader.addImages([null]);
+    const extra = change === 'add and resend' && reader.addImages([file]);
+    if (change === 'remove and resend') await uploads.remove(first.selection_id);
+    if (change === 'readdress and resend') editor.edit({ addressees: ['dispatcher'] });
+    const resend = change.endsWith('resend') && reader.send(false);
+    if (change === 'add and remove') await uploads.remove(uploads.current().at(-1).selection_id);
+    if (change === 'mode') ++reader.viewToken;
+    if (change === 'step') reader.presentation = {};
+    if (change === 'close') reader.dialog.open = false;
+    if (change === 'cycle') editor.clientCycleId = 'next';
+    gate.resolve();
+    await Promise.all([paste, send, another, extra, resend]);
+    assert.deepEqual(sent.map(draft => [draft.body, draft.attachments.length]),
+      change === 'none' || resend ? [['Two pictures', change === 'remove and resend' ? 1 : extra ? 3 : 2]] : []);
+    if (change === 'readdress and resend') assert.deepEqual(sent[0].addressees, ['dispatcher']);
+  });
+}
+
+test('1561 a late first media.begin preserves paste order even when the second file uploads first', async () => {
+  const { uploads, editor, file } = await imageNote926();
+  const gate = defer(), command = uploads.api.command;
+  uploads.api.command = async request => {
+    if (request.args.name === file.name) await gate.promise;
+    return command(request);
+  };
+  const first = uploads.add(file);
+  const second = uploads.add(new File(['second'], 'second.png', { type: file.type }));
+  const ready = writing.imagesReadyForSend(editor, uploads.selectionWork());
+  await second;
+  gate.resolve();
+  await first;
+  assert.equal(await ready, true);
+  assert.deepEqual(editor.draft.attachments, uploads.current().map(entry => ({ id: entry.association.media_id })));
+});
+
+test('1315 a changed # destination cancels the picture send', async () => {
+  const f = await imageNote926();
+  f.editor.edit({ pencil_destination: { topicId: 'station' } });
+  const upload = f.uploads.add(f.file);
+  const ready = writing.imagesReadyForSend(f.editor, f.uploads.selectionWork());
+  f.editor.edit({ pencil_destination: { topicId: 'elsewhere' } });
+  await upload;
+  assert.equal(f.editor.draft.attachments.length, 1);
+  assert.equal(await ready, false);
+});
+
+test('1315 an image-only Note waits, then adds the selected card once', async () => {
+  const f = await imageNote926(), added = destinations911(f);
+  f.write(''); f.choose('note-card'); await drain(); target911(f, 'n-older');
+  const upload = f.uploads.add(f.file);
+  const sending = f.inline.send();
+  assert.equal(f.inline.waitingImageSend(), true);
+  await f.inline.send();
+  await Promise.all([upload, sending]);
+  assert.deepEqual(added.map(({ id, job }) => [id, job.attachments.length]), [['n-older', 1]]);
+});
+
 test('911 Add card receives the shared ready images and consumes them only after confirmation', async () => {
   const f = await imageNote926(), added = destinations911(f);
   await f.uploads.add(f.file); f.choose('note-card'); await drain(); target911(f, 'n-older');
@@ -7705,7 +8221,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(cards.length, 2); assert.equal(cards[0].title, 'First card');
   assert.deepEqual(cardImages(cards[0].words).images.map(image => image.id), [media]);
   assert.deepEqual(cardImages(cards[1].words).images, []);
-  assert.equal(f.opened[0].options.mode, 'cards');
+  assert.equal(f.opened[0].options.mode, undefined); assert.equal(f.opened[0].options.write, 'first');
   assert.equal(f.editor.draft.body, ''); assert.deepEqual(f.editor.draft.attachments, []); assert.equal(f.uploads.current().length, 0);
 });
 
@@ -8708,6 +9224,116 @@ test('909 controls, Reader whitespace, outside text and modified clicks keep the
   await settle(); assert.equal(x.edits.length, 0);
 });
 
+test('1693 desktop Edit uses the displayed designed prose and its gaps, excluding controls and decoration', async () => {
+  const x = await editClick890();
+  const frame = x.control('section', x.card);
+  frame.className = 'designed-card';
+  const words = x.control('div', frame);
+  words.setAttribute('data-designed-words', '');
+  const prose = x.control('p', words);
+  const link = x.control('a', frame);
+  link.setAttribute('data-designed-words', '');
+  const twice = { pointerType: 'mouse', detail: 2 };
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  for (const target of [x.control('header', frame), x.control('button', words), x.control('span', link), x.control('a', prose)])
+    x.click(target, twice);
+  x.click(prose, { pointerType: 'mouse' });
+  x.click(prose, { pointerType: 'touch' });
+  await settle();
+  assert.equal(x.cardEdits.length, 0);
+  x.click(words, twice);
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
+  x.f.runObservation('host => { messageEditPoint = node => node === host ? { text: "My exact words", offset: 5 } : null; }')(words);
+  x.click(prose, { pointerType: 'mouse' });
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id, x.item.id]);
+  x.item.withdrawal = { withdrawn: true };
+  x.click(prose, twice);
+  await settle();
+  assert.equal(x.cardEdits.length, 2);
+});
+
+test('1693 a desktop double-click beside the words, on padding or on the waiting line uses the card Edit action', async () => {
+  const x = await editClick890();
+  x.item.awaiting_reply = true;
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  const wait = x.control('span', x.card);
+  wait.className = 'item-tags reply-wait';
+  const group = x.control('span', wait);
+  const mouse = { pointerType: 'mouse' };
+  for (const target of [x.words, x.card, wait, group]) {
+    const before = x.cardEdits.length;
+    x.click(target, mouse);
+    await settle();
+    assert.equal(x.cardEdits.length, before);
+    const second = x.click(target, { ...mouse, detail: 2 });
+    await settle();
+    assert.equal(second.immediate, true);
+    assert.deepEqual(Array.from(x.cardEdits.slice(before)), [x.item.id]);
+  }
+  assert.equal(x.opened(), 0);
+  assert.equal(x.inlineOpens(), 0);
+});
+
+test('1693 cards leave controls, other presses and ineligible padding alone', async () => {
+  const x = await editClick890();
+  x.f.runObservation('window.matchMedia = () => ({ matches: true }); messageEditPoint = () => null;');
+  const twice = { pointerType: 'mouse', detail: 2 };
+  const wait = x.control('span', x.card);
+  wait.className = 'reply-wait';
+  for (const tag of ['button', 'a', 'input', 'textarea', 'select', 'img', 'svg']) {
+    x.click(x.control('span', x.control(tag)), twice);
+  }
+  x.click(x.control('span', x.control('button', wait)), twice);
+  for (const name of ['chip', 'message-reactions', 'message-author', 'stack-head', 'fold-line', 'card-image', 'attachments']) {
+    const node = x.control('span', x.words);
+    node.className = name;
+    x.click(x.control('span', node), twice);
+  }
+  for (const extra of [{ pointerType: 'touch' }, { metaKey: true }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { button: 1 }])
+    x.click(x.card, { ...twice, ...extra });
+  x.emit('pointerdown', x.card, twice);
+  x.emit('pointerup', x.card, { ...twice, clientX: 50 });
+  x.emit('click', x.card, twice);
+  for (const change of [{ author_id: 'someone-else' }, { withdrawal: {} }, { removal: {} }, { withheld: true }]) {
+    const saved = { ...x.item };
+    Object.assign(x.item, change);
+    x.click(x.card, twice);
+    await settle();
+    delete x.item[Object.keys(change)[0]];
+    Object.assign(x.item, saved);
+  }
+  assert.equal(x.cardEdits.length, 0);
+});
+
+test('1693 Reader accepts a double-click on source whitespace only while Edit is available', async () => {
+  const x = await editClick890();
+  await openReader909(x);
+  const r = readerText909(x);
+  x.f.runObservation('messageEditPoint = () => null;');
+  const pane = x.control('section', x.overlay);
+  pane.className = 'reading-pane';
+  pane.append(r.body);
+  const twice = { detail: 2 };
+  for (const target of [r.body, r.words, pane]) {
+    const count = x.edits.length;
+    r.emit('click', target);
+    assert.equal(x.edits.length, count);
+    r.emit('click', target, twice);
+    await settle();
+    assert.equal(x.edits.length, count + 1);
+    assert.equal(x.edits.at(-1)[0], x.item.id);
+    assert.equal(x.edits.at(-1)[1], x.f.get('reader-menu'));
+  }
+  for (const target of [x.overlay, x.control('button', r.words), x.control('a', r.words), x.control('span', pane)])
+    r.emit('click', target, twice);
+  x.f.registry.current.sourceUnavailable = true;
+  r.emit('click', r.body, twice);
+  await settle();
+  assert.equal(x.edits.length, 3);
+});
+
 test('744 an interrupted Reader click keeps its confirmed edit draft', async () => {
   const x = await editFinish890(), { f } = x;
   await openReader909(x);
@@ -8772,7 +9398,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
       field.value = 'Exact revised words'; field.handlers.input();
       if (ending === 'Use saved') {
         x.conflict(); await host.querySelector('[data-act="save"]').onclick(); await settle();
-        assert.equal(session.writing.state, 'conflict'); assert.equal(host.children[1].hidden, false);
+        assert.equal(session.writing.state, 'conflict'); assert.equal(host.querySelector('.message-edit-conflict').hidden, false);
         await host.querySelector('[data-act="saved"]').onclick();
       } else if (ending === 'Save') await host.querySelector('[data-act="save"]').onclick();
       else if (ending === 'Cancel') await host.querySelector('[data-act="cancel"]').onclick();
@@ -8944,6 +9570,23 @@ function review931() {
   const list = items => f.owners().candidates.set(f.editor.key, { items, nextCursor: null });
   return { f, row, list, needs: () => f.runObservation('needsReview(registry.inline.editors.reply)') };
 }
+test('1458 background discovery is quiet while a separate saved copy or image needs a warning', () => {
+  const { f, list } = review931();
+  const warning = () => f.runObservation('reviewState(registry.inline.editors.reply)').warning;
+  f.editor.recoveryDiscovery = true;
+  f.editor.openingRecovery = 'checking';
+  assert.equal(warning(), '');
+  f.editor.openingRecovery = null;
+  f.editor.imageCopiesNext = 'next';
+  assert.equal(warning(), 'Image recovery needs review');
+  f.editor.imageCopiesNext = null;
+  f.editor.recoveryDiscovery = false;
+  list([{ id: 'elsewhere', active: 1, availability: 'open-in-another-tab' }]);
+  assert.equal(warning(), '', 'a plain open tab needs no recovery action');
+  list([]);
+  assert.equal(warning(), '');
+});
+
 test('1044 Check recovery keeps saved text readable after typing or quoting disables adoption', async () => {
   const f = fixture('https://fixture/?topic=t1', { readableUploads: uploadState931.readableUploads, uploadWork: uploadState931.uploadWork });
   const saved = { id: 'alternate1044', stamp: 'saved1044', availability: 'available', snapshot: { format: 1, draft: { ...structuredClone(f.editor.draft), body: 'An alternate saved version to copy by hand' }, submissions: [] } };
@@ -8954,16 +9597,13 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
   };
   f.get('version-review').showModal = function() { this.open = true; };
   const descendants = node => [node, ...node.children.flatMap(descendants)];
-  const recover = () => descendants(f.get('review-content')).find(node => node.textContent === 'Recover this version');
-  await f.showVersions(f.editor, f.get('opener'), f.p);
-  assert.equal(recover().disabled, false, 'untouched writing offers explicit adoption');
-  for (const change of ['typed character', 'quoted passage']) {
-    f.editor.localVersion++;
-    f.editor.draft.body += ` ${change}`;
+  for (const change of ['', 'typed character', 'quoted passage']) {
+    f.editor.draft.body += change;
     await f.showVersions(f.editor, f.get('opener'), f.p);
-    assert.equal(recover().disabled, true, 'changed current writing cannot be replaced');
-    assert.ok(descendants(f.get('review-content')).some(node => node.tagName === 'PRE' && node.textContent === saved.snapshot.draft.body), 'the actual dialog renders selectable saved text for manual copying');
-    assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
+    const nodes = descendants(f.get('review-content'));
+    assert.ok(!nodes.some(node => ['Recover this version', 'More versions', 'Earlier recovery history',
+      saved.snapshot.draft.body].includes(node.textContent)), 'no old text or chooser');
+    assert.ok(f.editor.draft.body.endsWith(change));
   }
 });
 test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
@@ -8974,7 +9614,7 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
   const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
   const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
-  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const file = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Reply draft' });
   const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
   const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
 
@@ -8983,9 +9623,9 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
   assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
   assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
-  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
-  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
-  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(file.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(file.querySelector('p').textContent, 'Reply draft');
+  assert.equal(file.querySelector('time').dateTime, new Date(previous).toISOString());
   assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
   assert.equal(legacy.querySelector('time'), null);
   assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
@@ -9008,7 +9648,7 @@ test('931 unreadable copies and unloaded pages do not claim a known writing diff
 test('931 a different unsaved copy asks for a decision while an identical unsaved copy does not', () => {
   const { row, list, needs } = review931(); const saved = row(); saved.snapshot.localVersion = 5;
   list([saved]); assert.equal(needs(), false);
-  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), true);
+  saved.snapshot.draft.body = 'Other words'; assert.equal(needs(), false, 'ordinary drafts need no version choice');
 });
 test('931 the frozen refused writing is compared even when its successor draft matches', () => {
   const { f, row, list, needs } = review931(); const saved = row();
@@ -9019,7 +9659,7 @@ test('931 the frozen refused writing is compared even when its successor draft m
 
 test('931 the pill names the actual refused difference and opens with it first', async () => {
   const { f, row, list } = review931(); const saved = row(); saved.snapshot.localVersion++;
-  saved.snapshot.draft.body = 'The different saved words'; list([saved]);
+  saved.snapshot.draft.body = 'The different saved words'; saved.snapshot.submissions = [{ status: 'prepared' }]; list([saved]);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
   assert.equal(state.text, 'Check recovery'); assert.match(state.title, /copy.*differs from this field/);
   f.registry.recoveryCandidates = async (_editor, _options, shown) => { const page = { items: [], nextCursor: null }; shown(page, false); return page; };
@@ -9027,6 +9667,91 @@ test('931 the pill names the actual refused difference and opens with it first',
   await f.showVersions(f.editor, f.get('opener'), f.p);
   assert.equal(f.get('review-content').children[0].children.at(-1).textContent, 'The different saved words');
 });
+test('1684 an unconfirmed closed copy keeps guarded Resume and Check confirmation together', async () => {
+  for (const localVersion of [0, 1]) {
+    const { f, row } = review931(), saved = row();
+    f.editor.localVersion = localVersion;
+    Object.assign(saved.snapshot, {
+      context: f.editor.context,
+      submissions: [{ id: 'reply', status: 'prepared', sendOperationId: 'send' }],
+      attempts: [{ submissionId: 'reply', dispatched: true, envelope: { kind: 'message.send', operation_id: 'send' } }],
+    });
+    f.registry.sessionFor = () => ({ attempts: [], uploads: { current: () => [] } });
+    f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [saved], nextCursor: null }, false);
+    f.get('version-review').showModal = function() { this.open = true; };
+    await f.showVersions(f.editor, f.get('opener'), f.p);
+    const walk = node => [node, ...node.children.flatMap(walk)];
+    const nodes = walk(f.get('review-content'));
+    const resume = nodes.find(node => node.textContent === 'Resume interrupted work');
+    assert.ok(resume, 'Resume must remain available for reconciliation');
+    assert.equal(Boolean(resume.disabled), Boolean(localVersion));
+    assert.ok(resume.parent.children.some(node => node.textContent === 'Check confirmation'));
+    assert.ok(!nodes.some(node => node.textContent === 'Discard this copy'));
+    assert.equal(f.get('review-discard-all').hidden, true);
+  }
+});
+test('1684 clear only the confirmed record, never the private version or pending reply', async () => {
+  const { f } = review931(), editor = f.editor;
+  const confirmed = { id: 'sent', status: 'confirmed' }, pending = { id: 'pending', status: 'prepared' };
+  editor.submissions = [confirmed, pending];
+  editor.authorityRecovery = { authority: {}, remote: { ...editor.draft, body: 'Saved privately' } };
+  const entries = editor.uploadState.entries = editor.submissions.map(({ id }) => ({
+    selection_id: id, owner: { kind: 'submission', id }, attempts: [], file: { name: id + '.jpg' },
+    bytes_ref: id === 'pending' ? 'retained' : null,
+  }));
+  const uploads = { editor, running: new Map(), status: () => 'Uploaded', transition: async fn => { fn(); editor.uploadState.revision++; } };
+  f.registry.sessionFor = () => ({ attempts: [], uploads, retryAuthority: async () => {} });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => shown({ items: [], nextCursor: null }, false);
+  const review = f.get('version-review');
+  review.showModal = () => { review.open = true; };
+  review.close = () => { review.open = false; };
+  await f.showVersions(editor, f.get('opener'), f.p);
+  const walk = node => [node, ...node.children.flatMap(walk)];
+  const named = label => walk(f.get('review-content')).filter(el => el.textContent === label);
+  assert.equal(named('Saved privately').length, 1);
+  assert.equal(named('Discard this copy').length, 0);
+  assert.equal(named('The reply stays sent.').length, 1);
+  assert.equal(named('Discard retained file').length, 0);
+  assert.equal(named('Check confirmation').length, 1);
+  assert.equal(named('Clear from this list').length, 1);
+  assert.equal(f.get('review-discard-all').hidden, true);
+  const [clear] = named('Clear from this list');
+  await clear.onclick();
+  assert.equal(clear.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(clear.parent.hidden, false);
+  assert.equal(entries.length, 2);
+  // A detached card must stay hidden through a refresh, even while the
+  // candidate page is still outstanding. The footer must keep a live Undo.
+  await clear.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  f.registry.recoveryCandidates = async (_editor, _opts, shown) => {
+    await slow;
+    shown({ items: [], nextCursor: null }, false);
+  };
+  const refreshing = f.get('review-retry').onclick();
+  await drain();
+  const [refreshed] = named('Clear from this list');
+  assert.notEqual(refreshed, clear);
+  assert.equal(f.get('review-undo').hidden, false);
+  assert.equal(refreshed.parent.hidden, true);
+  f.get('review-undo-button').onclick();
+  assert.equal(refreshed.parent.hidden, false);
+  release();
+  await refreshing;
+  await refreshed.onclick();
+  editor.uploadState = structuredClone(editor.uploadState);
+  await f.get('review-retry').onclick();
+  assert.equal(named('Clear from this list')[0].parent.hidden, true);
+  f.get('review-keep').onclick();
+  await drain();
+  assert.deepEqual(editor.uploadState.entries.map(entry => entry.selection_id), ['pending']);
+  assert.deepEqual(editor.submissions, [confirmed, pending]);
+  assert.equal(editor.authorityRecovery.remote.body, 'Saved privately');
+});
+
 test('931 runtime recovery retains its action without claiming a known version difference', () => {
   const { f, needs } = review931(); f.editor.authorityRecovery = { phase: 'parked' };
   assert.equal(needs(), false); const state = f.runObservation('reviewState(registry.inline.editors.reply)');
@@ -9045,7 +9770,7 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   assert.equal(Object.hasOwn(held, 'snapshot'), false);
   list([held]); assert.equal(needs(), false);
   let state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true, 'a live peer alone is not recovery');
   list([{ ...held, availability: 'unreadable' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, false);
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
@@ -9329,28 +10054,40 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   assert.equal(x.tabs[1].closed, true);
 });
 
-//1135 uses the real app shared health read and the real toast/link owner.
-test('1135 actual app background health read shows the phases and upgrades its link without changing newer writing or focus', async () => {
+test('1544 background health reads keep the update controls, newer writing and focus when a release dossier arrives', async () => {
   const f = fixture(), base = f.api.view, reads = [];
-  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 }, seq = 10;
+  let release = { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000, build: 'e'.repeat(20) }, seq = 10;
   f.api.view = (name, args, options) => {
     if (name === 'health_light') { reads.push({ name, args, options }); return Promise.resolve({ instance_id: 'fixture', red: [], commit_seq: seq, release }); }
     return base(name, args, options);
   };
   await f.initialize(); await drain();
-  const notices = () => walk(f.get('body')).filter(n => n.className === 'release-toast');
-  assert.equal(notices().length, 1); assert.equal(notices()[0].children[0].textContent, 'Release 364 is starting');
+  const notices = () => walk(f.get('body')).filter(n => n.classList?.contains('connection-toast'));
+  assert.equal(notices().length, 0);
   const writing = f.get('inline-body'); writing.value = 'newer unsent writing'; writing.focus();
+  assert.equal(f.runObservation('releaseToasts.gap'), undefined, 'announcement alone starts no countdown');
+  f.runObservation('releaseToasts.start(true, true); releaseToasts.gap.began -= 3000; releaseToasts.paint();');
+  assert.equal(notices().length, 0);
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
+  f.runObservation("shell.confirmedBuild = 'e'.repeat(20); updatedNotice(() => {});");
   release = { ...release, phase: 'live', live_ms: 2000 }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  const toast = notices()[0], link = toast.children[0];
-  assert.equal(link.textContent, 'Release 364 is live'); assert.equal(new URL(link.href, 'https://fixture').searchParams.has('message'), false);
+  assert.equal(f.runObservation('releaseToasts.panel.view.title'), 'Theseus is updating');
+  f.runObservation('releaseToasts.recovered()');
+  const info = f.runObservation('releaseToasts.info'), reload = info.querySelector('button');
+  assert.equal(linksIn(info).length, 0);
+  assert.equal(reload.textContent, 'Reload');
+  assert.equal(notices().length, 0);
   release = { ...release, dossier: 'm-' + 'c'.repeat(32) }; seq++;
   await f.runObservation('healthLight.load()'); await drain();
-  assert.equal(notices()[0], toast); assert.equal(toast.children[0], link);
-  assert.equal(new URL(link.href, 'https://fixture').searchParams.get('message'), release.dossier);
+  assert.equal(f.runObservation('releaseToasts.release.dossier'), release.dossier);
+  assert.equal(f.runObservation('releaseToasts.info'), info);
+  assert.equal(linksIn(info).length, 0);
+  assert.equal(info.querySelector('button'), reload);
+  assert.equal(notices().length, 0);
   assert.equal(writing.value, 'newer unsent writing'); assert.equal(f.document.activeElement, writing);
   assert.ok(reads.every(r => r.options.readClass === 'background')); assert.equal(reads.length, 3);
+  f.runObservation('releaseToasts.dispose()');
 });
 
 test('1135 an actual app health read that finishes after navigation cannot paint a release on the new page', async () => {
@@ -9359,7 +10096,7 @@ test('1135 an actual app health read that finishes after navigation cannot paint
   await f.initialize(); await drain(); delayed = true;
   const task = f.runObservation('healthLight.load()'); f.runObservation('retired = new Map()');
   gate.resolve({ instance_id: 'fixture', red: [], commit_seq: 11, release: { phase: 'starting', number: 364, commit: 'b'.repeat(40), started_ms: 1000 } });
-  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.className === 'release-toast').length, 0);
+  await task; await drain(); assert.equal(walk(f.get('body')).filter(n => n.classList?.contains('connection-toast')).length, 0);
 });
 
 for (const canonicalFirst of [false,true]) test(`1249 actual app reconciles the local outer card when canonical arrival ${canonicalFirst?'precedes':'follows'} its exact receipt`,async()=>{
@@ -9463,6 +10200,212 @@ test('a consumed Reader swipe keeps its latch over the feed and leaves vertical 
   assert.equal(send(feed, 0, 12, 32), false);
   assert.equal(send(feed, 85, 0, 48), true);
   assert.deepEqual(acts, [[reader, -85]]);
-  assert.equal(send(feed, 85, 0, 350), true);
+  assert.equal(send(feed, 85, 0, 448), true);
   assert.deepEqual(acts, [[reader, -85], [feed, 85]]);
+});
+
+test('1429 only known eligible people supply draft names, even before team load and while freshness is dirty or stopped', () => {
+  const f = fixture();
+  const cynthia = { actor_id: 'p-' + '1'.repeat(32), kind: 'human', name: 'Cynthia' };
+  f.views.participants = [cynthia, { ...cynthia, actor_id: f.bootstrap.actor },
+    { ...cynthia, actor_id: 'off', enabled: false },
+    { ...cynthia, actor_id: 'departed', outside: true, receiving: false }];
+  const people = f.runObservation('whisperPeople()');
+  assert.equal(people.members('another-topic').length, 0);
+  assert.deepEqual(Array.from(people.members(f.topic.id), p => [p.id, p.preferName]), [[cynthia.actor_id, true]]);
+  f.views.participants = [];
+  f.inject({ ...f, freshness: f.fresh, outcomeMembers: [cynthia, { ...cynthia, actor_id: 'short', name_truncated: true }] });
+  for (const state of ['topic', 'workspace_members', 'actors', 'availability', 'announced', 'disabled', 'stopped']) {
+    Object.assign(f.fresh, { enabled: state !== 'disabled', stopped: state === 'stopped',
+      hasUnclassifiedContent: () => state === 'announced', dirty: new Map([[state, 1]]) });
+    assert.deepEqual(Array.from(people.members(f.topic.id), p => [p.id, p.preferName]),
+      [[cynthia.actor_id, true], ['short', false]], state);
+  }
+});
+
+for (const source of ['participants', 'team']) {
+  test(`1429 an open cross-topic reply follows changes to the destination ${source} with wakes off`, async () => {
+    const f = fixture(), doc = miniDocument(), field = doc.createElement('textarea');
+    const person = { actor_id: 'p-' + '1'.repeat(32), name: 'Cynthia', kind: 'human', enabled: true };
+    const topic = { ...f.topic, id: 'elsewhere', workspace_id: 'w2', dossier_wake: false, version: 2 };
+    const live = stream();
+    let people = [];
+    f.useLive(live);
+    const read = async (name, args) => {
+      if (name === 'workspace_members') {
+        assert.equal(args.workspace_id, 'w2');
+        return { instance_id: 'fixture', items: source === 'team' ? people : [], next_cursor: null };
+      }
+      assert.equal(name, 'topic');
+      assert.equal(args.topic_id, topic.id);
+      return { instance_id: 'fixture', topic, participants: source === 'participants' ? people : [] };
+    };
+    const scope = await f.runObservation('scopedReplyRecipients')({ topic, participants: [] }, read, () => true);
+    field.ownerDocument = doc;
+    field.after = node => doc.byId('composer').append(node);
+    field.focus();
+    field.value = '@cy';
+    field.selectionStart = field.selectionEnd = 3;
+    const mentions = new MentionPick({ field, members: scope.people().members, admits: () => true });
+    mentions.update();
+    scope.followRecipients({ editor: {}, root: {}, input: { mentions }, paintRecipients() {}, paintChoice() {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, false);
+    people = [person];
+    live.emit({ kind: 'commit' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, true);
+    assert.equal(mentions.list.children[0].dataset.token, 'Cynthia');
+    assert.equal(mentions.list.children[0].textContent, '@Cynthia');
+    people = [person, { ...person, actor_id: 'p-' + '2'.repeat(32) }];
+    live.emit({ kind: 'commit' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mentions.open, false);
+    assert.equal(field.value, '@cy');
+  });
+}
+
+test('1526 a waiting Ask uses the current topic’s message pin and drops stale actions', () => {
+  const menus = [], writes = [];
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu),
+    pinHost: { topicId: 't1', directItems: pin => [{ glyph: 'pin', act: () => writes.push([pin.kind, pin.id]) }] } });
+  f.topic.kind = 'topic';
+  const menuFor = f.runObservation('waitingAskMenu');
+  assert.equal(menuFor('other', 'ask'), null);
+  const open = menuFor('t1', 'ask');
+  const anchor = { isConnected: true };
+  open(anchor);
+  assert.equal(menus.length, 0);
+  f.runObservation('topicPins = pinHost');
+  open(anchor);
+  assert.equal(menus[0].items[0].label, 'Pin');
+  menus[0].items[0].act();
+  assert.deepEqual(writes, [['message', 'ask']]);
+  open(anchor);
+  f.views.messages.set('ask', { topic_id: 'other' });
+  menus[1].items[0].act();
+  open(anchor);
+  assert.equal(menuFor('t1', 'ask'), null);
+  assert.equal(menus.length, 2);
+  assert.equal(writes.length, 1);
+});
+
+test('1609 cover Snooze precedes Pin and Wake now targets only the viewer’s current deadline', () => {
+  const menus = [], writes = [], owner = {};
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu), snoozeOwner: () => owner,
+    openSnooze: (anchor, id, actor) => writes.push(['start', id, actor]),
+    wakeAsk: (doc, actor, id, until) => writes.push(['wake', id, actor, until]),
+    pinHost: { topicId: 't1', directItems: () => [{ glyph: 'pin' }] } });
+  f.topic.kind = 'topic';
+  const menuFor = f.runObservation('waitingAskMenu');
+  const anchor = { isConnected: true };
+  const show = wait => {
+    menuFor('t1', 'ask', wait)(anchor);
+    return menus.at(-1).items;
+  };
+  const wait = { ask_id: 'ask', actor_id: 'fixture-person' };
+  assert.deepEqual(Array.from(show(wait), item => item.label), ['Snooze…']);
+  f.runObservation('topicPins = pinHost');
+  const active = show(wait);
+  assert.deepEqual(Array.from(active, item => item.label), ['Snooze…', 'Pin']);
+  assert.equal(active[0].glyph, 'clock');
+  active[0].act();
+  const sleeping = show({ ...wait, snoozed: [{ actor_id: 'fixture-person', until_ms: 1234 }] });
+  assert.deepEqual(Array.from(sleeping, item => item.label), ['Wake now', 'Pin']);
+  sleeping[0].act();
+  assert.deepEqual(Array.from(show({ ...wait, actor_id: 'someone' }), item => item.label), ['Pin']);
+  anchor.isConnected = false;
+  sleeping[0].act();
+  active[0].act();
+  assert.deepEqual(writes, [['start', 'ask', owner], ['wake', 'ask', owner, 1234]]);
+});
+
+test('1609 Conversation cover menus offer only the recipient timer and drop stale actions', () => {
+  const menus = [], writes = [];
+  const f = fixture(undefined, { openMessageMenu: menu => menus.push(menu), snoozeOwner: () => ({}),
+    openSnooze: (anchor, id) => writes.push(['start', id]),
+    wakeAsk: (doc, actor, id, until) => writes.push(['wake', id, until]),
+    pinHost: { topicId: 't1', directItems: () => assert.fail('Conversations cannot pin') } });
+  f.topic.kind = 'conversation';
+  f.runObservation('topicPins = pinHost');
+  const menuFor = f.runObservation('waitingAskMenu'), anchor = { isConnected: true };
+  const wait = { ask_id: 'ask', actor_id: 'fixture-person' };
+  const sleeping = { ...wait, snoozed: [{ actor_id: wait.actor_id, until_ms: 9000 }] };
+  assert.equal(menuFor('t1', 'ask', { ...wait, actor_id: 'other' }), null);
+  assert.equal(menuFor('t1', 'ask'), null);
+  const open = menuFor('t1', 'ask', wait);
+  assert.equal(typeof open, 'function');
+  open(anchor);
+  menuFor('t1', 'ask', sleeping)(anchor);
+  assert.deepEqual(menus.map(menu => Array.from(menu.items, row => row.label)), [['Snooze…'], ['Wake now']]);
+  const pressBoth = () => menus.forEach(menu => menu.items[0].act());
+  pressBoth();
+  for (const key of ['archived', 'replaced_by']) {
+    f.topic[key] = true;
+    assert.equal(menuFor('t1', 'ask', wait), null);
+    open(anchor);
+    pressBoth();
+    delete f.topic[key];
+  }
+  f.runObservation('outcomeReached = true');
+  pressBoth();
+  f.runObservation('outcomeReached = false; topicUnavailable = true');
+  pressBoth();
+  assert.equal(menus.length, 2);
+  assert.deepEqual(writes, [['start', 'ask'], ['wake', 'ask', 9000]]);
+});
+
+test('1743 personal marks leave the change pass immediately, retry quietly and let visibility take the foreground', async () => {
+  let at = 0;
+  const jobs = new Map(), reads = [], first = defer();
+  const f = fixture('https://fixture/?topic=t1', {
+    performance: { now: () => at },
+    setTimeout(fn, delay) { jobs.set(fn, at + delay); return fn; }, clearTimeout(fn) { jobs.delete(fn); },
+  });
+  const page = { instance_id: 'fixture', topic_id: f.topic.id, items: [], next_cursor: null };
+  f.api.view = async (name, args, options) => {
+    reads.push([name, at, options.readClass]);
+    if (reads.length === 2) return first.promise;
+    if (reads.length === 3) return { error: { code: 'SERVER_BUSY' } };
+    return page;
+  };
+  const load = cause => f.runObservation("loadMarks('" + cause + "')");
+  const advance = async ms => {
+    at += ms;
+    for (const [fn, when] of [...jobs]) if (when <= at) { jobs.delete(fn); fn(); }
+    await drain();
+  };
+  await load('initial');
+  for (let n = 0; n < 30; n++) load(n % 2 ? 'commit' : 'recorded');
+  await drain();
+  assert.deepEqual(reads, [['marks', 0, 'foreground'], ['marks', 0, 'background']]);
+  assert.equal(await load('commit'), true);
+  first.resolve(page); await advance(999);
+  assert.equal(reads.length, 2);
+  await advance(1); await advance(999); assert.equal(reads.length, 3);
+  await advance(1);
+  assert.deepEqual(reads.slice(2), [['marks', 1000, 'background'], ['marks', 2000, 'background']]);
+  load('commit'); await load('visibility');
+  assert.deepEqual(reads.at(-1), ['marks', 2000, 'foreground']);
+  await advance(2000); assert.equal(reads.length, 5);
+  load('commit'); await drain(); load('recorded');
+  f.runObservation('retired = new Map()');
+  await advance(2000); assert.equal(reads.length, 6);
+});
+
+test('1743 a topic without a live stream still restores marks immediately when it becomes visible', async () => {
+  const f = fixture(), base = f.api.view, reads = [];
+  f.api.view = async (name, args, options) => {
+    if (name !== 'marks') return base(name, args, options);
+    reads.push([options.openingTrigger, options.readClass]);
+    return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
+  };
+  await f.initialize(); await drain();
+  assert.equal(f.runObservation('Boolean(live)'), false);
+  const listeners = f.events.filter(([kind, name]) => kind === 'document-handler' && name === 'visibilitychange').map(([, , fn]) => fn);
+  assert.ok(listeners.length);
+  const before = reads.length;
+  for (const listener of listeners) listener({ type: 'visibilitychange' });
+  await drain();
+  assert.deepEqual(reads.slice(before), [['visibility', 'foreground']]);
 });

@@ -48,6 +48,62 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_addressed_agent_reads_check_guidance_in_the_cli(self):
+        code, out, err = self.run_cli("--json", "post", "t1", "--asks", "owner", "--option", "Yes", "--option", "Later",
+                                      "--default", "I'll wait.", "--divergence-reason", "An independent question.",
+                                      "Can the crew start on Monday?")
+        self.assertEqual((code, err), (0, ""), out)
+        ask = json.loads(out.splitlines()[-1])["result"]["message_id"]
+        check = self.committed(self.command("for_you.check", target={"ask_id": ask}))
+        code, out, err = self.run_cli("read", "t1")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Is this still needed?", out)
+        self.assertIn("from less than an hour ago", out)
+        self.assertIn("aim-next reply " + check["question_id"] + " --tells owner --quote 'Is this still needed?'", out)
+        self.assertIn("aim-next withdraw " + ask, out)
+
+    def test_day_old_ask_review_preserves_sent_time_and_replays_saved_posts(self):
+        choices = ("--option", "Yes", "--option", "Later", "--default", "I'll wait.")
+        post = ("--json", "post", "t1", "--asks", "owner", "--divergence-reason", "Separate decisions.", *choices)
+        code, out, err = self.run_cli(*post, "--operation", "saved-ask", "A previously saved Ask?")
+        self.assertEqual((code, err), (0, ""), out)
+        saved = json.loads(out.splitlines()[-1])
+        first = saved["result"]["message_id"]
+        second_topic = self.run_cli("start", "w1", "--title", "A different topic", "--with", "agent-a", "Another subject")
+        self.assertEqual(second_topic[0], 0, second_topic)
+        topic, = self.sql("SELECT id FROM topics WHERE title='A different topic'")[0]
+        other_post = ("--json", "post", topic, "--asks", "owner", "--divergence-reason", "Separate decisions.", *choices)
+        asks = []
+        for index in range(5):
+            code, out, err = self.run_cli(*other_post, f"Older Ask number {index}?")
+            self.assertEqual((code, err), (0, ""), out)
+            asks.append(json.loads(out.splitlines()[-1])["result"]["message_id"])
+        sent = self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,))[0][0]
+        later = (time.time() + 86401)
+        with mock.patch("time.time", return_value=later):
+            def old_asks():
+                rows = self.store.view("agent-a", "old_asks", {"recipients": ["owner"]})["items"]
+                return {row["message_id"] for row in rows}
+
+            self.assertIn(asks[0], old_asks())
+            code, out, err = self.run_cli(*post, "--operation", "new-ask", "One more Ask?")
+            self.assertEqual((code, err), (0, ""), out)
+            new = json.loads(out.splitlines()[-1])
+            self.assertIn(asks[0], old_asks())
+            replay = self.run_cli(*post, "--operation", "saved-ask", "A previously saved Ask?")
+            self.assertEqual(replay[0], 0, replay)
+            self.assertEqual(json.loads(replay[1].splitlines()[-1]), saved)
+            kept = self.run_cli("keep-ask", asks[0], "--reason", "The decision still holds up work.")
+            self.assertEqual(kept[0], 0, kept)
+            self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,)), [(sent,)])
+            withdrew = self.run_cli("withdraw", asks[1])
+            self.assertEqual(withdrew[0], 0, withdrew)
+            self.assertNotIn(asks[0], old_asks())
+            self.assertNotIn(asks[1], old_asks())
+            replay = self.run_cli(*post, "--operation", "new-ask", "One more Ask?")
+            self.assertEqual(replay[0], 0, replay)
+            self.assertEqual(json.loads(replay[1].splitlines()[-1]), new)
+
     def test_edit_attach_appends_a_verified_image_without_replacing_existing_ones(self):
         image = ROOT / "tests" / "fixtures" / "media" / "one.png"
         body = "Words to keep"
@@ -91,7 +147,6 @@ class PostAndOutboxCase(AgentVerbCase):
             (("reply", root, "--quote", "Opening message"), "D and E are yours to choose."),
             (("reply", root, "--quote", "Opening message"), "The remaining options are yours."),
             (("reply", root, "--quote", "Opening message"), "Those paths remain yours to choose."),
-            (("post", "t1", "--reply-to", root, "--quote", "Opening message"), "Which do you want?"),
         ):
             with self.subTest(command=command):
                 code, out, _ = self.run_cli("--json", *command, "--tells", "owner", "--attach", "/missing", body)
@@ -211,7 +266,11 @@ class PostAndOutboxCase(AgentVerbCase):
             with self.subTest(flags=flags, body=body):
                 code, out, _ = self.run_cli("--json", "post", "t1", *flags, body)
                 self.assertEqual(code, 2)
-                self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], expected)
+                error = json.loads(out.splitlines()[-1])["error"]
+                self.assertEqual(error["code"], expected)
+                if expected == "DECISION_QUESTION_REQUIRED":
+                    self.assertIn("bold opening, give it one sentence", error["message"])
+                    self.assertIn("question immediately after it", error["message"])
         self.assertEqual(self.saved(), [])
 
     def test_tell_exception_and_saved_retry_leave_outgoing_text_unchanged(self):
@@ -428,6 +487,13 @@ class ReadingVerbCase(AgentVerbCase):
             args.setdefault("intent", "tell")
         receipt = self.store.command(actor, self.envelope("message.post", {"topic_id": topic}, dict(args, body=body)))
         return self.committed(receipt)["message_id"]
+
+    def test_topics_keeps_a_filed_topic_in_the_flat_list(self):
+        self.committed(self.command("folder.create", {"name": "Filed", "topic_ids": ["t1"]},
+                                    target={"workspace_id": "w1"}))
+        code, out, err = self.run_cli("topics", "w1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(any(line.startswith("t1  Topic") for line in out.splitlines()), out)
 
     def test_outcomes_topics_read_and_inbox(self):
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t0", "title": "Older topic",

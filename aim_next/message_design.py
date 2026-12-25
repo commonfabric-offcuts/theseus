@@ -57,20 +57,17 @@ def validated(record):
     return record
 
 
-def require_opening(db, topic_kind, addressees, *, reply, private, delegated):
+def require_opening(topic_kind, *, reply, private, delegated):
     if delegated:
         raise Refusal("FORBIDDEN", "Only the author can set this message’s design")
     if topic_kind != "topic" or reply or private:
         raise Refusal("INVALID_ARGUMENT", "Only a public dossier opening can carry a design")
-    if not db.execute("SELECT 1 FROM json_each(?) names CROSS JOIN actors a ON a.id=names.value "
-                      "WHERE a.kind='human' LIMIT 1", (_json(addressees),)).fetchone():
-        raise Refusal("INVALID_ARGUMENT", "A designed opening must address at least one person")
 
 
 def require_message(db, topic, message):
-    opening = db.execute("SELECT reply_to,addressees FROM messages WHERE id=?", (message["id"],)).fetchone()
+    opening = db.execute("SELECT reply_to FROM messages WHERE id=?", (message["id"],)).fetchone()
     reply = opening["reply_to"] is not None or StackRoots(db, message["author_id"]).root(message["id"]) != message["id"]
-    require_opening(db, topic["kind"], json.loads(opening["addressees"]), reply=reply,
+    require_opening(topic["kind"], reply=reply,
                     private=message["private_to"] is not None, delegated=False)
 
 

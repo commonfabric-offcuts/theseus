@@ -1,7 +1,8 @@
 // The feed frame consumes the optional human-facing message design record.
 // The canonical message body and attachment controls stay on the original card.
-import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
-import { composeFormattedWords, formatDesignedWords } from './message-format.mjs';
+import { cardImages, paintCardImages, layoutDesignedPictures, dropCardImages } from './card-images.mjs';
+import { composeFormattedWords, formatDesignedWords, wireCodeWords } from './message-format.mjs';
+import { designMentionRanges } from './at-names.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { designedCardFamilies } from './designed-card-families.mjs';
 import { additionalCardFamilies } from './designed-card-layouts-826.mjs';
@@ -75,17 +76,36 @@ function siteName(href) {
   return /^https?:\/\//i.test(href) && URL.canParse(href) ? new URL(href).hostname.replace(/^www\./i, '') : '';
 }
 
-function designedText(doc, item) {
-  const { prose, links } = formatDesignedWords(item.body, { doc, partial: item.preview === true });
+function pictureFigure(doc, item, images, className, loadImage) {
+  if (!images.length) return null;
+  const figure = text(doc, 'figure', className);
+  paintCardImages(figure, { ...item, attachments: images }, loadImage);
+  return figure;
+}
+
+function designedText(doc, item, concealed, people, context) {
+  const { prose, links } = formatDesignedWords(item.body, { doc, partial: item.preview === true, concealed, copyFences: true });
   return {
     title(fallback) {
-      return links.length ? (prose[0]?.textContent.trim().split('\n', 1)[0] ?? '').slice(0, 160) : fallback;
+      if (links.length) return (prose[0]?.textContent.trim().split('\n', 1)[0] ?? '').slice(0, 160);
+      const ranges = designMentionRanges(fallback ?? '', people);
+      let title = '', from = 0;
+      for (const [start, end] of ranges) {
+        title += fallback.slice(from, start);
+        from = end;
+      }
+      return ranges.length ? (title + fallback.slice(from)).trim() || 'Dossier' : fallback;
     },
-    words(className) {
+    words(className, headline) {
       if (!prose.length) return [];
+      if (headline && prose.length === 1 && !prose[0].querySelector('a, button, [hidden]')) {
+        const words = value => value.trim().replace(/\s+/gu, ' ');
+        if (words(prose[0].textContent) === words(headline)) return [];
+      }
       const host = text(doc, 'div', className);
       host.append(...prose);
       composeFormattedWords(host, item.body ?? '', revisionOf(item), []);
+      wireCodeWords(host, { doc, designed: true, editable: context.editableCode, external: !context.reader });
       host.setAttribute('data-designed-words', '');
       return [host];
     },
@@ -111,7 +131,7 @@ function designedText(doc, item) {
   };
 }
 
-function drawBroadsheet(doc, item, { title, author, loadImage, copy }) {
+function drawBroadsheet(doc, item, { title, author, picture, whole, copy }) {
   const paper = text(doc, 'div', 'broadsheet');
   const masthead = text(doc, 'header', 'broadsheet-masthead');
   const names = author.trim().split(/\s+/u);
@@ -128,20 +148,19 @@ function drawBroadsheet(doc, item, { title, author, loadImage, copy }) {
     rule.append(text(doc, 'span', '', part));
   }
   const columns = text(doc, 'div', 'broadsheet-columns');
-  const picture = cardImages(item)[0];
-  if (picture) {
-    const figure = text(doc, 'figure', 'broadsheet-photo');
-    paintCardImages(figure, { ...item, attachments: [picture] }, loadImage);
+  const figure = picture('broadsheet-photo');
+  if (figure) {
     const caption = `As ${names[0] || 'the author'} saw it`;
     figure.append(text(doc, 'figcaption', '', sentTime ? `${caption} · ${sentTime}` : caption));
-    columns.append(figure);
+    if (!whole) columns.append(figure);
   }
   const margin = text(doc, 'div', 'broadsheet-margin');
-  margin.append(...copy.words('broadsheet-prose'), ...copy.links('broadsheet-link'));
-  columns.append(margin);
+  margin.append(...copy.words('broadsheet-prose', whole && title), ...copy.links('broadsheet-link'));
+  if (margin.childElementCount || !whole) columns.append(margin);
   paper.append(masthead, rule);
   if (title) paper.append(text(doc, 'h3', 'broadsheet-headline', title));
-  paper.append(columns);
+  if (whole && figure) paper.append(figure);
+  if (columns.childElementCount) paper.append(columns);
   return paper;
 }
 
@@ -189,8 +208,10 @@ export function paintDesignedCard(card, item, context) {
     state = null;
   }
   const revision = revisionOf(item);
+  const people = context.mentionPeople ?? [];
+  const concealed = designMentionRanges((item.body ?? '').replace(/\r\n/g, '\n'), people);
   const key = JSON.stringify([record, item.body, item.preview === true, revision, item.sent_ms, item.attachments,
-    context.title, context.titleFromWords, context.author]);
+    context.title, context.titleFromWords, context.author, context.editableCode, concealed]);
   if (state?.key === key) return false;
   if (!state) {
     const words = context.reader ? null : card.querySelector(':scope > .message-preview');
@@ -232,10 +253,18 @@ export function paintDesignedCard(card, item, context) {
   state.loadPlain = item.preview ? context.loadPlain : null;
   dropCardImages(frame);
   const doc = frame.ownerDocument;
-  const copy = designedText(doc, item);
+  const copy = designedText(doc, item, concealed, people, context);
   const title = context.titleFromWords ? copy.title(context.title) : context.title;
-  const layout = family.draw(doc, item, { ...context, title, copy });
+  const pictures = cardImages(item);
+  const whole = design.crop === 'whole' && pictures.length > 0;
+  const figure = whole ? pictureFigure(doc, item, pictures, 'design-whole-picture', context.loadImage) : null;
+  const picture = className => figure ?? pictureFigure(doc, item, pictures.slice(0, 1), className, context.loadImage);
+  const remaining = whole ? null : pictureFigure(doc, item, pictures.slice(1), 'design-other-pictures', context.loadImage);
+  const layout = family.draw(doc, item, { ...context, title, copy, whole, picture, remaining });
+  if (remaining && !remaining.parentElement) layout.append(remaining);
+  frame.toggleAttribute('data-design-whole', whole);
   frame.replaceChildren(layout);
+  if (figure || remaining) layoutDesignedPictures(figure ?? remaining, context.holdLayout);
   state.key = key;
   return true;
 }

@@ -3,7 +3,7 @@
 New and waiting signals on the page share one highlight palette. The outline
 shows a filled question mark for a wait on the reader, with the count beside
 it when Core supplies one. Plain unread and revision counts use neutral grey.
-In Open dossiers, the unread marker shows its count when the dossier waits on
+In the Dock, the unread marker shows its count when the dossier waits on
 the reader and a dot when it is only new. The unread action still leads to the
 oldest unread message, and its row keeps the count in the accessible name.
 
@@ -116,6 +116,33 @@ Waiting on you link skips hidden asks to reach a visible one. A topic-level
 wait someone explicitly set still belongs to the whole topic. The dossier's
 cover and the Ask's answer state keep their recorded waits, and other readers
 keep their own views of them.
+
+For you shows a yellow drop when a new wait enters the existing list after
+the first read. Already counted dossiers, the reader's own acts, and release
+notices do not create drops. The drop lands on the counter or the folded
+window's yellow New badge. The phone header shows a drop while the sheet is
+closed, and opening the sheet or a closed desktop window plays up to three
+arrivals from the current scope. A hidden tab uses its existing refresh to
+catch up when shown again. Reduced motion uses a single brightness pulse.
+Rows and accessible totals use the existing read immediately. The arrival
+effect uses one overlay with up to three reusable marks, and its visual count
+steps on contact. A wait that arrives after a fall begins goes into the next
+batch. The animation makes no additional reads and does not move the feed.
+
+On desktop, press the For you title to fold or reopen the window. The corner
+button and Escape minimize an open window and close a folded bar. After the
+last answer is saved, the window folds or the phone sheet closes in about
+600 ms. A new ask or an open reply keeps it open. The phone sheet still has
+its own Close button.
+
+In the For you window and phone sheet, each wait shows up to three distinct
+links, then up to three pictures, a count of any additional pictures, and
+named file pills. A payload's own link comes first. The strip uses the message
+that delivered the payload or the message the wait points to. It reserves
+each picture's space while loading.
+The card uses the existing message source read after paint and only while the
+card is visible. An edit or file removal invalidates the displayed source.
+Links and attachments open with the usual message controls.
 
 A person sent a message by name keeps reading that message after they lose
 its topic, but can no longer read through the topic; `topic_readable` is
@@ -418,8 +445,10 @@ clear the mark together (docs/thumbs.md), with the same next revision and
   told it: every page of the `marks` view, an open's `editor_state`, a
   receipt, a refusal's `current_versions`. A mark the page knew before a
   `marks` read began and that read no longer lists has been cleared since.
-  It reads the marks at start, after each commit (beside the rails), and
-  after any recorded answer to a mark it sent.
+  It reads the marks on opening and returning to the topic. When a change
+  calls for new marks, the page schedules a background read. Unread counts
+  and the other topic lists can proceed while that read waits or retries.
+  A direct retry after a refused mark still runs in the foreground.
 - Loaded cards show an Unread pill beside the author. When the person has
   marks in the topic, a line says how many ("1 message marked unread") and
   its Read it opens the oldest one in the Reader directly by its source,
@@ -590,7 +619,7 @@ without a topic, whatever writes it. Stepping back to 24 puts the version-18
 index back.
 
 The page keeps the newest answer as said above, and reads `topic_unread` again
-after each announced commit (beside its rails and marks, in the same reload),
+after each announced commit (beside its rails),
 and after the reader's own Mark read. Its first answer places the line, and
 so does the first answer to a read asked after Mark read;
 any other answer moves it only to show more, as above. When that read fails,
@@ -661,12 +690,17 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` at start, after each announced commit, when the
-stream comes back and when it becomes visible again. It reads in the foreground
-lane, which queues: the background lane sheds reads that keep a retry timer of
-their own, and this one keeps none. Every open page asks after the same commit,
-and the server lets identical waiting reads share one, so many pages cost one
-waiting place. The tab title carries the unread total, and each topic and
+The page reads `attention` in the foreground on opening, on reconnect and
+when it becomes visible again. Changes to content or reading request a
+background read. Each page keeps at most one read in progress and one
+pending refresh for attention, and independently for the open topic's
+personal `marks`. Background refreshes for each start at least one second
+apart. A busy or failed attempt keeps the last result and retries on the
+same timer. A foreground request can interrupt the background read and
+takes the next turn immediately. A pending change still counts even when
+the totals stay the same, since the people or messages can change.
+
+The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open
 topic's row carries the count its list read for it. A visible page reloads its
 outcome and topic lists after each commit, on topic pages as on outcome pages
@@ -737,3 +771,86 @@ arrives after the page opened is announced even when the page's first
 Clicking a notification opens the topic, or, for a topic the reader has lost,
 the outcomes page. Neither the title, the counts nor a notification marks
 anything read.
+
+## Snoozing an Ask or an Accept card
+
+A person sends `ask.snooze` with target `{message_id}`, args `{until_ms}` and
+no expected message revision. The target must be an Ask waiting on that
+person or a current public deliverable awaiting that outcome owner's
+acceptance (`NOT_WAITING`). For a deliverable, use the payload message ID.
+For you, the dossier and Reader offer Accept, Reply… and Snooze in that
+order. Release notices keep OK and cannot be snoozed. The deadline must
+be an integer UTC millisecond after now and at most 365 days away (`INVALID_ARGUMENT`). Each person can have 200
+active snoozes (`TOO_MANY_SNOOZES`). Replacing one resets its timer.
+`ask.unsnooze` takes the same target and accepts empty args. Web sends
+`{if_until_ms}` with the displayed deadline for Wake now, Undo and Retry.
+Core checks that deadline when clearing the timer. A different or expired
+timer returns `SNOOZE_CHANGED` without changing it. An absent timer is a
+successful no-op. Waking never answers the question or reads the message.
+
+When a person snoozes an Ask, Core also checks the other waits in its
+dossier and any later unread delivery. If both are clear, Core records a
+personal aside through the last visible message. Snoozing acknowledges
+only the snoozed cards’ deliveries. Personal unread marks stay intact,
+even on those cards. If a later unread reply prevents a new placement
+when changing a timer, the dossier reopens and the Ask keeps its new
+deadline. The earliest timer in a hidden dossier sets its return time.
+A mention or direct reply returns it immediately. Other posts follow the
+usual archive rules.
+
+The rail's **Wake now** targets the root and sends both `if_until_ms` and
+`if_aside_revision`. A stale placement returns `SNOOZE_CHANGED`. Waking a
+snoozed dossier manually clears its timers together. At the deadline,
+Health returns the dossier even if the original wait ended. Either wake
+moves the dossier to the top. A live Ask returns to For you with its gold
+badge. New reflects genuine unread messages. Waking never creates a
+personal mark. A later archive, Trash or earlier return takes precedence.
+
+While the timer runs, that reader's waiting and addressed counts omit the
+Ask or deliverable. The owner can still accept a snoozed deliverable from
+the dossier or Reader. Accepting, removing or replacing the payload clears
+the old timer. Other addressees and agent work checks keep
+their usual rules. The question still lists its waiting readers. Thread readers can see
+active `question.snoozed` entries with `actor_id` and `until_ms`. The CLI
+prints these in local time. An answer clears the answering reader's timer.
+Resolution, withdrawal and removal clear all waiting cards for that Ask.
+A scheduled dossier return can retain its deadline without a waiting card
+or a Signal notice. It still counts toward the reader's limit.
+
+For you returns `snoozed` with a count and up to 50 visible items ordered
+by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
+`line`, `topic_title` and `until_ms`. A deliverable also has `kind: "preview"`
+and uses its payload title for `line`. Both plain and release-aware
+windows include this list, including paged Answers. Only `release_only`
+reads omit it. The earliest previews that fit the remaining response
+budget are included. The count covers every visible snooze.
+
+The Web window and phone sheet share a **Coming up** fold. It keeps the
+reader's saved fold preference and shows the first 50 entries from the
+[reader projection](dossier-covers.md#coming-up), with its full count.
+Only the time shows for today. Other days start with the weekday. On a
+temporary read failure, the For you timer page still offers guarded Wake now.
+
+The link opens the Ask or deliverable, cover action or Wiki. Run now checks
+the current cover and opens its confirmation for a risky action. Skip uses
+the displayed occurrence. Pause uses the current schedule or Wiki revision.
+The two choices on a pending confirmation answer that exact Ask. Research
+Wikis can request another Tell from their keeper when the schedule stays
+intact. Records Wikis offer Run now only when Core confirms they can
+request another Tell without moving the next slot. Unread action results
+appear as notices alongside releases. Open a success to read its reply or
+a failure to see the matching run. Neither adds to the waiting count.
+
+Pass `next_cursor` back unchanged. Plain pages normally return an integer
+sequence. When wakes affect ordering they use the same arrival cursor as
+the window, `[-arrival_ms, 0, -sequence]`. This position remains valid if
+the reader answers the last displayed Ask before loading the next page.
+Existing integer cursors remain accepted.
+
+Counts return at the deadline. Health processes up to eight due timers at
+a time, checks that each Ask or deliverable still waits, and queues a fresh
+Signal notice for configured readers. The woken card uses its wake time for
+arrival order and carries `wait.snooze` with `until_ms` and `woke_ms` until answered or
+snoozed again. The waiting reader also sees these times on that Ask as
+`question.snooze`, even when For you shows another Ask from the same dossier.
+The original message keeps its send time.

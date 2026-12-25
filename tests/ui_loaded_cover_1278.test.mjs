@@ -21,7 +21,7 @@ function fixture({ supplemental = false, replyHead = false } = {}) {
   let rect = { top: 18, bottom: 918, height: 900, width: 500 }, rendered = true;
   cover.getBoundingClientRect = () => rect; cover.getClientRects = () => rendered ? [rect] : [];
   const entries = new Map(r.list.querySelectorAll('[data-id]').map(node => [node.dataset.id, node]));
-  const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries,
+  const env = { singleDossier: null, stackFeed: null, messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries,
     halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false }, reader: null,
     registry: { current: null, cards: new Map(), sessions: new Map() }, messageEdit: null, menu: null,
     views: null, listActAnchor: null, anchorHold: null, pendingSendCard: () => null, writtenMessageId: () => null,
@@ -124,7 +124,7 @@ test('1278 actual retirement and arrangement retain the protected dossier sectio
   const f = fixture(); f.offscreen(); f.button.focus(); f.pressure();
   assert.equal(f.views.messages.has('m2'), false, 'unprotected neighboring card is actually retired');
   const env = { ...f.env, windowEvictions: new Set([...f.entries.keys()].filter(id => !f.views.messages.has(id))),
-    newAbove: new Set(), coldArrivals: null, openedIds: new Set(), cardReplies: null, cardScroll: null,
+    newAbove: new Set(), arrivalsForFeed: null, coldReplyIds: new Set(), coldArrivals: null, openedIds: new Set(), cardReplies: null, cardScroll: null,
     messageChanges: null, questionStates: null, visitNew: null, stackFeed: null,
     dropCardDocuments() {}, dropCardImages() {}, cardIn: entry => entry, forgetReadEntry() {}, forgetStackMessages };
   new Function(...Object.keys(env), app.slice(app.indexOf('function releaseWindowReferences('), app.indexOf('async function readWindowGap(')) + '\nreleaseWindowReferences();')(...Object.values(env));

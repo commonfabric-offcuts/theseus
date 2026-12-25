@@ -15,7 +15,7 @@
 // the row's first part and Remove its last; and it holds its place before it
 // loads, so its loading moves nothing in the row or below it. A row under
 // 30rem wide (a phone) shows none (aim.css).
-import { paintThumb, openThumbnail } from './image-pick.mjs';
+import { paintThumb, openThumbnail, pictureSize } from './image-pick.mjs';
 import { fileGlyph, fileSize } from './file-tile.mjs';
 
 const busy = new WeakSet();
@@ -91,20 +91,41 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       // opens the image's choices in place (openImage).
       row = document.createElement('div'); row.className = 'image-choice'; row.dataset.selection = choice.id;
       const opener = document.createElement('button'); opener.type = 'button'; opener.className = 'image-open';
-      opener.setAttribute('aria-expanded', 'false'); opener.title = 'Image options';
+      opener.setAttribute('aria-expanded', 'false');
       opener.onclick = event => {
         openThumbnail(row.querySelector(':scope > img.image-thumb'), event);
         openImage(row, !row.hasAttribute('data-open'));
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
-      const preview = choice.file ? null : previewImage;
-      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
+      if (choice.link) {
+        const { name, kind, url } = choice.link;
+        const thumb = document.createElement('span');
+        thumb.className = 'image-thumb knowledge-chip-' + kind;
+        thumb.setAttribute('aria-hidden', 'true');
+        thumb.textContent = kind === 'page' ? name : new URL(url).hostname.replace(/^www\./i, '')[0]?.toUpperCase();
+        row.append(thumb);
+        opener.title = choice.text;
+      }
     }
+    // A restored attachment has no type or bytes until its media read
+    // finishes. Start its one thumbnail load then, keeping Remove in place.
+    if (previewImage && !choice.checkingRetained && !row.dataset.previewStarted) {
+      const preview = choice.file || choice.link ? null : previewImage;
+      row.dataset.previewStarted = 'true';
+      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => {
+        if (choice.rememberPictureSize) image.addEventListener('load', () => {
+          const shown = pictureSize(image);
+          choice.rememberPictureSize(shown.width, shown.height);
+        }, { once: true });
+        row.firstElementChild.after(image);
+      });
+    }
+    const opener = row.firstElementChild;
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));
     if (row.dataset.view === choice.view && row.dataset.methods === methods) continue;
     row.dataset.view = choice.view; row.dataset.methods = methods;
-    const opener = row.firstElementChild, words = opener.firstElementChild;
+    const words = opener.firstElementChild;
     row.toggleAttribute('data-file', Boolean(choice.file));
     words.className = choice.file ? 'file-chip-words' : '';
     words.textContent = choice.text;
@@ -120,10 +141,8 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       bytes.textContent = fileSize(size);
       words.replaceChildren(fileGlyph(doc), stem, suffix, bytes);
       opener.setAttribute('aria-label', [choice.text, bytes.textContent].filter(Boolean).join(' · '));
-      opener.title = choice.text;
     }
     row.toggleAttribute('data-needs', !choice.file && choice.needsAttention === true);
-    if (!choice.file) opener.title = choice.needsAttention ? choice.text : 'Image options';
     const labels = new Set(choice.actions.map(action => action.label));
     const kept = new Map();
     // After its words, a row holds its thumbnail, then its buttons (data-action).
@@ -138,7 +157,7 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
         button.textContent = action.label; button.dataset.action = action.label; button.dataset.method = action.method; holdsItsPress(button);
       }
       // A retained attachment can acquire its name after the button is mounted.
-      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.text.split(' · ')[0]}`);
+      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.link?.name ?? choice.text.split(' · ')[0]}`);
       button.onclick = async () => {
         if (busy.has(button)) return;
         busy.add(button); button.disabled = true;

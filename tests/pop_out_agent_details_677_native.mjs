@@ -128,7 +128,7 @@ try {
         await page.locator('[data-agent-view="agent-a"]').waitFor();
         await card.waitFor({ state: 'detached' });
         if (label === 'dark-working') {
-          const back = page.getByRole('button', { name: '‹ Feed', exact: true }).last();
+          const back = page.getByRole('tab', { name: 'Feed', exact: true });
           await back.click();
           await page.locator('#topic-team-link').click();
           const relay = page.locator('.topic-agents-list [data-team-actor=relay]');

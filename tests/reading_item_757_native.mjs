@@ -26,10 +26,10 @@ export async function readingItem757Checks({ check, until, control, view, facts,
     return at && JSON.stringify(at.rows) === JSON.stringify(rows757(cover));
   }, 'current loaded cover has the actual item identities and states');
   const showItems = async (p, selector, input) => {
-    const summary = selector + ' .cover-linked-items > summary';
-    if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(summary)}) && !document.querySelector(${JSON.stringify(summary)}).parentElement.open)`)) {
+    const summary = selector + ' .cover-deep-toggle';
+    if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(summary)}) && document.querySelector(${JSON.stringify(summary)}).getAttribute('aria-expanded') === 'false')`)) {
       await centre(p, summary); await press(p, input, summary);
-      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(summary)})?.parentElement.open`), 'native press opens the linked item group');
+      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(summary)})?.getAttribute('aria-expanded') === 'true'`), 'native press opens the linked item group');
     }
   };
   const inspectSheet = async (p, selector, cover, input = 'laptop') => {
@@ -242,12 +242,12 @@ export async function readingItem757Checks({ check, until, control, view, facts,
       await call('first-cover-ready',f);
       const generated = `#messages .reply-stack[data-stack="${f.joined}"]`;
       const firstControl = generated + ' > .dossier-cover .cover-refresh-glyph';
-      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(firstControl)})?.title`), 'Ask for a cover',
+      assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(firstControl)})?.getAttribute('aria-label')`), 'Ask for a cover',
         'generated-only source sheet offers the first authored cover');
-      const header = await p.evaluate(`Array.from(document.querySelector(${JSON.stringify(generated)}).querySelectorAll('.cover-refresh-glyph')).map(n=>n.title)`);
+      const header = await p.evaluate(`Array.from(document.querySelector(${JSON.stringify(generated)}).querySelectorAll('.cover-refresh-glyph')).map(n=>n.getAttribute('aria-label'))`);
       assert.ok(header.length >= 2 && header.every(title=>title==='Ask for a cover'), 'header and sheet agree on the first-cover action');
       await centre(p,firstControl);await press(p,'phone',firstControl);
-      await until(()=>p.evaluate(`/^Asked .+ to write a cover$/.test(document.querySelector(${JSON.stringify(firstControl)})?.title??'')`),
+      await until(()=>p.evaluate(`/^Asked .+ to write a cover$/.test(document.querySelector(${JSON.stringify(firstControl)})?.getAttribute('aria-label')??'')`),
         'native first-cover request displays its actual coordinator as the writer requested');
       const requested = await call('read', f);
       assert.equal(requested.readback.covers.joined.cover.by, null, 'request invents no authored cover');

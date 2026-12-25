@@ -75,7 +75,10 @@ sys.exit(status)
     def read(self):
         return github.read_command([str(self.gh), 'pr', 'view', str(PR)])
 
-    def merge(self, parents=(BASE, HEAD), tree=TREE, board=None, reuse_combine=False):
+    def read_pr(self):
+        return json.loads(self.read())
+
+    def merge(self, parents=(BASE, HEAD), tree=TREE, board=None, reuse_combine=False, on_retry_refusal=None):
         checked = []
 
         def read_merge(oid):
@@ -89,8 +92,8 @@ sys.exit(status)
 
         pr = github.merge_pull(
             [str(self.gh), 'pr', 'merge', str(PR), '--match-head-commit', HEAD],
-            lambda: json.loads(self.read()), number=PR, branch=BRANCH, base=BASE, head=HEAD,
-            tree=TREE, read_merge=read_merge, before_merge=before_merge,
+            self.read_pr, number=PR, branch=BRANCH, base=BASE, head=HEAD,
+            tree=TREE, read_merge=read_merge, before_merge=before_merge, on_retry_refusal=on_retry_refusal,
         )
         self.assertEqual(checked, [MERGE])
         return pr
@@ -141,6 +144,24 @@ sys.exit(status)
         self.assertEqual(self.merge()['state'], 'MERGED')
         self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']] * 2)
         self.assertEqual(self.gate_attempts, [1, 2])
+
+    def test_resource_refusal_after_confirmed_open_retry_reconciles_the_reservation(self):
+        self.responses(TRANSIENT, pull('OPEN'), pull('OPEN'))
+        reconciled = []
+
+        def board(attempt):
+            if attempt == 2:
+                raise RuntimeError('Projected free bytes below the landing floor')
+            return board_item()
+
+        def reconcile():
+            reconciled.append(self.read_pr())
+
+        with self.assertRaisesRegex(RuntimeError, 'below the landing floor'):
+            self.merge(board=board, on_retry_refusal=reconcile)
+        self.assertEqual(self.gate_attempts, [1, 2])
+        self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view'], ['pr', 'view']])
+        self.assertEqual([(pr['state'], pr['baseRefOid']) for pr in reconciled], [('OPEN', BASE)])
 
     def test_open_pr_does_not_retry_if_the_piece_left_wait(self):
         self.responses(TRANSIENT, TRANSIENT, pull('OPEN'))

@@ -2,6 +2,8 @@
 // access, ordering and continuation reads (docs/rails.md).
 import { bindingOf } from './freshness.mjs';
 import { TopicPages, WorkspacePages, TOPIC_LISTS } from './topic-navigation.mjs';
+import { validFolderTree } from './outline-folders.mjs';
+import { entriesOf } from './outline-order.mjs';
 
 const storageKey = 'aim-next.outline-snapshot.v1';
 const maxUnits = 1024 * 1024;
@@ -33,10 +35,15 @@ export function snapshotPage(pages) {
     delete copy.latest_message;
     return copy;
   };
+  const order = pages.order?.level
+    ? { entries: entriesOf(pages.order.ids), revision: pages.order.revision }
+    : pages.order;
   return {
     instance_id: pages.instanceId, items: [...pages.loaded.values()].map(row), next_cursor: pages.next,
-    ...(pages.order ? { order: pages.order } : {}),
+    ...(order ? { order } : {}),
     ...(pages.groups ? { groups: pages.groups } : {}),
+    ...(pages.outlineScope ? { outline_scope: pages.outlineScope } : {}),
+    ...(pages.outlineScope === 'root' && pages.list === 'active' && pages.folders ? { folders: pages.folders } : {}),
     ...(pages.conversation ? { conversation_topic: row(pages.conversation) } : {}),
   };
 }
@@ -54,6 +61,10 @@ export function readOutlineSnapshot(storage, key, instance, version) {
     for (const { id, name, page, readAt } of saved.topics) {
       if (!outcomes.loaded.has(id) || !Object.hasOwn(TOPIC_LISTS, name) ||
           !Number.isSafeInteger(readAt) || readAt < 0) throw Error('Invalid saved topic list.');
+      if (page.outline_scope !== undefined && !['root', 'flat'].includes(page.outline_scope) ||
+          (page.folders !== undefined || page.outline_scope === 'root' && name === 'active') &&
+          (name !== 'active' || page.outline_scope !== 'root' || !validFolderTree(page.folders)))
+        throw Error('Invalid saved folder tree.');
       const pages = new TopicPages(instance, id, null, name, true);
       pages.accept(page);
       pages.readAt = readAt;

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { installDocument } from './targets-dom.mjs';
+import { paintWorkspaceName } from '../web/topic-header.mjs';
 import { PeoplePanel } from '../web/people.mjs';
 import { AgentInvite } from '../web/agent-invite.mjs';
 import { OutcomeReferences } from '../web/outcome-references.mjs';
@@ -65,7 +67,7 @@ test('859 a long Notebook title retains its tooltip, accessible full name and ad
  const refs=new OutcomeReferences({scope:'w',host:f.node(),list,more:f.node(),message:Object.assign(f.node(),{hidden:true}),viewPreference:{get:()=> 'cards',listen(){}},
  read:async()=>({items:[{id:'p',seq:1,title,revision:3,read_revision:1,owner_scope:{kind:'workspace',id:'w'},source_ref:{kind:'memory',id:'p',revision:3}}],next_cursor:null}),open(){},denied:()=>false});
  await refs.load();const row=list.children[0],label=row.querySelector('.notebook-document-title');
- assert.equal(label.title,title);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
+ assert.equal(label.getAttribute('title'),null);assert.equal(label.textContent,title);assert.equal(row.getAttribute('aria-label'),title+', Cards, 2 new revisions');
  assert.equal(label.parent.children[1].textContent,'2');
  const css=source('aim.css');assert.match(css,/\.notebook-document-title\{[^}]*-webkit-line-clamp:2/);
  assert.match(css,/\.notebook-document-title\{[^}]*min-width:0/);
@@ -83,7 +85,7 @@ test('859 outcome Team shares topic header markup and rules without outcome layo
 });
 test('859 outcome id is hidden only there and Topics pencil follows the heading',()=>{
  const css=source('aim.css'),app=source('app.mjs');assert.match(app,/\$\('workspace-name'\)\.hidden=true/);
- assert.match(app,/\$\('workspace-name'\)\.textContent = workspace.title/,'topic eyebrow remains');
+ assert.match(app,/paintWorkspaceName\(\$\('workspace-name'\), here\.title, here\.conversation, workspace\?\.id, openDestination\)/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading\{[^}]*justify-content:flex-start/);
  assert.match(css,/\.selection-page #topic-navigation>\.rail-heading h2\{[^}]*flex:none/);
 });
@@ -93,4 +95,35 @@ test('859 topic cards use selected siderail colors with distinct hover and focus
  assert.match(css,/\.outcome-topic-title\{[^}]*color:var\(--accent\)/);
  assert.match(css,/\.outcome-topic-card:hover\{[^}]*border-color:var\(--accent\)/);
  assert.match(css,/\.outcome-topic-card:focus-visible\{[^}]*outline:2px solid var\(--focus\)/);
+});
+
+test('1557 topic outcome link keeps its node across renames and is absent for guests and Conversations', t => {
+  const { document: doc } = installDocument(t);
+  const eyebrow = doc.createElement('p'), calls = [];
+  eyebrow.ownerDocument = doc;
+  const paint = (title, conversation, id) => paintWorkspaceName(eyebrow, title, conversation, id, (...args) => calls.push(args));
+  paint('Research', false);
+  assert.equal(eyebrow.textContent, 'Research');
+  assert.equal(eyebrow.querySelector('a'), null);
+  paint('Research', false, 'w1');
+  const link = eyebrow.querySelector('a');
+  assert.equal(link.className, 'workspace-eyebrow-link');
+  assert.equal(link.getAttribute('href'), '?conversation=w1');
+  paint('New name', false, 'w1');
+  assert.equal(eyebrow.querySelector('a'), link);
+  assert.equal(eyebrow.textContent, 'New name');
+  for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
+    link.onclick({ button: 0, preventDefault: assert.fail, ...init });
+  assert.equal(calls.length, 0);
+  let handled = false;
+  link.onclick({ button: 0, preventDefault: () => { handled = true; } });
+  assert.ok(handled);
+  assert.deepEqual(calls, [[{ kind: 'conversation', id: 'w1' }, 'New name', link]]);
+  paint('New name', false);
+  assert.equal(eyebrow.textContent, 'New name');
+  assert.equal(eyebrow.querySelector('a'), null);
+  assert.equal(eyebrow.hidden, false);
+  paint('New name', true, 'w1');
+  assert.equal(eyebrow.hidden, true);
+  assert.equal(eyebrow.querySelector('a'), null);
 });

@@ -17,7 +17,6 @@
     background:transparent;color:var(--sheet-quiet);font-size:1rem}
   .new-message svg{width:16px;height:16px}
   /* Keep the first SVG available to the controls that borrow the pencil. */
-  #new-message:not([data-outcome-pencil])>[data-pencil-glyph],
   #new-message[data-outcome-pencil]>[data-folder-plus-glyph]{display:none}
   :is(.new-message,.message-menu):hover{background:var(--soft);color:var(--ink)}
   .message-menu[aria-expanded=true]{background:var(--row-current);color:var(--ink)}
@@ -64,28 +63,9 @@
   #team-people>.people-add>input:focus{border-color:var(--sheet-hair)}
   #team-people>.people-add>.people-chips>:is([data-id],.muted){order:1;margin:.5rem 0 .1rem .3rem}
   #team-people>.people-add>.people-chips>[data-id]:first-of-type{margin-left:.65rem}
-  /* The two menu rows: a hairline above each, the words at the left, their state at the right. */
-  #team-people>.people-add>.people-chips>:is(.coordinator-choice,#invite-agent){flex:1 0 100%;display:flex;align-items:center;gap:.5rem;height:2rem;
-    margin:.45rem 0 0;padding:0 .75rem;border:0;border-top:1px solid var(--sheet-hair);border-radius:0;background:transparent;font-size:.78rem;font-weight:500;color:var(--ink);box-shadow:none}
-  #team-people>.people-add>.people-chips>.coordinator-choice{order:2}
-  /* Its words stay "Coordinator: Name" for every reader; drawn, the word sits quiet at the left and the name at the right
-     with a chevron. The drawn parts carry empty alternative text, so the name is heard once. */
-  #team-people>.people-add>.people-chips>:is(.coordinator-choice,#invite-agent).coordinator-choice{font-size:0}
-  #team-people>.people-add>.people-chips>.coordinator-choice::before{content:"Coordinator" / "";font-size:.78rem;color:var(--sheet-quiet)}
-  #team-people>.people-add>.people-chips>.coordinator-choice::after{content:attr(data-name) "  ⌄" / "";margin-left:auto;font-size:.78rem;font-weight:600;color:var(--ink);white-space:pre}
-  #team-people>.people-add>.people-chips>.coordinator-choice[aria-expanded=true]::after{content:attr(data-name) "  ⌃" / ""}
-  #team-people>.people-add>.people-chips>#invite-agent{order:4;margin-top:0;color:var(--accent);font-weight:600}
-  #team-people>.people-add>.people-chips>.coordinator-choice+#invite-agent,#team-people>.people-add>.coordinator-choices:not([hidden])~* #invite-agent{margin-top:0}
-  #team-people>.people-add>.people-chips>:is(.coordinator-choice,#invite-agent):is(:hover,:focus-visible){background:var(--soft);outline:none}
-  /* The coordinator's choices: a list, one per row, the current one checked. */
-  #team-people>.people-add>.coordinator-choices{order:3;flex:1 0 100%;display:flex;flex-direction:column;gap:0;padding:0 0 .2rem}
-  #team-people>.people-add>.coordinator-choices[hidden]{display:none}
-  #team-people>.people-add>.coordinator-choices .choice-chip{display:flex;align-items:center;justify-content:space-between;width:100%;height:1.75rem;min-height:0;
-    padding:0 .75rem 0 1.5rem;border:0;border-radius:0;background:transparent;font-size:.78rem;font-weight:500;color:var(--ink);box-shadow:none;outline:none}
-  #team-people>.people-add>.coordinator-choices .choice-chip:is(:hover,:focus-visible){background:var(--soft)}
-  #team-people>.people-add>.coordinator-choices .choice-chip[aria-pressed=true]{font-weight:650}
-  #team-people>.people-add>.coordinator-choices .choice-chip[aria-pressed=true]::after{content:"";width:.6rem;height:.32rem;margin-top:-.2rem;border:solid var(--accent);
-    border-width:0 0 1.6px 1.6px;transform:rotate(-45deg)}
+  #team-people>.people-add>.people-chips>#invite-agent{order:4;flex:1 0 100%;display:flex;align-items:center;gap:.5rem;height:2rem;
+    margin:0;padding:0 .75rem;border:0;border-top:1px solid var(--sheet-hair);border-radius:0;background:transparent;font-size:.78rem;font-weight:600;color:var(--accent);box-shadow:none}
+  #team-people>.people-add>.people-chips>#invite-agent:is(:hover,:focus-visible){background:var(--soft);outline:none}
   /* Inviting an agent: its name and where it runs, in place under the row. */
   #team-people>.people-add>.invite-line{order:5;flex:1 0 100%;display:flex;flex-wrap:wrap;gap:.3rem;padding:.1rem .75rem .35rem}
   #team-people>.people-add>.invite-line[hidden]{display:none}

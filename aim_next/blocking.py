@@ -17,9 +17,10 @@ the ask, and never disagree with each other or with the topic's own wait.
 import json
 
 from .contract import Refusal, _identifier, _prefix
-from .outcome_asks import held_ask, record_ask
-from .reactions import answered_since, answered_yes, reaction_row
+from .outcome_asks import held_ask, held_ask_ids, record_ask, record_ask_ids
+from .reactions import answered_since, answered_timer_ids, answered_yes, reaction_row
 from .standing_conversation import is_conversation
+from .stale_asks import closure_key
 from .message_edit import current_words, withheld
 
 # What an ask that holds something is read with (messages m): what _ask_waits and the order read. Its line is read
@@ -103,8 +104,10 @@ class AskWaits:
                 + ("ask_message_id IS NOT NULL" if include_archived else WAITS_FROM_AN_ASK)
                 + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=?)"
                   " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=?)"
-                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)",
-                (topic["id"], member, message["id"], message["id"], message["id"])).fetchone() is None:
+                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)"
+                  " AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)",
+                (topic["id"], member, message["id"], message["id"], message["id"],
+                 closure_key(message["id"], member))).fetchone() is None:
             return False
         linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone()
         if linked is not None and not linked["active"]:
@@ -120,6 +123,37 @@ class AskWaits:
 
 
 ask_waits = AskWaits().ask_waits
+
+
+def waiting_timer_asks(db, reader, shown):
+    """Batch ask_waits for a reader's visible, active, non-withdrawn sources.
+
+    A deliverable can outlive its question. A topic wait proves only that
+    *some* question remains, even when the timer no longer has a payload.
+    """
+    keys = {mid: closure_key(mid, reader) for mid, row in shown.items()
+            if row["intent"] == "ask" and reader != row["author_id"] and reader in json.loads(row["addressees"])}
+    if not keys:
+        return set()
+    conversation, regular = set(), {}
+    for mid, kind in db.execute(
+            "SELECT m.id,t.kind FROM json_each(:keys) s CROSS JOIN messages m ON m.id=s.key "
+            "CROSS JOIN topics t ON t.id=m.topic_id "
+            "JOIN topic_waiting ON topic_waiting.topic_id=t.id AND topic_waiting.actor_id=:reader "
+            "WHERE " + WAITS_FROM_AN_ASK + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=s.value) "
+            "AND NOT EXISTS (SELECT 1 FROM ask_cover_links WHERE ask_id=m.id AND actor_id=:reader AND active=0) "
+            "AND (t.kind<>'conversation' OR EXISTS "
+            "(SELECT 1 FROM conversation_waits WHERE ask_id=m.id AND actor_id=:reader))",
+            dict(keys=json.dumps(keys), reader=reader)):
+        if kind == "conversation":
+            conversation.add(mid)
+        else:
+            regular[mid] = shown[mid]["workspace_id"]
+    records = record_ask_ids(db, regular)
+    held = held_ask_ids(db, {shown[mid]["topic_id"] for mid in records}, reader)
+    ordinary = regular.keys() - records
+    return conversation | (records & held) | (ordinary - answered_timer_ids(db, reader, ordinary))
 
 
 class Blocking:
@@ -148,6 +182,8 @@ class Blocking:
                               "being put together, or a piece in Now; nothing was sent" % (ref, being))
         db.execute("INSERT INTO message_blocks VALUES (?,?,?,?,?,?)",
                    (message["id"], workspace_id, message["topic_id"], message["seq"], kind, str(ref)))
+        if kind == "piece":
+            self._sync_build_lane_handoff(db, workspace_id, ref)
         return {"kind": kind, "ref": ref}
 
     _ask_waits = staticmethod(ask_waits)
@@ -168,19 +204,32 @@ class Blocking:
         the reader is from an ask is read, by the same words _ask_waits asks first (WAITS_FROM_AN_ASK), and
         _ask_waits alone decides: which ask that wait points at says nothing about the others
         (outcome_asks.release_held moves it on to a newer held ask while older asks still wait), so no reader
-        narrows by it."""
+        narrows by it. Omit a reader's active timers only in this projection,
+        leaving the Held and agent wake rules unchanged."""
+        from .delivery import _now_ms
+        from .snoozes import record_key
+
         rows = db.execute(
             "SELECT b.kind,b.ref," + ASK_COLUMNS + ",substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,t.kind AS topic_kind,t.workspace_id,"
             "substr(CAST(w.title AS BLOB),1,1025) AS workspace_title_prefix "
             "FROM topic_waiting INDEXED BY reader_waiting CROSS JOIN message_blocks b INDEXED BY topic_blocks ON b.topic_id=topic_waiting.topic_id "
             "CROSS JOIN messages m ON m.id=b.message_id CROSS JOIN topics t ON t.id=b.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
-            (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
+            "LEFT JOIN metadata z ON z.key=?||m.id "
+            "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK +
+            " AND coalesce(json_extract(z.value,'$.until_ms'),0)<=?"
+            + (" AND b.workspace_id=?" if workspace_id is not None else ""),
+            (record_key(actor, ""), actor, _now_ms()) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
         from .dossier_feed import VisibleWaitDossiers
+        from .unfollow import Routes
 
+        # Global attention omits covered Asks before taking the first five.
+        # A direct outcome light still describes all of its own blockers.
+        routes = Routes(db, actor) if rows and workspace_id is None else None
         visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
+            if routes is not None and not routes.shows(row["workspace_id"], row["id"]):
+                continue
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
             if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):
                 continue

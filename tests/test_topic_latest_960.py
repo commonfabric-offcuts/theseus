@@ -5,7 +5,62 @@ from unittest import mock
 
 from aim_next import message_edit
 from aim_next import store as store_module
+from aim_next.topic_preview import opening
 import reader_fixture as fixtures
+
+
+class OpeningFormats(unittest.TestCase):
+    def test_table_openings_keep_cell_words_and_escaped_pipes(self):
+        self.assertEqual(opening(r"| **Tide** | Time \| Zone |" + "\n| :---: | ---: |\n| High | Nine |"),
+                         ("Tide Time | Zone High Nine", False))
+        self.assertEqual(opening("Tide | Time\n--- | :---:\nHigh | Nine"), ("Tide Time High Nine", False))
+        self.assertEqual(opening("| Tide |\n---\n| High |"), ("Tide High", False))
+        self.assertEqual(opening("| --- | :---: |"), ("", False))
+
+    def test_openings_keep_existing_prose_and_their_length_limit(self):
+        text = ("Reply without a quote:\n> Earlier words\n\n"
+                "![Harbor](https://example.invalid/map.png)\n"
+                "## **Plan_A** [now](https://example.invalid/tide)\n- Bring water | snacks")
+        self.assertEqual(opening(text), ("Plan_A now Bring water | snacks", False))
+        self.assertEqual(opening("| Tide | Time |", limit=4), ("Tide", True))
+
+    def test_openings_follow_tables_without_a_dash_row(self):
+        for gap in ("\n", "\n\n"):
+            with self.subTest(gap=gap):
+                table_and_prose = f"Tide | Time | Place{gap}High | Nine | Pier\nWater | snacks"
+                self.assertEqual(opening(table_and_prose, first_line=True), ("Tide Time Place", False))
+                self.assertEqual(opening(table_and_prose), ("Tide Time Place High Nine Pier Water | snacks", False))
+        self.assertEqual(opening("Tide | Time | Place\n\n\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
+        self.assertEqual(opening("Tide | Time | Place\nHigh | Nine"),
+                         ("Tide | Time | Place High | Nine", False))
+        self.assertEqual(opening("## Tide | Time | Place\nHigh | Nine | Pier"),
+                         ("Tide | Time | Place High | Nine | Pier", False))
+
+    def test_openings_strip_balanced_destinations_without_losing_punctuation(self):
+        examples = (
+            ("See [Tidal flow](https://example.test/wiki/Flow_(tide)).", "See Tidal flow."),
+            ("([A](https://example.test/a(b(c))(d))) and [B](?topic=two).", "(A) and B."),
+            (r"See [A](https://example.test/a\)b) and [B](<https://example.test/c(d).>)", "See A and B"),
+            ("See [A](<https://example.test/a)b label>) now.", "See A now."),
+            ("[Map [v2]](https://e.test/a(b))", "Map [v2]"),
+            ("[a [b](https://b.example/) c](https://c.example/)",
+             "[a b c](https://c.example/)"),
+            ("[a [b [c](https://c.example/) d] e](https://e.example/)",
+             "[a [b c d] e](https://e.example/)"),
+            ("![Map [v2]](https://e.test/a(b)) Next.", "Next."),
+            ("[map](https://e.test/a(b) or use https://e.test/c).",
+             "[map](https://e.test/a(b) or use https://e.test/c)."),
+            ("[map](https://e.test/a(b)\tor use [the coast](https://e.test/c)).",
+             "[map](https://e.test/a(b) or use the coast)."),
+            ("![Plan](https://example.test/map_(tide).png)\n## [Harbor](https://example.test/a(b))", "Harbor"),
+            ("![Plan](<https://example.test/map(older.png>)\nHistory", "History"),
+        )
+        for body, label in examples:
+            with self.subTest(body=body):
+                self.assertEqual(opening(body), (label, False))
+                self.assertEqual(opening(body, first_line=True), (label, False))
+        self.assertEqual(opening("[Broken](https://example.test/a(b)"), ("[Broken](https://example.test/a(b)", False))
 
 
 class LatestTopicCase(fixtures.ReaderCase):
@@ -82,9 +137,14 @@ class LatestTopicCase(fixtures.ReaderCase):
         self.rejected(self.command("message.unsend", target={"message_id": message}), "MESSAGE_SEEN")
 
     def test_image_markdown_has_identity_without_inventing_prose(self):
-        message = self.post("![image label](https://example.invalid/picture.png)")
+        message = self.post("![image label](https://example.invalid/picture_(tide).png)")
         item = self.latest()
         self.assertEqual((item["id"], item["opening"], item["truncated"]), (message, "", False))
+
+    def test_latest_preview_shows_balanced_link_label(self):
+        message = self.post("See [Tidal flow](https://example.test/wiki/Flow_(tide)).")
+        item = self.latest()
+        self.assertEqual((item["id"], item["opening"]), (message, "See Tidal flow."))
 
     def test_empty_topic_has_no_latest_message(self):
         self.committed(self.command("message.unsend", target={"message_id": self.opening["id"]}))

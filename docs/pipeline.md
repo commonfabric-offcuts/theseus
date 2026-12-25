@@ -66,6 +66,11 @@ piece, topic and round. Review uses the time the round ended and reports
 the outcome as `held` (including sent back) or `approved`. Release uses
 the time Core recorded it and includes `release` and `deployed_ms`.
 
+With `include_move_approvals: true`, the window also includes every move
+cleared by a move-Ask approver, whatever its destination. Each names
+`because_author_id`, `because_grant_seq`, the move event and its destination.
+The cursor keeps the choice. The default window keeps the canvas semantics.
+
 With `include_lanes: true`, stage events also carry the lane bound when that
 entry or Review decision was recorded, when known. An initial lane bound in
 the piece-start command counts from the first entry. A hand-off counts from
@@ -166,6 +171,22 @@ item. A fresh command window uses the time index to find its first candidate
 row. The reader then seeks by journal row number, applying the time window
 and team filter until it finds one page plus a lookahead or reaches the end.
 Core adds the time to the existing operation insert.
+
+## Viewing sections
+
+The Web pipeline opens on Now and remembers the last tab on this device for
+each instance and outcome. Counts follow the item rows in each section,
+including every Candidates group. All shows the whole board. Waiting on you,
+release information, Stages, Times, Shipped, and Dropped remain available on
+every tab. Arrows and Home or End move focus between tabs. Enter or Space
+selects the focused section.
+
+Moving an item updates the counts and keeps the current section selected.
+An item link still opens its record. Returning from the record reveals and
+focuses the item on the board, selecting its section if the current tab hides it.
+A matching board fragment also reveals its item. Choosing a tab clears that
+fragment so the new choice survives reload. Native Find can reveal hidden
+sections in browsers that support `beforematch`.
 
 ## Adding an item
 
@@ -455,17 +476,52 @@ of the owner's placement in `owner_placement_event`. Other moves of an
 owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
-To start the first independent item on a free lane, use
-`piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
+To start the first eligible item on a free lane, use
+`piece OUTCOME ITEM --stage build --take-next --clock FILE`.
 A Build role holder may take the next item for its own lane. An agent with
 no role record may also do so after a lane binding in that outcome. The
-owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
-finds the first item in Next with all recorded prerequisites finished. A refusal to take a later item names the one that
-can start. The move into Now and the new Build binding commit together.
-The move event's `lane_advance` records the lane and each earlier item's
-unfinished prerequisites. The earlier items retain their places in Next,
-and landing uses its existing ordering rules. Work in Review or landing
-leaves the lane free to take the next item.
+owner or coordinator may name another lane. A person steering the pipeline
+supplies an existing agent-opened topic with `--topic`. Core checks that the lane has no piece in Build and
+finds the first item in Next whose prerequisites can be used. In a release
+pipeline, an ordinary prerequisite in Wait can supply its exact frozen head
+when an independent Auditor has approved that head in the current round.
+Schema prerequisites wait for recorded Live completion. A shipped bundle
+can settle a slice through its recorded coverage. Prerequisites that would
+supply different heads wait until one exact base is sufficient.
+
+A refusal to take a later item names the one that can start. A refused claim
+creates no topic. The move into Now, Build topic and lane binding commit
+together. The move event's
+`lane_advance` records the lane and each earlier item's unfinished
+prerequisites. A stacked claim also records `build_base` with the exact
+`head_commit` and each approved prerequisite's number, piece, freeze
+revision, Wait entry and Audit receipt. The start result, piece view and
+work context show that base. The view lists `needs_recheck` when a
+prerequisite's recorded approval stops applying and `waiting_for_live` for
+prerequisites that still need a release. The earlier items retain their
+places in Next. A stacked build can complete Review. Its release waits
+until the recorded prerequisites are Live and its base needs no recheck.
+A prerequisite that returns to Review can clear recheck with a new Audit round
+on the same freeze. Its dependent Build lane steps aside while the recorded
+approval needs rechecking and can return when that exact source is approved
+again. Combine records the approved Wait entry it transferred so the dependent
+can recognize that source when it goes Live.
+Work in Review or landing leaves the lane free to take the next item.
+
+During an open judged window, ordinary Audit requests and Review continue.
+An ordinary piece remains in Review until the window closes and its entry
+to Wait is allowed.
+
+For a release pipeline, the owner or coordinator records explicit slice links with
+`item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each
+child belongs to the same pipeline, and the links cannot form a cycle. An
+umbrella's release satisfies needs for its bundled slices. Those slices keep
+their own release history. A tracking item is a board entry for its slices
+and cannot start Build. It moves into Completed tracking items once all its
+slices are satisfied, including slices covered by a released bundle. A
+tracking item's completion satisfies needs for it, and the item shows the
+release that completed the last slice. The actual release's item list stays
+the same. Existing releases also count when the links are recorded.
 
 Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
@@ -476,6 +532,28 @@ item becomes first eligible, the runner can offer that item even if the
 lane already received the earlier offer. The wake names the item and its
 title. The take-next command decides which lane takes it.
 A piece sent back to the lane for Build takes priority over the queue.
+
+### Design approval on a new source
+
+A public source verdict from an independent Preview holder gives the piece's
+item numbers, full reviewed head and base. The piece's Build lane history
+determines which builders are excluded. Use
+`Design approved: 123 at HEAD from BASE.` or `Design hold: 123 at HEAD from BASE.`
+in the piece topic. A newer Hold takes precedence. An older `Approved:`
+verdict without a base can use an unambiguous base already frozen for that
+exact head on the piece before that verdict.
+
+The CLI compares the exact Git changes in `web/`, `aim_next/` and
+product documentation under `docs/`. Tests, internal seat instructions and
+`web/startup-modules.json.gz` are outside the comparison. The bytes capture
+paths, modes and full old and new object IDs. A qualifying freeze keeps
+`design_approval` with the original verdict's message and revision, the
+approved base and head, and the candidate base and head. The original
+approval remains the source when it carries again. Freezing the same source
+can attach its first Design receipt without changing the freeze revision.
+When a piece already has a Design approval, a changed product diff needs a
+fresh Design verdict before the source can be frozen. Audit still checks the
+exact frozen head in its own Review round.
 
 ### Audit handoffs
 
@@ -520,12 +598,40 @@ Pending offers survive a runner restart. Each release is offered once to a
 seat, and a manual Build binding takes care of the pending offer for its
 lane. A history backfill does not offer a turn.
 
+The owner can designate one current member to answer move Asks in this
+outcome. `pipeline.move_approver` takes a `workspace_id` target, an optional
+`pipeline_revision` fence and an `approver_id` (null clears it). An optional
+`approval_message_id` cites the owner's public standing instruction in this
+outcome. Core records each grant, replacement or revocation as a pipeline
+configuration event. The `pipeline` view exposes the current `move_approver`
+and grant event. This grants no power to steer or to act as the owner.
+
+Another participant can send the approver a public Go ahead Ask such as
+“Move item 92 to Later?” Both the Ask and the answer must come after the
+owner's latest placement. Start with one move and one destination. The
+question can be bold and can follow an @mention of the approver. An
+explanation may follow the question. Keep other moves, questions and
+alternative sections out of it. Core quotes just the opening proposal in
+the approver's reply, whether a person or an agent answers. A recorded
+`message.answer` binds the decision to the exact Ask revision, grant,
+owner placement, outcome and destination. Only the current yes reply can
+serve as `because_message_id` for that move. Editing, retracting or holding
+either message, withdrawing the Ask, replacing the grant or changing the
+placement prevents reuse. The approver cannot execute their own approval
+or authorize moving a whole group with one answer. Ordinary steering, Undo,
+stage gates and the head of Next rule still apply.
+
+The move records `because_author_id`, `because_grant_seq`,
+`because_approval_message_id` and `because_message_id`. The activity
+window identifies these moves by approver and grant. The item's history
+shows the citations to readers who can open them.
+
 A move can name the message it is made on as `because_message_id` (the CLI's
 `--because`): one the mover can read, and never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper counts as their word: the owner
 may whisper the go-ahead to the coordinator, and everyone else reads the move's
 reason as a message they can't open. When the coordinator needs a go-ahead
-for an item the owner placed last, the message must meet these conditions.
+for an item the owner placed last, the owner's own message follows these rules.
 
 - it is the owner's own message,
 - in a topic of this outcome the mover can read,
@@ -794,6 +900,60 @@ Views:
   `pipeline` view says `you_steer` too, also while there is no pipeline yet.
   The pipeline page's rail is a topic page's: the conversation, the Pipeline
   row, the topics and the Notebook pages.
+
+## Daily report
+
+`aim-next pipeline-report OUTCOME --day YYYY-MM-DD [--window HH:MM-HH:MM]`
+reads the selected outcome's board records. Without a window, the report runs
+between consecutive midnights. Window bounds use `America/Los_Angeles` wall
+time, including the start and excluding the end. An end of `24:00` means
+the next midnight. An ambiguous time uses its first occurrence. A time
+skipped by the spring clock change is refused. JSON timestamps are epoch
+milliseconds and durations are elapsed milliseconds.
+
+- Shipments use the deployment time recorded in the release table, including
+  backfilled records. Wait arrivals count entries into Wait in the window.
+  First Wait arrivals list each item whose earliest Wait entry anywhere in
+  its history falls in the window.
+- The release pipeline reports load-adjusted `speed-window-card` drift as of
+  the window's end, using the newest candidate release-check run finished
+  by deployment for each deployed commit. It needs all seven timings on
+  each of the latest four landings and on at least eight of the preceding
+  twenty and a positive median for each baseline companion. Each companion
+  timing is divided by its baseline median. The
+  average of those six ratios scales the baseline median for
+  `speed-window-card` to predict that release's time. The report compares
+  the average observed-minus-predicted time across the recent and baseline
+  releases, with both ranges, sample counts, and the standard error of the
+  difference for those residuals. A rise of 10 ms or more prints a warning
+  and sets `speed_window_card_drift.status` to `warning` in JSON. The
+  diagnostic is informational and leaves the landing checks unchanged.
+- Pieces started in Build use the immutable start facts. Each start lists the release
+  live at that time and the release containing each recorded prerequisite,
+  when known. The first prerequisite edit after the start supplies its prior
+  list. If an edit and a start share a timestamp, the prerequisite list is
+  unknown (`null` in JSON). The report compares the start with the last
+  prerequisite release. A negative interval means Build started early.
+- Stage medians and worst times use entries closed within the window. Each
+  entry contributes its full elapsed time, including time before the window.
+  Stage totals split that same elapsed time inside and outside recorded
+  audit windows, using the overlap with each explicit open and close.
+  A legacy receipt without an outcome ID is attributed through the recorded
+  release-pipeline settings and its matching transition.
+- Build-to-Live cycle time covers items whose first Build and shipment both
+  fall in the window. Stage shares use the sum of recorded time in each
+  stage, clipped at shipment, divided by total cycle time across those items.
+  Any interval without a recorded stage is shown separately.
+- Forecasts are scored on the day of their recorded first push or Live
+  receipt. The report compares the original deadline and the last revision
+  recorded before that milestone with the actual time. A forecast with the
+  same timestamp counts if the clock records it before an immediate push.
+  Positive errors are late.
+
+The `pipeline_report` view takes `workspace_id`, `day`, and an optional
+`window`. The report uses
+outcome membership and performs no writes. An empty day has zero counts
+and zero median and worst times.
 
 ## The import
 

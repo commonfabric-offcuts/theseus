@@ -33,6 +33,10 @@ try {
     const { message_id: plain } = await commit({ method: 'agent_message', sender: agent, source: 'topic',
       join: true, body: 'An ordinary dossier.', read: true, divergence_reason: 'Independent fixture dossier.' });
     await act('stack.name', plain, { name: plainTitle }, agent);
+    const secondTitle = 'A second dossier with its own Archive Undo';
+    const { message_id: second } = await commit({ method: 'agent_message', sender: agent, source: 'topic',
+      join: true, body: 'Independently archived.', read: true, divergence_reason: 'Independent fixture dossier.' });
+    await act('stack.name', second, { name: secondTitle }, agent);
 
     const page = await browser.newPage({ viewport: { width, height: 860 }, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(9000);
@@ -58,6 +62,7 @@ try {
       const row = page.locator(`${rail} [data-open-dossier="${root}"][data-kept]`);
       const ordinary = page.locator(`#messages .reply-stack[data-stack="${plain}"]`);
       const ordinaryHead = ordinary.locator('.stack-head').first();
+      const another = page.locator(`#messages .reply-stack[data-stack="${second}"]`);
       const open = async () => {
         if (phone && !await page.locator('#open-dossiers-popup').isVisible()) await page.locator('#open-dossiers-count').click();
       };
@@ -78,20 +83,20 @@ try {
         assert.equal(geometry.title, expectedTitle.slice(0, 39).trimEnd() + '…', JSON.stringify(geometry));
         const buttonBox = await notice.getByRole('button').boundingBox();
         assert.ok(buttonBox.x >= 0 && buttonBox.x + buttonBox.width <= width);
-        await notice.getByRole('button', { name: 'Undo ⌘Z', exact: true }).waitFor();
+        await notice.getByRole('button', { name: 'Undo', exact: true }).waitFor();
       };
 
       const press = target => phone ? target.tap() : target.click();
-      const menu = async (row, choice) => {
-        if (row === ordinaryHead) {
-          const tool = ordinary.locator(':scope > .stack-tools > [data-tool="menu"]');
+      const menu = async (row, choice, card = row === ordinaryHead ? ordinary : null) => {
+        if (card) {
+          const tool = card.locator(':scope > .stack-tools > [data-tool="menu"]');
           await tool.scrollIntoViewIfNeeded();
           await tool.evaluate(button => button.click());
         } else await row.click({ button: 'right' });
         const name = new RegExp('^' + choice + '\\b', 'i');
         await press(page.getByRole('menuitem', { name }).or(page.getByRole('menuitemcheckbox', { name })).last());
       };
-      const undo = () => press(notice.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
+      const undo = () => press(notice.getByRole('button', { name: 'Undo', exact: true }));
       const quiet = async words => {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(await notice.count(), 0, words);
@@ -101,6 +106,27 @@ try {
         await page.keyboard.press('Meta+z');
         await recorded(reverse);
       };
+      const checkStackedUndo = async () => {
+        await menu(another.locator('.stack-head').first(), 'Archive', another);
+        await another.waitFor({ state: 'hidden' });
+        const older = notice.getByRole('status', { name: `Archived “${plainTitle}”`, exact: true });
+        const newer = notice.getByRole('status', { name: `Archived “${secondTitle}”`, exact: true });
+        await newer.waitFor();
+        await older.waitFor();
+        const reverse = receiptFor('stack.aside', second);
+        await page.locator('#open-dossiers-count').press('Meta+z');
+        await recorded(reverse);
+        await another.waitFor();
+        await newer.waitFor({ state: 'detached' });
+        assert.ok(await older.isVisible(), 'keyboard Undo only closes the newest dossier’s toast');
+      };
+      if (mode === 'stacked-only') {
+        await menu(ordinaryHead, 'Archive');
+        await ordinary.waitFor({ state: 'hidden' });
+        await checkStackedUndo();
+        console.log(`PASS ${engine} ${width}: keyboard Undo leaves the earlier Archive toast visible`);
+        continue;
+      }
       for (const attempt of [1, 2]) {
         await open();
         await row.waitFor();
@@ -148,10 +174,7 @@ try {
       if (phone) await page.keyboard.press('Escape');
       console.log(`PASS ${engine} ${width}: Trash from kept row twice, restore from Trash shelf, Undo in both directions`);
 
-      const archiveFromFeed = async () => {
-        if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
-        else await menu(ordinaryHead, 'Archive');
-      };
+      const archiveFromFeed = () => menu(ordinaryHead, 'Archive');
       await ordinary.waitFor();
       await archiveFromFeed();
       await ordinary.waitFor({ state: 'hidden' });
@@ -161,6 +184,8 @@ try {
       await archiveFromFeed();
       await ordinary.waitFor({ state: 'hidden' });
       await checkNotice(`Archived “${plainTitle}”`, 'feed-archive-again');
+
+      await checkStackedUndo();
 
       const shelf = page.locator(`#things .shelf-dossier[data-id="${plain}"]`);
       const bringBack = async () => {
@@ -197,7 +222,7 @@ try {
       const keptAgain = page.locator(`${rail} [data-open-dossier="${plain}"][data-kept]`);
       const keep = receiptFor('stack.aside', plain);
       if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
-      else await menu(ordinaryHead, 'Keep');
+      else await menu(ordinaryHead, 'Close');
       await recorded(keep);
       await ordinary.waitFor({ state: 'hidden' });
       await open();

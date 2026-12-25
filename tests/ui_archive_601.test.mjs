@@ -20,17 +20,18 @@ function page(below = false) {
   return { ...r, state, tools, doc: r.list.ownerDocument };
 }
 
-test('601 dossier archive action has the Reader drawing and the return action keeps its own meaning', () => {
+test('854 the last dossier title tool closes the whole dossier into the Dock', () => {
   for (const below of [false, true]) {
     const f = page(below), actions = [];
     arrangeStacks(f.list, f.messages, { doc: f.doc, on: {
       canKeepDossier: () => !below, keepDossier: stack => actions.push(stack.id),
     } });
-    const button = f.tools.children[1];
+    const button = f.tools.children.at(-1);
+    assert.equal(button.dataset.tool, 'keep');
     assert.equal(button.hidden, below);
-    assert.equal(button.getAttribute('aria-label'), 'Keep in Open dossiers');
-    assert.equal(button.title, 'Keep in Open dossiers');
-    assert.equal(drawing(button.firstElementChild), approved('dossier'));
+    assert.equal(button.getAttribute('aria-label'), 'Close · stays in Dossiers');
+    assert.equal(button.getAttribute('title'), null);
+    assert.equal(drawing(button.firstElementChild), approved('close'));
     assert.equal(button.firstElementChild.getAttribute('aria-hidden'), 'true');
     if (!below) {
       button.onclick();
@@ -57,11 +58,11 @@ test('601 desktop and phone menus name Archive or Bring back and retain their ac
       action.act();
     }
     assert.deepEqual(calls, [['a', !below], ['a', !below]]);
-    const reply = f.tools.children[0]; reply.getClientRects = () => [];
-    let titleMenu; f.state.on = { menu: (_stack, _anchor, first) => titleMenu = first };
-    f.tools.children[2].onclick();
-    assert.deepEqual(titleMenu.map(({ label }) => label), ['Reply to the latest message'],
-      'the title menu takes Archive and Bring back from the shared message actions');
+    let titleMenu;
+    f.state.on = { menu: (stack, anchor) => titleMenu = { root: stack.id, anchor } };
+    const more = f.tools.querySelector('[data-tool=menu]');
+    more.onclick();
+    assert.deepEqual(titleMenu, { root: 'a', anchor: more });
   }
 });
 
@@ -247,7 +248,7 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     const paint = new Function('$', 'readerAside', body);
     paint(() => button, () => ({ below, count }));
     const expected = `${below ? 'Bring back' : 'Archive'}: ${count} ${count === 1 ? 'message' : 'messages'}`;
-    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.title, expected);
+    assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.getAttribute('aria-label'), expected);
     assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
     paint(() => button, () => null); assert.equal(button.hidden, true);
   }

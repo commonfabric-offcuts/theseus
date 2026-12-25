@@ -24,39 +24,84 @@ for (const [name, value, ctx, expected] of [
 ]) test('1272 formatter: ' + name, () => assert.equal(waitWords(value, ctx), expected));
 
 test('1272 generic note performs no identity lookup or mutation', () => {
-  const value = { ...wait, actor_id: 'private-actor', options: [], reason: 'Legacy redundant reason' };
-  const before = JSON.stringify(value);
-  assert.equal(waitWords(value, { viewer: 'other', nameOf() { throw Error('unexpected identity lookup'); } }), generic);
-  assert.equal(JSON.stringify(value), before);
+  const reasons = [
+    'No choices or default were supplied; waiting for your response.',
+    'No choices were supplied; waiting for your response.',
+    'The topic started waiting for your reply.',
+  ];
+  const reason = 'Only you know the name. Please use the wording printed on the certificate.';
+  const privateWait = { ...wait, actor_id: 'private-actor', options: [], reason };
+  const before = JSON.stringify(privateWait);
+  assert.equal(waitWords(privateWait, { viewer: 'other', nameOf() { throw Error('unexpected identity lookup'); } }), reason);
+  assert.equal(JSON.stringify(privateWait), before);
+  for (const viewer of ['owner', 'other']) {
+    const ctx = context(viewer);
+    for (const generated of reasons) {
+      const value = { ...wait, options: [], reason: generated };
+      const original = JSON.stringify(value);
+      assert.equal(waitWords(value, { ...ctx, nameOf() { throw Error('unexpected identity lookup'); } }),
+        viewer === 'owner' ? mine : generic);
+      const sheet = coverSheet(miniDocument(), cover([value]), ctx);
+      assert.equal(sheet.querySelector('.cover-open-answer-reason'), null);
+      assert.equal(JSON.stringify(value), original);
+    }
+    const value = { ...wait, options: [], reason };
+    const sheet = coverSheet(miniDocument(), cover([value]), ctx);
+    const note = sheet.querySelector('.cover-open-answer-reason');
+    assert.equal(waitWords(value, ctx), reason);
+    assert.equal(note.text, reason);
+    const row = sheet.querySelector('.cover-wait');
+    const question = row.querySelector('.cover-words');
+    assert.ok(row.children.indexOf(question) < row.children.indexOf(note));
+    if (viewer === 'owner') assert.ok(row.children.indexOf(note) < row.children.indexOf(row.querySelector('.cover-wait-reply')));
+  }
 });
 
 test('1272 actual sheet and hover tooltip use the current awaited reader', () => {
   const doc = miniDocument(), value = cover([wait]), before = JSON.stringify(value);
   const reader = coverSheet(doc, value, context('owner'));
-  assert.equal(reader.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(reader.querySelector('.cover-wait-block-title'), null);
   assert.match(reader.querySelector('.cover-wait-reply').href, /message=ask/);
   const other = coverSheet(doc, value, context('other'));
   assert.equal(other.querySelector('.cover-note').text, generic);
   assert.equal(other.querySelector('.topic-state').text, 'Waits on Casey');
   assert.match(other.querySelector('.topic-state').href, /message=ask/);
-  assert.equal(coverPills(doc, value, context('owner')).querySelector('.pill-waits').title, wait.text + ' ' + mine);
-  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').title, wait.text + ' ' + generic);
+  assert.equal(waitWords(wait, context('owner')), mine);
+  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').getAttribute('title'), null);
   assert.equal(JSON.stringify(value), before);
 });
 
 test('1272 choices, default and authored reason retain their exact words', () => {
   const value = { ...wait, options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' };
-  const expected = 'Options: Friday | Saturday · Default: Friday. · Already booked';
-  for (const viewer of ['owner', 'other', null]) {
+  for (const [viewer, label] of [['owner', "If you don't answer"], ['other', "If Casey doesn't answer"], [null, "If Casey doesn't answer"]]) {
+    const expected = `Options: Friday | Saturday · ${label}: Friday. · Already booked`;
     assert.equal(waitWords(value, context(viewer)), expected);
     assert.equal(coverSheet(miniDocument(), cover([value]), context(viewer)).querySelector('.cover-note').text, expected);
+    const doc = miniDocument(), create = doc.createElement;
+    doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
+    for (const fallback of ['Friday', 'Saturday', 'Next week']) {
+      const sheet = coverSheet(doc, cover([{ ...value, can_choose: true, default: fallback }]), context(viewer));
+      const note = sheet.querySelector('.cover-note');
+      const chips = sheet.querySelectorAll('.ask-choice-chip').filter(chip => chip.dataset.option);
+      assert.deepEqual(chips.map(chip => chip.dataset.option), value.options);
+      const marked = chips.find(chip => chip.text.includes('· default'));
+      if (value.options.includes(fallback)) {
+        assert.equal(note, null);
+        assert.equal(marked?.dataset.option, fallback);
+        assert.match(marked.text, /\s· default$/u);
+      } else {
+        assert.equal(note.text, `${label}: ${fallback}.`);
+        assert.equal(marked, undefined);
+      }
+      assert.equal(sheet.querySelector('.ask-choice-detail').text, value.reason);
+    }
   }
 });
 
 test('1272 changed viewer, legacy owner and actual awaited actor replace stale words', () => {
   const doc = miniDocument(), value = cover([{ text: 'Legacy wait', default: null }]);
   const ctx = context('owner'), first = coverSheet(doc, value, ctx);
-  assert.equal(first.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(first.querySelector('.cover-wait-block-title'), null);
   const other = coverSheet(doc, value, context('other'), first);
   assert.notEqual(other, first);
   assert.equal(other.querySelector('.cover-note').text, generic);
@@ -65,7 +110,7 @@ test('1272 changed viewer, legacy owner and actual awaited actor replace stale w
   const next = coverSheet(doc, moved, ctx, first);
   assert.equal(next.querySelector('.cover-note').text, generic);
   const explicit = coverSheet(doc, { ...moved, waiting: [{ ...wait, actor_id: 'owner' }] }, ctx, next);
-  assert.equal(explicit.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(explicit.querySelector('.cover-wait-block-title'), null);
   assert.match(explicit.querySelector('.cover-wait-reply').href, /message=ask/);
 });
 
@@ -129,7 +174,7 @@ test('1272 actual Reader cover paint follows reader changes and keeps its opened
   } });
   const source = { source_ref: { kind: 'message', id: 'root' } };
   reader.paintCover(source); host.open = true;
-  assert.equal(host.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(host.querySelector('.cover-wait-block-title'), null);
   viewer = 'other'; reader.paintCover(source);
   assert.equal(host.querySelector('.cover-note').text, generic);
   assert.equal(host.open, true);
@@ -159,10 +204,14 @@ for (const kind of ['go-ahead', 'preview']) {
     const initial = kind === 'preview' ? { ...cover([]), payload } : cover([ask]);
     const sheet = coverSheet(doc, initial, ctx);
     doc.byId('root').append(sheet);
+    if (kind === 'preview') {
+      assert.ok(sheet.querySelector('.cover-reader-waits').querySelector('.cover-payload'));
+      assert.equal(sheet.querySelector('.cover-deep-body').querySelector('.cover-payload'), null);
+    }
     const button = sheet.querySelector('.cover-answer');
     await button.onclick({ stopPropagation() {} });
     assert.match(sheet.querySelector('.cover-wait-receipt').text, /✓ (Go ahead|Accepted) · You · just now/);
-    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+    assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
 
     // No cover read has returned yet. Another paint with the old projection
     // must not offer the same action again between receipt expiry and refresh.
@@ -180,7 +229,7 @@ for (const kind of ['go-ahead', 'preview']) {
 
     // Core can show new work on the same source after the answer is removed.
     coverSheet(doc, initial, ctx, sheet);
-    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+    assert.equal(sheet.querySelector('.cover-wait-block-title'), null);
     assert.ok(sheet.querySelector('.cover-answer'));
   });
 }

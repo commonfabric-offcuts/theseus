@@ -17,8 +17,8 @@ const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p
 test('your own message stays black on hover, exactly as live: only its border changes, with no colored edge', () => {
   const rest = rule('.message-card.own-message'), hover = rule('.message-card.own-message:hover');
   const full = color => { assert.match(color, /^#([0-9a-f]{3}){1,2}$/); return color.length === 4 ? '#' + [...color.slice(1)].map(c => c + c).join('') : color; };
-  assert.equal(full(rest.background), '#000000', 'at rest your own message is black');
-  assert.equal(full(hover.background), '#000000', 'and it stays black under the pointer');
+  assert.equal(full(rest['--message-card-surface']), '#000000', 'at rest your own message is black');
+  assert.equal(full(hover['--message-card-surface']), '#000000', 'and it stays black under the pointer');
   assert.notEqual(hover['border-color'], rest['border-color'], 'the border is what changes');
   for (const words of ['--ink', '--muted', '--accent'])
     assert.ok(contrast(rest[words], '#000000') >= 4.5, `${words} readable on black: ${contrast(rest[words], '#000000').toFixed(2)}`);

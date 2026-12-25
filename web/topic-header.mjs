@@ -5,6 +5,28 @@ import { waitTotal } from './dossier-waits.mjs';
 // are its Team, on the title row's right, under the title (item 465).
 import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { STATES, stateLabel, stateTitle, waitingQuestion, waitsOn, managesTopic } from './topic-state.mjs';
+import { followPlainLink, routeHref } from './topic-navigation.mjs';
+
+// Only a successful workspace read supplies an ID. A topic-only guest
+// still has a label, and the Conversation already has the title itself.
+export function paintWorkspaceName(eyebrow, title, conversation, workspaceId, open) {
+  eyebrow.hidden = conversation;
+  if (conversation || !workspaceId) {
+    eyebrow.textContent = title;
+    return;
+  }
+  const target = { kind: 'conversation', id: workspaceId };
+  const href = routeHref(target);
+  let link = eyebrow.querySelector('.workspace-eyebrow-link');
+  if (!link || link.getAttribute('href') !== href) {
+    link = eyebrow.ownerDocument.createElement('a');
+    link.className = 'workspace-eyebrow-link';
+    link.setAttribute('href', href);
+    link.onclick = event => followPlainLink(event, () => open(target, link.textContent, link));
+    eyebrow.replaceChildren(link);
+  }
+  if (link.textContent !== title) link.textContent = title;
+}
 
 // Active, and waiting on nobody: the state that needs no word of its own.
 export const plainActive = topic => (STATES.includes(topic?.state) ? topic.state : 'active') === 'active' && !waitsOn(topic).length && !waitTotal(topic?.wait_counts);
@@ -30,7 +52,7 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
   mark.dataset.state = mine || waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
   if (mine || waitsOn(topic).includes(reader)) mark.classList.add('mine');
   mark.textContent = stateLabel(topic, reader, nameOf);
-  mark.title = mine || waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
+  if (question || topic.state_note) mark.setAttribute('aria-description', stateTitle(topic, reader, nameOf));
   if (question) {
     mark.href = '?' + new URLSearchParams({ topic: topic.id, message: question });
     if (openQuestion) mark.onclick = event => {
@@ -47,7 +69,7 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
 // answer takes the button away.
 function doneButton(done, doc) {
   const button = doc.createElement('button');
-  button.type = 'button'; button.className = 'mark-done'; button.title = 'Mark this topic done';
+  button.type = 'button'; button.className = 'mark-done';
   button.setAttribute('aria-label', 'Mark done');
   const glyph = doc.createElement('span');
   glyph.setAttribute('aria-hidden', 'true'); glyph.textContent = '✅';
@@ -95,9 +117,10 @@ export function paintTopicHeader({ title, subtitle, pencil }, topic, reader, { s
   watchAnswerFeedback(subtitle, () => {
     const projected = topicWaitFeedback(doc, topic, reader, revisionOfAsk, dossierForAsk);
     const asks = projected.asks ?? [];
-    if (shown && shown.length === asks.length && shown.every((ask, index) => ask === asks[index])) return;
-    shown = asks;
-    paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+    if (!shown || shown.length !== asks.length || !shown.every((ask, index) => ask === asks[index])) {
+      shown = asks;
+      paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+    }
     paintBar?.(projected, Boolean(settings && done));
   });
   if (pencil) pencil.hidden = !renamable || title.hidden;

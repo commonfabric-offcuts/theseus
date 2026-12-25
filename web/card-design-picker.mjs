@@ -1,7 +1,6 @@
 import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
-import { dropCardImages, paintCardImages } from './card-images.mjs';
-import { paintCardWords } from './message-card-content.mjs';
-import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, rollCardDesigns } from './card-design-roll.mjs';
+import { cardImages, dropCardImages } from './card-images.mjs';
+import { cardDesignCrops, DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, photoCanCrop, rollCardDesigns } from './card-design-roll.mjs';
 
 const cropWords = { whole: 'Whole image', photo: 'Photo crop', headline: 'Headline crop' };
 const faceWords = face => face.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
@@ -21,20 +20,39 @@ function button(doc, label, act) {
 }
 
 export class CardDesignPicker {
-  constructor({ toggle, panel, mobile, preview }) {
+  constructor({ toggle, panel, mobile, preview, sheet }) {
     Object.assign(this, { toggle, panel, mobile, preview });
     const doc = panel.ownerDocument;
-    this.storage = new Map();
     this.imageReads = new Map();
+    this.wholeChoices = new WeakMap();
     try { this.local = doc.defaultView.localStorage; } catch {}
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
+    // The pencil's feed column can change when the Notebook docks.
+    this.dockOwner = sheet?.ownerDocument.body;
+    if (this.dockOwner) {
+      this.dockObserver = new doc.defaultView.MutationObserver(() => {
+        if (!this.panel.hidden) this.placePreview();
+      });
+      this.dockObserver.observe(this.dockOwner, { attributes: true, attributeFilter: ['class'] });
+    }
     this.large = this.previewSlot(doc);
-    this.plain = node(doc, 'div', 'design-picker-plain');
+    this.large.addEventListener('load', event => {
+      const attachment = event.target.parentElement?.cardAttachment;
+      if (!this.current || !attachment || attachment.id !== this.leadPicture?.id) return;
+      const { naturalWidth: width, naturalHeight: height } = event.target;
+      const allowed = photoCanCrop({ ...attachment, width, height });
+      this.state.cropPicture = allowed ? attachment.id : null;
+      if (this.cropPhoto !== allowed) {
+        this.cropPhoto = allowed;
+        if (!this.panel.hidden) this.show();
+      }
+    }, true);
     this.previewArt = node(doc, 'div', 'design-picker-current');
     this.previewArt.inert = true;
     this.previewArt.setAttribute('aria-hidden', 'true');
-    this.previewArt.append(this.large, this.plain);
+    this.previewArt.append(this.large);
+    this.preview.setAttribute('aria-label', 'Selected card design');
     this.grid = node(doc, 'div', 'design-picker-grid');
     const fitPending = new Set();
     const win = doc.defaultView;
@@ -54,10 +72,19 @@ export class CardDesignPicker {
       });
     });
     this.reason = node(doc, 'p', 'design-picker-reason');
+    this.crop = node(doc, 'select');
+    this.crop.setAttribute('aria-label', 'Picture crop');
+    this.crop.addEventListener('change', () => {
+      if (this.readOnly || !this.availableCrops.includes(this.crop.value)) return;
+      this.state.customized = true;
+      this.state.choices[this.state.index] = { ...this.selected, crop: this.crop.value };
+      this.show();
+    });
     this.recompute = () => {
       this.state.choices = rollCardDesigns(cardDesignFamilies(), {
         body: this.item.body,
-        image: this.item.attachments.length > 0,
+        image: Boolean(this.leadPicture),
+        cropPhoto: false,
         steer: this.state.steer,
         loudness: this.state.loudness,
         lockedFamily: this.state.lockFamily ? this.selected?.family : null,
@@ -68,11 +95,7 @@ export class CardDesignPicker {
     };
     this.flip = () => {
       if (!this.current || this.readOnly) return;
-      const enabled = this.toggle.getAttribute('aria-pressed') !== 'true';
-      for (const key of this.current.preferenceKeys) {
-        this.storage.set(key, enabled);
-        try { this.local?.setItem(key, String(enabled)); } catch {}
-      }
+      this.state.enabled = !this.state.enabled;
       this.show();
     };
     toggle?.addEventListener('click', this.flip);
@@ -100,7 +123,7 @@ export class CardDesignPicker {
     });
     const loudness = node(doc, 'label', 'design-picker-dial');
     loudness.append('Quiet', this.dial, 'Loud');
-    controls.append(this.reroll, this.familyLock, this.paletteLock, loudness);
+    controls.append(this.reroll, this.familyLock, this.paletteLock, this.crop, loudness);
     const steer = node(doc, 'div', 'design-picker-controls');
     steer.setAttribute('role', 'group');
     steer.setAttribute('aria-label', 'Steer the designs');
@@ -127,18 +150,28 @@ export class CardDesignPicker {
   }
 
   placePreview = () => {
-    const host = this.wide.matches ? this.preview : this.mobile;
+    const inline = this.current?.inline === true;
+    const beside = this.wide.matches && !inline && !this.dockOwner?.classList.contains('notebook-docked');
+    const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
-    this.preview.hidden = !this.wide.matches || !this.current;
-    this.mobile.hidden = this.wide.matches || !this.current;
+    this.preview.hidden = !beside || this.panel.hidden;
+    this.mobile.hidden = beside || this.panel.hidden;
   };
 
-  get selected() { return this.state?.choices?.[this.state.index]; }
+  get selected() {
+    return this.allowedDesign(this.state?.choices?.[this.state.index]);
+  }
+
+  allowedDesign(design) {
+    if (!design || cardDesignCrops(design.family, this.cropPhoto).includes(design.crop)) return design;
+    if (!this.wholeChoices.has(design)) this.wholeChoices.set(design, { ...design, crop: 'whole' });
+    return this.wholeChoices.get(design);
+  }
 
   value(editor, recipients) {
     const offeredTo = this.current?.recipients;
     if (this.panel.hidden || editor !== this.editor || editor.clientCycleId !== this.cycle ||
-        !offeredTo || !recipients.length || recipients.length !== offeredTo.length ||
+        !offeredTo || !recipients || recipients.length !== offeredTo.length ||
         recipients.some(id => !offeredTo.includes(id))) return undefined;
     return this.selected;
   }
@@ -148,17 +181,28 @@ export class CardDesignPicker {
     this.readOnly = current?.readOnly ?? true;
     if (!current) { this.show(); return; }
     const { editor, recipients, item, context } = current;
-    current.preferenceKeys = editor ? recipients.map(id => 'theseus-design-preference:' +
-      JSON.stringify([editor.context.instanceId, editor.context.actor, id])) : [];
     this.item = item;
-    if (!this.state || this.editor !== editor || this.cycle !== editor?.clientCycleId) {
+    const newDraft = this.editor !== editor || this.cycle !== editor?.clientCycleId;
+    const cleared = !newDraft && this.hasWriting && !current.hasWriting;
+    const freshSurface = !current.hasWriting && this.inline !== current.inline;
+    if (!this.state || newDraft || cleared || freshSurface) {
       this.editor = editor;
       this.cycle = editor?.clientCycleId;
       this.imageReads.clear();
-      this.state = (editor && this.recoveredDesign(editor)) ?? { index: 0, loudness: item.design?.loudness ?? 1,
-        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now() };
+      this.state = { index: 0, loudness: item.design?.loudness ?? 1,
+        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now(),
+        enabled: !this.toggle, ...(editor && current.hasWriting && this.recoveredDesign(editor, recipients)) };
+      if (cleared) this.rememberDesign();
     }
-    const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
+    this.hasWriting = current.hasWriting;
+    this.inline = current.inline;
+    const leadPicture = cardImages(item)[0];
+    this.leadPicture = leadPicture;
+    if (leadPicture?.width && leadPicture?.height) {
+      this.state.cropPicture = photoCanCrop(leadPicture) ? leadPicture.id : null;
+    }
+    this.cropPhoto = Boolean(leadPicture && this.state.cropPicture === leadPicture.id);
+    const subject = [isNewsDraft(item.body), Boolean(leadPicture)].join(':');
     if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
     this.state.subject = subject;
     const ids = new Set(item.attachments.map(file => file.id));
@@ -182,11 +226,7 @@ export class CardDesignPicker {
   }
 
   enabled() {
-    return this.current.preferenceKeys.every(key => {
-      if (this.storage.has(key)) return this.storage.get(key);
-      try { return this.local?.getItem(key) !== 'false'; }
-      catch { return true; }
-    });
+    return this.state.enabled;
   }
 
   show() {
@@ -196,13 +236,17 @@ export class CardDesignPicker {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
       this.toggle.setAttribute('aria-pressed', String(enabled));
-      const label = enabled ? '✦ Design: on' : '✦ Design: off';
-      if (this.toggle.textContent !== label) this.toggle.textContent = label;
+      const inline = this.current?.inline === true;
+      const words = inline ? '✦' : (enabled ? '✦ Design: on' : '✦ Design: off');
+      if (this.toggle.textContent !== words) this.toggle.textContent = words;
+      if (inline) {
+        this.toggle.setAttribute('aria-label', 'Design this message');
+      } else {
+        this.toggle.removeAttribute('aria-label');
+      }
     }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
-    this.plain.hidden = !active || enabled;
-    this.preview.setAttribute('aria-label', enabled ? 'Selected card design' : 'Plain card preview');
     this.placePreview();
     if (!enabled) {
       if (this.last != null) {
@@ -211,20 +255,24 @@ export class CardDesignPicker {
         this.clear(this.large);
       }
       this.last = null;
-      if (active) {
-        paintCardWords(this.plain, this.item);
-        if (this.item.attachments.length) paintCardImages(this.plain, this.item, this.context.loadImage, false);
-        else dropCardImages(this.plain);
-      } else {
-        this.imageReads.clear();
-        dropCardImages(this.plain);
-        this.plain.replaceChildren();
-      }
+      this.imageReads.clear();
+      if (this.current?.hasWriting) this.rememberDesign();
       return;
     }
-    dropCardImages(this.plain);
     if (!this.state.choices) { this.recompute(); return; }
     const { choices, index, lockFamily, lockPalette, loudness, steer } = this.state;
+    const allowed = cardDesignCrops(this.selected.family, this.cropPhoto);
+    if (this.availableCrops?.join() !== allowed.join()) {
+      this.availableCrops = allowed;
+      this.crop.replaceChildren(...allowed.map(value => {
+        const option = node(this.panel.ownerDocument, 'option', '', cropWords[value]);
+        option.value = value;
+        return option;
+      }));
+    }
+    this.crop.hidden = allowed.length === 1;
+    this.crop.disabled = this.readOnly;
+    this.crop.value = this.selected.crop;
     const doc = this.panel.ownerDocument;
     if (this.drawnChoices !== choices) {
       this.thumbnails.disconnect();
@@ -249,8 +297,9 @@ export class CardDesignPicker {
       const [render, select] = option.children;
       select.disabled = this.readOnly;
       select.setAttribute('aria-pressed', String(slot === index));
-      if (render.design !== choices[slot] || render.key !== key || this.last === null) {
-        this.paint(render, choices[slot], key);
+      const design = this.allowedDesign(choices[slot]);
+      if (render.design !== design || render.key !== key || this.last === null) {
+        this.paint(render, design, key);
         this.thumbnails.observe(render);
       }
     }
@@ -271,21 +320,36 @@ export class CardDesignPicker {
       control.disabled = this.readOnly;
     }
     for (const option of this.steers) option.control.setAttribute('aria-pressed', String(option.id === steer));
-    this.rememberDesign();
+    if (this.current.hasWriting) this.rememberDesign();
   }
 
-  recoveredDesign(editor) {
+  recoveredDesign(editor, recipients = []) {
     if (!editor.draft?.generation) return null;
     try {
       const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
       if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
-      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized } = saved.state;
+      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, cropPicture, customized, toggled, enabled } = saved.state;
+      let switchedOn = enabled;
+      if (typeof switchedOn !== 'boolean') {
+        if (toggled === true) {
+          // Older drafts recorded a switch press here but stored its direction with their recipients.
+          const { instanceId, actor, topicId } = editor.context;
+          const legacyKeys = recipients.length
+            ? recipients.map(id => 'theseus-design-preference:' + JSON.stringify([instanceId, actor, id]))
+            : ['theseus-design-topic-preference:' + JSON.stringify([instanceId, actor, topicId])];
+          switchedOn = legacyKeys.every(key => this.local?.getItem(key) !== 'false');
+        } else {
+          // A selection made without pressing the switch was made with Design on.
+          if (customized !== true) return { enabled: false };
+          switchedOn = true;
+        }
+      }
       if (!Array.isArray(choices) || !choices.length || choices.length > 6 ||
           !choices.every(isCardDesign) || !Number.isInteger(index) || !choices[index] ||
-          ![0, 1, 2].includes(loudness)) return null;
+          ![0, 1, 2].includes(loudness)) return { enabled: switchedOn };
       return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
         lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
-        subject, customized: customized === true };
+        subject, cropPicture, customized: customized === true, enabled: switchedOn };
     } catch { return null; }
   }
 
@@ -317,6 +381,7 @@ export class CardDesignPicker {
     if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
     this.toggle?.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
+    this.dockObserver?.disconnect();
     this.mobile.replaceChildren();
     this.preview.replaceChildren();
     this.panel.replaceChildren();

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
 import { answerFeedback, answerRefusal, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
+import { visibleWaitTotal } from '../web/dossier-waits.mjs';
 import { Reactions } from '../web/reactions.mjs';
 
 const authority = () => ({ authority_id: 'bound', authority_epoch: 1 });
@@ -134,14 +135,17 @@ test('an option refusal applies only to the revision that was pressed', async ()
   assert.equal(f.choices.state(row).refused, 0);
   f.choices.learn({ ...row, revision: 2, can_choose: false, can_reply_after_edit: true });
   assert.equal(f.choices.state(row).refused, undefined);
-  assert.equal(f.choices.state(row).notice, 'The question changed while you chose. Read it again, then choose.');
+  assert.equal(f.choices.state(row).notice, 'This question changed. Read it again, then choose.');
 });
 
 test('authority recovery retires an uncertain option and the next press gets a new operation', async () => {
   const f = fixture();
   const pending = f.choices.choose(row, 0, () => {}, f.group);
   f.commands[0].reject(new AttemptError('Fixture lost the connection'));
+  await Promise.resolve();
+  f.reads[0].reject(new Error('operation unavailable'));
   await pending;
+  assert.equal(waitingAnswered(f.doc, row), false);
   assert.equal(f.state().phase, 'uncertain');
   f.setAuthority({ authority_id: 'other', authority_epoch: 2 });
   await f.choices.choose(row, 0, () => {}, f.group);
@@ -186,6 +190,26 @@ test('answering one question keeps its dossier counted while another answer or a
   assert.deepEqual(feedback(question).wait_counts, { questions: 0, to_accept: 1 });
   assert.deepEqual(feedback(question, () => ({ root: 'dossier', cover: null })).wait_counts,
     { questions: 0, to_accept: 0 });
+  const answeredRoot = { root_id: 'dossier', cover_revision: 2 };
+  const otherRoot = { root_id: 'other-dossier', cover_revision: 1 };
+  const dismissals = new Map([[answeredRoot.root_id, answeredRoot.cover_revision]]);
+  const withRoots = { ...question, wait_counts: { questions: 2, to_accept: 0 },
+    waiting_roots: [answeredRoot, otherRoot] };
+  const settled = feedback(withRoots, () => ({ root: 'dossier', cover: null }));
+  assert.deepEqual(settled.waiting_roots, [otherRoot]);
+  assert.equal(visibleWaitTotal(settled.wait_counts, settled.waiting_roots, dismissals), 1);
+  assert.deepEqual(withRoots.waiting_roots, [answeredRoot, otherRoot]);
+  const accepting = feedback(withRoots);
+  assert.deepEqual(accepting.waiting_roots, [answeredRoot, otherRoot]);
+  assert.equal(visibleWaitTotal(accepting.wait_counts, accepting.waiting_roots, dismissals), 1);
+  const refreshed = feedback({ ...question, waiting_roots: [otherRoot] });
+  assert.deepEqual(refreshed.wait_counts, question.wait_counts);
+  const checking = { ...other, checking: true };
+  const mixed = { ...question, asks: [current, checking] };
+  const linkedCheck = () => ({ root: 'dossier', cover: { owner: 'tony', waiting: [{ ask_id: 'other' }] } });
+  assert.deepEqual(feedback(mixed, linkedCheck).wait_counts, { questions: 0, to_accept: 0 });
+  const countsElsewhere = { ...question, asks: [{ ...current, checking: true }, other] };
+  assert.equal(feedback(countsElsewhere), countsElsewhere);
   first.resolve({ ...receipt(first.request, null), status: 'rejected',
     error: { code: 'QUESTION_CHANGED', message: 'Review the edited Ask.' } });
   await sent;
@@ -205,6 +229,29 @@ test('the answer refusal names the situation without displaying Core internals',
     { words: "That didn't save.", canRetry: false });
 });
 
+test('count reads reconcile a confirmed answer independently of the topic and choice reads', async () => {
+  const f = fixture();
+  const sent = f.choices.choose(row, 0, () => {}, f.group);
+  const first = f.commands[0], choice = { ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  first.resolve(receipt(first.request, { message_id: 'ask', choice, reply_commit_seq: 12 }));
+  await sent;
+  f.choices.learn({ ...row, answer: choice });
+  assert.equal(waitingAnswered(f.doc, row), false);
+
+  const root = { root_id: 'dossier', cover_revision: 2, answers: { asks: [['ask', 1]], acceptance: false } };
+  const topic = { asks: [], wait_counts: { questions: 1, to_accept: 0 },
+    waiting_roots: [root], wait_counts_at: 11 };
+  const feedback = current => topicWaitFeedback(f.doc, current, 'tony', () => 1, () => ({ root: 'dossier' }));
+  assert.deepEqual(feedback(topic).wait_counts, { questions: 0, to_accept: 0 });
+  assert.deepEqual(feedback(topic).waiting_roots, []);
+  const replaced = { ...root, answers: { asks: [['replacement', 1]], acceptance: false } };
+  const renewed = { ...topic, waiting_roots: [replaced], wait_counts_at: 12,
+    asks: [{ message_id: 'ask', actor_id: 'tony' }] };
+  assert.deepEqual(feedback(renewed).wait_counts, { questions: 1, to_accept: 0 });
+  assert.deepEqual(feedback(renewed).waiting_roots, [replaced]);
+  assert.deepEqual(feedback({ ...topic, wait_counts_at: 13 }).wait_counts, { questions: 1, to_accept: 0 });
+});
+
 test('a confirming read retires the local choice so a later wait can show', async () => {
   const f = fixture();
   const pending = f.choices.choose(row, 0, () => {}, f.group);
@@ -218,22 +265,17 @@ test('a confirming read retires the local choice so a later wait can show', asyn
 
 test('a read during the saved hold still completes the Reader answer exactly once', async () => {
   const f = fixture(), finished = [], committed = [];
-  let finishHold;
-  f.doc.defaultView.setTimeout = callback => { finishHold = callback; return 1; };
-  f.doc.defaultView.clearTimeout = () => {};
+  f.doc.defaultView.setTimeout = () => assert.fail('A choice must not install a saved hold');
   const pending = f.choices.choose(row, 0, () => {}, f.group,
     answer => finished.push(answer), answer => committed.push(answer));
   const first = f.commands[0], choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
   const answer = receipt(first.request, { message_id: 'ask', choice });
   first.resolve(answer);
   await Promise.resolve();
-  assert.equal(f.state().showingSaved, true);
+  assert.equal(f.state().phase, 'saved');
+  assert.equal(f.state().showingSaved, undefined);
   f.choices.learn({ ...row, answer: choice });
   f.choices.learn({ ...row, answer: choice });
-  assert.deepEqual(finished, []);
-  assert.deepEqual(committed, []);
-  assert.equal(f.state().showingSaved, true);
-  finishHold();
   await pending;
   assert.deepEqual(finished, [answer]);
   assert.deepEqual(committed, [answer]);
@@ -249,6 +291,8 @@ test('a lost choice response cannot override a read that confirmed the same answ
   const choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
   f.choices.learn({ ...row, answer: choice });
   f.commands[0].reject(new AttemptError('The response was lost after Core committed'));
+  await Promise.resolve();
+  f.reads[0].reject(new Error('operation unavailable'));
   await pending;
   assert.ok(phases.includes('saved'), 'the confirming read produces the saved mark');
   assert.ok(!phases.includes('uncertain'));

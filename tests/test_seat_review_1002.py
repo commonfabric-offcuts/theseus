@@ -60,9 +60,11 @@ class CoreReview(unittest.TestCase):
             self.to_stage(guard, token, 'ready')
             self.sql("UPDATE actors SET enabled=0 WHERE id='release-scribe'")
             self.assertIsNone(self.store.hosted_seat_route(guard, token, 0)['seat'])
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], 0)
             self.sql("UPDATE actors SET enabled=1 WHERE id='release-scribe'")
             self.sql("DELETE FROM workspace_members WHERE workspace_id='w1' AND actor_id='release-scribe'")
             self.assertIsNone(self.store.hosted_seat_route(guard, token, 0)['seat'])
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], 0)
 
     def test_current_human_owner_can_resume_after_inviter_leaves(self):
         self.added()

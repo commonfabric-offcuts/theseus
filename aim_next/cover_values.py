@@ -8,6 +8,8 @@ and is fenced like any other act. Each field can be set or cleared on its own:
 
 - `stands`: lines of where things stand (item 769);
 - `waiting`: what waits on the outcome's owner, each with the default that holds if they say nothing;
+- `actions`: ordered definitions whose open run and history only Core can write.
+- `hero`: the message and media IDs of the chosen picture, resolved for each reader.
 - `payload`: what the dossier produced, in words, optionally a link and a kind, and the message that delivered it.
 - `sections`: optional Markdown for Why, What, How, When, Who, Where, Settled and Log, shown in that order.
 
@@ -18,18 +20,21 @@ a named reply counts because it is the owner's own reply to that message. Until 
 """
 
 import json
+import re
 from contextlib import closing
 
+from . import action_schedules, delivery, snoozes
 from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
-from .message_edit import revision, withheld
+from .message_edit import edited, revision, withheld
+from .outside_agents import PREFIX as OUTSIDE_PREFIX
 from .removal import ACTIVE
 from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
-FIELDS = ("stands", "waiting", "payload", "sections", "nature", "chart_asks")
+FIELDS = ("stands", "waiting", "actions", "payload", "sections", "nature", "chart_asks", "hero_from")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
 COVER_KIND_GUIDANCE = {
     "Question": "Find an answer or gather facts.",
@@ -51,6 +56,9 @@ DEFAULT_CHARS = 200
 PAYLOAD_CHARS = 500
 LINK_CHARS = 2000
 WAITS = 4
+ACTIONS = 4
+ACTION_TEXT_CHARS = 80
+ACTION_WARNING_CHARS = 200
 # What a payload is, when its writer says: a closed set the page names in words.
 PAYLOAD_KINDS = ("answer", "decision", "preview", "page", "release")
 DONE_REFUSED = ("Done is the owner's to give: their 👍 on the payload's message, or their own reply to it, named as done_by. "
@@ -111,6 +119,62 @@ def _waiting(value):
     return waits
 
 
+def _action_line(value, name, limit):
+    if isinstance(value, str) and (len(value) > limit or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
+        raise Refusal("INVALID_ARGUMENT", "%s takes one line of at most %d characters" % (name, limit))
+    return _line(value, name, limit)
+
+
+def _actions(value):
+    """Only writer-supplied definitions. Retained state comes from the fenced cover."""
+    if not isinstance(value, list) or len(value) > ACTIONS:
+        raise Refusal("INVALID_ARGUMENT", "actions is a list of at most %d definitions" % ACTIONS)
+    actions, ids = [], set()
+    for entry in value:
+        if isinstance(entry, dict) and ("open" in entry or "runs" in entry):
+            raise Refusal("INVALID_ARGUMENT", "Only Core records open and runs on a cover action")
+        if not isinstance(entry, dict) or not {"id", "text", "owner"} <= set(entry) <= {"id", "text", "owner", "risky"}:
+            raise Refusal("INVALID_ARGUMENT", "A cover action needs id, text, owner and optionally a risky warning")
+        key = entry["id"]
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", key) or key in ids:
+            raise Refusal("INVALID_ARGUMENT", "Each action ID must be unique and start with a letter or digit. "
+                          "Use up to 64 ASCII letters, digits, dots, hyphens or underscores.")
+        ids.add(key)
+        action = {"id": key, "text": _action_line(entry["text"], "Action text", ACTION_TEXT_CHARS),
+                  "owner": _identifier(entry["owner"], "action owner")}
+        if "risky" in entry:
+            action["risky"] = _action_line(entry["risky"], "Action warning", ACTION_WARNING_CHARS)
+        actions.append(action)
+    return actions
+
+
+def action_definition(action):
+    """Only these authored fields count towards cover refresh."""
+    return {key: action[key] for key in ("id", "text", "owner", "risky") if key in action}
+
+
+def shown_action(action):
+    return dict(action_definition(action), open=action.get("open"), runs=action.get("runs", []))
+
+
+def cover_actions(db, definitions, previous):
+    """Check the new owners and carry forward only the run state for each retained ID."""
+    by_id = {action["id"]: action for action in previous}
+    actions = []
+    for definition in definitions:
+        if not db.execute("SELECT 1 FROM actors WHERE id=? AND kind='agent' AND enabled=1",
+                          (definition["owner"],)).fetchone():
+            raise Refusal("INVALID_ARGUMENT", "Each cover action needs an enabled agent as owner")
+        old = by_id.get(definition["id"], {})
+        action = dict(definition, open=old.get("open"), runs=old.get("runs", []))
+        if old.get("superseded"):
+            action["superseded"] = old["superseded"]
+            if old.get("superseded_runs"):
+                action["superseded_runs"] = old["superseded_runs"]
+        actions.append(action)
+    return actions
+
+
 def _payload(value):
     """The payload as written: its words, its message, its link and kind or None, and done_by, the owner's reply its
     writer names as the word that made it done, or None. Core checks done_by and adds the message's sequence and Done."""
@@ -135,11 +199,11 @@ def written(args):
     """The fields a write sets, validated: {field: value}, each present field set (None or [] clears it). Done is
     refused wherever it is named, and a write names at least one field."""
     if not isinstance(args, dict) or not args:
-        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, payload or sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, actions, hero, payload or sections")
     if "done" in args:
         raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
     if set(args) - set(FIELDS):
-        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, payload and sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, actions, hero, payload and sections")
     fields = {}
     if "nature" in args:
         fields["nature"] = cover_nature(args["nature"])
@@ -163,6 +227,11 @@ def written(args):
             raise Refusal("INVALID_ARGUMENT", "Too many chart Ask references")
     if "waiting" in args:
         fields["waiting"] = _waiting(args["waiting"])
+    if "actions" in args:
+        fields["actions"] = _actions(args["actions"])
+    if "hero_from" in args:
+        source = args["hero_from"]
+        fields["hero_from"] = None if source is None else _identifier(source, "hero_from")
     if "payload" in args:
         fields["payload"] = _payload(args["payload"])
     if "sections" in args:
@@ -230,6 +299,10 @@ def section_written_times(db, message_id, value):
 def changed_cover_fields(before, after):
     """Names of fields that differ after normalization, including individual sections."""
     changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
+    if before.get("actions") != after.get("actions"):
+        changed.append("actions")
+    if before.get("hero") != after.get("hero"):
+        changed.append("hero")
     if "stands" not in changed and before.get("chart_asks") != after.get("chart_asks"):
         changed.append("stands")
     old_birth, new_birth = before.get("birth", {}), after.get("birth", {})
@@ -240,7 +313,8 @@ def changed_cover_fields(before, after):
 
 
 def has_cover_words(value):
-    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("sections"))
+    return bool(value["stands"] or value["waiting"] or value["payload"] or value.get("hero") or value.get("sections")
+                or value.get("actions"))
 
 
 def owners_word(db, owner, message_id, done_by):
@@ -266,16 +340,24 @@ def done_of(db, owner, message_id, done_by=None):
     return min(found, key=lambda each: each[:2])[2] if found else None
 
 
-def cover_wait_open(db, wait):
+def cover_wait_open(db, wait, owner=None):
+    from .stale_asks import closure_key
+
     if wait.get("ask_id"):
         linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                             (wait["ask_id"], wait.get("actor_id"))).fetchone()
         if linked is not None and not linked["active"]:
             return False
+    elif wait.get("message_id") and (wait.get("actor_id") or owner):
+        from .no_response import cover_closed
+        if cover_closed(db, wait["message_id"], wait.get("actor_id") or owner):
+            return False
     source = wait.get("ask_id") or wait.get("message_id")
     return not source or db.execute(
         "SELECT 1 FROM question_closures WHERE message_id=? "
-        "UNION ALL SELECT 1 FROM message_withdrawals WHERE message_id=? LIMIT 1", (source, source)
+        "UNION ALL SELECT 1 FROM message_withdrawals WHERE message_id=? "
+        "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
+        (source, source, closure_key(source, wait.get("actor_id") or owner))
     ).fetchone() is None
 
 
@@ -283,8 +365,11 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
     """The cover as actor reads it, or None when every field is clear: its fields, who wrote it last and when, and the
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
     message to open."""
+    from .stale_asks import cover_closures, open_check
+
     birth = value.get("birth")
-    if not (birth and "reply_id" in birth) and not has_cover_words(value):
+    closed_asks = cover_closures(db, actor, root, archived)
+    if not closed_asks and not (birth and "reply_id" in birth) and not has_cover_words(value):
         return None
     payload = value["payload"]
     # done_by is what the writer named; a reader is told Done, which carries the word when they can open it.
@@ -296,6 +381,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if seen is None:
             payload = dict(payload, done={key: item for key, item in done.items() if key not in ("message_id", "seq")})
     waiting, quote_wait_indices = [], []
+    no_responses = {}
+    from .no_response import cover_action
     from .ask_choice_views import cover_wait_actions
     indexed = any(each.get("ask_id") or each.get("message_id") for each in value["waiting"])
     is_release = payload is not None and payload.get("kind") == "release"
@@ -305,7 +392,13 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if shipment:
             payload["shipment"] = shipment
     for index, each in enumerate(() if archived else value["waiting"]):
-        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each):
+        if is_release and payload_wait(each, payload, root, owner):
+            continue
+        if not cover_wait_open(db, each, owner):
+            if each.get("message_id") and not each.get("ask_id"):
+                closing = cover_action(db, actor, each["message_id"], closed_by=each.get("actor_id") or owner)
+                if closing:
+                    no_responses[closing["reply_id"]] = closing
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
@@ -322,19 +415,35 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
         if context is not None:
             payload["choice_context"] = context
     for wait in waiting:
+        outside_owner = None
         # Both recorded sources are reader-scoped. A hidden first source can
         # fall through to the visible Ask; neither identifier leaks in a link.
         for key in ("message_id", "ask_id"):
             if not wait.get(key):
                 continue
-            source = db.execute("SELECT m.seq,m.author_id,m.sent_ms FROM messages m WHERE m.id=:id AND " + VISIBLE,
-                                {"id": wait[key], "actor": actor}).fetchone()
+            source = db.execute(
+                "SELECT m.seq,m.author_id,m.sent_ms,m.go_ahead,m.private_to,a.kind AS author_kind," + edited() +
+                " AS edited_ms,json_extract(external.value,'$.owner_label') AS outside_owner"
+                " FROM messages m JOIN actors a ON a.id=m.author_id"
+                " LEFT JOIN metadata external ON external.key=:outside_prefix||m.author_id WHERE m.id=:id AND " + VISIBLE,
+                {"id": wait[key], "actor": actor, "outside_prefix": OUTSIDE_PREFIX}).fetchone()
             if source is None:
                 del wait[key]
             elif (wait.get("actor_id") or owner) == actor:
                 wait.update(source_seq=source["seq"], author_id=source["author_id"], sent_ms=source["sent_ms"])
+                outside_owner = source["outside_owner"]
                 if key == "ask_id" and wait.get("actor_id") == actor:
                     wait["ask_seq"] = source["seq"]
+            if key == "ask_id" and source is not None and source["private_to"] is None and source["author_kind"] == "agent":
+                who = wait.get("actor_id") or owner
+                check = open_check(db, wait[key], source["author_id"], who,
+                                   human and who == actor and not withheld(wait[key]))
+                if check:
+                    wait["check"] = dict(check, sent_ms=source["sent_ms"], edited_ms=source["edited_ms"])
+        if human and actor == (wait.get("actor_id") or owner) and not wait.get("ask_id") and wait.get("message_id"):
+            wait.update(cover_action(db, actor, wait["message_id"]))
+        if outside_owner is not None:
+            wait.update(outside=True, outside_owner=outside_owner)
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         context = choice_context(db, actor, wait["ask_id"], ask=True)
@@ -352,8 +461,22 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_nam
             answer = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? AND kind='answer'",
                                 (wait["ask_id"], actor)).fetchone()
             wait["answer_revision"] = answer[0] if answer else 0
+    # Only look up a timer after its Ask has passed the reader's visibility check.
+    linked = [(wait, (wait.get("actor_id") or owner, wait["ask_id"])) for wait in waiting if wait.get("ask_id")]
+    if linked:
+        timers = snoozes.badges(db, [pair for _, pair in linked])
+        for wait, pair in linked:
+            if pair in timers:
+                wait["snoozed"] = [{"actor_id": pair[0], "until_ms": timers[pair]}]
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
+    if value.get("actions"):
+        actions = [shown_action(action) for action in value["actions"]]
+        cover["actions"] = action_schedules.project(db, actor, root, actions, delivery._now_ms())
+    if closed_asks:
+        cover["closed_asks"] = closed_asks
+    if no_responses:
+        cover["no_responses"] = list(no_responses.values())
     chart_asks, release_by_workspace = [], {}
     for ref in () if archived else value.get("chart_asks", ()):
         if ref["actor_id"] != actor:
@@ -435,42 +558,58 @@ def shown_item_shipment(cover, authored_waits, root, shipment):
     return _settled_payload(cover, authored_waits, root, delivery)
 
 
-def payload_images(db, actor, covers):
-    """Project visible payload source credits and verified image descriptors for the page."""
-    from .file_tags import FILE_AVAILABLE
+def cover_pictures(db, actor, ids):
+    """Only verified, available pictures, in attachment order. A held edit cannot supply a new hero."""
+    from .file_tags import FILE_AVAILABLE, FILE_CARRIER_UNHELD
     from .media import INLINE_TYPES
-    payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
-    ids = sorted({payload["message_id"] for payload in payloads
-                  if payload.get("message_id") and not withheld(payload["message_id"])})
+
     if not ids:
         return
-    sources = {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
-        "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
-        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
-        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
-        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
-        dict(ids=json.dumps(ids), actor=actor),
-    )}
-    images = {}
     for row in db.execute(
         "SELECT m.id,a.value FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "CROSS JOIN json_each(m.attachments) a JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
         "WHERE i.inline=1 AND i.content_type IN (SELECT value FROM json_each(:types)) AND "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_AVAILABLE +
+        " AND " + FILE_CARRIER_UNHELD +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) "
         "ORDER BY m.id,a.key",
         dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES))),
     ):
-        if row["id"] not in images:
-            images[row["id"]] = json.loads(row["value"])
+        yield row["id"], json.loads(row["value"])
+
+
+def payload_images(db, actor, covers):
+    """Project visible payload source credits and verified image descriptors for the page."""
+    from .file_tags import FILE_CARRIER_UNHELD
+    payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
+    ids = sorted({payload["message_id"] for payload in payloads
+                  if payload.get("message_id") and not withheld(payload["message_id"])})
+    if not ids:
+        return
+    sources = {row["id"]: row for row in db.execute(
+        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count,"
+        "(SELECT json_group_array(f.key) FROM json_each(m.attachments) f CROSS JOIN attachment_removals r "
+        "ON r.media_id=json_extract(f.value,'$.id')) AS removed_files "
+        "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
+        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_CARRIER_UNHELD +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
+        dict(ids=json.dumps(ids), actor=actor),
+    )}
+    images = {}
+    for message_id, picture in cover_pictures(db, actor, ids):
+        images.setdefault(message_id, picture)
     for payload in payloads:
         source = payload.get("message_id")
         if source in sources:
             row = sources[source]
             payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
+            if row["removed_files"] != "[]":
+                payload["removed_file_indices"] = json.loads(row["removed_files"])
+        else:
+            payload["has_other_attachments"] = False
         if payload.get("link"):
             from .message_links import _kind
             shared_link = _kind(payload["link"])

@@ -45,7 +45,7 @@
 }
 .designed-edition-words .md-block + .md-block { margin-block-start: .55em; }
 .designed-edition-words a { color: var(--design-accent); }
-.designed-edition-words :is(.md-code, .md-pre, .md-table th, .md-cell) { background: none; }
+.designed-edition-words :is(.md-pre, .md-table th, .md-cell) { background: none; }
 .designed-edition-photo { margin: 0; min-inline-size: 0; }
 .designed-edition-photo .card-images { display: block; margin: 0; }
 .designed-edition-photo .card-image {
@@ -92,7 +92,6 @@
 .designed-swiss .designed-edition-photo .card-images,
 .designed-swiss .designed-edition-photo .card-image { position: absolute; inset: 0; }
 .designed-swiss .designed-edition-photo img { filter: grayscale(1) contrast(1.95); }
-.designed-card[data-crop=whole] .designed-swiss .designed-edition-photo img { object-position: center; }
 .designed-card[data-crop=headline] .designed-swiss .designed-edition-photo { min-height: 9rem; }
 
 .designed-night {
@@ -254,4 +253,48 @@
   inline-size: 100%;
   block-size: 100%;
   aspect-ratio: auto;
+}
+
+[data-design-whole] .designed-swiss {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.designed-swiss :is(.design-whole-picture, .design-other-pictures) {
+  margin: 0 clamp(.85rem, 4cqi, 2rem) clamp(.85rem, 4cqi, 2rem);
+}
+
+[data-design-whole] .designed-night {
+  align-content: start;
+}
+
+.design-night-pictures > .design-other-pictures {
+  margin: 0;
+  padding: 0 clamp(.85rem, 4.5cqi, 2.1rem) clamp(1rem, 4.5cqi, 2.1rem);
+}
+
+[data-design-whole] .design-night-copy {
+  padding-block-start: 1.1rem;
+  background: var(--design-ground);
+}
+
+.designed-riso .design-whole-picture {
+  border: 3px solid var(--design-ink);
+}
+
+.designed-telegram .design-whole-picture {
+  position: relative;
+  padding: .38rem;
+  border: 1px solid var(--line);
+}
+
+.designed-telegram .design-whole-picture::before {
+  content: '';
+  position: absolute;
+  inset-block-start: -.24rem;
+  inset-inline-start: calc(50% - .275rem);
+  inline-size: .55rem;
+  block-size: .55rem;
+  border-radius: 50%;
+  background: var(--design-accent);
+  pointer-events: none;
 }

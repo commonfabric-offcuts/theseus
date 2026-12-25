@@ -39,16 +39,48 @@ def label(value):
 
 
 def write_value(store, db, actor, snapshot, args):
-    if "exchange" not in args:
-        if "continues" in args:
-            raise Refusal("INVALID_ARGUMENT", "A continuation needs an exchange label")
+    if "continues" in args and "exchange" not in args:
+        raise Refusal("INVALID_ARGUMENT", "A continuation needs an exchange label")
+    if "exchange" not in args and "no_exchange" not in args:
         return None
     if store._actor_kind(db, actor) != "agent" or not snapshot.get("reply_to") or snapshot.get("whisper"):
         raise Refusal("INVALID_ARGUMENT", "Only an agent's public reply can label an exchange")
+    if "no_exchange" in args:
+        reason = args["no_exchange"]
+        if "exchange" in args or not isinstance(reason, str) or not reason.strip():
+            raise Refusal("INVALID_ARGUMENT", "Give either an exchange label or a nonblank reason for a one-off")
+        return None
     value = {"label": label(args["exchange"])}
     if "continues" in args:
         value["continues"] = _identifier(args["continues"], "continues")
     return value
+
+
+def require_label(db, parent):
+    """Only an unlabelled public agent reply needs this dossier walk."""
+    from .stacks import MEMBERS, StackRoots
+
+    # The public stack follows current joins without counting either party's
+    # whispers. Only people can hold an edit, and only agents can label.
+    root = StackRoots(db, "").root(parent)
+    rows = db.execute(MEMBERS + """
+        SELECT m.id, e.label, e.label_key FROM members
+        CROSS JOIN messages m ON m.id=members.id
+        LEFT JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest
+          WHERE latest.message_id=m.id ORDER BY latest.revision DESC LIMIT 1)
+        WHERE m.id<>:root AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)
+        ORDER BY m.seq
+    """, {"root": root, "actor": ""})
+    labels = {}
+    count = 0
+    for row in rows:
+        count += 1
+        if row["label"]:
+            labels.setdefault(row["label_key"], row["label"])
+    if count >= 4:
+        hint = "used here: " + ", ".join(labels.values()) if labels else "start one"
+        raise Refusal("EXCHANGE_REQUIRED",
+                      f'Label this reply so the dossier can fold settled exchanges: --exchange "<label>" ({hint})')
 
 
 def check_continuation(store, db, actor, message, previous):
@@ -69,12 +101,16 @@ def check_continuation(store, db, actor, message, previous):
         raise Refusal("INVALID_CONTINUATION", problem)
 
 
+def label_key(exchange):
+    return " ".join(exchange["label"].casefold().split()) if exchange else None
+
+
 def write_label(db, message, actor, exchange):
     display = exchange["label"]
     db.execute(
         "INSERT INTO message_exchanges(message_id,actor_id,label,label_key,continues,revision,at_ms)"
         " SELECT id,?,?,?,?,1,sent_ms FROM messages WHERE id=?",
-        (actor, display, " ".join(display.casefold().split()), exchange.get("continues"), message),
+        (actor, display, label_key(exchange), exchange.get("continues"), message),
     )
 
 
@@ -285,11 +321,11 @@ def _eligible(db, actor, root):
         """, {"actor": actor, "root": root}).fetchone() is not None
 
 
-def feed_layouts(store, db, actor, topic, roots, preview_ids):
+def feed_layouts(store, db, actor, topic, roots, preview_ids, attention_ids, row_limit):
     """Use spare rows in this feed page for complete, eligible dossiers."""
     if not roots or not _has_labels(db):
         return {}
-    remaining = LIMITS["page_max"] - len(preview_ids)
+    remaining = row_limit - len(preview_ids) - len(attention_ids)
     known = set(preview_ids)
     layouts = {}
     for root in roots:
@@ -301,8 +337,9 @@ def feed_layouts(store, db, actor, topic, roots, preview_ids):
         if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
             continue
         extras = [identity for _, identity in reversed(members) if identity not in known]
-        if len(extras) <= remaining:
-            remaining -= len(extras)
+        new_rows = sum(mid not in attention_ids for mid in extras)
+        if new_rows <= remaining:
+            remaining -= new_rows
             layouts[root] = (extras, projection)
     return layouts
 

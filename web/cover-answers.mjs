@@ -48,7 +48,7 @@ export function coverAnswers(doc, wait, context) {
     const button = doc.createElement(context.readOnly ? 'span' : 'button'); button.className = 'cover-answer';
     const label = doc.createElement('span');
     label.className = 'go-ahead-answer-label'; label.textContent = ANSWER_WORDS[answer];
-    button.append(label); button.title = `${ANSWER_WORDS[answer]}: ${wait.text}`;
+    button.append(label);
     if (context.readOnly) { host.append(button); continue; }
     button.type = 'button'; button.dataset.answer = answer;
     button.onclick = async event => {
@@ -72,10 +72,11 @@ export function coverAnswers(doc, wait, context) {
       for (const choice of buttons) choice.disabled = true;
       status.textContent = '';
       try {
-        const receipt = await current.reactions.answer({
+        const send = writing => context.current?.() !== false && current.reactions.answer({
           id: wait.ask_id, revision: wait.revision,
           reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision }
-        }, answer, null, null, host);
+        }, answer, null, null, host, writing);
+        const receipt = await (context.withCoverNote ? context.withCoverNote(button, send) : send());
         await recorded?.(receipt, answer);
       } catch (error) { status.textContent = error.message; }
       finally {

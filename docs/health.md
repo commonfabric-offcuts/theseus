@@ -8,6 +8,17 @@ saw it, and because every wake to the three Codex-queue agents failed for 18
 hours after the ChatGPT app was closed, with 129 to 162 messages waiting for
 each, and nobody noticed.
 
+The Health view reports agent length overrides in `agent_prose_override` as a
+count and the last use in milliseconds. The CLI shows this line after the
+first override. Only committed uses count, including edits. Health omits
+the text of the message and the reason for the exception.
+
+An agent's Health row shows how many new sends Core refused for a question in
+a Tell to a person or an Ask to a person without choices or Go ahead. The
+`health` response includes these as `ask_refusals.question_in_tell` and
+`ask_refusals.choices_needed` on affected agent rows. Counts survive restart,
+count each recorded operation once and include no message or recipient text.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
@@ -18,15 +29,14 @@ both safe causes, rather than claiming Health kept an unwritten fact.
 
 ## Where it is
 
-`?health`, from one quiet "Health" link, the last line of the rail's foot on
-every page: under who you are on which instance and the guide's "? Pointer,
-keys and taps", below the side rail's last section, at the end of the drawer
-on a phone, and at the end of the page on a page with no rail (item 628;
-docs/rails.md, "The rail's foot"). While anything is red the link says so:
-"Health · needs attention", in the alert colour, with no edge or box of its
-own, and a press on it there opens Health (`health_native.mjs`, "health lit at
-the foot of the side rail …", at 320, 375 and 390 and a laptop, light and
-dark, in Chrome's engine and Safari's). Agents read the same thing with
+Open **Settings → Health** on any page, or follow `?health` to open the
+same section over Outcomes. Closing Settings returns to the underlying
+page. The Settings button and Health entry share one alert light. The
+entry keeps its status in words for assistive technology. On a phone,
+**‹ Settings** returns to the section list. Search matches the standard
+Health row titles and titles from the last Health read, without requesting
+Health on each keystroke. Full Health reads follow changes only while
+the section is showing. Agents read the same thing with
 `aim-next health` (docs/agent-cli.md).
 
 An agent's line shows chips for its current recorded roles. The
@@ -60,6 +70,26 @@ the tray or release it has reached.
 Counters follow the replay and then the live feed. A keyboard-readable
 list summarizes the stations, trays and shelves. Pause holds the frame.
 Reduced motion shows settled positions without spin or pulses.
+
+### Host attention
+
+The agent `tony-hands` can set or replace one board-wide alert with
+`aim-next attention "The runner stopped before it could deliver messages."`
+and remove it with `aim-next attention --clear`. Use one nonblank line of
+at most 160 characters, suitable for everyone who can read Health. Only
+the host agent can write this alert directly. Delegation is unavailable.
+
+The Core command `health.attention` takes an empty target and one argument,
+`text`, a string to set or null to clear. It returns `active`, a boolean.
+The current line lives in the instance's metadata. While set, the `health`
+view includes `host_attention` with the writer’s `actor_id`, the time of
+the latest write in `set_ms` and the line in `text`. Health shows the writer,
+local time and line first. `aim-next health` leads with the line alone.
+The committed light and `health_light` carry only the
+`host_attention` key in `red` alongside any other active keys. That key
+turns the board's paper boat tab icon red through the existing live feed.
+Clearing it restores the current waiting highlight or the plain green tile.
+There is no extra poll or automatic message to a team.
 
 ### Codex account quotas
 
@@ -114,7 +144,11 @@ shows is one pure function of what it has (`standing` in
   only when it is newer than the one it has, a read when it is at least as
   new (a read at a commit is taken after Core kept what was red at it). It
   never shows an older one.
-- While the live feed is down it says "Health · couldn't check", in the alert
+- During an update or reconnect on an open page, Health keeps its last
+  text and colour. The dot beside Theseus shows the connection status.
+  Health paints from its newest answer when the connection returns. A new
+  build adds “Theseus updated” and Reload to the Connection panel.
+- Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown
   as current, so until an answer at that commit or later arrives (on a
@@ -355,7 +389,8 @@ never on a timer of its own, and never again while nothing changes.
   live feed sees the runner process end), each operator write, and the
   server's settling at Core's kept moment (below). It compares what is told
   now with what was last told (metadata `health_announced`, always what the
-  rule gave at the last settling) and posts only the difference; then it
+  rule gave at the last settling, with each open notice's ID by outcome) and
+  posts only the difference; then it
   advances the commit and keeps what is red, read after those notices, since
   a notice can be work that lights a red (below, "Who is told").
 - **What it says.** What is told now and was not, then what was told and is
@@ -399,10 +434,17 @@ never on a timer of its own, and never again while nothing changes.
   every change that concerns it, says what went red and why in plain words
   with no clock time in it, and points to the Health page and `aim-next
   health`. It is nobody's request, so it is not an item of the conversation.
+  If every condition clearing in an outcome has the same available outage
+  notice, the recovery goes in that dossier. A notice covering a new outage
+  or several different old outages, or one with no available outage notice,
+  starts a new dossier.
 - **Who is told.** The outcome's coordinator gets it as work, unless the
   notice is about the coordinator; whoever a notice is about gets it settled
   (it would only be more work that cannot reach them), and so do the people
-  in the conversation, who see the link light.
+  in the conversation, who see the link light. An active agent coordinator
+  gets work when the runner recovers, or when it stops and the coordinator
+  has no runner route. A simultaneous agent-specific notice about that
+  coordinator still settles their copy.
 
 ## The views
 
@@ -487,6 +529,14 @@ first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
 
+CLI and board Health warn when an enabled external seat's oldest visible
+pending delivery is more than 15 minutes old and the seat posted publicly
+in the last 24 hours. A correction starts waiting when its revision was
+saved. Seats with a wake route, hosted execution, a hosted
+seat record, or an existing wake failure or no-answer status are excluded.
+Health adds `external_delivery_overdue: true` to the seat's row until the
+condition clears. The warning reflects how long a delivery has waited.
+
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
 check's counts passed only when its record keeps them; a release from a merged
@@ -542,6 +592,23 @@ starred-status text/hidden/screen-reader state. Existing read/reconnect,
 outline visibility/access and starred retry owners keep their decisions.
 This removes redundant setters at the measured scheduling sites; actual
 CPU/style relief is measured separately with the same fixed input after ship.
+
+## Action phase observations
+
+The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+private `performance.record` batch. Agents includes the first Topic or Outcome
+grid. Wiki includes the first Contents or page content, plus any required
+module load. Fold covers a card or dossier's saved fold and the resulting
+paint. The report includes the real existing request's browser phases and the
+server's admission and store durations when supplied. Missing timings remain
+absent. These actions use the ordinary request URLs and keep request
+identifiers in the sample. The same bounded action schema and own-tab
+Health view apply.
+
+These observations join the existing view reads and neither refresh the page
+nor clear an in-flight view. One terminal observation is queued per action.
+Sending the batch does not hold the user action. A retry uses the same batch
+identity and words.
 
 ## Topic opening observations
 
@@ -607,3 +674,29 @@ read saved observations without adding a request to topic opening.
 ## Mail watcher
 
 Health lists **Mail watcher** on the instance watched by the Mac job. The Health view includes only state, start and last-post times, an approved stop reason, and the red state. A retry first appears without an alert and turns red after ten continuous minutes. The Health page rereads the external state while it is visible. Mail watcher health does not change the committed Health light or send a team notice. See [Mail watcher](mail-watcher.md) for the private status record and deployment receipt.
+
+## Local SQLite request trace
+
+For an approved Dev investigation, set `AIM_DEV_SQLITE_TRACE` on the
+processes being compared to `UNIX_START_SECOND:/absolute/path/to/data.sqlite3`.
+Use the same start second and exact database path for the server, runner and
+CLI being measured. The trace is off when the variable is unset, the path
+differs, or the ten-minute window is closed.
+
+Each window writes at most 1 MiB to the private
+`data.sqlite3.request-trace-UNIX_START_SECOND.jsonl` next to the selected
+database. Core writes each line after closing its SQLite connection. A full
+file, simultaneous trace writer, or unavailable output may drop a sample.
+A request still running when the window ends may have no line.
+
+The trace records operation names and process IDs. It includes the
+connection interval, time waiting to begin a write, work before COMMIT,
+time spent in COMMIT and the transaction outcome. A successful first statement
+and the end of a deferred transaction bound its possible read-lock interval.
+A failed first statement cannot establish that a reader acquired a lock.
+Compare those wall-clock bounds with a writer's COMMIT interval to find
+possible overlapping reads. Missing trace lines cannot rule out a reader.
+Durations use a monotonic clock. Implicit reads such as
+the live feed's commit-sequence polling have connection bounds only.
+The file contains no SQL, parameters, actor names, message text or request
+IDs.

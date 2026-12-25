@@ -21,7 +21,7 @@ body.paper-sending #notebook-sheet-dialog .notebook-sheet>*{opacity:0;transition
   #inline-composer[data-kind=note-card],.paper-ghost{--paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#7a7468;--line:#e0dacd;--soft:#e8e2d4;--accent:#3d7a62;--focus:#3d7a62;color:var(--ink);background:#f2eee5}
   dialog.composer-home[open]:has(#inline-composer[data-kind=note-card]){background:#f2eee5}
   #inline-composer[data-kind=note-card] textarea,.paper-ghost{font-family:var(--look-book)}
-  #inline-composer[data-kind=note-card] textarea{font-size:1.04rem;line-height:1.6}
+  #inline-composer[data-kind=note-card] textarea{--writing-size:1.04rem;font-size:var(--writing-size);line-height:1.6}
   .paper-ghost{border-color:#e0dacd;border-radius:.45rem}
 }
 @media(prefers-color-scheme:light){:root[data-look=paper]{

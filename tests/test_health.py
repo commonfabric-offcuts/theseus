@@ -49,12 +49,158 @@ class HealthCase(HostedFixture):
     def agent(self, actor_id="agent-a", reader="owner"):
         return next(item for item in self.health(reader)["agents"] if item["actor_id"] == actor_id)
 
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_follows_pending_age_and_acknowledgement_twice(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        opened = self.command("participation.set", {"actor_id": "agent-b", "present": True},
+                              target={"topic_id": "t1"})
+        self.assertEqual(opened["status"], "committed", opened)
+        for actor in ("agent-a", "agent-b"):
+            posted = self.command("message.post", {"body": "Here for review"}, target={"topic_id": "t1"}, actor=actor)
+            self.assertEqual(posted["status"], "committed", posted)
+        for delivery in self.store.view("agent-b", "deliveries", {})["items"]:
+            self.ack(delivery["id"], actor="agent-b")
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+
+        for cycle in range(2):
+            sent_ms = self.now
+            message_id = self.send_next(f"Waiting on external review {cycle}", ["agent-a", "agent-b"])
+            self.now += 15 * 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            self.now += 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-a"))
+            delayed = self.agent("agent-b")
+            self.assertTrue(delayed.get("external_delivery_overdue"), delayed)
+            self.assertEqual((delayed["waiting"], delayed["waiting_since_ms"]), (1, sent_ms))
+            self.assertIn(f"  - agent-b hasn't picked up its messages since {sent_ms}, so its watcher may have stopped.",
+                          report_lines(self.health(), str))
+
+            self.send_next("Fresh work can still wait", ["agent-b"])
+            pending = self.store.view("agent-b", "deliveries", {})["items"]
+            old, = [item for item in pending if item["message_id"] == message_id]
+            result = self.ack(old["id"], actor="agent-b")
+            self.assertTrue(result["result"]["acknowledged"], result)
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            fresh, = self.store.view("agent-b", "deliveries", {})["items"]
+            self.ack(fresh["id"], actor="agent-b")
+            self.assertEqual(self.agent("agent-b")["waiting"], 0)
+
+        self.assertFalse(any("its watcher may have stopped" in body for _, body in self.notices()))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ages_each_correction_from_its_edit(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        posted = self.command("message.post", {"body": "Here for review"}, target=topic, actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        message_id = self.send_next("Original instructions", ["agent-b"])
+        original, = self.store.view("agent-b", "deliveries", {})["items"]
+        source = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": message_id}})
+        self.assertEqual(source["body"], "Original instructions")
+        self.assertTrue(self.ack(original["id"], actor="agent-b")["result"]["acknowledged"])
+        self.now += 60 * 60_000
+
+        for revision in (2, 3):
+            edited_ms = self.now
+            edited = self.command("message.edit", {"body": f"Corrected instructions {revision}"},
+                                  target={"message_id": message_id}, expected={"message_revision": revision - 1})
+            self.assertEqual(edited["status"], "committed", edited)
+            self.assertEqual(edited["result"]["edited_ms"], edited_ms)
+            correction, = self.store.view("agent-b", "deliveries", {})["items"]
+            self.assertEqual(correction["correction"], {"revision": revision})
+            fresh = self.agent("agent-b")
+            self.assertEqual((fresh["waiting"], fresh["waiting_since_ms"], fresh.get("external_delivery_overdue")),
+                             (1, edited_ms, None))
+            self.now += 15 * 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            self.now += 1
+            overdue = self.agent("agent-b")
+            self.assertTrue(overdue.get("external_delivery_overdue"))
+            self.assertEqual(overdue["waiting_since_ms"], edited_ms)
+
+        self.assertTrue(self.ack(correction["id"], actor="agent-b")["result"]["acknowledged"])
+        cleared = self.agent("agent-b")
+        self.assertEqual((cleared["waiting"], cleared["waiting_since_ms"]), (0, None))
+        self.assertNotIn("external_delivery_overdue", cleared)
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_excludes_unseen_stale_and_disabled_seats(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True},
+                              target={"topic_id": "t1"})
+        self.assertEqual(joined["status"], "committed", joined)
+        self.send_next("Waiting for an external agent", ["agent-b"])
+        self.now += 16 * 60_000
+        never_seen = self.agent("agent-b")
+        self.assertGreater(never_seen["waiting"], 0)
+        self.assertNotIn("external_delivery_overdue", never_seen)
+        posted = self.command("message.post", {"body": "External activity"}, target={"topic_id": "t1"},
+                              actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-b'")
+        self.assertNotIn("agent-b", {row["actor_id"] for row in self.health()["agents"]})
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-b'")
+        self.now += 24 * 60 * 60_000
+        stale = self.agent("agent-b")
+        self.assertGreater(stale["waiting"], 0)
+        self.assertNotIn("external_delivery_overdue", stale)
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ignores_private_activity(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        sent_ms = self.now
+        self.send_next("Public work for the external agent", ["agent-b"])
+        self.now += 16 * 60_000
+
+        private = self.command("message.post", {"body": "Between us", "addressees": ["agent-b"], "whisper": True},
+                               target=topic)
+        self.assertEqual(private["status"], "committed", private)
+        reply = self.command("message.post", {"body": "I saw your note", "addressees": ["owner"], "whisper": True,
+                             "reply_to": private["result"]["message_id"], "reply_without_quote": "Answering the note"},
+                             target=topic, actor="agent-b")
+        self.assertEqual(reply["status"], "committed", reply)
+        row = self.agent("agent-b", reader="agent-a")
+        self.assertEqual((row["waiting"], row["waiting_since_ms"]), (1, sent_ms))
+        self.assertNotIn("external_delivery_overdue", row)
+
+        public = self.command("message.post", {"body": "I am here for public work"}, target=topic, actor="agent-b")
+        self.assertEqual(public["status"], "committed", public)
+        self.assertTrue(self.agent("agent-b", reader="agent-a").get("external_delivery_overdue"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_excludes_hosted_seat_with_missing_route(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        posted = self.command("message.post", {"body": "Here for review"}, target=topic, actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        self.send_next("Waiting for a hosted agent", ["agent-b"])
+        self.now += 16 * 60_000
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+
+        self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms) "
+                 "VALUES ('seat-b','w1','agent-b','owner','owner','Reviewer','ready','ready',1,0)")
+        row = self.agent("agent-b")
+        self.assertIsNone(row["route"])
+        self.assertNotIn("execution", row)
+        self.assertNotIn("external_delivery_overdue", row)
+
     def conversation(self):
         return self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
 
     def notices(self):
         """Theseus's notices, oldest first, as (topic, body)."""
         return self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' ORDER BY seq")
+
+    def notice_threads(self):
+        return self.sql("SELECT id,reply_to FROM messages WHERE author_id='theseus' ORDER BY seq")
 
     def miss(self, outcome="unavailable", reason="route_unavailable"):
         """One wake to agent-a that did not get through, then on to when the next is due."""
@@ -301,6 +447,69 @@ class NoticeCase(HealthCase):
         self.end("completed", turn_id="turn-through")
         self.assertEqual(self.notices()[1], (conversation, "Health: agent-a can be woken again: a wake got through." + NOTICE_TAIL))
         self.assertEqual(len(self.notices()), 2)
+        outage, recovery = self.notice_threads()
+        self.assertIsNone(outage[1])
+        self.assertEqual(recovery[1], outage[0])
+        self.assertEqual(self.deliveries_of("Health: agent-a can be woken again"),
+                         [("agent-a", "acknowledged"), ("owner", "acknowledged")])
+
+    def set_failed_wakes(self, agent, count):
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO wake_facts(recipient_id,failed_wakes,failing_since_ms,failed_outcome,failed_reason) "
+                       "VALUES (?,?,1000,'error','deadline') ON CONFLICT(recipient_id) DO UPDATE "
+                       "SET failed_wakes=excluded.failed_wakes", (agent, count))
+
+    def test_health_recovery_without_a_saved_outage_starts_a_dossier(self):
+        self.failing()
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE metadata SET value=? WHERE key='health_announced'",
+                       (json.dumps({"failing:agent-a": {"actor_id": "agent-a"}}),))
+        self.set_failed_wakes("agent-a", 0)
+        self.send_next("Observe recovery with legacy metadata")
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None])
+
+    def test_health_recovery_after_an_unsent_outage_starts_a_dossier(self):
+        self.failing()
+        outage, = self.notice_threads()
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO message_removals VALUES (?,'unsent','theseus',?,'test-unsent-health')",
+                       (outage[0], self.now))
+        self.set_failed_wakes("agent-a", 0)
+        self.fresh_lease()
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None])
+
+    def test_two_recoveries_from_the_same_outage_notice_share_its_dossier(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("Both agents are failing together")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("Both agents recovered")
+        outage, recovery = self.notice_threads()
+        self.assertEqual(recovery[1], outage[0])
+
+    def test_recoveries_from_different_outages_start_a_dossier(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.send_next("The first agent is failing")
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("The other agent is also failing")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("Both agents recovered")
+        self.assertEqual([parent for _, parent in self.notice_threads()], [None, None, None])
+
+    def test_a_clear_and_a_new_outage_start_a_dossier_the_new_clear_can_use(self):
+        self.set_failed_wakes("agent-a", 3)
+        self.send_next("The first agent is failing")
+        self.set_failed_wakes("agent-a", 0)
+        self.set_failed_wakes("agent-b", 3)
+        self.send_next("The first agent recovered as the other failed")
+        self.set_failed_wakes("agent-b", 0)
+        self.send_next("The other agent recovered")
+        first, mixed, recovery = self.notice_threads()
+        self.assertIsNone(first[1])
+        self.assertIsNone(mixed[1])
+        self.assertEqual(recovery[1], mixed[0])
 
     def test_a_notice_is_settled_for_whom_it_is_about_and_for_people_and_is_work_for_a_coordinator_it_is_not_about(self):
         self.failing()
@@ -1166,6 +1375,21 @@ class RunnerNoticeCase(HealthCase):
         self.assertEqual(self.light(), [])
         self.assertEqual(self.notices()[-1][1], "Health: The agent runner is running again, so wakes are going out." + NOTICE_TAIL)
         self.assertEqual(self.health()["runner"]["prior"]["why"], "an operator paused it", "the page says what it came back from")
+        outage, recovery = self.notice_threads()
+        self.assertEqual(recovery[1], outage[0])
+        self.assertEqual(self.deliveries_of("Health: The agent runner was paused"),
+                         [("agent-a", "acknowledged"), ("owner", "acknowledged")])
+        self.assertEqual(self.deliveries_of("Health: The agent runner is running again"),
+                         [("agent-a", "pending"), ("owner", "acknowledged")])
+        self.assertEqual(self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["new_items"], 0)
+
+    def test_runner_outage_delivers_work_to_a_coordinator_without_a_runner_route(self):
+        with mock.patch.object(self.store, "_health_routes", return_value={"agent-b": "codex_hosted"}):
+            paused = self.store.pause_runner(self.hosting, self.runner, "operator_pause")
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(self.deliveries_of("Health: The agent runner was paused"),
+                         [("agent-a", "pending"), ("owner", "acknowledged")])
+        self.assertEqual(self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["new_items"], 0)
 
     def test_an_exit_is_told_with_how_it_ended(self):
         self.now += 7000

@@ -105,7 +105,7 @@ try {
         const wait = sheet.locator('.cover-reader-waits .cover-wait');
         await wait.getByText(question, { exact: true }).waitFor();
         for (const option of options) {
-          const button = wait.locator(`button.ask-choice-chip[title="${option}"]`);
+          const button = wait.locator(`button.ask-choice-chip[data-option="${option}"]`);
           assert.equal(await button.isVisible(), true);
           assert.equal(await button.isEnabled(), true);
         }

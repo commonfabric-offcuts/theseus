@@ -8,7 +8,7 @@ import threading
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_health_light
-from . import delivery
+from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
 
@@ -129,6 +129,7 @@ class LiveFeed:
 
     def _read_seq(self):
         from .owner_wait_notices import DUE_KEY as owner_wait_due_key
+        from .wiki_dossiers import DONE_NOTICE_DUE
 
         # A write event arrives while its writer still holds the lock; this
         # read waits for the commit to finish rather than see the old number.
@@ -138,22 +139,22 @@ class LiveFeed:
         # read-only connection in the same process holds a shared lock. And it
         # may still write: if another process died mid-commit, the first reader
         # rolls its journal back, and does so with the store's full sync.
-        db, _ = _connect(self.db_path, LOCK_WAIT_MS)
+        db, _ = request_trace.connect(_connect, 'live/commit_sequence', self.db_path, LOCK_WAIT_MS)
         try:
             db.execute("PRAGMA query_only=ON")
             # One statement, so the number and what is red with it are one snapshot.
             outcome_key = 'outcome_list:' + (self.actor or '')
             read_key = 'browser_read_seq:' + (self.actor or '')
             values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
-                                     "('commit_seq','health_due','health_light',?,?,?)",
-                                     (outcome_key, read_key, owner_wait_due_key)))
+                                     "('commit_seq','health_due','health_light',?,?,?,?)",
+                                     (outcome_key, read_key, owner_wait_due_key, DONE_NOTICE_DUE)))
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
         row = values.get("commit_seq")
         if not isinstance(row, str) or not row.isascii() or not row.isdigit():
             raise ValueError("commit_seq is unreadable")
-        moments = (values.get("health_due"), values.get(owner_wait_due_key))
+        moments = (values.get("health_due"), values.get(owner_wait_due_key), values.get(DONE_NOTICE_DUE))
         due = min((int(moment) for moment in moments
                    if isinstance(moment, str) and moment.isascii() and moment.isdigit()), default=None)
         seq = int(row)
@@ -183,7 +184,7 @@ class LiveFeed:
         reason = "stopped"
         try:
             # The watch is open before this first read, so no commit falls between them.
-            dirty, due = True, None
+            dirty, due, retry_at = True, None, None
             while True:
                 if dirty:
                     read = self._settled_seq()
@@ -198,7 +199,9 @@ class LiveFeed:
                         break
                     if self.health_due is None or due == self.due_told:
                         due = None
-                result = self.watch.wait(self._until(due))
+                    retry_at = None
+                wake_at = retry_at if retry_at is not None else due
+                result = self.watch.wait(self._until(wake_at))
                 if self.stop_read in result["readable"]:
                     break
                 if self.watch.companion_moved:
@@ -208,13 +211,14 @@ class LiveFeed:
                 if exited:
                     self.runner_pid = None
                 dirty = result["dirty"] or exited
-                if not dirty and due is not None and delivery._now_ms() >= due:
+                if not dirty and wake_at is not None and delivery._now_ms() >= wake_at:
+                    retry_at = None
                     told = self._due_came(due)
                     if told is False:
                         break
-                    # Told, or Core could not be told: either way the read after
-                    # the next commit decides (an act moves the moment on).
-                    if told != "early":
+                    if told == "untold":
+                        retry_at = delivery._now_ms() + 1000
+                    elif told != "early":
                         due = None
         except WatchError:
             reason = "database_moved"

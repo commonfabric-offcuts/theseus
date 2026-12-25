@@ -54,8 +54,9 @@ export class DeckPage {
   // read(name, args): a view's answer. send(kind, target, args, expected, operation_id): a command's receipt.
   // header: the page's {eyebrow, title, description}. place(scope): {href, title} of the topic or outcome the page is in.
   // askIn(scope): where a card's ask goes, {topicId, agents}, or null when there is nowhere.
-  // shortKeys: the lines of keys in their short form, the long form their tooltip.
-  constructor({ host, header, item, read, send, place, askIn, shortKeys = false, interactiveHTML = false, doc = globalThis.document, idSuffix = '' }) {
+  // shortKeys: show the short form of the shortcut line.
+  constructor({ host, header, item, read, send, place, askIn, shortKeys = false,
+    interactiveHTML = false, doc = globalThis.document, idSuffix = '' }) {
     Object.assign(this, { host, header, item, read, send, place, askIn, doc, interactiveHTML });
     // The listeners on the document go with the page when it closes (close()).
     this.listening = new AbortController();
@@ -67,7 +68,7 @@ export class DeckPage {
     // held: a refusal stopped saving until Try again. notebook: the Notebook's version when the page was read.
     // room: where an ask goes. talks: each stack's {replies, unread}, by its first message. asking: the ask being written.
     Object.assign(this, { base: null, source: null, notebook: null, acts: [], undos: [], sending: null, owed: false, held: false,
-      readOnly: false, deck: parseDeck(''), picked: 0, editing: null, room: null, roomConfirmed: false, talks: new Map(), asking: null, drafts: new Map(),
+      readOnly: false, deck: parseDeck(''), picked: 0, editing: null, room: null, roomConfirmed: false, roomScope: null, headerScope: null, talks: new Map(), asking: null, drafts: new Map(),
       // keyed: a key is acting (show).
       keyed: false });
     // The cards selected together, by index, the picked card among them; and where a ⇧ selection began, with
@@ -86,13 +87,13 @@ export class DeckPage {
     const button = (label, act) => { const node = this.node('button', '', label); node.type = 'button'; node.onclick = () => { act(); if (!this.editing) this.show(true); }; return node; };
     this.editButton = button('Edit', () => (this.editing ? this.finish() : this.edit()));
     this.bar = this.node('div', 'deck-bar');
-    this.bar.append(this.count, this.editButton, button('New card', () => this.start()), button('Undo', () => this.undo()));
+    this.undoButton = button('Undo', () => this.undo());
+    this.bar.append(this.count, this.editButton, button('New card', () => this.start()), this.undoButton);
     // The lines of keys for the cards, for a card being written and for an ask stand in one place, all but the one
     // that applies hidden, so the line keeps the height of the longest and the cards below it stay where they are.
     this.keys = this.node('p', 'deck-keys muted');
     this.keyLines = [KEYS, WRITING_KEYS, ASKING_KEYS].map((words, i) => {
       const line = this.node('span', '', shortKeys ? SHORT_KEYS[i] : words);
-      if (shortKeys) line.title = words;
       return line;
     });
     this.keys.append(...this.keyLines);
@@ -140,18 +141,22 @@ export class DeckPage {
     try {
       let notebook = null;
       if (this.source) {
-        if (!this.room?.agents.length) await this.readRoom();
+        this.syncRoomScope();
+        if (this.needsRoom()) await this.readRoom();
         notebook = (await this.read('memory_items', { owner_scope: this.source.owner_scope, limit: 1 })).relevant_versions.notebook;
         if (notebook === this.notebook) { await this.loadTalks(); return this.resume(); }
       }
       const source = await this.read('memory_current', { item_id: this.item });
       if (this.sending) { this.owed = true; return true; }
       const first = !this.source;
-      Object.assign(this, { source, notebook });
+      Object.assign(this, { source, notebook: source.relevant_versions?.notebook ?? notebook });
+      this.syncRoomScope();
       if (source.source_ref.revision !== this.base?.revision) this.rebase({ revision: source.source_ref.revision, body: source.body ?? '' });
       if (first) {
         const at = typeof this.recalled?.text === 'string' ? findCard(this.deck, this.recalled.text, this.recalled.at) : -1;
         if (at >= 0 && at !== this.picked) this.pick(at);
+        await this.paintHeader();
+      } else if (this.headerOutdated()) {
         await this.paintHeader();
       }
       await this.loadTalks();
@@ -184,29 +189,73 @@ export class DeckPage {
     if (this.header.description) this.header.description.textContent = this.described();
   }
 
+  ownerScope() { return this.source?.owner_scope ?? null; }
+
+  headerOutdated() {
+    const scope = this.ownerScope();
+    return Boolean(scope) && (!this.headerScope || this.headerScope.kind !== scope.kind || this.headerScope.id !== scope.id);
+  }
+
   async paintHeader() {
+    const scope = this.ownerScope();
+    if (!scope) return;
     const { eyebrow, title, description } = this.header;
-    title.textContent = this.source.title || 'Notebook page';
+    if (this.titleControl) this.paintTitle();
+    else if (!this.renameSeen) title.textContent = (this.writing?.value?.title ?? this.source?.title) || 'Notebook page';
     description.textContent = this.described();
-    const place = await this.place(this.source.owner_scope), back = this.node('a', '', `← ${place.title}`);
+    const place = await this.place(scope);
+    if (this.listening.signal.aborted) return;
+    const current = this.ownerScope();
+    if (!current || current.kind !== scope.kind || current.id !== scope.id) return;
+    const back = this.node('a', '', `← ${place.title}`);
     back.href = place.href;
     eyebrow.replaceChildren(back);
+    this.headerScope = { kind: scope.kind, id: scope.id };
     await this.readRoom();
   }
 
   // An unavailable room is retried by the next followed commit or header paint.
-  // Share overlapping reads; failure stays quiet and keeps a previously known room.
+  // Once confirmed (including an agentless topic), unrelated commits do not re-read it.
+  // Share overlapping reads for the same scope; moving scopes drops the old room at once.
+  syncRoomScope() {
+    const scope = this.ownerScope();
+    if (this.roomScope && (!scope || this.roomScope.kind !== scope.kind || this.roomScope.id !== scope.id)) {
+      this.room = null;
+      this.roomConfirmed = false;
+      this.roomScope = null;
+    }
+  }
+
+  needsRoom() {
+    this.syncRoomScope();
+    const scope = this.ownerScope();
+    return Boolean(scope) && (!this.roomConfirmed || (!this.room && scope.kind === 'topic'));
+  }
+
   readRoom() {
-    if (this.listening.signal.aborted || !this.source) return;
-    if (this.roomReading) return this.roomReading;
-    const scope = {...this.source.owner_scope};
-    this.roomReading = Promise.resolve().then(() => this.askIn?.(scope)).then(room => {
-      if (this.listening.signal.aborted || this.source?.owner_scope.kind !== scope.kind || this.source?.owner_scope.id !== scope.id) return;
+    const current = this.ownerScope();
+    if (this.listening.signal.aborted || !current) return;
+    this.syncRoomScope();
+    const scope = { kind: current.kind, id: current.id };
+    if (this.roomReading && this.roomReadingScope?.kind === scope.kind && this.roomReadingScope?.id === scope.id) {
+      return this.roomReading;
+    }
+    this.roomReadingScope = scope;
+    const reading = Promise.resolve().then(() => this.askIn?.(scope)).then(room => {
+      const latest = this.ownerScope();
+      if (this.listening.signal.aborted || latest?.kind !== scope.kind || latest?.id !== scope.id) return;
       this.room = room ?? null;
       this.roomConfirmed = true;
+      this.roomScope = scope;
       this.paint();
-    }, () => {}).finally(() => { this.roomReading = null; });
-    return this.roomReading;
+    }, () => {}).finally(() => {
+      if (this.roomReading === reading) {
+        this.roomReading = null;
+        this.roomReadingScope = null;
+      }
+    });
+    this.roomReading = reading;
+    return reading;
   }
 
   // How many replies each card's stack has, and how many of them wait unread
@@ -366,7 +415,7 @@ export class DeckPage {
   // Escape belongs to the focused editor, Ask, or card selection before it
   // belongs to the sheet that hosts the deck.
   escapeAction(target) {
-    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control]')) return null;
+    if (this.host.hidden || target?.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return null;
     let action;
     if (this.editing) {
       if (target !== this.editing.field) return null;
@@ -394,7 +443,7 @@ export class DeckPage {
   // and keyCode 229.
   key(event) {
     if (this.host.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (event.target.closest?.('.fence-copy, [data-card-image-control]')) return;
+    if (event.target.closest?.('.fence-copy, .inline-code-copy, [data-card-image-control], [data-deck-read-control]')) return;
     const command = event.metaKey || event.ctrlKey, up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
     if (event.key === 'Escape' && this.handleEscape(event.target, !command && !event.altKey)) {
       event.preventDefault();
@@ -408,6 +457,9 @@ export class DeckPage {
     if (this.editing) {
       const field = this.editing.field, plain = !command && !event.shiftKey && !event.altKey;
       if (event.target !== field) return;
+      // The grid handles cell navigation. At either edge Tab belongs to
+      // browser focus, so it must never reach the card's indentation keys.
+      if (event.key === 'Tab' && !command && !event.altKey && field.inTableCell) return;
       const collapsed = field.selectionStart === field.selectionEnd, end = field.selectionEnd === field.value.length;
       if (event.key === 'Tab' && !command && !event.altKey && collapsed && (field.selectionStart === 0 || end)) {
         event.preventDefault();
@@ -564,7 +616,6 @@ export class DeckPage {
     button.type = 'button';
     button.tabIndex = -1;
     button.setAttribute('aria-label', 'Cards under this one');
-    button.title = 'Cards under this one';
     button.setAttribute('aria-expanded', String(!this.folded.has(this.deck.cards[index].title)));
     button.append(mark(this.doc, CHEVRON));
     // While a card is being written, a click here finishes it and folds nothing.
@@ -681,11 +732,12 @@ export class DeckPage {
     const card = this.deck.cards[this.picked], last = !card ? -1 : above ? this.picked - 1 : groupEnd(this.deck.cards, this.picked) - 1;
     this.open({ text: '', after: last >= 0 ? cardText(this.deck.cards[last]) : null, depth: card?.depth ?? 0, near: last, fresh: true });
   }
+  editorField() { return this.node('textarea', 'deck-editor'); }
   open(editing) {
     const putBack = !this.keyed ? this.holdPage() : () => {};
     if (this.editing) this.finish();
     this.selected = new Set(); this.anchor = null;
-    const field = this.node('textarea', 'deck-editor');
+    const field = this.editorField();
     field.rows = 1;
     field.setAttribute('autocomplete', 'off');
     field.value = editing.shown ?? editing.text;
@@ -931,7 +983,7 @@ export class DeckPage {
     const chatWhy=this.readOnly?'You cannot write this Notebook page.':
       this.drafted()?'Clear Draft to ask an agent about this card.':
       this.asking?'Finish or cancel the current question first.':
-      !this.room?.agents.length?(!this.room&&!this.roomConfirmed?'Who can be asked is not confirmed yet.':this.source?.owner_scope?.kind==='workspace'
+      !this.room?.agents.length?(!this.room&&!this.roomConfirmed?'Who can be asked is not confirmed yet.':this.ownerScope()?.kind==='workspace'
         ?'No agent in this outcome’s Conversation yet':'No agent in this topic yet'):'';
     const writable=()=>this.cardAt(ref)>=0&&this.cardWritable();
     const current=cardDetails(this.deck.cards[at].words).color??null;
@@ -1014,7 +1066,7 @@ export class DeckPage {
   }
   cardOverflow(index) {
     const more=this.node('button','deck-bubble deck-menu','⋯');more.type='button';more.tabIndex=0;
-    more.title='This card';more.setAttribute('aria-label','This card');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-keyshortcuts','ContextMenu Shift+F10');
+    more.setAttribute('aria-label','This card');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-keyshortcuts','ContextMenu Shift+F10');
     more.addEventListener('click',event=>{event.stopPropagation();this.openCardMenu(index,more);});
     return more;
   }
@@ -1026,7 +1078,6 @@ export class DeckPage {
       link.href = routeHref({ kind: 'topic', id: topicId, message: messageId });
       link.tabIndex = -1;
       link.setAttribute('aria-label', !talk ? 'Reply stack' : talk.replies ? `Reply stack: ${talk.replies === 1 ? '1 reply' : `${talk.replies} replies`}${talk.unread ? `, ${talk.unread} not read` : ''}` : 'Reply stack: asked, no reply yet');
-      link.title = link.getAttribute('aria-label');
       link.classList.toggle('deck-unread', Boolean(talk?.unread));
       link.addEventListener('click', event => event.stopPropagation());
       holder.append(link);
@@ -1137,7 +1188,7 @@ export class DeckPage {
       this.picture(figure, image);
       if (editing) {
         const remove = this.node('button', 'deck-image-remove', '×'), words = `Remove the image ${image.name || 'Image'} from this card`;
-        remove.type = 'button'; remove.title = words; remove.setAttribute('aria-label', words);
+        remove.type = 'button'; remove.setAttribute('aria-label', words);
         remove.addEventListener('mousedown', event => event.preventDefault());
         remove.addEventListener('click', event => { event.stopPropagation(); this.unpicture(editing, image); });
         figure.append(remove);
@@ -1186,7 +1237,8 @@ export class DeckPage {
     const disclosureFocus=this.disclosure?.focused();
     this.disclosure?.begin(cards);
     this.opening.hidden = !/\S/.test(opening);
-    if (!this.opening.hidden) formatWords(this.opening, opening.trim(), { copyFences: true, interactiveHTML: this.interactiveHTML });
+    if (!this.opening.hidden) formatWords(this.opening, opening.trim(),
+      { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML });
     // A card under a folded one is drawn hidden, so the rows stand where their cards do.
     const { shown, parents } = this.layout();
     while (!shown[this.picked] && parents[this.picked] >= 0) this.picked = parents[this.picked];
@@ -1199,15 +1251,18 @@ export class DeckPage {
       row.hidden = !shown[index];
       row.style.setProperty('--depth', String(card.depth));
       if (parents[index] >= 0) row.append(this.node('p', 'deck-under muted', cards[parents[index]].title || 'Untitled'));
-      const shownWords = formatWords(this.node('div', 'deck-words'), words, { copyFences: true, interactiveHTML: this.interactiveHTML });
+      const shownWords = formatWords(this.node('div', 'deck-words'), words,
+        { copyFences: true, editableCode: !this.readOnly, interactiveHTML: this.interactiveHTML });
       row.append(title, shownWords, ...(images.length ? [this.pictures(images)] : []), this.bubbles(index, stacks));
       this.disclosure?.attach(row,shownWords,index);
       // A click opens the card in its box with the cursor where it fell. ⌘-click and ⇧-click select, never selecting
       // the page's text, and finish a card being written first, so a click and then a ⌘-click select both cards. A
       // link or a button keeps its own click, and words a drag selected stay selected.
-      const selecting = event => (event.metaKey || event.ctrlKey || event.shiftKey) && !event.target.closest('a, button');
+      const selecting = event => (event.metaKey || event.ctrlKey || event.shiftKey) &&
+        !event.target.closest('a, button, [data-deck-read-control]');
       row.addEventListener('mousedown', event => { if (selecting(event)) event.preventDefault(); });
       row.addEventListener('click', event => {
+        if (event.target.closest('[data-deck-read-control]')) return;
         const text = cardText(card), writing = Boolean(this.editing);
         if (!selecting(event) && !event.target.closest('a, button') && this.doc.getSelection()?.isCollapsed !== false) {
           this.editAt(text, index, this.placeOf(event, card, words, title, shownWords));
@@ -1243,6 +1298,7 @@ export class DeckPage {
       const chevron = parent ? this.node('span', 'deck-title deck-chevron') : null;
       if (chevron) { chevron.append(this.foldButton(at)); holder.append(chevron); }
       holder.append(editing.field);
+      if (editing.bar) holder.append(editing.bar);
       if (!editing.fresh && at >= 0) holder.append(this.editingControls(at));
       if (editing.images?.length) holder.append(this.pictures(editing.images.map(line => cardImages(line).images[0]), editing));
       holder.addEventListener('mousedown', event => { if (event.target === holder) event.preventDefault(); });
@@ -1261,6 +1317,9 @@ export class DeckPage {
     this.list.classList.toggle('deck-editing', Boolean(editing || asking));
     this.keyLines.forEach((line, i) => { line.style.visibility = i === (asking ? 2 : editing ? 1 : 0) ? '' : 'hidden'; });
     this.editButton.textContent = editing ? 'Done' : 'Edit';
+    // The rendered editor has its own Done and writing history.
+    this.editButton.hidden = Boolean(editing?.field.applySourceEdit);
+    if (this.undoButton) this.undoButton.hidden = this.editButton.hidden;
     this.mark();
     if (editing) {
       if (refocus) {

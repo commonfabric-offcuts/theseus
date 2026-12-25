@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Element, matches } from './fixtures/mini_dom.mjs';
 import { Shell, Places, movesInPlace, hasRails, servedBuild } from '../web/in-place-navigation.mjs';
-import { TopicNavigation, routeHref } from '../web/topic-navigation.mjs';
+import { TopicNavigation, routeHref, routeKey, topicWikiTarget } from '../web/topic-navigation.mjs';
 import { resolveTopicLink } from '../web/topic-link-route.mjs';
 import { Api } from '../web/api.mjs';
 
@@ -155,6 +155,169 @@ test('901 registered Notebook writing guard refuses in-place departure and keeps
   assert.equal(f.loaded.length, 1);
 });
 
+test('a second Wiki Back owns history when the first view finishes loading', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier, beacon]) f.shell.rememberTopicView(route);
+  const pierRead = held(), homeRead = held();
+  f.shell.page.open = async route => {
+    if (route.wikiPage) await pierRead.promise;
+    else await homeRead.promise;
+    f.shell.rememberTopicView(route);
+  };
+
+  const first = f.pop(routeHref(pier), 2);
+  await turn();
+  const second = f.pop(routeHref(home), 1);
+  pierRead.resolve();
+  await first;
+  assert.equal(f.shell.popping?.to, 1);
+  homeRead.resolve();
+  await second;
+  assert.equal(f.shell.at, routeKey(home));
+  assert.equal(f.shell.placeOfRun, 1);
+  assert.deepEqual(f.win.history.entries, [home, pier, beacon].map(routeHref));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('Forward to the shown Wiki page supersedes the pending Back read', async () => {
+  const f = fixture();
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [pier, beacon]) f.shell.rememberTopicView(route);
+  const read = held(), arrivals = [];
+  let generation = 0, shown = beacon;
+  f.shell.page.open = async route => {
+    const mine = ++generation;
+    arrivals.push(route);
+    if (route.wikiPage === pier.wikiPage) await read.promise;
+    if (mine === generation) {
+      shown = route;
+      f.shell.rememberTopicView(route);
+    }
+  };
+
+  const back = f.pop(routeHref(pier), 1);
+  await turn();
+  await f.pop(routeHref(beacon), 2);
+  read.resolve();
+  await back;
+  assert.deepEqual(arrivals, [pier, beacon]);
+  assert.deepEqual(shown, beacon);
+  assert.equal(f.shell.popping, null);
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('a Contents choice takes the address while an earlier Back read is held', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held();
+  f.shell.page.open = async () => { await read.promise; };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  f.shell.rememberTopicView(beacon, { explicit: true });
+  read.resolve();
+  await back;
+  assert.equal(f.shell.at, routeKey(beacon));
+  assert.equal(f.win.history.entries.at(-1), routeHref(beacon));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('an outline Feed choice during Back is an explicit move', async () => {
+  const f = fixture();
+  const feed = { kind: 'topic', id: 't1' };
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held(), contexts = [];
+  f.shell.page.open = async (route, _title, { popped = false } = {}) => {
+    contexts.push(popped);
+    if (route.wiki) await read.promise;
+    else f.shell.rememberTopicView(feed, { explicit: !popped });
+  };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  await f.shell.open(feed, 'Feed');
+  read.resolve();
+  await back;
+  assert.deepEqual(contexts, [true, false]);
+  assert.equal(f.shell.at, routeKey(feed));
+  assert.equal(f.win.history.entries.at(-1), routeHref(feed));
+  assert.deepEqual(f.win.history.went, []);
+});
+
+test('an explicit Wiki choice waits for an already requested history restoration', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const read = held();
+  f.shell.page.open = async () => { await read.promise; };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  read.resolve();
+  await back;
+  assert.equal(f.shell.places.restoring, 2);
+  let remembered = false;
+  f.shell.rememberTopicView(beacon, { explicit: true, remembered: () => { remembered = true; } });
+  assert.equal(f.shell.at, routeKey(pier));
+  assert.equal(remembered, false);
+  await f.pop(routeHref(pier), 2);
+  assert.equal(f.shell.at, routeKey(beacon));
+  assert.equal(f.shell.placeOfRun, 3);
+  assert.equal(f.win.history.entries.at(-1), routeHref(beacon));
+  assert.deepEqual(f.win.history.went, [1]);
+  assert.equal(remembered, true);
+});
+
+test('a newer destination can replace a Wiki choice waiting for history restoration', async () => {
+  const f = fixture();
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  const beacon = topicWikiTarget('t1', 'wiki-harbor', 'kp-beacon');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  f.shell.page.open = async () => false;
+  await f.pop(routeHref(home), 1);
+  let current = true;
+  f.shell.rememberTopicView(beacon, { explicit: true, current: () => current });
+  current = false;
+  await f.pop(routeHref(pier), 2);
+  assert.equal(f.shell.at, routeKey(pier));
+  assert.equal(f.win.history.entries.at(-1), routeHref(pier));
+  assert.deepEqual(f.win.history.went, [1]);
+});
+
+test('a new view press works while a completed Wiki Back finishes reading', async () => {
+  const f = fixture();
+  const feed = { kind: 'topic', id: 't1' };
+  const home = topicWikiTarget('t1', 'wiki-harbor');
+  const pier = topicWikiTarget('t1', 'wiki-harbor', 'kp-pier');
+  for (const route of [home, pier]) f.shell.rememberTopicView(route);
+  const sections = held();
+  f.shell.page.open = async route => {
+    f.shell.rememberTopicView(route);
+    await sections.promise;
+  };
+
+  const back = f.pop(routeHref(home), 1);
+  await turn();
+  f.shell.rememberTopicView(feed);
+  sections.resolve();
+  await back;
+  assert.equal(f.shell.at, routeKey(feed));
+  assert.equal(f.win.history.entries.at(-1), routeHref(feed));
+  assert.deepEqual(f.win.history.went, []);
+});
+
 test('901 writing becoming held during the build read refuses and a refused Back restores its history place', async () => {
   const answer = held(), f = fixture({ route: { kind: 'workspace', id: 'w' }, served: () => answer.promise });
   await f.shell.open({ kind: 'root' });
@@ -218,6 +381,174 @@ test('449 source reads resume when an authored opening has to wait for the build
 });
 
 
+
+const ordinaryOpeningBootstrap = {
+  build: 'A', instance_id: 'instance', actor: 'reader',
+  authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+  transport: { read_admission: {
+    version: 1, header: 'X-AIM-Read-Class',
+    foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+    background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+  } },
+};
+
+test('1752 a newer ordinary switch starts before its superseded opening answers', { timeout: 5000 }, async t => {
+  const oldRead = held(), first = held(), second = held();
+  const skipped = 't-' + 'b'.repeat(32), latest = 't-' + 'c'.repeat(32);
+  const bootstrap = ordinaryOpeningBootstrap;
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/bootstrap') return Response.json(bootstrap);
+    const { name, args } = JSON.parse(options.body);
+    assert.equal(name, 'topic_opening');
+    reads.push(args.topic_id);
+    if (args.topic_id === skipped) {
+      first.resolve();
+      await oldRead.promise;
+      return expiredOpeningSession();
+    } else {
+      assert.equal(args.topic_id, latest);
+      second.resolve();
+    }
+    return Response.json({ instance_id: bootstrap.instance_id, error: { code: 'UNKNOWN_VIEW' } });
+  });
+  const f = fixture({ served: async () => 'A' });
+  f.doc.body.dataset.ready = 'yes';
+  Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+  const route = id => ({ kind: 'topic', id });
+  const ready = held();
+  let fences = 0;
+  f.shell.page.sessionRefused = () => { fences++; };
+  f.shell.follow({ ready: handles => { if (handles.route.id === latest) ready.resolve(); } });
+  try {
+    assert.equal(await f.shell.open(route(skipped), 'Skipped'), true);
+    await first.promise;
+    await turn();
+    assert.equal(f.shell.route().id, 't1');
+    assert.equal(f.doc.getElementById('main'), f.main);
+    assert.equal(f.doc.body.dataset.ready, 'yes');
+    const choosing = f.shell.open(route(latest), 'Latest');
+    await second.promise;
+    await choosing;
+    oldRead.resolve();
+    await ready.promise;
+    assert.equal(fences, 0, 'a reply for the superseded request does not fence the latest move');
+    assert.deepEqual(reads, [skipped, latest]);
+    assert.deepEqual(f.win.history.entries, [routeHref(route(latest))]);
+    assert.equal(f.retired.length, 1);
+  } finally {
+    oldRead.resolve();
+  }
+});
+
+const expiredOpeningSession = () => Response.json({
+  error: { code: 'PERSON_SESSION_REQUIRED', message: 'The browser session ended.' },
+}, { status: 401 });
+
+for (const route of ['/api/bootstrap', '/api/view']) {
+  test(`1752 a session refusal from ${route} fences the source before the build or sibling read settles`, { timeout: 5000 }, async t => {
+    const build = held(), sibling = held(), reached = held();
+    const bootstrap = ordinaryOpeningBootstrap, target = { kind: 'topic', id: 't-' + 'e'.repeat(32) };
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async path => {
+      requests.push(path);
+      if (path === route) {
+        reached.resolve();
+        return expiredOpeningSession();
+      }
+      await sibling.promise;
+      return expiredOpeningSession();
+    });
+    const f = fixture({ served: () => build.promise });
+    Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+    let fences = 0;
+    f.shell.page.sessionRefused = () => { fences++; };
+    try {
+      assert.equal(await f.shell.open(target, 'Session ended'), true);
+      await reached.promise;
+      await new Promise(setImmediate);
+      assert.deepEqual(requests, ['/api/bootstrap', '/api/view']);
+      assert.equal(fences, 1);
+      assert.equal(f.shell.route().id, 't1');
+      assert.deepEqual(f.win.history.entries, []);
+      sibling.resolve();
+      await new Promise(setImmediate);
+      assert.equal(fences, 1);
+    } finally {
+      build.resolve(bootstrap.build);
+      sibling.resolve();
+    }
+  });
+}
+
+test('1752 a destination refusal cannot hide a changed bootstrap identity', { timeout: 5000 }, async t => {
+  const bootstrapAnswer = held(), refused = held();
+  const bootstrap = ordinaryOpeningBootstrap, target = { kind: 'topic', id: 't-' + 'e'.repeat(32) };
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === '/api/bootstrap') {
+      await bootstrapAnswer.promise;
+      return Response.json({ ...bootstrap, actor: 'another-reader' });
+    }
+    refused.resolve();
+    return Response.json({ error: { code: 'FORBIDDEN', message: 'The destination is unavailable.' } }, { status: 403 });
+  });
+  const f = fixture({ served: async () => bootstrap.build });
+  Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+  let fences = 0;
+  f.shell.page.sessionRefused = () => { fences++; };
+  try {
+    assert.equal(await f.shell.open(target, 'Refused destination'), true);
+    await refused.promise;
+    await new Promise(setImmediate);
+    bootstrapAnswer.resolve();
+    await new Promise(setImmediate);
+    assert.equal(fences, 1);
+    assert.deepEqual(f.win.history.entries, []);
+    assert.ok(!f.events.some(([event]) => event === 'refused'));
+  } finally {
+    bootstrapAnswer.resolve();
+  }
+});
+
+test('1752 an ordinary switch retries its opening after reconnecting on the same build', { timeout: 5000 }, async t => {
+  const recovering = held(), settled = held();
+  const bootstrap = ordinaryOpeningBootstrap, target = { kind: 'topic', id: 't-' + 'd'.repeat(32) };
+  let recovered = false, builds = 0;
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/bootstrap') return Response.json(bootstrap);
+    const { name, args } = JSON.parse(options.body);
+    assert.equal(name, 'topic_opening');
+    assert.equal(args.topic_id, target.id);
+    reads.push(recovered);
+    return recovered
+      ? Response.json({ instance_id: bootstrap.instance_id, error: { code: 'UNKNOWN_VIEW' } })
+      : Response.json({ error: { code: 'REQUEST_UNCONFIRMED' } }, { status: 503 });
+  });
+  const f = fixture({ served: async () => {
+    if (++builds === 1) return undefined;
+    await recovering.promise;
+    recovered = true;
+    return bootstrap.build;
+  } });
+  f.doc.body.dataset.ready = 'yes';
+  Object.assign(f.shell.handles, { api: new Api('fixture-session'), bootstrap });
+  f.shell.page.refused = why => settled.resolve(why.message);
+  f.shell.follow({ ready: handles => { if (handles.route.id === target.id) settled.resolve(null); } });
+  try {
+    assert.equal(await f.shell.open(target, 'After recovery'), true);
+    await turn();
+    assert.deepEqual(reads, [false]);
+    assert.equal(f.doc.getElementById('main'), f.main);
+    assert.equal(f.doc.body.dataset.ready, 'yes');
+    recovering.resolve();
+    assert.equal(await settled.promise, null, "the current destination opens after reconnecting");
+    assert.deepEqual(reads, [false, true]);
+    assert.deepEqual(f.win.history.entries, [routeHref(target)]);
+  } finally {
+    recovering.resolve();
+  }
+});
 
 test('689 a newer authored press starts opening before the source refreshes queued by the first', { timeout: 5000 }, async t => {
   const build = held(), first = held(), second = held();

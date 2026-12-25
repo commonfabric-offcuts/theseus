@@ -10,6 +10,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engine = process.env.AIM_BROWSER ?? 'chromium', out = process.argv[2];
 const red = process.argv.includes('--red');
+const markDone = process.argv.includes('--mark-done');
 const count = process.argv.includes('--list') ? 20 : 1;
 const look = process.argv.includes('--paper') ? 'paper' : 'bookends';
 const theme = process.argv.includes('--dark') ? 'dark' : 'light';
@@ -27,7 +28,8 @@ await writeFile(out + '/source.json', JSON.stringify({
 }, null, 2));
 const load = () => Number(execFileSync('/usr/bin/uptime', { encoding: 'utf8' }).match(/load averages?:\s*([0-9.]+)/)?.[1]);
 assert.ok(load() < 12, 'one owned workload, load below12/18');
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  ...(markDone ? ['--other-person'] : [])]);
 const { control, exit, errors } = fixtureControl(fixture);
 const rows = [], cleanup = {}, owned = new Set(), fixtureOwned = new Set([fixture.pid]);
 const ps = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' })
@@ -49,6 +51,72 @@ const portClosed = address => new Promise(resolve => {
   const u = new URL(address), socket = net.createConnection({ host: u.hostname, port: +u.port });
   socket.once('connect', () => { socket.destroy(); resolve(false); }); socket.once('error', () => resolve(true));
 });
+
+async function checkMarkDone(page, row, { actor, agent }) {
+  const choiceLabel = 'Looks right · Mark done';
+  const question = text => ({ actor_id: actor, text, options: [choiceLabel, 'Keep open'], default: 'Keep open', reason: null, closes: 0 });
+  for (const opensOn of ['ask', 'other-writer']) {
+    const topic = 'mark-done-949-' + opensOn;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Checking Mark done' }] });
+    const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+    const post = async (key, body, fields, sender = agent) => {
+      const receipt = await control({ method: 'agent_message', operation_id: topic + '-' + key, topic_id: topic,
+        sender, join: key === 'ask' || sender !== agent, whole_topic: true, body, post_args: fields });
+      assert.equal(receipt.status, 'committed');
+      return receipt.result;
+    };
+    const ask = await post('ask', 'Is this ready?', { intent: 'ask', addressees: [actor],
+      divergence_reason: 'Separate Mark done fixture.',
+      ask_wait: { root_id: null, cover_revision: 0, questions: [question('Is this ready?')] } });
+    await page.goto(origin + '/?' + new URLSearchParams({ topic, message: ask.message_id }));
+    await page.locator('body[data-ready=true]').waitFor();
+    const choice = page.locator('#reader[open]').getByRole('button', { name: choiceLabel, exact: true });
+    await choice.waitFor();
+    const [answer] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === 'message.choose'),
+      choice.click(),
+    ]);
+    const chosen = await answer.json();
+    assert.equal(chosen.status, 'committed');
+    assert.equal(chosen.result.archived.root_id, ask.message_id);
+    row.archiveInputs = [...(row.archiveInputs ?? []), ...await page.evaluate(() => cursorInputs)];
+    const reply_to = chosen.result.choice.reply_id;
+    const shelf = page.locator(`.shelf-dossier[data-id="${ask.message_id}"]`);
+    const feed = page.locator(`#messages .reply-stack[data-stack="${ask.message_id}"]`);
+    await page.goto(origin + '/?topic=' + topic);
+    await shelf.waitFor();
+
+    const tell = await post('tell', 'Settled.', { intent: 'tell', addressees: [actor], reply_to,
+      reply_without_quote: 'This acknowledges the choice.' });
+    const archive = await view('dossier_archive', { topic_id: topic });
+    const entry = archive.items.find(item => item.message_id === ask.message_id);
+    assert.equal(entry?.through, tell.seq,
+      'the original asker’s Tell advances the existing Mark done archive');
+    assert.equal(entry.unread, 0);
+    const response = await view('topic_messages', { topic_id: topic, message_ids: [tell.message_id] });
+    assert.equal(response.items[0].unread, false);
+    await page.reload();
+    await shelf.waitFor();
+    assert.equal(await feed.isVisible(), false);
+    assert.equal(await shelf.locator('.shelf-new').isVisible(), false);
+    await page.screenshot({ path: out + '/949-' + opensOn + '-acknowledgement.png' });
+
+    if (opensOn === 'ask') {
+      await control({ method: 'agent_read_and_ack', sender: agent, message_id: reply_to, operation_id: topic + '-ack' });
+      const cover = await control({ method: 'agent_view', actor: agent, name: 'dossier_cover', args: { message_id: ask.message_id } });
+      await post('follow-up', 'Can you check the follow-up?', { intent: 'ask', addressees: [actor], reply_to,
+        reply_without_quote: 'A follow-up on this choice.',
+        ask_wait: { root_id: cover.root_id, cover_revision: cover.cover_revision, questions: [question('Can you check the follow-up?')] } });
+    } else {
+      await post('follow-up', 'A new concern for you.', { intent: 'tell', addressees: [actor], reply_to }, 'fixture-other-person');
+    }
+    await feed.waitFor();
+    await shelf.waitFor({ state: 'hidden' });
+    row.checks.push({ name: 'Mark done stays archived for acknowledgement and returns for ' + opensOn, passed: true });
+  }
+}
+
 try {
   await resources('fixture spawned');
   const facts = await control({ method: 'ready' }); origin = facts.origin;
@@ -128,7 +196,7 @@ try {
       const inShelfViewport = !!mr && !!sr && mr.top >= Math.max(0, sr.top) && mr.bottom <= Math.min(innerHeight, sr.bottom)
         && mr.left >= Math.max(0, sr.left) && mr.right <= Math.min(innerWidth, sr.right);
       const hit = !!mr && !!replica?.contains(document.elementFromPoint(mr.x + mr.width / 2, mr.y + mr.height / 2));
-      const link = document.querySelector(`#rail a[href="?topic=${topic}"]`);
+      const link = document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"]`);
       return { replica: { exists: !!replica, title: replica?.title, label: replica?.getAttribute('aria-label'), rect: rect(replica) },
         mark: { text: mark?.textContent ?? null, shown: shown(mark), rect: mr, inShelfViewport, hit },
         archivedCount: count?.textContent, shelfShown: shown(shelf), view: shelf?.dataset.view,
@@ -143,7 +211,7 @@ try {
         await page.screenshot({ path: out + '/' + key + '-' + phase.replaceAll(' ', '-') + '.png' });
       return state;
     };
-    try {
+    const checkArchived = async () => {
       await page.goto(origin + '/?topic=' + topic); await page.locator('body[data-ready=true]').waitFor();
       await page.locator(`#messages .reply-stack[data-stack="${root}"]`).waitFor();
       for (const path of files.filter(f => f.startsWith('web/') && f !== 'web/index.html')) {
@@ -184,7 +252,7 @@ try {
       await settled('return navigation');
       await page.goto(origin + '/?topic=' + topic); await page.locator('body[data-ready=true]').waitFor();
       await page.waitForFunction(root => document.querySelector(`.shelf-dossier[data-id="${root}"]`)?.dataset.folder === 'true', root);
-      await page.waitForFunction(topic => document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`)?.textContent === '1', topic);
+      await page.waitForFunction(topic => document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`)?.textContent === '1', topic);
       row.afterArrival = await truth(); let s = await record('unread reply archived before reading');
       if (count > 18) {
         await page.locator('#archive-shelf').hover(); await page.mouse.wheel(0, 700);
@@ -218,14 +286,14 @@ try {
         await page.locator(`.shelf-dossier[data-id="${root}"]`).waitFor();
         // The rail and feed load independently. A ready feed/shelf does not
         // promise that the rail's authoritative topic projection has painted.
-        await page.waitForFunction(topic => document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`)?.textContent === '1', topic);
+        await page.waitForFunction(topic => document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`)?.textContent === '1', topic);
         s = await record('new reply retained after reload');
         check('reload preserves the new shelf mark without reading hidden words', () => { assert.equal(s.mark.text, '1 new'); assert.equal(s.mark.shown, true); assert.equal(s.railUnread, '1'); });
         row.afterReload = await truth(); check('Core reply remains unread after shelf repaint/reload', () => assert.equal(row.afterReload.messages.items.find(i => i.id === reply).unread, true));
         await page.locator(`.shelf-dossier[data-id="${root}"]`).click();
         await page.locator(`#messages .reply-stack[data-stack="${root}"]`).waitFor({ state: 'visible' });
         await page.waitForFunction(reply => { const entry = document.querySelector(`#messages [data-id="${reply}"]`); return !!entry && entry.getClientRects().length > 0; }, reply);
-        await page.waitForFunction(topic => !document.querySelector(`#rail a[href="?topic=${topic}"] .unread-count`), topic);
+        await page.waitForFunction(topic => !document.querySelector(`#outline a.nav-item[data-topic-id="${topic}"] .unread-count`), topic);
         row.afterOpen = await truth(); s = await record('after shelf opening');
         check('shelf opening brings back and reads the actual reply', () => {
           assert.equal(row.afterOpen.messages.items.find(i => i.id === root).stack_position.below, false);
@@ -237,6 +305,10 @@ try {
         await page.locator(`.shelf-dossier[data-id="${root}"]`).waitFor(); s = await record('read reply archived again');
         check('read dossier returns to shelf without phantom new marks', () => { assert.equal(s.mark.shown, false); assert.doesNotMatch(s.archivedCount, /new/); });
       }
+    };
+    try {
+      if (markDone) await checkMarkDone(page, row, facts);
+      else await checkArchived();
       row.inputs = [...(row.archiveInputs ?? []), ...await page.evaluate(() => cursorInputs)]; row.writes = await page.evaluate(() => cursorWrites);
       assert.ok(row.inputs.some(x => x.type === 'click'), 'actual native archive press retained');
       assert.ok(row.inputs.every(x => x.trusted)); assert.deepEqual(row.errors, []); await Promise.all(captured); assert.deepEqual(row.captureErrors, []);

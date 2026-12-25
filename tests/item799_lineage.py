@@ -113,7 +113,8 @@ with tempfile.TemporaryDirectory(prefix='run-', dir=str(OWNED)) as temporary:
     phases['after_join_unstar'] = page()
     own = post('Readers own reply does not revive it', r2, actor='reader')
     assert position(own)['below'] is True
-    reply = post('Another device reply revives it', r2)
+    reply = post('Another device reply to the reader revives it', r2, addressees=['reader'], intent='tell',
+                 no_exchange='Revive the archived dossier without starting a new exchange.')
     assert position(reply)['below'] is False
     phases['after_remote_reply'] = page()
     command('stack.join', {'into':None}, {'message_id':a}, {'join_revision':1})

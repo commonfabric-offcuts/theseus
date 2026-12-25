@@ -27,7 +27,8 @@ def _public_message(db, reader, message_id):
     return db.execute(
         "SELECT m.id,m.topic_id,m.author_id,m.reply_to,m.intent,m.go_ahead,m.sent_ms,m.seq," + revision() + " AS revision,"
         "t.workspace_id,t.archived,t.replaced_by,t.kind AS topic_kind," + READABLE + " AS topic_readable "
-        "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "FROM messages m CROSS JOIN topics t ON t.id=m.topic_id "
+        "CROSS JOIN workspaces w INDEXED BY sqlite_autoindex_workspaces_1 ON w.id=t.workspace_id "
         "WHERE m.id=:id AND m.private_to IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) AND (" + READABLE +
         " OR EXISTS (SELECT 1 FROM deliveries d JOIN delivery_reasons dr ON dr.delivery_id=d.id "
@@ -53,6 +54,10 @@ def _answer(db, reader, ask, link, question):
 def _row(question, answer, actions):
     row = dict({key: question[key] for key in ("ask_id", "actor_id", "revision", "text", "options", "default", "reason")},
                answer=answer, **actions)
+    if "closes" in question:
+        row["closes"] = question["closes"]
+    if not answer and question.get("record_undone"):
+        row["record_undone"] = True
     if answer and answer["kind"] == "stale":
         row["stale_generation"] = question.get("stale_generation", 0)
     return row

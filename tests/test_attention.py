@@ -149,7 +149,8 @@ class AttentionCase(AgentLoopCase):
         bounds = []
         for end in (25, 100):
             for _ in range(end - (25 if bounds else 0)):
-                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent})
+                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent,
+                                                        "exchange": "Workshop details"})
                 parent = self.committed(self.post(**fields))["message_id"]
             answer, steps = self.measured(lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"}))
             self.assertIsNone(answer["oldest_unread"])
@@ -405,7 +406,7 @@ class AttentionCase(AgentLoopCase):
         before_layout = schema(self.path)
 
         # Build legacy-shaped rows at the previous version by posting after re-upgrading, then stepping down and back up.
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], store_module.SCHEMA_VERSION)
         self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
 
         def post(body, actor="agent-a", **args):
@@ -425,7 +426,7 @@ class AttentionCase(AgentLoopCase):
         old_rows = everything(self.path)
 
         self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
-        self.assertEqual(schema(self.path), fresh_schema(self.temp.name))
+        self.assertEqual(schema(self.path), fresh_schema(self.temp.name, version=current))
         self.assertEqual(everything(self.path), old_rows)
 
         scores = dict(self.sql(
@@ -440,6 +441,7 @@ class AttentionCase(AgentLoopCase):
             "JOIN actors a ON a.id=g.recipient_id WHERE g.kind<>'subscription' OR a.kind<>'human'")
         self.assertEqual(non_subscription_rows, [(0,)])
 
+        migrate(self.path, "test-instance", self.binding)
         self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
         self.assertEqual(self.counts(reader)[2], (5, 1))
 
@@ -509,7 +511,8 @@ class AttentionCase(AgentLoopCase):
         self.committed(self.command("message.unsend", {}, target={"message_id": ephemeral}, actor="owner"))
         self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
         seen_reply = post("Owner reply that gets a child reply", actor="owner", reply_to=my_root)
-        post("Agent reply under owner's reply before retraction", reply_to=seen_reply)
+        post("Agent reply under owner's reply before retraction", reply_to=seen_reply,
+             no_exchange="A separate retraction check")
         self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
         self.committed(self.command("message.retract", {}, target={"message_id": seen_reply}, actor="owner"))
         self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))

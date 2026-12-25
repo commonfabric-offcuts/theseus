@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoverAsks } from '../web/cover-ask.mjs';
+import { drawChoiceMessage } from '../web/choice-message.mjs';
 import { configureCoverActions, copyOfCover, coverSheet, coverPills, doneWords, payloadPill, coverKey, coverOf } from '../web/dossier-cover.mjs';
 import { laterActs, stackCover } from '../web/stack-order.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
@@ -31,6 +32,25 @@ const DONE_BY_WORD = { how: 'word', by: 'owner', at_ms: 1_700_000_200_000, messa
 const of = (node, className) => [...node.descendants()].filter(each => each.classList.contains(className));
 const glyphs = node => [...node.descendants()].map(each => each.getAttribute('data-glyph')).filter(Boolean);
 
+test('answered choice and folded waiting labels have no emphasis marks', () => {
+  const doc = miniDocument(), text = '**Summary.** Which day?', words = 'Summary. Which day?';
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text, can_choose: true,
+    options: ['Tuesday', 'Friday'], default: 'Tuesday' };
+  const fact = { owner: 'owner', waiting: [wait] };
+  const pills = coverPills(doc, fact, context());
+  const pending = of(pills, 'pill-waits')[0];
+  assert.equal(pending.title ?? '', '');
+  assert.equal(pending.getAttribute('title'), null);
+  assert.equal(of(pills, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+  const sheet = coverSheet(doc, { ...fact, waiting: [], answered_choices: [
+    { ...wait, can_choose: false, answer: { kind: 'choice', ordinal: 0, actor_id: 'owner', option: 'Tuesday' } },
+  ] }, context());
+  assert.equal(of(sheet, 'cover-words')[0].text, words);
+  assert.equal(of(sheet, 'ask-choice-group')[0].getAttribute('aria-label'), words);
+});
+
 test('a linked choice card shows the author’s context and keeps its choices through disclosure', () => {
   const doc = miniDocument();
   const create = doc.createElement;
@@ -48,21 +68,63 @@ test('a linked choice card shows the author’s context and keeps its choices th
   const words = of(row, 'cover-choice-message')[0];
   const button = of(row, 'cover-choice-more')[0];
   const choices = of(row, 'ask-choice-group')[0];
+  assert.equal(of(row, 'cover-wait-question')[0].text, text);
+  assert.ok(!words.text.includes(text));
   assert.match(words?.text ?? '', /The SSD has room for both/);
   assert.deepEqual(words.querySelectorAll('td').map(cell => cell.text), ['Build', '1 GB', 'Simulator', '2 GB']);
   assert.equal(of(words, 'md-item').length, 2);
-  assert.doesNotMatch(words.text, /This line starts the rest/);
-  assert.equal(button.textContent, 'Whole message · 18 more lines ›');
+  assert.doesNotMatch(words.text, /Detail 15/);
+  assert.equal(button.textContent, 'Whole message · 16 more lines ›');
   assert.equal(row.children.indexOf(button) + 1, row.children.indexOf(choices));
   for (let attempt = 0; attempt < 2; attempt += 1) {
     button.onclick({ stopPropagation() {} });
-    assert.match(words.text, /This line starts the rest/);
+    assert.match(words.text, /Detail 15/);
+    assert.ok(!words.text.includes(text));
     assert.equal(button.getAttribute('aria-expanded'), 'true');
     assert.equal(of(row, 'ask-choice-group')[0], choices);
     button.onclick({ stopPropagation() {} });
-    assert.doesNotMatch(words.text, /This line starts the rest/);
+    assert.doesNotMatch(words.text, /Detail 15/);
     assert.equal(button.getAttribute('aria-expanded'), 'false');
   }
+});
+
+test('1215 a different opening and a question repeated later are both retained', () => {
+  const text = 'Which folders should move?';
+  const body = ['The SSD can hold both folders.', '', text, '', 'Decide by Friday.'].join('\n');
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+    ask_context: { body, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  const words = of(sheet, 'cover-choice-message')[0];
+  assert.deepEqual(of(words, 'md-block').map(block => block.text),
+    ['The SSD can hold both folders.', text, 'Decide by Friday.']);
+  assert.equal(wait.ask_context.body, body);
+});
+
+test('1215 skips blank lines before a repeated opening question', () => {
+  const text = 'Which folders should move?';
+  const body = '\n \n' + text + '\n\nBoth folders are ready.';
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+    ask_context: { body, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  assert.equal(of(sheet, 'cover-wait-question')[0].text, text);
+  assert.equal(of(sheet, 'cover-choice-message')[0].text, 'Both folders are ready.');
+});
+
+test('1215 keeps a leading quote and omits only the repeated opening line after it', () => {
+  const text = 'Which folders should move?';
+  const quoted = '> The SSD is ready.\n> The folders are on the staging drive.';
+  const body = `${quoted}\n\n${text}\n\nThe move is reversible.\n\n> Check the free space first.`;
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text,
+    ask_context: { body, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  const words = of(sheet, 'cover-choice-message')[0];
+  assert.equal(of(sheet, 'cover-wait-question')[0].text, text);
+  assert.ok(!words.text.includes(text));
+  assert.deepEqual(words.querySelectorAll('.md-quote').map(block => block.text.replace(/\s+/gu, ' ')), [
+    'The SSD is ready. The folders are on the staging drive.', 'Check the free space first.',
+  ]);
+  assert.match(words.text, /The move is reversible\./);
+  assert.equal(wait.ask_context.body, body);
 });
 
 test('a proposed payload puts its source and disclosure directly before Accept', () => {
@@ -80,6 +142,100 @@ test('a proposed payload puts its source and disclosure directly before Accept',
   } finally {
     configureCoverActions(null);
   }
+});
+
+const draftLines = Array.from({ length: 16 }, (_, n) => 'Draft line ' + (n + 1)).join('\n');
+const fencedDraft = '~~~text\n' + draftLines + '\n~~~';
+function draftAsk(body, truncated = false) {
+  const text = 'Send this?';
+  const wait = { actor_id: 'owner', ask_id: 'm-draft', revision: 1, text,
+    ask_context: { body: text + '\n\n' + body, revision: 1, truncated } };
+  return coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+}
+
+test('1396 a single dominant draft stays whole on both Ask and proposed payload cards', () => {
+  const body = 'For tomorrow 🗓️\n\n' + fencedDraft + '\n\nThank you.';
+  const payload = { ...COVER.payload, choice_context: { body, revision: 1, truncated: false } };
+  configureCoverActions({ accept() {} });
+  try {
+    for (const sheet of [draftAsk(body), coverSheet(miniDocument(), { ...COVER, waiting: [], payload }, context())]) {
+      assert.equal(of(sheet, 'md-pre')[0].text, draftLines);
+      assert.equal(of(sheet, 'cover-choice-more').length, 0);
+      assert.equal(of(sheet, 'md-fence')[0].querySelector('.fence-copy').getAttribute('aria-label'), 'Copy');
+      const button = of(sheet, 'cover-copy-message')[0];
+      assert.equal(button.text, 'Copy message');
+      assert.equal(button.getAttribute('aria-label'), 'Copy message');
+      assert.ok(button.parent.children.indexOf(button) > button.parent.children.indexOf(of(sheet, 'cover-choice-message')[0]));
+    }
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
+test('1396 an Ask whose heading is the opening fence keeps the entire draft', () => {
+  const wait = { actor_id: 'owner', ask_id: 'm-draft', revision: 1, text: '~~~text', options: ['Send', 'Revise'],
+    ask_context: { body: fencedDraft, revision: 1, truncated: false } };
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [wait] }, context());
+  assert.equal(of(sheet, 'md-pre')[0]?.text, draftLines);
+  assert.equal(of(sheet, 'cover-choice-more').length, 0);
+  assert.equal(of(sheet, 'cover-copy-message')[0]?.text, 'Copy message');
+});
+
+test('1396 matching payload titles suppress duplicate prose but retain fenced text', () => {
+  configureCoverActions({ accept() {} });
+  try {
+    const show = text => coverSheet(miniDocument(), { ...COVER, waiting: [],
+      payload: { ...COVER.payload, text, choice_context: { body: text, revision: 1, truncated: false } } }, context());
+    assert.equal(of(show('Meet at noon.'), 'cover-choice-message').length, 0);
+    const sheet = show('~~~Meet at noon.~~~');
+    assert.equal(of(sheet, 'md-pre')[0]?.text, 'Meet at noon.');
+    assert.equal(of(sheet, 'cover-copy-message')[0]?.text, 'Copy message');
+    const quoted = show('> ~~~Meet at noon.~~~');
+    assert.equal(of(quoted, 'fence-copy').length, 1);
+    assert.equal(of(quoted, 'cover-copy-message').length, 0);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
+test('1396 mixed previews keep the fold, with a Copy control for each available fence', () => {
+  for (const body of [fencedDraft + '\n\n~~~other~~~', 'Background. '.repeat(30) + '\n' + fencedDraft]) {
+    const sheet = draftAsk(body);
+    assert.equal(of(sheet, 'cover-copy-message').length, 0);
+    const more = of(sheet, 'cover-choice-more')[0];
+    assert.doesNotMatch(of(sheet, 'md-pre')[0].text, /Draft line 16/);
+    assert.equal(of(sheet, 'fence-copy').length, 1);
+    more.onclick({ stopPropagation() {} });
+    assert.equal(of(sheet, 'md-pre')[0].text, draftLines);
+    assert.equal(of(sheet, 'fence-copy').length, of(sheet, 'md-pre').length);
+  }
+});
+
+test('1396 the local fold never makes a clipped source look safe to copy', () => {
+  const sheet = draftAsk('~~~first~~~\n\n~~~text\n' + draftLines, true);
+  for (const expanded of [false, true]) {
+    if (expanded) of(sheet, 'cover-choice-more')[0].onclick({ stopPropagation() {} });
+    assert.equal(of(sheet, 'cover-copy-message').length, 0);
+    assert.equal(of(sheet, 'fence-copy').length, 1);
+    assert.equal(of(sheet, 'fence-copy-unavailable').length, 1);
+  }
+  assert.equal(of(draftAsk('~~~text\n' + draftLines, true), 'cover-copy-message').length, 0);
+});
+
+test('1396 Agent Day keeps its ordinary twelve-line disclosure', () => {
+  const doc = miniDocument(), row = doc.createElement('div');
+  drawChoiceMessage(doc, row, { body: fencedDraft }, 't-1', 'm-ask');
+  assert.equal(of(row, 'fence-copy').length, 0);
+  assert.equal(of(row, 'cover-choice-more').length, 1);
+  assert.doesNotMatch(row.text, /Draft line 16/);
+});
+
+test('1396 stands and structured cover sections use block Copy without a draft action', () => {
+  const sheet = coverSheet(miniDocument(), { owner: 'owner', waiting: [],
+    stands: 'Ready.\n\n## Example\n\n~~~copy this~~~',
+    sections: [{ key: 'what', text: fencedDraft }] }, context());
+  assert.equal(of(sheet, 'fence-copy').length, 2);
+  assert.equal(of(sheet, 'cover-copy-message').length, 0);
 });
 
 test('Ask about pairs the namer with the full fresh decision quote on a decision-only card', () => {
@@ -134,7 +290,7 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
   assert.equal(of(sheet, 'cover-stands')[0].text, stands);
   const standsSpan = of(sheet, 'cover-stands')[0];
   assert.equal(standsSpan.tag, 'span', 'literal stands text stays in a span');
-  assert.equal(standsSpan.parent, sheet.children[0], 'the stands span belongs to the shared heading');
+  assert.equal(standsSpan.parent, sheet.querySelector('.cover-full-status'), 'the full text belongs to Where it stands');
   assert.equal(standsSpan.children.length, 0, 'literal text creates no parsed label elements');
   assert.equal(of(sheet, 'cover-wait').length, 1);
   assert.equal(of(sheet, 'cover-note')[0].text, 'Default: booked Friday.');
@@ -149,18 +305,20 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
 test('the sheet says where it stands, its payload with its label, pill and the message that delivered it, and what waits on the owner with its default', () => {
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
-  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
-  assert.equal(sheet.children[0].text, 'Answered: the second weekend');
+  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-row', 'cover-deep-body']);
+  assert.equal(of(sheet, 'cover-label')[0].text, 'Where it stands');
+  assert.equal(sheet.querySelector('.cover-heading').querySelector('.cover-label'), null);
+  assert.equal(of(sheet, 'cover-stands')[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
   assert.match(cite.text, /^Scout · /);
-  assert.equal(cite.title, 'Open source message');
+  assert.equal(cite.getAttribute('aria-description'), 'Open source message');
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
   const wait = sheet.children[1];
-  assert.equal(of(wait, 'cover-wait-block-title')[0].text, 'Waits on you · 1');
-  assert.equal(of(wait, 'cover-wait-byline')[0].text.includes('asks you'), true);
+  assert.equal(of(wait, 'cover-wait-block-title').length, 0);
+  assert.match(of(wait, 'cover-wait-byline')[0].text, /^Scout · /);
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
   assert.equal(sheet.dataset.done, 'false');
   // Anyone else reads the owner's name, not "you", and no "mine".
@@ -172,11 +330,12 @@ test('the sheet says where it stands, its payload with its label, pill and the m
 test('a sheet holds only the lines its cover says, and one done with nothing waiting says so', () => {
   const doc = miniDocument();
   const bare = coverSheet(doc, { ...COVER, stands: null, waiting: [], payload: { ...COVER.payload, kind: null, done: DONE_BY_THUMB } }, context());
-  assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-payload', 'cover-footer']);
+  assert.deepEqual(bare.children.map(line => line.className), ['cover-deep-row', 'cover-deep-body']);
+  assert.equal(of(bare, 'cover-heading').length, 0);
   assert.equal(of(bare, 'cover-delivery-kind')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
-  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-footer']);
+  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-deep-row', 'cover-deep-body']);
   assert.equal(waits.dataset.done, 'false');
   assert.equal(of(waits, 'row-pill').length, 0, 'no payload, no pill');
 });
@@ -188,7 +347,7 @@ test('the maintenance fold stays open through a revision and leaves copied cover
   const help = sheet.querySelector('.cover-help');
   const summary = help.querySelector('summary');
   assert.equal(summary.text, 'How this card works');
-  assert.equal(help.open, false);
+  assert.equal(help.getAttribute('open'), null);
   assert.match(help.text, /Pilot keeps this card current/);
   assert.match(help.text, /The outcome owner accepts the payload/);
   assert.match(help.text, /Maintenance prompt/);
@@ -204,7 +363,7 @@ test('the maintenance fold stays open through a revision and leaves copied cover
   assert.equal(doc.activeElement, summary);
   assert.match(help.text, /You keep this card current/);
   assert.match(sheet.querySelector('.cover-revision-line').text, /^Pilot refreshed the cover/);
-  assert.equal(coverSheet(doc, { ...changed, root_id: 'm-other' }, ctx, sheet).querySelector('.cover-help').open, false);
+  assert.equal(coverSheet(doc, { ...changed, root_id: 'm-other' }, ctx, sheet).querySelector('.cover-help').getAttribute('open'), null);
 });
 
 test('the pill says proposed until Core says done, then how and by whom in the reader\'s words; a word the reader can open is cited', () => {
@@ -219,7 +378,7 @@ test('the pill says proposed until Core says done, then how and by whom in the r
   assert.match(pill.text, /^done · your 👍 at /, 'with when');
   assert.equal([...pill.descendants()].filter(node => node.tag === 'time').length, 1, 'its time follows the day');
   const proposed = payloadPill(doc, COVER.payload, { ...context('agent-a'), owner: 'owner' });
-  assert.equal(proposed.title, "Proposed: done by Ana's thumbs up on its message, or a reply of Ana's to it named as the word");
+  assert.equal(proposed.text, 'payload proposed');
   // Done by a word the reader can open cites it; Core leaves a whisper's id out for a reader outside it, and nothing is cited.
   const word = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, done: DONE_BY_WORD } }, context());
   assert.match(of(word, 'cover-src')[0].href, /m-answer/);
@@ -241,7 +400,7 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(pills.className, 'row-pills');
   assert.deepEqual(pills.children.map(pill => pill.className), ['row-pill pill-payload', 'row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(pills, 'row-pill').map(pill => [pill.dataset.state, of(pill, 'pill-words')[0].text]), [['proposed', 'payload proposed'], ['waiting', 'waits on you']]);
-  assert.equal(pills.title, 'Answered: the second weekend', 'where it stands, on the pills');
+  assert.equal(pills.getAttribute('title'), null);
   assert.equal(of(pills, 'dossier-cover').length, 0);
   const many = coverPills(doc, { ...COVER, payload: null, waiting: [COVER.waiting[0], COVER.waiting[0]] }, context('agent-a'));
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);
@@ -284,7 +443,7 @@ test('a shipped preview replaces Accept with its release link and keeps the prev
   configureCoverActions({ accept: () => {} });
   try {
     const pending = coverSheet(doc, preview, context());
-    assert.equal(of(pending, 'cover-accept')[0].text, 'Accept');
+    assert.equal(of(pending, 'cover-accept')[0].text, '👍 Accept');
     const shipment = { how: 'release', release: 9, workspace_id: 'w1', item: 41 };
     for (const [done, href] of [
       [shipment, '?pipeline=w1&item=41'],
@@ -444,4 +603,54 @@ test('Cover changes names sections whose words were restated', () => {
     changed_fields: ['section.how'],
     restated_fields: ['section.what', 'section.who'],
   }), ['How', 'What restated', 'Who restated']);
+});
+
+test('the cover hero owns a matching payload picture and keeps the payload actions through live changes', t => {
+  const doc = miniDocument();
+  const image = { id: 'photo', sha256: 'image-digest' };
+  const hero = { message_id: 'm-picture', image };
+  const cover = { ...COVER, birth: { nature: 'Build' }, waiting: [],
+    payload: { ...COVER.payload, kind: 'preview', image, has_other_attachments: true } };
+  let heroPaints = 0;
+  const render = (file, message, topic, className = 'cover-payload-image') => {
+    if (className === 'cover-hero-image') heroPaints++;
+    const host = doc.createElement('span');
+    host.className = className;
+    host.textContent = [message, topic, file.id].join('/');
+    return host;
+  };
+  const files = [];
+  configureCoverActions({ accept() {}, payloadImage: render, payloadFiles: (_, ...args) => files.push(args) });
+  t.after(() => configureCoverActions(null));
+  for (const viewer of ['owner', 'agent-b']) {
+    const ctx = context(viewer);
+    assert.notEqual(coverKey(cover, ctx), coverKey({ ...cover, hero }, ctx));
+    const sheet = coverSheet(doc, cover, ctx);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+    const shown = coverSheet(doc, { ...cover, hero }, ctx, sheet);
+    const children = [...shown.querySelector('.cover-deep-body').children];
+    const row = shown.querySelector('.cover-deep-body').querySelector('.cover-hero');
+    const payload = of(shown, 'cover-payload')[0];
+    if (viewer === 'owner') assert.equal(shown.querySelector('.cover-reader-waits').querySelector('.cover-payload'), payload);
+    else assert.equal(children[children.indexOf(payload) + 1], row);
+    assert.equal(of(row, 'cover-hero-image')[0].textContent, 'm-picture/t-1/photo');
+    assert.equal(of(shown, 'cover-payload-image').length, 0);
+    assert.equal(of(shown, 'cover-payload-text')[0].textContent, cover.payload.text);
+    assert.equal(of(shown, 'cover-payload-acceptance').length, 1);
+    assert.deepEqual(files.at(-1), ['m-answer', 't-1', 'photo', image, undefined]);
+    const count = heroPaints;
+    coverSheet(doc, { ...cover, hero, stands: 'A text change' }, ctx, sheet);
+    assert.equal(heroPaints, count);
+    assert.equal(of(sheet, 'cover-hero')[0], row);
+    const uploadedAgain = { ...hero, image: { ...image, id: 'another-upload' } };
+    coverSheet(doc, { ...cover, hero: uploadedAgain }, ctx, sheet);
+    assert.equal(of(sheet, 'cover-payload-image').length, 0);
+    const other = { ...hero, image: { id: 'other', sha256: 'different' } };
+    coverSheet(doc, { ...cover, hero: other }, ctx, sheet);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+    assert.equal(of(sheet, 'cover-hero-image').length, 1);
+    coverSheet(doc, cover, ctx, sheet);
+    assert.equal(of(sheet, 'cover-hero-image').length, 0);
+    assert.equal(of(sheet, 'cover-payload-image').length, 1);
+  }
 });

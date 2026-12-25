@@ -145,37 +145,15 @@ TOPIC_DOSSIER_ASSIGNMENTS = (
 )
 
 
-def _topic_tag_rollup(conversation):
-    # Writers settle reachability before a tag is applied. The ordinary topic
-    # has each such dossier in either Open or Archived. A Conversation only
-    # counts its currently archived roots, determined once per tagged root.
-    dossiers = (
+def _topic_tag_rollup():
+    # Writers settle reachability before a tag is applied. Both the Dock and
+    # Archived contribute their tagged dossiers to the same count.
+    return (
         "WITH dossiers AS MATERIALIZED ("
         " SELECT target_id,name_key,changed_ms FROM target_tags INDEXED BY target_tags_scope"
         " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
         " AND target_kind='dossier' AND state='applied' AND state!='cleared'),"
-    )
-    archived = ""
-    dossier_scope = ""
-    if conversation:
-        from .stacks import dossier_members
-
-        archived = (
-            "archived AS MATERIALIZED ("
-            " SELECT d.target_id FROM (SELECT DISTINCT target_id FROM dossiers) d"
-            " CROSS JOIN message_acts a ON a.message_id=d.target_id"
-            " WHERE a.kind='aside' AND a.owner=:actor AND a.topic_id=:topic"
-            " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
-            " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
-            " AND json_extract(a.value,'$.through') IS NOT NULL"
-            " AND NOT EXISTS (" + dossier_members("SELECT a.message_id") +
-            " SELECT 1 FROM members p CROSS JOIN messages reply ON reply.id=p.id"
-            " WHERE reply.author_id<>:actor AND reply.seq>json_extract(a.value,'$.through'))),"
-        )
-        dossier_scope = " WHERE target_id IN (SELECT target_id FROM archived)"
-    return (
-        dossiers + archived +
-        " assignments AS (SELECT name_key,changed_ms FROM dossiers" + dossier_scope +
+        " assignments AS (SELECT name_key,changed_ms FROM dossiers"
         " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
         " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic AND state='applied'"
         " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
@@ -283,7 +261,7 @@ class DossierTags:
         if selected is not None:
             extra += ",coalesce((SELECT amount FROM counts WHERE name_key=:selected),0) AS selected_amount"
         rows = db.execute(
-            _topic_tag_rollup(topic["kind"] == "conversation") +
+            _topic_tag_rollup() +
             " SELECT c.name_key AS key,n.name,c.last_used,c.amount" + extra +
             " FROM counts c CROSS JOIN tag_names n ON n.name_key=c.name_key"
             " AND n.actor_id=:actor AND n.workspace_id=:workspace"
@@ -356,7 +334,8 @@ class DossierTags:
             {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"], "key": key,
              "cursor": cursor, "limit": 2 * TAG_FOLD_PAGE, "page_size": TAG_FOLD_PAGE}).fetchall()
         next_count = max(0, rows[0]["sampled"] - TAG_FOLD_PAGE) if rows else 0
-        metadata = open_list_items(db, actor, topic, rows, self._dossier_wait_kinds(db, actor, topic["id"]) if rows else {}, include_archive_state=True)
+        waits, wakes = self._dossier_list_waits(db, actor, topic) if rows else ({}, {})
+        metadata = open_list_items(db, actor, topic, rows, waits, wakes, include_archive_state=True)
         items = []
         for row, fields in zip(rows, metadata):
             item = dict(row, **fields)
@@ -381,7 +360,7 @@ class DossierTags:
         topic = self._topic(db, actor, args.get("topic_id"))
         _, key = _tag_name(args.get("name"))
         page = archive_page(db, actor, topic["id"], self.instance_id, args,
-                            keep_starred=topic["kind"] == "topic", tag=(topic["workspace_id"], key))
+                            keep_starred=True, tag=(topic["workspace_id"], key))
         if args.get("cursor") is None:
             page["tag_folds"] = self._topic_tag_folds(db, actor, topic, selected=key)
         return dict(page, key=key)

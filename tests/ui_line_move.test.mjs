@@ -52,6 +52,21 @@ test('a selection moves the blocks it touches together, and nothing when they ar
   assert.equal(moved(mixed, 0, 0, 1), null, 'a line does not move past an item');
 });
 
+test('a move preserves whole CRLF gaps even beside LF, a paragraph or the last line', () => {
+  for (const [source, expected] of [
+    ['one\r\ntwo\r\nthree', 'two\r\none\r\nthree'],
+    ['one\r\ntwo\nthree', 'two\r\none\nthree'],
+    ['one\nlast\r\n', 'last\none\r\n'],
+    ['one\r\n\r\ntwo', 'two\r\n\r\none'],
+    ['- one\r\n  child\r\n- last', '- last\r\n- one\r\n  child'],
+  ]) {
+    const from = source.indexOf('one') + 1, to = expected.indexOf('one') + 1;
+    const there = moved(source, from, from, 1);
+    assert.deepEqual(there, {value:expected, start:to, end:to});
+    assert.deepEqual(moved(there.value, there.start, there.end, -1), {value:source, start:from, end:from});
+  }
+});
+
 test('moving back undoes a move exactly, and a bad input fails loudly', () => {
   for (const [value, words, dir] of [['a) one\nb) two\nc) three', 'two', -1], ['x\ny\nz', 'y', 1], ['p\n\nq', 'q', -1]]) {
     const caret = at(value, words), there = moved(value, caret, caret, dir), back = moved(there.value, there.start, there.end, -dir);

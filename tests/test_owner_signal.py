@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from aim_next import Store, delegation
+from aim_next import Store, delegation, owner_signal
 from aim_next.health import report_lines
 from aim_next.machine_health import GB
 from aim_next.owner_signal import ACTIVE, NOTICE, PENDING, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
@@ -100,6 +100,44 @@ class OwnerSignalCase(ReaderCase):
             self.assertIn(f"Tony mentioned you https://example.ts.net/?topic=t1&message={outgoing}",
                           batches["other-reader"]["body"])
             self.assertNotIn("preview preference", batches["other-reader"]["body"])
+            self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
+
+    def test_recovered_connector_retires_a_refused_batch_for_its_exact_owner(self):
+        self.configure_second_wait_recipient()
+        revisions = {recipient: active_sender(self.path, "test-instance", recipient=recipient).revision
+                     for recipient in ("tony", "other-reader")}
+        start = 10_000
+        notice = "connector:fixture-1"
+        another = "connector:fixture-2"
+        words = "agent-a can't use fixture_connector until you sign in again."
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                self.store.runner_guard("connector-signal") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            with sqlite3.connect(self.path) as db:
+                owner_signal.record_connector_alert(db, notice, words, "agent-a", "other-reader", start)
+                owner_signal.record_connector_alert(db, another, words.replace("fixture_connector", "second_connector"),
+                                                    "agent-a", "other-reader", start)
+            clock.return_value += 60_001
+            self.assertIsNone(self.store.claim_owner_signal(guard, token, {"tony": revisions["tony"]})["batch"])
+            batch = self.store.claim_owner_signal(guard, token, revisions)["batch"]
+            self.assertEqual(batch["recipient"], "other-reader")
+            self.assertEqual(batch["notice_ids"], [notice, another])
+            self.assertEqual(batch["body"].splitlines(), [
+                words, words.replace("fixture_connector", "second_connector"), "https://example.ts.net/?health=",
+            ])
+            self.store.finish_owner_signal(guard, token, batch["id"], batch["attempt"], "not_sent")
+            self.assertIn("owner_signal", self.store.view("other-reader", "health", {})["red"])
+
+            def clear(notice_id):
+                def action(db, now):
+                    owner_signal.retire_connector_alert(db, notice_id)
+                    return {"status": "recorded"}, True
+                self.store._effect(guard, action)
+
+            clear(notice)
+            self.assertIn("owner_signal", self.store.view("other-reader", "health", {})["red"])
+            clear(another)
+            self.assertNotIn("owner_signal", self.store.view("other-reader", "health", {})["red"])
             self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
 
     def test_no_agent_notified_coexists_with_human_delivery_and_signal(self):
@@ -259,8 +297,8 @@ class OwnerSignalCase(ReaderCase):
             "intent": "ask",
             "addressees": ["tony"],
             "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                "actor_id": "tony", "text": "Should work proceed?", "options": [], "default": None,
-                "reason": "A factual question without options",
+                "actor_id": "tony", "text": "Should work proceed?", "options": ["Proceed", "Wait"],
+                "default": "Wait", "reason": None,
             }]},
         }
         refused = self.command("message.post", dict(ask, blocks={"kind": "piece", "ref": "p-missing"}),
@@ -379,12 +417,23 @@ class OwnerSignalCase(ReaderCase):
         source = self.source({"kind": "message", "id": ask}, actor="tony")
         self.assertEqual((source["body"], source["intent"]), ("May we ship?", "ask"))
         self.assertEqual(source["question"]["waiting_on"], ["tony"])
+        row, = source["question"]["choice_rows"]
+        self.assertEqual((row["options"], row["default"]), (["No reply needed"], "Keep waiting for a reply."))
 
         self.committed(self.command("message.post", {"body": "An unrelated note"}, target=target, actor="tony"))
         self.assertEqual(self.store.view("tony", "topic", target)["topic"]["waiting_on"], ["tony"])
         self.committed(self.command("message.post", {"body": "Ship it", "reply_to": ask}, target=target, actor="tony"))
         topic = self.store.view("tony", "topic", target)["topic"]
         self.assertEqual((topic["waiting_on"], topic["asks"]), ([], []))
+
+    def test_no_reply_needed_choice_clears_the_generated_wait(self):
+        topic = {"topic_id": "t1"}
+        start = self.set_state({"state": "waiting", "waiting_on": ["tony"]})
+        ask = start["wait_message_id"]
+        result = self.committed(self.command("message.choose", {"ordinal": 0}, {"message_id": ask},
+                                             {"message_revision": 1}, actor="tony"))
+        self.assertEqual(result["choice"]["option"], "No reply needed")
+        self.assertEqual(self.store.view("tony", "topic", topic)["topic"]["waiting_on"], [])
 
     def test_manually_ending_the_wait_closes_its_question(self):
         start = self.set_state({"state": "waiting", "waiting_on": ["tony"]})
@@ -996,6 +1045,22 @@ class OwnerSignalCase(ReaderCase):
 
 
 class SignalMessageTest(unittest.TestCase):
+    def test_connector_lines_share_a_health_link_even_with_an_ask_between_them(self):
+        origin = "https://example.ts.net"
+        notices = [
+            {"id": "connector:one", "connector_alert": "agent-a can't use gmail until you sign in again."},
+            {"id": "ask:one", "topic_id": "t-1", "message_id": "m-1", "author_id": "design", "body": "Review this."},
+            {"id": "connector:two", "connector_alert": "agent-a can't use drive until you sign in again."},
+        ]
+        ids, body = format_batch(notices, origin)
+        self.assertEqual(ids, [notice["id"] for notice in notices])
+        self.assertEqual(body.splitlines(), [
+            notices[0]["connector_alert"],
+            f"design needs you: Review this. {origin}/?topic=t-1&message=m-1",
+            notices[2]["connector_alert"],
+            f"{origin}/?health=",
+        ])
+
     def test_batched_aside_preserves_exact_reply_links(self):
         origin = "https://example.ts.net:5193"
         first = {"id": "first", "topic_id": "t-1", "message_id": "m-1", "author_id": "design",

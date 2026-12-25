@@ -7,16 +7,18 @@ test('1163 a dossier count and Return use its oldest unread through the existing
   const link = f.state.links.get('root'), badge = link.querySelector('.unread-count');
   assert.ok(badge); assert.equal(badge.textContent, '2');
   assert.equal(badge.getAttribute('aria-hidden'), 'true');
-  assert.equal(badge.title, 'Show the oldest unread message');
+  assert.equal(badge.getAttribute('title'), null);
+  assert.match(link.getAttribute('aria-label'), /Return shows the oldest unread message/);
   assert.equal(link.tabIndex, -1); assert.equal(badge.getAttribute('tabindex'), null);
   assert.match(link.getAttribute('aria-label'), /Starred dossier: Orchard plan, 2 unread/);
-  assert.equal(link.href, '?topic=topic&message=root&land=dossier');
+  assert.equal(link.dataset.href, '?topic=topic&message=root&land=dossier');
   press1163(link); press1163(link, badge); press1163(link, link, { detail: 0 });
   assert.deepEqual(f.calls.map(c => c.target), [
     { kind: 'topic', id: 'topic', message: 'root', land: 'dossier' },
     { kind: 'topic', id: 'topic', message: 'oldest', land: true },
     { kind: 'topic', id: 'topic', message: 'oldest', land: true },
   ]);
+  assert.deepEqual(f.calls.map(c => c.title), ['Orchard plan', 'Orchard plan', 'Orchard plan']);
 });
 
 test('1163 zero unread removes the badge and stale destination while preserving the focused row', t => {
@@ -44,10 +46,16 @@ test('1163 equal names retain distinct dossier counts and duplicate stars retain
 test('1163 modified pointers keep the ordinary root href and invoke no outline navigation', t => {
   const f = outline1163(t); f.paint([star1163('root')]);
   const link = f.state.links.get('root'), badge = link.querySelector('.unread-count');
-  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+  const windows = [];
+  f.subject.outline.handles = { floatStarredDossier: target => { windows.push(target); return true; } };
+  // Option alone opens the starred dossier, including from its unread badge.
+  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true, shiftKey: true }, { button: 1 }]) {
     assert.equal(press1163(link, badge, extra).defaultPrevented, false);
   }
-  assert.deepEqual(f.calls, []); assert.equal(link.href, '?topic=topic&message=root&land=dossier');
+  assert.deepEqual(f.calls, []); assert.equal(link.dataset.href, '?topic=topic&message=root&land=dossier');
+  assert.equal(press1163(link, badge, { altKey: true }).defaultPrevented, true);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(windows, [{ kind: 'topic', id: 'topic', message: 'root', land: 'dossier' }]);
 });
 
 test('1163 a newly arrived count replaces its oldest target and never adds a second badge', t => {

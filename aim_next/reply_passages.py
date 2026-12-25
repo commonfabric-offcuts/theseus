@@ -16,14 +16,14 @@ def prefix(basis):
     return heading + "\n".join("> " + line for line in text.split("\n")) + "\n\n"
 
 
-def validate(store, db, actor, snapshot):
+def validate(store, db, actor, snapshot, *, decision_reply=False):
     """Reach and whisper routing precede this check. Slice current, unheld raw words."""
     # Root publication has no reply basis. In particular, Core's internal
     # Health author is deliberately disabled and never signs a public command.
     # Its existing root-notice path must not require an active agent binding.
     if not snapshot.get("reply_to") and not any(name in snapshot for name in FIELDS):
         return None
-    if store._actor(db, actor)["kind"] != "agent":
+    if store._actor(db, actor)["kind"] != "agent" and not (decision_reply and "reply_passage" in snapshot):
         return None
     parent_id = snapshot.get("reply_to")
     choices = [name for name in FIELDS if name in snapshot]
@@ -86,12 +86,23 @@ def insert(snapshot, basis):
 
 def read(db, message_id):
     """The receipt is immutable; lookup uses the message and operation primary keys."""
-    row = db.execute("SELECT o.outcome FROM messages m JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
-                     "WHERE m.id=?", (message_id,)).fetchone()
+    row = db.execute(
+        "SELECT o.outcome FROM messages m INDEXED BY sqlite_autoindex_messages_1 "
+        "CROSS JOIN operations o INDEXED BY sqlite_autoindex_operations_1 ON o.actor_id=m.author_id AND o.id=m.operation_id "
+        "WHERE m.id=?", (message_id,)).fetchone()
     if row is None:
         return None
-    result = json.loads(row[0]).get("result", {})
-    return result.get("reply_basis") if result.get("message_id") == message_id else None
+    return receipt_basis(row[0], message_id)
+
+
+def receipt_basis(receipt, message_id):
+    if not receipt:
+        return None
+    result = json.loads(receipt).get("result") or {}
+    # An explicit decision's message_id names the Ask. Its generated reply
+    # has its own id and keeps its quoted proposal through edits.
+    reply_id = result.get("reply_id") if result.get("move_approval") else result.get("message_id")
+    return result.get("reply_basis") if reply_id == message_id else None
 
 
 def keep_on_edit(db, message_id, body):

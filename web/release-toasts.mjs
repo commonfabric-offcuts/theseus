@@ -1,125 +1,186 @@
-//1135 consumes only the optional release object of the existing health_light
-// read. It never polls, declares a deployment successful, or reloads the page.
-import { linkNode } from './links.mjs';
-import { routeHref } from './topic-navigation.mjs';
+// Use the existing live feed and health_light release observation. The
+// timer only changes the notice and never makes a request.
+import { contact } from './api.mjs';
+import { connectionRow } from './lines.mjs';
+import { ConnectionPanel } from './connection-panel.mjs';
 
-export const RELEASES_TOPIC = 't-9e76576dce8d4e6082f163ddb3697490';
 const phases = new Set(['starting', 'live', 'failed']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
-const identity = r => `${r.number}:${r.commit}`;
-const storageFor = doc => { try { return doc.defaultView?.sessionStorage ?? null; } catch { return null; } };
 const owners = new WeakMap();
+const clock = { setTimeout: (run, wait) => setTimeout(run, wait), clearTimeout: timer => clearTimeout(timer) };
 
 export function releaseObservation(value) {
   if (!value || !phases.has(value.phase) || !positive(value.number) ||
-      !/^[0-9a-f]{40}$/.test(value.commit ?? '') || !positive(value.started_ms)) return null;
+      typeof value.commit !== 'string' || !/^[0-9a-f]{40}$/.test(value.commit) || !positive(value.started_ms)) return null;
   if (value.phase === 'live' && (!positive(value.live_ms) || value.live_ms < value.started_ms) ||
       value.phase === 'failed' && (!positive(value.failed_ms) || value.failed_ms < value.started_ms)) return null;
-  if (value.dossier != null && !/^m-[0-9a-f]{32}$/.test(value.dossier)) return null;
-  return { phase: value.phase, number: value.number, commit: value.commit, started_ms: value.started_ms,
-    ...(value.phase === 'live' ? { live_ms: value.live_ms } : {}),
-    ...(value.phase === 'failed' ? { failed_ms: value.failed_ms } : {}),
-    ...(value.dossier ? { dossier: value.dossier } : {}) };
+  if (value.dossier != null && (typeof value.dossier !== 'string' || !/^m-[0-9a-f]{32}$/.test(value.dossier))) return null;
+  const { phase, number, commit, started_ms, dossier } = value;
+  const build = typeof value.build === 'string' && /^[0-9a-f]{20}$/.test(value.build) ? value.build : null;
+  return { phase, number, commit, started_ms, dossier, build };
 }
 
 export class ReleaseToasts {
-  constructor({ doc, instanceId, actor, storage = storageFor(doc) }) {
-    Object.assign(this, { doc, instanceId, actor, storage });
-    this.key = 'theseus.release-toasts.v1:' + JSON.stringify([instanceId, actor]);
-    this.seen = new Map(); this.current = null; this.seq = -1; this.initial = true;
-    try {
-      const saved = JSON.parse(storage?.getItem(this.key) ?? 'null');
-      if (saved?.v === 1 && Array.isArray(saved.seen) && saved.seen.length <= 32) {
-        for (const [key, said] of saved.seen) {
-          if (/^[1-9][0-9]*:[0-9a-f]{40}$/.test(key) && Array.isArray(said) && said.every(p => phases.has(p)))
-            this.seen.set(key, new Set(said));
-        }
-        this.current = releaseObservation(saved.current);
-      }
-    } catch { /* Device observation storage is optional; server facts remain authoritative. */ }
-  }
-
-  remember() {
-    while (this.seen.size > 32) this.seen.delete(this.seen.keys().next().value);
-    try { this.storage?.setItem(this.key, JSON.stringify({ v: 1, seen: [...this.seen].map(([k, v]) => [k, [...v]]), current: this.current })); }
-    catch { /* This page still deduplicates in memory. */ }
+  constructor({ doc, instanceId, actor, retry, now = Date.now, timers = clock }) {
+    Object.assign(this, { doc, instanceId, actor, retry, now, timers });
+    this.seq = -1;
+    this.panel = new ConnectionPanel(doc, () => this.retry());
+    this.warnings = new Map();
+    connectionRow(doc, (text, kind) => this.transport('composer', text, undefined, kind));
+    this.paint();
   }
 
   observe(answer) {
     if (this.disposed || answer?.instance_id !== this.instanceId || !Number.isSafeInteger(answer.commit_seq) ||
         answer.commit_seq < 0 || answer.commit_seq < this.seq) return false;
     this.seq = answer.commit_seq;
-    // An absent object says nothing ran on this serving process. It cannot
-    // complete or erase a release the page observed before the restart.
-    if (answer.release == null) { this.initial = false; return false; }
     const next = releaseObservation(answer.release);
     if (!next) return false;
-    const key = identity(next), previous = this.current;
-    if (previous && (next.number < previous.number || next.started_ms < previous.started_ms ||
-        next.started_ms === previous.started_ms && identity(previous) !== key)) return false;
-    const sameAttempt = previous && next.started_ms === previous.started_ms && identity(previous) === key;
-    if (sameAttempt && (previous.phase === 'failed' && next.phase !== 'failed' || previous.phase === 'live' && next.phase === 'starting')) return false;
-    const said = this.seen.get(key) ?? new Set();
-    const wasInitial = this.initial; this.initial = false;
-    // Never downgrade an exact dossier link while its enrichment catches up.
-    if (sameAttempt && next.phase === 'live' && previous.dossier && !next.dossier) next.dossier = previous.dossier;
-    this.current = next;
-    if (next.phase === 'failed') {
-      if (this.shown?.key === key) this.dismiss();
-    } else if (!said.has(next.phase)) {
-      if (next.phase === 'starting' || !wasInitial || said.has('starting')) this.show(next);
-    } else if (next.phase === 'live' && this.shown?.key === key && this.shown.phase === 'live') {
-      this.upgrade(next);
+    const prior = this.release;
+    const same = next.started_ms === prior?.started_ms && next.number === prior.number && next.commit === prior.commit;
+    if (prior && (next.number < prior.number || next.started_ms < prior.started_ms ||
+        next.started_ms === prior.started_ms && (!same || prior.phase === 'failed' && next.phase !== 'failed' ||
+          prior.phase === 'live' && next.phase === 'starting'))) return false;
+    if (same) {
+      if (prior.build && next.build && prior.build !== next.build) return false;
+      next.build ||= prior.build;
+      next.dossier ||= prior.dossier;
     }
-    said.add(next.phase); this.seen.set(key, said); this.remember();
+    this.release = next;
+    if (this.gap?.stopped && next.phase === 'starting') {
+      this.gap.updating = true;
+      this.paint();
+    }
     return true;
   }
 
-  show(release) {
-    let host = this.host;
-    if (!host) {
-      host = this.doc.createElement('div'); host.className = 'release-toast';
-      host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite'); host.setAttribute('aria-atomic', 'true');
-      const close = this.doc.createElement('button'); close.type = 'button'; close.textContent = '×';
-      close.setAttribute('aria-label', 'Dismiss release notice'); close.onclick = () => this.dismiss();
-      host.append(close); this.close = close; this.host = host; this.doc.body.append(host);
+  start(stopped, proven = false) {
+    if (this.disposed) return;
+    if (!this.gap) {
+      let resume;
+      const ready = new Promise(resolve => { resume = resolve; });
+      this.gap = { began: this.now(), ready, resume, proven: false };
+      this.doc.documentElement.dataset.reconnecting = '';
     }
-    const previous = this.link ?? this.words;
-    this.shown = { key: identity(release), phase: release.phase };
-    let content;
-    if (release.phase === 'live') {
-      if (this.link) {
-        this.target.route = this.route(release); this.link.href = routeHref(this.target.route);
-        this.link.textContent = `Release ${release.number} is live`;
-      } else {
-        this.target = { written: true, route: this.route(release) };
-        this.link = linkNode(this.doc, `Release ${release.number} is live`, this.target);
-      }
-      content = this.link; this.words = null;
-    } else {
-      this.words ??= this.doc.createElement('span'); this.words.textContent = `Release ${release.number} is starting`;
-      content = this.words; this.link = null; this.target = null;
+    const gap = this.gap;
+    gap.stopped ||= stopped;
+    gap.updating ||= gap.stopped && this.release?.phase === 'starting';
+    // A live feed can be missing for minutes while HTTP still works.
+    // Keep the original start for display, but count only continuous holds.
+    if (proven && !gap.proven) {
+      gap.proven = true;
+      gap.heldSince = this.now();
     }
-    // Keep the dismiss control attached across a phase transition; replacing
-    // the whole notice would remove a control the person may have focused.
-    if (content !== previous) { host.insertBefore(content, this.close); previous?.remove(); }
+    this.paint();
   }
 
-  route(release) { return { kind: 'topic', id: RELEASES_TOPIC, ...(release.dossier ? { message: release.dossier } : {}) }; }
-  upgrade(release) {
-    if (!this.link || !release.dossier) return;
-    this.target.route = this.route(release); this.link.href = routeHref(this.target.route);
+  updates(text, retry) {
+    this.retryUpdates = retry;
+    this.updateAction ??= this.panel.button('connection-action', 'Retry updates', () => this.retryUpdates?.());
+    this.warning('updates', text, this.updateAction);
   }
-  dismiss() { this.host?.remove(); this.host = null; this.link = null; this.target = null; this.words = null; this.close = null; this.shown = null; }
-  dispose() { this.disposed = true; this.dismiss(); }
+
+  transport(key, text, retry = () => this.retry(), kind = 'transport', since) {
+    const action = text && (this.warnings.get(key)?.action ?? this.panel.button('connection-action', 'Try now', retry));
+    this.warning(key, text, action, kind, since);
+  }
+
+  warning(key, text, action, kind = 'updates', since) {
+    if (this.disposed) return;
+    const prior = this.warnings.get(key);
+    if (text) {
+      if (prior?.text === text && prior.action === action && prior.kind === kind) return;
+      const began = prior?.began ?? since ?? this.now();
+      if (prior && prior.action === action) {
+        prior.text = text; prior.kind = kind;
+        prior.row.children[0].textContent = text;
+      } else this.warnings.set(key, { text, began, action, kind, row: this.panel.row(text, began, [action]) });
+    } else if (!this.warnings.delete(key)) return;
+    this.paint();
+  }
+
+  paint() {
+    const now = this.now(), gap = this.gap;
+    this.timers.clearTimeout(this.timer);
+    const age = gap ? now - gap.began : 0;
+    const visible = age >= 3000;
+    const red = gap?.proven && now - gap.heldSince >= 60000;
+    const due = [];
+    const warnings = [...this.warnings.values()]
+      .filter(entry => {
+        if (visible) return true;
+        if (gap && entry.began >= gap.began) return false;
+        if (entry.kind !== 'transport' || now - entry.began >= 3000) return true;
+        due.push(entry.began + 3000);
+        return false;
+      })
+      .reverse().sort((a, b) => b.began - a.began);
+    const began = visible ? gap.began : warnings.at(-1)?.began;
+    const active = began !== undefined;
+    if (active) this.interrupted ??= began;
+    else if (this.interrupted !== undefined) {
+      this.last = { start: this.interrupted, end: now };
+      this.interrupted = undefined;
+    }
+    const tone = red ? 'red' : active ? 'warn' : 'good';
+    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === 'refresh' || entry.kind === 'slow');
+    const slow = refreshOnly && warnings.every(entry => entry.kind === 'slow');
+    const title = red ? 'Can’t reach Theseus' : !active ? 'All good'
+      : slow ? 'A request is taking longer' : refreshOnly ? 'A refresh didn’t finish'
+      : age >= 20000 ? gap.updating ? 'Still updating' : 'Still reconnecting'
+      : visible && gap.updating ? 'Theseus is updating' : 'Reconnecting to Theseus';
+    const rows = warnings.map(entry => entry.row);
+    if (this.info) rows.push(this.info);
+    this.panel.paint({ tone, title, began, now, held: gap?.proven, last: this.last, rows, reload: this.reload,
+      refreshOnly, slow, live: refreshOnly && contact.live });
+    // Refresh the elapsed tooltip, without imposing a polling loop on the network.
+    if (gap && !visible) due.push(gap.began + 3000);
+    if (visible && age < 20000) due.push(gap.began + 20000);
+    if (gap?.proven && !red) due.push(gap.heldSince + 60000);
+    if (tone === 'warn') due.push(now + 1000 - (now - began) % 1000);
+    if (due.length) this.timer = this.timers.setTimeout(() => this.paint(), Math.min(...due) - now);
+  }
+
+  recovered() {
+    if (!this.gap) return;
+    this.finish(true);
+    this.paint();
+  }
+
+  finish(ready) {
+    this.timers.clearTimeout(this.timer);
+    this.gap?.resume(ready);
+    this.gap = null;
+    delete this.doc.documentElement.dataset.reconnecting;
+  }
+
+  offerReload(reload) {
+    if (this.disposed) return;
+    this.reload = reload;
+    this.info ??= this.panel.row('Theseus updated', this.now(), [
+      this.panel.button('connection-action', 'Reload', () => this.reload())
+    ], true);
+    this.paint();
+  }
+
+  place() { if (!this.disposed) this.panel.place(); }
+
+  dispose() {
+    this.disposed = true;
+    this.finish(false);
+    connectionRow(this.doc, null);
+    this.warnings.clear();
+    this.info = null;
+    this.panel.dispose();
+  }
 }
 
-// One observation owner survives in-place page navigation and session renewal.
-// A new actor/instance gets a different cache; no unrelated storage is cleared.
-export function releaseToastsFor(doc, instanceId, actor) {
+export function releaseToastsFor(doc, instanceId, actor, retry) {
   let owner = owners.get(doc);
   if (!owner || owner.disposed || owner.instanceId !== instanceId || owner.actor !== actor) {
-    owner?.dispose(); owner = new ReleaseToasts({ doc, instanceId, actor }); owners.set(doc, owner);
+    owner?.dispose(); owner = new ReleaseToasts({ doc, instanceId, actor, retry }); owners.set(doc, owner);
   }
+  if (retry) owner.retry = retry;
+  owner.place();
   return owner;
 }

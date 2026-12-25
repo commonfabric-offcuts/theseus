@@ -203,8 +203,38 @@ test('a folded line\'s words follow the message\'s latest words', t => {
   const card = doc.createElement('button');
   const folded = fold.foldCard(card, { id: 'm1', seq: 1, author_id: 'tony', addressees: ['warp'], body: 'Old words' }, doc);
   fold.paintFoldWords(folded, { id: 'm1', seq: 1, author_id: 'tony', addressees: ['warp'], body: 'New words' });
-  assert.match(folded.text, /New words/);
+  assert.equal(folded.text, ' to warp: New words');
   assert.doesNotMatch(folded.text, /Old words/);
+});
+
+test('folded names follow the directory through edits without turning names into links or changing routing', t => {
+  const doc = withDocument(t);
+  doc.createTextNode = text => text;
+  const writer = 'p-' + '1'.repeat(32), recipient = 'p-' + '2'.repeat(32);
+  const names = new Map([[writer, 'Lee'], [recipient, 'Sam'], ['helper', 'Project helper']]);
+  const message = item('m1', 1, 'Old words', { author_id: writer, addressees: [recipient, 'helper'] });
+  const entry = fold.foldCard(doc.createElement('button'), message, doc, id => names.get(id));
+  fold.paintFold(entry, true);
+  const line = entry.querySelector('.fold-line'), words = line.querySelector('.fold-words');
+  assert.equal(line.querySelector('.author-name').text, 'Lee');
+  assert.equal(words.text, ' to Sam, Project helper: Old words');
+  line.onclick();
+  names.set(recipient, 'https://name.example');
+  for (const revision of [2, 3]) {
+    fold.paintFoldWords(entry, { ...message, revision, body: 'Changed ' + revision + ' https://body.example' });
+    assert.equal(words.text, ' to https://name.example, Project helper: Changed ' + revision + ' https://body.example');
+    assert.equal(fold.foldedWordsRevision(entry), revision);
+    assert.equal(words.querySelectorAll('a').length, 1);
+    const link = words.querySelector('a');
+    names.set(writer, 'Lee ' + revision);
+    fold.paintFold(entry, true);
+    assert.equal(line.querySelector('.author-name').text, 'Lee ' + revision);
+    assert.equal(words.querySelector('a'), link);
+    assert.equal(line.querySelectorAll('.unread-mark').length, 1);
+    assert.equal(line.getAttribute('aria-expanded'), 'true');
+  }
+  assert.deepEqual(message.addressees, [recipient, 'helper']);
+  assert.equal(message.author_id, writer);
 });
 
 test('a card read whole forgets the old whole words once its message is edited', async () => {
@@ -437,6 +467,40 @@ async function opened(...args) {
   await settle();
   return made;
 }
+
+test('edit opt-out is device-only and survives abandoning words Core already kept', async () => {
+  const { w, core, store } = await opened();
+  const scout = { id: 'scout', name: 'Scout', kind: 'agent' };
+  w.members = [scout, { id: 'reader', kind: 'human' }];
+  w.edit('New words @scout @reader');
+  assert.deepEqual(w.envelope().args.asks, ['scout']);
+  await w.toggleAsk();
+  assert.equal(Object.hasOwn(w.envelope().args, 'asks'), false);
+  await w.flushDraft();
+  assert.equal(w.value, w.kept);
+  const second = writer(core, deviceStore(core));
+  second.w.members = [scout];
+  second.w.value = w.value;
+  assert.deepEqual(second.w.envelope().args.asks, ['scout']);
+  await w.abandon();
+  assert.equal(store.held.doNotAsk, true);
+  assert.equal(Object.hasOwn(store.held, 'value'), false);
+  const returned = writer(core, store);
+  await returned.w.load();
+  assert.equal(returned.w.doNotAsk, true);
+});
+
+test('an edit rebuilds mention choices against the newer words and earlier asks on conflict', async () => {
+  const { w } = writer();
+  w.members = ['scout', 'keeper', 'writer'].map(id => ({ id, kind: 'agent' }));
+  w.message.addressees = ['scout'];
+  w.value = 'New words @scout @keeper @writer';
+  assert.deepEqual(w.envelope().args.asks, ['keeper', 'writer']);
+  w.conflict = { revision: 2, body: 'Words @keeper', added_edit_asks: ['writer'] };
+  assert.deepEqual(w.newAgents, []);
+  w.conflict.body = null;
+  assert.deepEqual(w.newAgents, []);
+});
 // A command whose answer the test gives: answer() lets it through Core, lose() drops it unanswered.
 function heldBack(core) {
   let release;
@@ -1111,7 +1175,7 @@ test('another device took the edit: Open on your other device, no draft saves, S
   w.sessionChanged(core.sessionRevision);
   assert.equal(w.elsewhere, true);
   assert.equal(view.status.textContent, SAY.elsewhere); assert.equal(view.here.hidden, false);
-  assert.equal(view.here.textContent, 'Edit here'); assert.equal(view.here.title, 'Take the edit back to this device');
+  assert.equal(view.here.textContent, 'Edit here'); assert.equal(view.here.getAttribute('title'), null);
   w.edit('Laptop words'); await timers.advance(3000);
   assert.equal(core.of('message.edit_draft').length, 0, 'typing goes into the device row only');
   await w.save();
@@ -1171,7 +1235,7 @@ test('the edit mode paints each state: its words, its controls and what it says'
   assert.equal(view.here.hidden, true, 'Edit here only when another device holds the edit');
   const shown = () => ({ status: view.status.textContent || view.status.text, save: view.save.disabled, retry: !view.retry.hidden, conflict: !view.conflictBox.hidden, readOnly: view.field.readOnly });
   assert.deepEqual(shown(), { status: SAY.draft, save: false, retry: false, conflict: false, readOnly: false }, 'normal editing');
-  assert.equal(view.status.title, SAY.draft);
+  assert.equal(view.status.getAttribute('title'), null);
   view.field.value = '  '; view.field.listeners.input();
   assert.equal(shown().save, true, 'empty: Save is off');
   view.field.value = 'Ship 228 tomorrow'; view.field.listeners.input();

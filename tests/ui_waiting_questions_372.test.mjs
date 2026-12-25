@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicRail, questionOf } from '../web/topic-navigation.mjs';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import { firstActiveQuestionOf, TopicRail, questionOf } from '../web/topic-navigation.mjs';
 import { presses, QuestionPresses, questionTarget } from '../web/waiting-questions.mjs';
 
 test('item 372 topic painting never advances and same-page presses reach both questions then wrap', () => {
   const item = { id: 'synthetic-372-a', asks: [
+    { actor_id: 'reader', message_id: 'm-checking', since_ms: 5, checking: true },
     { actor_id: 'reader', message_id: 'm-a2', since_ms: 20 },
     { actor_id: 'someone-else', message_id: 'm-private', since_ms: 0 },
     { actor_id: 'reader', message_id: 'm-a1', since_ms: 10 },
@@ -45,4 +48,78 @@ test('item 372 Conversation inspection retains another actor destination without
   assert.equal(TopicRail.prototype.question.call(rail,item.id,true),'other-ask');
   assert.equal(presses.last.has('topic:'+item.id),false);
   assert.equal(questionOf({...item,kind:'topic'},'observer'),null);
+  const checked = { actor_id: 'observer', message_id: 'checked-ask', since_ms: 0, checking: true };
+  const checking = { ...item, asks: [checked, ...item.asks] };
+  assert.equal(questionOf(checking, 'observer'), 'other-ask');
+  assert.equal(questionOf({ ...checking, wait_counts: { questions: 0, to_accept: 1 } }, 'observer'), null);
+});
+
+test('a stale waiting badge rereads the personal wait after its Ask moves into Checking', async () => {
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = app.slice(app.indexOf('async function landOnTopicWait('), app.indexOf('// The header New act'));
+  const opened = [];
+  const topic = { id: 'example', kind: 'topic', asks: [
+    { actor_id: 'reader', message_id: 'checked', since_ms: 5, checking: true },
+  ] };
+  const attention = { waiting_by_author: {} };
+  const context = vm.createContext({
+    topic, bootstrap: { actor: 'reader', instance_id: 'fixture' },
+    landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false, topicUnavailable: false,
+    authorityReviewPending: () => false, shell: {}, $() {}, showLine() {},
+    stayedWhy(error) { throw error.cause ?? error; },
+    firstActiveQuestionOf, topicQuestionOf: questionOf,
+    views: { dossierPaging: { agentAttention: attention } },
+    registry: { disposed: false, cleanup: { list: read => read({}) } },
+    api: { view(name, args) {
+      opened.push([name, args.topic_id]);
+      return { waiting_by_author: { agent: { first: 'dossier', first_message_id: 'preview' } } };
+    } },
+    checkedView: value => value, validDossierCounts: value => value,
+    landOnMessage(id) { opened.push(id); return true; },
+    messageWindows: { restoreForLanding() {}, landCoverWait(root, source) {
+      opened.push([root, source]);
+      return { focus() {} };
+    } },
+    lightWaitingCard() {},
+  });
+  vm.runInContext(handler, context);
+  for (const waits of [{ agent: { first_message_id: 'checked', first_is_question: true } }, {}]) {
+    attention.waiting_by_author = waits;
+    assert.equal(await context.landOnTopicWait('checked'), true);
+    assert.deepEqual(opened.splice(0), [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
+  }
+});
+
+test('1291 resolving a stale personal wait never falls through to another actor’s Conversation Ask', async () => {
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = app.slice(app.indexOf('async function landOnTopicWait('), app.indexOf('// The header New act'));
+  const opened = [], notices = [];
+  const topic = { id: 'home', kind: 'conversation', waiting_on: ['reader'], asks: [
+    { actor_id: 'agent', message_id: 'other' },
+  ] };
+  const context = vm.createContext({
+    topic, bootstrap: { actor: 'reader', instance_id: 'fixture' },
+    landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false, topicUnavailable: false,
+    authorityReviewPending: () => false, shell: {}, $() {}, showLine() {}, views: {},
+    stayedWhy(error) { if (error.cause) throw error.cause; notices.push(error.message); },
+    firstActiveQuestionOf, topicQuestionOf: questionOf,
+    registry: { disposed: false, cleanup: { list: read => read({}) } },
+    api: { view: () => ({ waiting_by_author: {} }) },
+    checkedView: value => value, validDossierCounts: value => value,
+    landOnMessage(id) { opened.push(id); return true; },
+  });
+  vm.runInContext(handler, context);
+  assert.equal(await context.landOnTopicWait(null), false);
+  assert.deepEqual(opened, []);
+  assert.match(notices[0], /no longer available/);
+  assert.equal(await context.landOnTopicWait('other', undefined, { fromHeader: true }), true);
+  assert.deepEqual(opened.splice(0), ['other']);
+  // A named inspection still works. A new rail press picks the current oldest personal Ask.
+  assert.equal(await context.landOnTopicWait('other'), true);
+  assert.deepEqual(opened.splice(0), ['other']);
+  const mine = (message_id, since_ms) => ({ actor_id: 'reader', message_id, since_ms });
+  topic.asks.push({ ...mine('held', 1), withheld: true }, { ...mine('checked', 2), checking: true },
+    mine('later', 4), mine('first', 3));
+  assert.equal(await context.landOnTopicWait(null), true);
+  assert.deepEqual(opened, ['first']);
 });

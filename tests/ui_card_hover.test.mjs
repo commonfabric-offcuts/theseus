@@ -12,7 +12,7 @@ const body = (text, selector) => {
   assert.ok(at >= 0, 'aim.css sets ' + selector);
   return text.slice(at + selector.length + 1, text.indexOf('}', at));
 };
-const values = text => Object.fromEntries([...text.matchAll(/(--[\w-]+|background):(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])/g)].map(m => [m[1], full(m[2])]));
+const values = text => Object.fromEntries([...text.matchAll(/(--[\w-]+):(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])/g)].map(m => [m[1], full(m[2])]));
 const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
   .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
@@ -33,8 +33,10 @@ const themes = () => {
 
 test('a person\'s card under the pointer is a neutral tint, not Fable\'s green, and its words stay readable', () => {
   for (const [theme, { root, hover, green }] of Object.entries(themes())) {
-    const tint = hover.background, rgb = [1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16));
-    assert.ok(tint && tint !== root['--soft'] && tint !== green['--agent-card'], `${theme}: not the green of Fable's card (${tint})`);
+    const tint = hover['--message-card-surface'];
+    assert.ok(tint, `${theme}: person hover has a card surface color`);
+    const rgb = [1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16));
+    assert.ok(tint !== root['--soft'] && tint !== green['--agent-card'], `${theme}: not the green of Fable's card (${tint})`);
     assert.ok(rgb[1] <= Math.max(rgb[0], rgb[2]) && Math.max(...rgb) - Math.min(...rgb) <= 10, `${theme}: neutral, not green (${tint})`);
     assert.ok(contrast(tint, root['--panel']) >= 1.08, `${theme}: the hover shows against the card at rest: ${contrast(tint, root['--panel']).toFixed(2)}`);
     const words = { ...root, ...hover };
@@ -68,7 +70,7 @@ test('any card but your own shows a neutral ring on all four sides under the poi
       assert.ok(Math.max(...rgb) - Math.min(...rgb) <= 20, `${theme} ${who}: the ring is neutral (${color})`);
       assert.ok(contrast(color, root['--line']) >= 2, `${theme} ${who}: the ring stands out from the border at rest`);
     }
-    assert.ok(contrast(ring.person, hover.background) >= 3, `${theme}: the ring shows on a person's hover`);
+    assert.ok(contrast(ring.person, hover['--message-card-surface']) >= 3, `${theme}: the ring shows on a person's hover`);
     for (const fill of agentHovers(agents)) assert.ok(contrast(ring.agent, fill) >= 3, `${theme}: the ring shows on an agent's hover ${fill}`);
   }
 });

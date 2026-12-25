@@ -34,6 +34,33 @@ class DossierBatchTest(StackCase):
         self.assertEqual([(row["message_id"], row["code"]) for row in result["error"]["details"]["refusals"]],
                          expected)
 
+    def test_notice_archive_refuses_a_root_promoted_after_the_dock_read(self):
+        first = self.post("A notice")
+        second = self.post("Another notice")
+        args = {"topic_id": "t1", "include_notices": True}
+        rows = self.store.view("owner", "topic_open_dossiers", args)["items"]
+        targets = [self.target(row["root_id"], through=row["notice"]["seq"]) for row in rows if row.get("notice")]
+        self.assertEqual({target["message_id"] for target in targets}, {first, second})
+        self.post("My reply", actor="owner", reply_to=first)
+        result = self.batch("stack.aside", targets, clear_new=True, notices_only=True)
+        self.refusals(result, [(first, "STACK_CHANGED")])
+        self.assertEqual(result["error"]["details"]["refusals"][0]["message"],
+                         "A notice has changed. Open Dossiers and try again.")
+        open_rows = {row["root_id"]: row for row in self.store.view("owner", "topic_open_dossiers", args)["items"]}
+        self.assertNotIn("notice", open_rows[first])
+        self.assertIsNone(open_rows[second]["placement"]["through"])
+
+    def test_batch_clear_new_reads_only_the_observed_openings(self):
+        root = self.post("A notice", addressees=["owner"], intent="tell")
+        other = self.post("An unrelated message", addressees=["owner"], intent="tell")
+        reply = self.post("A later reply", reply_to=root, addressees=["owner"], intent="tell")
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        result = self.committed(self.batch("stack.clear_new", [{"message_id": root, "through": through}]))
+        self.assertEqual(result["cleared_new"], [{"message_id": root, "through": through, "deliveries": 1, "marks": 0}])
+        self.assertFalse(result["changed"])
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='owner' AND state='pending' ORDER BY seq"),
+                         [(other,), (reply,)])
+
     def test_star_unfolds_atomically_with_one_publication_and_retries_exactly(self):
         first, second = self.post(), self.post()
         self.committed(self.fold(first))
@@ -163,7 +190,7 @@ class DossierBatchTest(StackCase):
     def test_archive_records_exact_order_and_preserves_the_observed_boundary(self):
         first, second = self.post(), self.post()
         through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
-        self.post(reply_to=second)
+        self.post(reply_to=second, addressees=["owner"], intent="tell")
         read = lambda root: self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})[
             "items"][0]["stack_position"]
         former = read(second)

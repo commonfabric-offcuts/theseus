@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 from pathlib import Path
 import re
@@ -8,26 +9,45 @@ import subprocess
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics
+from . import broker_routes, checks_poll, codex_host, hosted_notice, machine_health, owner_signal, rollout_archive
+from . import wake_adapter, wake_diagnostics, work_context
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
-from .runner import RunnerError
-from .store import StoreOpenError
+from .runner import LEASE_LOST_EXIT, STARTUP_DATABASE_BUSY_EXIT, RunnerError
+from .store import WRITE_BUSY_MS, StoreOpenError
 from .effects_watch import NativeWatch
-from .profile import ProfileError, load_profile
+from .profile import ProfileError, load_profile, read_binding
 from .seat_host import SeatHost
 from .runner_faults import describe as safe_fault
 from .owner_signal_transport import SignalTransport
+from . import runner_sources
 
 
 _UNCONFIRMED_WATCHES = []
 # A hosted notice reads at most this many pages of the recipient's pending deliveries.
 NOTICE_PAGES = 5
-# Six250ms busy waits plus2.5s backoff:4s configured contention budget.
 STORAGE_BACKOFF = (.1, .2, .4, .8, 1.0)
-STORAGE_BUDGET = 4.0
+STORAGE_BUDGET = WRITE_BUSY_MS / 1000 + sum(STORAGE_BACKOFF)
+RUNNER_LEASE_MS = 120_000
 _STARTUP_CODE = re.compile(r'[A-Za-z_]{1,64}')
+_ATTEMPT_ID = re.compile(r'a-[0-9a-f]{32}')
+_PIN_BINDING_CODES = frozenset(('ROUTE_PIN_MISSING', 'ROUTE_PIN_MISMATCH', 'ROUTE_PIN_INVALID',
+                                'INVALID_ROUTE_DESTINATION', 'INVALID_ARGUMENT', 'INVALID_ACTOR',
+                                'AUTHORITY_CHANGED', 'INVALID_BINDING'))
+_HOSTED_BINDING_CODES = _PIN_BINDING_CODES | wake_diagnostics.BINDING_CODES | work_context.BINDING_ERRORS
+
+
+def _hosted_binding_code(error):
+    # Classify binding refusals by their existing structured codes. Arbitrary
+    # exception fields and messages never become event data or permit isolation.
+    if type(error) is broker_routes.BrokerBindingError:
+        return 'BROKER_BINDING_MISMATCH'
+    if type(error) in (AuthorityError, ProfileError, Refusal, RoutePinError, StoreOpenError):
+        code = error.code
+        if type(code) is str and code in _HOSTED_BINDING_CODES:
+            return code
+    return None
 
 
 class Clock:
@@ -50,6 +70,14 @@ class LoopFault(Exception):
         # Exact refusal retained only at the calling boundary, never emitted
         # as arbitrary text in runner diagnostics or Health.
         self.refusal = refusal
+
+
+class HostedBindingFault(LoopFault):
+    # A binding refusal before handing a hosted notice to Codex.
+
+    def __init__(self, step, code, refusal=None):
+        super().__init__('route_binding_changed', refusal=refusal)
+        self.step, self.code = step, code
 
 
 class ShortLease(Exception):
@@ -89,8 +117,9 @@ class EffectsLoop:
     def __init__(self, profile, store, guard, watch, routes, *, selected_executable,
                  resume_version=None, resume_reason=None, clock=None, emit=None, hosted=frozenset(), host_log=None,
                  seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None,
-                 live_revision=None, machine_sampler=None):
+                 live_revision=None, machine_sampler=None, profile_path=None):
         self.profile, self.store, self.guard, self.watch = profile, store, guard, watch
+        self.profile_path = profile_path
         self.routes = dict(routes)
         # Only these actors are ever claimed; people and unrouted agents stay pending.
         self.routed = sorted(self.routes)
@@ -98,6 +127,7 @@ class EffectsLoop:
         self.resume_version = resume_version
         self.resume_reason = resume_reason
         self.live_revision = live_revision
+        self.prune_sources = bool(hosted and live_revision and runner_sources.pinned(profile.db_path.parent))
         self.clock = clock or Clock()
         self.emit = emit or (lambda event: None)
         self.token = None
@@ -110,10 +140,11 @@ class EffectsLoop:
         self.read_floor = 0.0
         self.dirty_at = None
         self.last_hint_read = -float('inf')
-        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine')}
+        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine','checks')}
         self.busy_counts = {key:0 for key in self.gates}
         self.owner_signal = owner_signal
         self.machine_sampler = machine_sampler
+        self.checks_watch = self.checks_deadline = self.checks_poll = None
         self.machine_due = 0.0
         self.signal_due = self.signal_batch = self.signal_outcome = None
         self.signal_poll_at = 0.0
@@ -126,6 +157,8 @@ class EffectsLoop:
         # exit instead of pretending it can establish connection-close order.
         self.cleanup_uncertain = False
         self.storage_clock, self.storage_sleep = self.clock.monotonic, self.clock.sleep
+        self.running = False
+        self.stop_after_host_close = False
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
@@ -144,6 +177,8 @@ class EffectsLoop:
                                         log=host_log, monotonic=self.clock.monotonic, protected_homes=homes)
         self.seats = (SeatHost(self, directory=seat_directory, operator_routes=operator_routes, template_actor=seat_template)
                       if seat_directory is not None else None)
+        self.rollout_archive = (rollout_archive.configured(profile.db_path.parent)
+                                if self.host and machine_sampler else None)
 
     def _event(self, kind, **fields):
         self.emit(dict(event=kind, **fields))
@@ -163,28 +198,35 @@ class EffectsLoop:
         # These exact Core paths complete cleanup or override the refusal with
         # an uncertainty error. A matching string on another class is no proof.
         clean = {
-            StoreOpenError: {'DATABASE_BUSY'},
+            StoreOpenError: {'DATABASE_BUSY', 'INSTANCE_MISMATCH'},
             RunnerError: {'DATABASE_BUSY','INVALID_ARGUMENT','INVALID_GUARD',
                 'LEASE_TOO_SHORT','RUNNER_STATE_INVALID','REVISION_CONFLICT','GUARD_NOT_DRAINED'},
             RoutePinError: {'DATABASE_BUSY','INVALID_ARGUMENT','INVALID_ROUTE_DESTINATION',
-                'INVALID_ACTOR','ROUTE_PIN_INVALID','ROUTE_PIN_MISMATCH','ROUTE_PIN_MISSING'},
+                'INVALID_ACTOR','ROUTE_PIN_INVALID','ROUTE_PIN_MISMATCH','ROUTE_PIN_MISSING','SEAT_ENDED'},
             AuthorityError: {'AUTHORITY_CHANGED','INVALID_BINDING','AUTHORITY_BUSY'},
+            Refusal: {'INSTANCE_MISMATCH'},
         }
         if type(error) in clean:
             return error.code in clean[type(error)]
         if isinstance(error,wake_adapter.RouteUnavailable):
             return True
         if type(error) is ProfileError:
-            # Coded wrappers may come from a Store.view result that flattened
-            # failed setup cleanup into busy. Keep all of them conservative.
-            # Storage-stage OSError/ValueError now has its own uncertainty code;
-            # ordinary file/parse failures remain uncoded.
-            return error.code is None and not isinstance(error.__cause__,StoreError)
+            # Profile validation forwards a busy result only after the Store
+            # finished cleanup. Other coded failures still need inspection.
+            if error.code == 'DATABASE_BUSY' and error.retryable is True:
+                cause = error.__cause__
+                return cause is None or (type(cause) is StoreOpenError and cause.code == 'DATABASE_BUSY'
+                                         and cause.retryable is True)
+            if _hosted_binding_code(error):
+                cause = error.__cause__
+                return cause is None or (type(cause) in (AuthorityError, StoreOpenError)
+                                         and EffectsLoop._cleanup_known(cause))
+            return error.code is None and not isinstance(error.__cause__, StoreError)
         return False
 
-    def _storage(self, operation):
+    def _storage(self, operation, *, retry_while_leased=False):
         deadline = self.storage_clock() + STORAGE_BUDGET
-        for attempt in range(len(STORAGE_BACKOFF) + 1):
+        for attempt in itertools.count():
             try:
                 return operation()
             except BaseException as error:
@@ -195,23 +237,41 @@ class EffectsLoop:
                 # close. Strings on unknown errors or uncertain commits do not.
                 retry = (known and getattr(error, 'code', None) == 'DATABASE_BUSY'
                          and getattr(error, 'retryable', False) is True)
-                remaining = deadline - self.storage_clock()
-                if not retry or attempt == len(STORAGE_BACKOFF) or remaining <= 0:
+                if not retry:
                     raise
-                self.storage_sleep(min(STORAGE_BACKOFF[attempt], remaining))
-                if self.storage_clock() >= deadline:
-                    raise
+                delay = STORAGE_BACKOFF[min(attempt, len(STORAGE_BACKOFF) - 1)]
+                if retry_while_leased and self.token is not None:
+                    # A Core call inside a hosted callback must finish before
+                    # the callback can continue. Replay only that rolled-back
+                    # call while we still own the lease.
+                    remaining = (self.lease - self.clock.wall_ms()) / 1000
+                    if remaining > 0 and not self.watch.stopped:
+                        self.storage_sleep(min(delay, remaining))
+                    if self.watch.stopped:
+                        raise LoopFault('stopped_during_contention') from error
+                    if self.clock.wall_ms() >= self.lease:
+                        raise LoopFault('idle_lease_lost') from error
+                else:
+                    remaining = deadline - self.storage_clock()
+                    if attempt >= len(STORAGE_BACKOFF) or remaining <= 0:
+                        raise
+                    self.storage_sleep(min(delay, remaining))
+                    if self.storage_clock() >= deadline:
+                        raise
 
     def _core(self, name, *args):
         """One Core runner act for the host, under this process's guard and token."""
+        optional = name in ('record_hosted_quota', 'hosted_rollout_page', 'reserve_hosted_rollout')
         try:
-            return self._response(self._storage(lambda: getattr(self.store, name)(self.guard, self.token, *args)))
+            return self._response(self._storage(
+                lambda: getattr(self.store, name)(self.guard, self.token, *args),
+                retry_while_leased=self.running and not optional))
         except LoopFault:
             raise
         except Exception as error:
-            if (name == 'record_hosted_quota' and self._cleanup_known(error)
+            if (optional and self._cleanup_known(error)
                     and getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False) is True):
-                # Losing a sample to a confirmed rollback does not stop wakes.
+                # Skipping optional maintenance after a confirmed rollback does not stop wakes.
                 return {"status": "busy", "instance_id": self.profile.instance_id}
             raise LoopFault(self._pin_reason(error)) from error
 
@@ -227,7 +287,7 @@ class EffectsLoop:
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
-            if ((self.outstanding is None or action in ('renew','schedule','signal','machine')) and getattr(error,'code',None)=='DATABASE_BUSY'
+            if ((self.outstanding is None or action in ('renew','schedule','signal','machine','checks')) and getattr(error,'code',None)=='DATABASE_BUSY'
                     and getattr(error,'retryable',False) is True and self._cleanup_known(error)):
                 count = self.busy_counts[action]
                 self.gates[action] = self.clock.monotonic()+min(2**min(count,6),60)
@@ -258,9 +318,9 @@ class EffectsLoop:
         templates = self.seats.template_options() if self.seats is not None else []
         def operation():
             if self.resume_version is not None:
-                return self.store.resume_runner(self.guard,self.resume_version,lease_ms=30000,
+                return self.store.resume_runner(self.guard,self.resume_version,lease_ms=RUNNER_LEASE_MS,
                                                 reason=self.resume_reason,seat_templates=templates)
-            return self.store.acquire_runner(self.guard,lease_ms=30000,seat_templates=templates)
+            return self.store.acquire_runner(self.guard,lease_ms=RUNNER_LEASE_MS,seat_templates=templates)
         value = self._preclaim('acquire',operation)
         if value is None: return None
         if value.get('status')=='paused':
@@ -285,7 +345,7 @@ class EffectsLoop:
 
     def _renew(self):
         try:
-            value = self._preclaim('renew',lambda:self.store.renew_runner(self.guard,self.token,lease_ms=30000))
+            value = self._preclaim('renew',lambda:self.store.renew_runner(self.guard,self.token,lease_ms=RUNNER_LEASE_MS))
         except ShortLease:
             self.force_renew = True
             self.gates['renew'] = self.clock.monotonic()+1
@@ -302,6 +362,8 @@ class EffectsLoop:
 
     def _read(self, hint):
         options = {'queue_hint': True} if self.hosted else {}
+        if self.prune_sources and self.token is not None:
+            options['source_directory'] = self.seats.directory if self.seats else self.profile.db_path.parent / 'hosted-runner'
         if self.owner_signal is not None:
             options['signal_sender_revisions'] = self.owner_signal.revisions
         value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **options))
@@ -314,6 +376,11 @@ class EffectsLoop:
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
         self.signal_due = value.get('owner_signal_due_ms')
+        self.checks_watch = value.get('checks_watch')
+        self.checks_deadline = value.get('checks_deadline')
+        if 'source_directory' in options:
+            self.prune_sources = False
+            runner_sources.start(self, value.get('source_pins'))
         if self.host is not None:
             self.host.apply_controls(value.get('hosted_controls', {}))
             skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
@@ -343,7 +410,8 @@ class EffectsLoop:
     def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None):
         try:
             result = self._response(self._storage(lambda:self.store.finish_wake(
-                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn)))
+                self.guard,self.token,claim['claim_token'],outcome,turn=turn,reason=reason,from_turn=from_turn),
+                retry_while_leased=True))
         except LoopFault:
             raise
         except Exception as error:
@@ -394,6 +462,9 @@ class EffectsLoop:
                             attempt_id=claim.get('attempt_id'), observation=self.pending_read)
                 if not self._cleanup_known(error):
                     self.cleanup_uncertain = True
+                code = _hosted_binding_code(error)
+                if code:
+                    raise HostedBindingFault('pending_read', code) from error
                 raise LoopFault(self._pin_reason(error)) from error
             if (type(page) is dict and page.get('instance_id') == config.profile.instance_id
                     and type(page.get('error')) is dict):
@@ -423,22 +494,84 @@ class EffectsLoop:
                 return items, True
         return items, False
 
+    def _binding_event(self, claim, fault, check):
+        actor, attempt = claim.get('recipient_id'), claim.get('attempt_id')
+        self._event('route_binding_fault', step=fault.step, code=fault.code, check=check,
+                    actor_id=actor if type(actor) is str and actor in self.routes else None,
+                    attempt_id=attempt if type(attempt) is str and _ATTEMPT_ID.fullmatch(attempt) else None)
+
+    def _verify_runner_binding(self, claim, check):
+        try:
+            # Compare the runner's explicit profile without opening any replacement
+            # it may name. Prove the original authority and read its own actor.
+            if self.profile_path is not None and read_binding(self.profile_path) != self.profile:
+                raise HostedBindingFault('runner_binding', 'RUNNER_PROFILE_CHANGED')
+            self.guard.verify()
+            observed = self._storage(lambda: self.store.view(self.profile.actor_id, 'capabilities', {}),
+                                     retry_while_leased=True)
+            if (type(observed) is not dict or observed.get('instance_id') != self.profile.instance_id
+                    or 'error' in observed or type(observed.get('limits')) is not dict):
+                refusal = observed.get('error') if type(observed) is dict else None
+                code = refusal.get('code') if type(refusal) is dict else None
+                raise HostedBindingFault('runner_binding', code if type(code) is str and code in _HOSTED_BINDING_CODES
+                                         else 'RUNNER_BINDING_UNCONFIRMED')
+        except HostedBindingFault as error:
+            self._binding_event(claim, error, check)
+            raise
+        except LoopFault:
+            raise
+        except Exception as error:
+            fault = HostedBindingFault('runner_binding', _hosted_binding_code(error) or 'RUNNER_BINDING_UNCONFIRMED')
+            self._binding_event(claim, fault, check)
+            raise LoopFault('route_binding_changed') from error
+
     def _dispatch_hosted(self, claim, route):
+        for check in (1, 2):
+            try:
+                self._check_claim_binding(claim)
+                if not self.watch.stopped:
+                    self._dispatch_hosted_once(claim, route)
+                return
+            except HostedBindingFault as error:
+                self._binding_event(claim, error, check)
+                if self.cleanup_uncertain:
+                    raise
+                if self.watch.stopped:
+                    return
+                self._verify_runner_binding(claim, check)
+                if self.watch.stopped:
+                    return
+                if error.step != 'claim_binding' and self._hosted_claim_expired(claim):
+                    return
+                if check == 1:
+                    continue
+                if error.step == 'claim_binding':
+                    # A claim is immutable Core output. Its binding or shape
+                    # could not be established, so it cannot be settled.
+                    raise
+                if error.step == 'pending_read' and not self._observe_pending(claim, self.pending_read):
+                    return
+                reason = 'seat_ending' if error.code == 'SEAT_ENDED' else 'binding_mismatch'
+                self._finish(claim, 'unavailable', reason=reason)
+
+    def _dispatch_hosted_once(self, claim, route):
         actor = claim['recipient_id']
         try:
-            config = self._storage(lambda:broker_routes.preflight_hosted(route,actor,self.profile))
-        except broker_routes.BrokerBindingError as error:
-            raise LoopFault('route_binding_changed') from error
-        except wake_adapter.RouteUnavailable:
-            return self._finish(claim,'unavailable',reason='route_unavailable')
-        except ProfileError as error:
-            if error.code is not None or isinstance(error.__cause__,StoreError):
-                raise LoopFault(self._pin_reason(error)) from error
-            return self._finish(claim,'unavailable',reason='profile_unavailable')
+            config = self._storage(lambda:broker_routes.preflight_hosted(route,actor,self.profile),
+                                   retry_while_leased=True)
+        except LoopFault:
+            raise
         except Exception as error:
-            if getattr(error, 'code', None) == 'SEAT_ENDED':
-                return self._finish(claim, 'unavailable', reason='seat_ending')
+            code = _hosted_binding_code(error)
+            if code:
+                raise HostedBindingFault('preflight_hosted', code) from error
+            if isinstance(error, wake_adapter.RouteUnavailable):
+                return self._finish(claim, 'unavailable', reason='route_unavailable')
+            if isinstance(error, ProfileError) and error.code is None and not isinstance(error.__cause__, StoreError):
+                return self._finish(claim, 'unavailable', reason='profile_unavailable')
             raise LoopFault(self._pin_reason(error)) from error
+        if self.watch.stopped or self._hosted_claim_expired(claim):
+            return
         if "queue_item" in claim:
             self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
             return
@@ -446,20 +579,24 @@ class EffectsLoop:
         if builder is not None and not builder["with_deliveries"]:
             self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"], lane=actor))
             return
-        self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
+        if not self._observe_pending(claim, wake_diagnostics.observation('reading', 0)):
+            return
         try:
             items, complete = self._pending(config)
         except LoopFault as error:
             if not self.cleanup_uncertain and error.reason != 'route_binding_changed':
                 self._observe_pending(claim, self.pending_read)
             raise
-        if self.pending_read['code'] in wake_diagnostics.BINDING_CODES:
-            self._event('pending_read_failed', actor_id=actor, attempt_id=claim['attempt_id'], observation=self.pending_read)
-            raise LoopFault('route_binding_changed', refusal=self.pending_refusal)
-        self._observe_pending(claim, self.pending_read)
+        if self.pending_refusal is not None:
+            code = self.pending_refusal['error'].get('code')
+            if type(code) is str and code in _HOSTED_BINDING_CODES:
+                self._event('pending_read_failed', actor_id=actor, attempt_id=claim['attempt_id'],
+                            observation=self.pending_read)
+                raise HostedBindingFault('pending_read', code, self.pending_refusal)
+        if not self._observe_pending(claim, self.pending_read):
+            return
         if items is None:
             return self._finish(claim,'unavailable',reason='deliveries_unavailable')
-        from . import work_context
         topic_ids, truncated = work_context.topics(items)
         context = None
         if topic_ids:
@@ -467,38 +604,63 @@ class EffectsLoop:
                 context = self._storage(lambda:work_context.fetch(config.profile.store(), actor,
                     {"topic_ids": topic_ids}, truncated))
             except Exception as error:
-                if not self._cleanup_known(error):
-                    self.cleanup_uncertain = True
+                code = _hosted_binding_code(error)
+                if code:
+                    raise HostedBindingFault('work_context_fetch', code) from error
                 raise LoopFault(self._pin_reason(error)) from error
             if context.get("code") in work_context.BINDING_ERRORS:
-                raise LoopFault('route_binding_changed')
+                raise HostedBindingFault('work_context_fetch', context['code'])
         notice = hosted_notice.notice(items,claim.get('handed_seq'),actor,claim['attempt_id'],complete,context)
         if builder is not None:
             notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice, lane=actor)
         if notice is None:
             return self._finish(claim,'unavailable',reason='nothing_pending' if complete else 'deliveries_unavailable')
-        self.host.dispatch(claim,config,notice)
+        if not self.watch.stopped and not self._hosted_claim_expired(claim):
+            self.host.dispatch(claim, config, notice)
+
+    def _hosted_claim_expired(self, claim):
+        if self.clock.wall_ms() < claim['lease_until_ms']:
+            return False
+        # Core owns expiry. Settle through its existing stale path to clear
+        # this loop's outstanding claim without handing a late notice.
+        self._finish(claim, 'unavailable', reason='insufficient_lease')
+        return True
 
     def _observe_pending(self, claim, observation):
+        if self._hosted_claim_expired(claim):
+            return False
         value = self._core('record_wake_read', claim['claim_token'], observation)
-        if value.get('status') != 'observed':
-            raise LoopFault('lease_lost')
+        if value.get('status') == 'observed':
+            return True
+        if value.get('status') == 'stale' and self._hosted_claim_expired(claim):
+            return False
+        raise LoopFault('lease_lost')
 
     def _register(self, claim, pid, started_at):
         return self._response(self._storage(lambda:self.store.record_runner_child(
             self.guard,self.token,claim['claim_token'],pid,started_at)),'recorded')
 
-    def _dispatch(self, claim):
+    def _check_claim_binding(self, claim):
         try:
             binding = wake_adapter._claim(claim)
-            expected = dict(broker_routes.profile_binding(self.profile),actor_id=claim['recipient_id'])
-            if binding != expected: raise LoopFault('route_binding_changed')
         except wake_adapter.RouteUnavailable as error:
-            raise LoopFault('route_binding_changed') from error
+            raise HostedBindingFault('claim_binding', 'INVALID_CLAIM') from error
+        expected = dict(broker_routes.profile_binding(self.profile), actor_id=claim['recipient_id'])
+        if binding != expected:
+            raise HostedBindingFault('claim_binding', 'BINDING_MISMATCH')
+
+    def _dispatch(self, claim):
+        actor = claim.get('recipient_id') if type(claim) is dict else None
+        if type(actor) is str and actor in self.hosted:
+            return self._dispatch_hosted(claim, self.routes.get(actor))
+        try:
+            self._check_claim_binding(claim)
+        except HostedBindingFault as error:
+            if type(claim) is dict:
+                self._binding_event(claim, error, 1)
+            raise
         if self.watch.stopped: return
-        route = self.routes.get(claim['recipient_id'])
-        if claim['recipient_id'] in self.hosted:
-            return self._dispatch_hosted(claim,route)
+        route = self.routes.get(actor)
         result = wake_adapter.RouteResult('unavailable',None,'missing_route')
         if route is not None:
             try:
@@ -545,7 +707,8 @@ class EffectsLoop:
                 or (result.outcome=='queued' and result.exit_code != wake_adapter.QUEUED_EXIT)):
             raise LoopFault()
         settled = self._response(self._storage(lambda:self.store.finish_wake(
-            self.guard,self.token,claim['claim_token'],result.outcome,reason=result.reason)))
+            self.guard,self.token,claim['claim_token'],result.outcome,reason=result.reason),
+            retry_while_leased=True))
         stale = settled.get('status') == 'stale'
         if not stale and settled.get('status') != 'settled':
             raise LoopFault()
@@ -560,9 +723,8 @@ class EffectsLoop:
 
     @staticmethod
     def _pin_reason(error):
-        if getattr(error,'code',None) in ('ROUTE_PIN_MISSING','ROUTE_PIN_MISMATCH','ROUTE_PIN_INVALID',
-                                          'INVALID_ROUTE_DESTINATION','INVALID_ARGUMENT','INVALID_ACTOR',
-                                          'AUTHORITY_CHANGED','INVALID_BINDING'):
+        code = getattr(error, 'code', None)
+        if type(code) is str and code in _PIN_BINDING_CODES:
             return 'route_binding_changed'
         return 'storage_failure'
 
@@ -614,6 +776,10 @@ class EffectsLoop:
         self._event('paused',**said)
         return self._result('paused',reason=reason,pause_saved=True,**diagnosed)
 
+    def _lost_idle_lease(self):
+        self._event('idle_lease_lost')
+        return self._result('idle_lease_lost', pause_saved=False)
+
     def _stopped(self):
         """A graceful stop says so in Core, so a page can tell it from a runner that died, and frees the lease."""
         if self.token is None:
@@ -649,6 +815,50 @@ class EffectsLoop:
         self.machine_due = now + machine_health.SAMPLE_SECONDS
         if result['alert']:
             self.read_needed = True
+        if self.rollout_archive and not sample.get('disk_deferred'):
+            self.rollout_archive.tick(now, self._core, self.host)
+        return None
+
+    def _checks_at(self, now, wall):
+        if self.token is None or self.watch.stopped:
+            return float("inf")
+        if self.checks_poll is not None:
+            due = self.checks_poll.next_at
+        elif self.checks_watch is not None:
+            due = now + max(0, self.checks_watch["due_ms"] - wall) / 1000
+        else:
+            return float("inf")
+        if self.checks_deadline:
+            due = min(due, now + max(0, self.checks_deadline["deadline_ms"] - wall) / 1000)
+        return max(due, self.gates["checks"])
+
+    def _checks_tick(self, now, wall):
+        # Expire even a second wait while a slow GitHub request is outstanding.
+        watch = self.checks_deadline
+        if watch and wall >= watch["deadline_ms"]:
+            if self.checks_poll and self.checks_poll.watch == watch:
+                self.checks_poll.close()
+                self.checks_poll = None
+            conclusion = None
+        else:
+            if self.checks_poll is None:
+                self.checks_poll = checks_poll.Poll(self.checks_watch, now, wall)
+            if not self.checks_poll.finished(now, wall):
+                return None
+            watch, conclusion = self.checks_poll.watch, self.checks_poll.conclusion
+        result = self._preclaim("checks", lambda: self.store.record_checks_poll(
+            self.guard, self.token, watch, conclusion))
+        if result is None:
+            return None
+        stopped = self._paused_or_lost(result)
+        if stopped:
+            return stopped
+        if result.get("status") not in ("recorded", "stale"):
+            raise LoopFault()
+        if self.checks_poll and self.checks_poll.watch == watch:
+            self.checks_poll = None
+        self.checks_watch = self.checks_deadline = None
+        self.read_needed = True
         return None
 
     def _signal_at(self, now, wall):
@@ -737,6 +947,7 @@ class EffectsLoop:
         return True
 
     def run(self):
+        self.running = True
         try:
             while True:
                 self._wait(0)
@@ -751,8 +962,7 @@ class EffectsLoop:
                     return self._stopped()
                 now,wall = self.clock.monotonic(),self.clock.wall_ms()
                 if self.token is not None and wall >= self.lease:
-                    self._event('idle_lease_lost')
-                    return self._result('idle_lease_lost',pause_saved=False)
+                    return self._lost_idle_lease()
                 if self._expire():
                     continue
                 renew = self.token is not None and self._renew_needed(now,wall)
@@ -772,6 +982,10 @@ class EffectsLoop:
                     result = self._signal_tick(now, wall)
                     if result: return result
                     continue
+                if not renew and now >= self._checks_at(now, wall):
+                    result = self._checks_tick(now, wall)
+                    if result: return result
+                    continue
                 if not renew and now >= self._machine_at():
                     result = self._machine_tick(now)
                     if result: return result
@@ -784,7 +998,7 @@ class EffectsLoop:
                     continue
                 deadlines = [self._read_at(), self._signal_at(now, wall)]
                 if not renew:
-                    deadlines.append(self._machine_at())
+                    deadlines.extend((self._machine_at(), self._checks_at(now, wall)))
                 if self.seats is not None and self.seats.deadline is not None:
                     deadlines.append(self.seats.deadline)
                 if self.seats is not None and self.seats.next_deadline() is not None:
@@ -804,6 +1018,15 @@ class EffectsLoop:
                 timeout = max(0,min(60,min(deadlines)-now))
                 self._wait(timeout)
         except LoopFault as error:
+            if error.reason == 'idle_lease_lost':
+                return self._lost_idle_lease()
+            if error.reason == 'stopped_during_contention':
+                if self.host is not None:
+                    # The foreground entry still owns and reaps the host.
+                    # Keep the Core lease in place for those exit receipts.
+                    self.stop_after_host_close = True
+                    return self._result('stopped', stop_recorded=False)
+                return self._stopped()
             return self._fault(error.reason,error.child,error.detail,safe_fault(error))
         except codex_host.HostFault as error:
             if error.reason in ('runner_lease_lost', 'seat_runner_paused'):
@@ -812,6 +1035,14 @@ class EffectsLoop:
         except (Exception,KeyboardInterrupt) as error:
             self.cleanup_uncertain = True
             return self._fault('storage_failure',fault=safe_fault(error))
+        finally:
+            if self.checks_poll is not None:
+                self.checks_poll.close()
+            # Host.close still calls Core after this loop exits. Those cleanup
+            # receipts use the bounded retry and cannot keep a stopped host alive.
+            self.running = False
+            if self.rollout_archive:
+                self.rollout_archive.close()
 
 
 def _fault_code(cause):
@@ -884,7 +1115,7 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
             seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal,
             live_revision=_live_revision(selected_executable),
-            machine_sampler=lambda: machine_health.sample(profile.db_path.parent))
+            machine_sampler=lambda: machine_health.sample(profile.db_path.parent), profile_path=profile_path)
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
         # Startup messages are fixed and contain no route/profile or exception
@@ -895,13 +1126,15 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         result = dict(status='startup_failed',code='DATABASE_BUSY' if busy else 'STARTUP_REFUSED',reason=reason,
                       retryable=busy and getattr(error,'retryable',False) is True,pause_saved=False,
                       fault=safe_fault(error),
-                      cleanup_confirmed=not (loop is not None and loop.cleanup_uncertain))
+                      cleanup_confirmed=reason != 'STORE_OPEN_UNCONFIRMED' and not (loop is not None and loop.cleanup_uncertain))
     finally:
         if loop is not None and loop.host is not None:
             # Every child is reaped before the guard and watch close.
             try:
                 if not loop.host.close():
                     result = dict(result,cleanup_confirmed=False)
+                elif loop.stop_after_host_close and not loop.cleanup_uncertain:
+                    result = loop._stopped()
             except BaseException as error:
                 result = _cleanup_result(result, 'children_unconfirmed', error)
         if host_log is not None:
@@ -952,4 +1185,11 @@ def main(argv=None):
                             emit=report,host_dir=args.host_dir,seat_template=args.seat_template,
                             **({'selected_executable': args.broker_executable} if args.broker_executable else {}))
     report(result)
-    return 0 if result['status']=='stopped' else (75 if result['status']=='idle_lease_lost' else 2)
+    if result['status'] == 'stopped':
+        return 0
+    if result['status'] == 'idle_lease_lost':
+        return LEASE_LOST_EXIT
+    if (result['status'] == 'startup_failed' and result.get('code') == 'DATABASE_BUSY'
+            and result.get('retryable') is True and result.get('cleanup_confirmed') is True):
+        return STARTUP_DATABASE_BUSY_EXIT
+    return 2

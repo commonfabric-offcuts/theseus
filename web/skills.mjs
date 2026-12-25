@@ -1,3 +1,4 @@
+import { railLink } from './rail-links.mjs';
 // Skills and tools (item 17; docs/skills-and-tools.md, section 1): a tool's own
 // page, the outcome page's "Skills and tools" section with "+ Uses a tool",
 // the outcome rail's list of them, and "Tools this topic improves" in Topic
@@ -116,14 +117,16 @@ function keepFocus(host, paint, doc = host.ownerDocument) {
 // A link that opens its place through the page (open), so writing not yet saved
 // still asks first.
 function placeLink(doc, href, text, open, className = '') {
-  const link = el(doc, 'a', { href, textContent: text, className });
+  const link = el(doc, 'a', { textContent: text, className });
+  if (className === 'nav-item') railLink(link, href);
+  else link.href = href;
   link.onclick = event => { if (!plainClick(event)) return; event.preventDefault(); open(); };
   return link;
 }
 
 // A glyph button: its name for screen readers, a tooltip, and a target a finger can hit.
 function glyph(doc, text, name, onclick) {
-  const button = el(doc, 'button', { type: 'button', className: 'quiet glyph-button', textContent: text, title: name });
+  const button = el(doc, 'button', { type: 'button', className: 'quiet glyph-button', textContent: text });
   button.setAttribute('aria-label', name);
   button.onclick = onclick;
   return button;
@@ -461,7 +464,6 @@ export class TopicTools {
       const chip = el(doc, 'button', { type: 'button', className: 'choice-chip tool-chip', textContent: tool.name });
       chip.setAttribute('data-focus-key', `tool:${tool.tool_id}`);
       chip.setAttribute('aria-pressed', String(tool.linked));
-      chip.title = tool.linked ? `Take this topic off ${tool.name}` : `This topic improves ${tool.name}`;
       // aria-disabled, not disabled, while it saves: the chip keeps the focus for the next tap.
       chip.setAttribute('aria-disabled', String(this.pending.has(tool.tool_id)));
       chip.onclick = () => { if (!this.pending.has(tool.tool_id)) this.toggle(tool); };

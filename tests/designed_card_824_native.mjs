@@ -33,7 +33,7 @@ const agentTopics = [...topics, ...activity];
 const newWords = 'An edited note keeps its Broadsheet design.';
 const replyWords = 'A plain reply to the designed card.';
 const design = { family: 'broadsheet', palette: { ground: '#f2eee5', ink: '#271f1b', accent: '#892e2d' },
-  face: 'playfair-display', crop: 'whole', loudness: 1, seed: 42 };
+  face: 'playfair-display', crop: 'photo', loudness: 1, seed: 42 };
 const results = [];
 
 function contrast(first, second) {
@@ -398,10 +398,10 @@ try {
             const before = await styling(ownFrame);
             await ownFrame.locator('.broadsheet-headline').click({ button: 'right' });
             await activate(page.getByRole('menuitem', { name: 'Edit', exact: true }));
-            const edit = ownCard.locator('textarea.message-edit-field');
-            assert.equal(await edit.inputValue(), body);
+            const edit = ownCard.locator('.message-edit-in-card .message-edit-field');
+            assert.equal(await edit.evaluate(el => el.value), body);
             await edit.fill(newWords);
-            await activate(ownCard.getByRole('button', { name: 'Save the edit', exact: true }));
+            await activate(ownCard.getByRole('button', { name: 'Done', exact: true }));
             await ownFrame.locator('.broadsheet-prose').getByText(newWords, { exact: true }).waitFor();
             assert.deepEqual(await styling(ownFrame), before);
             assert.equal(await exact(ownCard), newWords);
@@ -627,7 +627,7 @@ try {
             await visit(topics[6]);
             await page.locator('#inline-writing-body').press('Alt+s');
             const search = page.locator('#new-message-sheet[open]');
-            await search.getByRole('combobox', { name: 'Search this outcome' }).fill('Observatory');
+            await search.locator('#inline-search-query').fill('Observatory');
             const result = search.getByRole('option').filter({ hasText: 'Observatory approval requested' }).first();
             await result.waitFor();
             assert.equal(await result.locator('mark').first().textContent(), 'Observatory');

@@ -77,6 +77,10 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         # Only those tagged archives participate in the order. A visible
         # starred reply still stars its root, just as on the ordinary shelf.
         starred = dossier_starred("SELECT a.message_id")
+    # Keep the other fold out of the candidate budget, cursor and lookahead.
+    fold_filter = ""
+    if "fold" in args:
+        fold_filter = " AND aside_done IS NOT NULL" if args["fold"] == "done" else " AND aside_done IS NULL"
     # Only this reader's Archive acts and their order keys participate in the
     # sort. Take a small look ahead for an exact remaining count when the
     # candidate page ends. Beyond it the shelf shows neither an estimate nor
@@ -84,7 +88,10 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     candidates = db.execute(
         "WITH ranked AS ("
         " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
-        " json_extract(a.value,'$.request.agent_id') AS archived_by,"
+        # Match stacks._shown. A saved Undo request belongs to the previous archive.
+        " CASE WHEN json_type(a.value,'$.done_undo_request') IS NULL"
+        " THEN json_extract(a.value,'$.request.agent_id') END AS archived_by,"
+        " json_extract(a.value,'$.done') AS aside_done,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
         " " + starred + " AS starred"
@@ -98,7 +105,8 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='trash' AND b.owner=:actor ORDER BY b.revision DESC LIMIT 1),0)=0"
-        ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred)"
+        ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred OR json_extract(aside_done,'$.ask_id') IS NOT NULL)"
+        + fold_filter +
         " AND (starred,rank,tie,seq)<(:tier,:rank,:tie,:seq)"
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None
@@ -129,6 +137,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
             "order_key": row["rank"], "order_tie": row["tie"], "order_entry_key": row["entry_key"], "latest": latest,
             "unread": dossier_unread(db, actor, root, groups),
             **({"archived_by": row["archived_by"]} if row["archived_by"] else {}),
+            **({"aside_done": json.loads(row["aside_done"])} if row["aside_done"] else {}),
         })
         last = row
     remaining = following if at == len(candidates) and following <= 8 else None

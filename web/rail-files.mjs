@@ -33,7 +33,7 @@ export class RailFiles {
     const doc = rail.doc, { summary } = rail.sections.get('images');
     this.rail = rail;
     this.batches = new Map();
-    this.add = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add file-create', title: 'Add file', hidden: true });
+    this.add = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add file-create', hidden: true });
     this.add.setAttribute('aria-label', 'Add file');
     this.add.append(glyph('add', doc));
     this.input = node(doc, 'input', { type: 'file', multiple: true, hidden: true });
@@ -59,13 +59,9 @@ export class RailFiles {
       const handles = this.picker, files = [...this.input.files];
       this.picker = null;
       this.input.value = '';
-      if (!files.length || rail.handles !== handles || !this.available(handles) || this.batch(handles)) return;
-      let entries;
-      try { entries = selectedFiles(files, handles.bootstrap.limits); }
-      catch (error) { this.paint(error.message); return; }
-      const batch = { entries, controller: new AbortController() };
-      this.batches.set(this.key(handles), batch);
-      return this.send(handles, batch);
+      if (!files.length || rail.handles !== handles || !this.available(handles)) return;
+      try { return this.addFiles(handles, files); }
+      catch (error) { this.paint(error.message); }
     };
     this.retry.onclick = () => {
       const handles = rail.handles, batch = this.batch(handles);
@@ -83,6 +79,21 @@ export class RailFiles {
 
   available(handles = this.rail.handles) {
     return Boolean(handles?.topic && handles.readable?.() !== false && handles.addFilesAllowed?.());
+  }
+
+  addFiles(handles, files, feedback) {
+    if (this.rail.handles !== handles || !this.available(handles)) throw Error('Files are unavailable.');
+    if (this.batch(handles)) throw Error('Finish adding the previous files first.');
+    const entries = selectedFiles(files, handles.bootstrap.limits);
+    const batch = { entries, controller: new AbortController(), feedback };
+    this.batches.set(this.key(handles), batch);
+    return this.send(handles, batch);
+  }
+
+  // A batch is one file-only post. Unsend removes all its attachments from
+  // Files together and leaves Core's seen, reply and edit checks in place.
+  undoRequest(handles, id) {
+    return request(handles.bootstrap, 'message.unsend', { message_id: id }, {});
   }
 
   key({ bootstrap, topic }) {
@@ -124,8 +135,10 @@ export class RailFiles {
 
   paint(words = '') {
     const available = this.available(), batch = available && this.batch(this.rail.handles);
+    const changed = this.add.hidden === available || this.add.disabled !== Boolean(batch);
     this.add.hidden = !available;
     this.add.disabled = Boolean(batch);
+    if (changed) this.rail.knowledgeShelf?.fileControlChanged();
     const text = available && (words || batch?.error || (batch?.running ? 'Adding files…' : ''));
     showLine(this.line, text || '');
     this.status.hidden = !text;
@@ -200,9 +213,25 @@ export class RailFiles {
       if (typeof result?.message_id !== 'string' || result.topic?.id !== handles.topic.id)
         throw Error('The file message could not be confirmed.');
       this.clearBatch(handles, batch);
-      if (showingTopic()) { this.rail.changed(); this.paint(); }
+      if (showingTopic()) {
+        if (this.rail.knowledgeResources) this.rail.filesChanged(handles.topic.id);
+        else this.rail.changed();
+        this.paint();
+        batch.feedback?.(null, result.message_id);
+      }
     } catch (error) {
-      if (!signal.aborted) batch.error = error.message;
+      if (!signal.aborted) {
+        batch.error = error.message;
+        if (ownsBatch() && batch.feedback) {
+          // A rejected paste has no Retry. Release it even if the user left
+          // the topic, but retain unknown posts for exact confirmation.
+          if (batch.terminal) this.clearBatch(handles, batch);
+          if (showingTopic()) {
+            if (batch.terminal) this.paint();
+            batch.feedback(error);
+          }
+        }
+      }
     } finally {
       batch.running = false;
       if (ownsBatch() && showingTopic()) this.paint();

@@ -32,6 +32,7 @@ from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
 from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .stale_asks import serving_clock
 from . import web_build
 from .delegation import OPERATOR_WRITER
 
@@ -360,6 +361,7 @@ class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
     people_listener = None
+    outside_listener = None
     passkey_health = None
     owns_passkey_health = False
     daemon_threads = False
@@ -368,6 +370,14 @@ class AIMHTTPServer(ThreadingHTTPServer):
     refusal_db_path = None
     last_refusal_buckets = None
     next_refusal_sample = 0
+    serving_started_ms = None
+
+    def serve_forever(self, poll_interval=0.5):
+        self.serving_started_ms = int(time.time() * 1000)
+        try:
+            return super().serve_forever(poll_interval)
+        finally:
+            self.serving_started_ms = None
 
     def service_actions(self):
         if self.refusal_db_path is None:
@@ -425,6 +435,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.people_listener.server_close()
         if self.live_feed is not None:
             self.live_feed.stop()
+        if self.outside_listener is not None:
+            self.outside_listener.server_close()
         if self.owns_passkey_health:
             self.passkey_health.stop()
         super().server_close()
@@ -686,11 +698,12 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
-        read_class = None if command else self._read_class()
+        if not command and read_class is None:
+            read_class = self._read_class()
         admitted_at = time.monotonic()
         timing = getattr(self, "_action_timing", None)
         try:
@@ -740,7 +753,8 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, action):
         self._action_timing = {}
         try:
-            action()
+            with serving_clock(self.server.serving_started_ms):
+                action()
         except RequestError as error:
             if self.binary_headers_started:
                 self.close_connection = True
@@ -793,6 +807,10 @@ class Handler(BaseHTTPRequestHandler):
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            if value["kind"] in ("stack.aside", "message.choose"):
+                feed = getattr(self.server, "live_feed", None)
+                if feed is not None and feed.ended is None and feed.health_due is not None:
+                    act = lambda store: store.command(self.request_actor, value, defer_wiki_notice=True)
             if isinstance(value["kind"], str) and value["kind"] in PEOPLE_COMMANDS:
                 act = lambda store: self._people_admin_store(store).command(self.request_actor, value)
             result = self._store_call(act, command=True, lane=lane)
@@ -801,7 +819,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(400, "INVALID_VIEW", "A view name and argument object are required.")
             # Canonical JSON is the key: the same view and arguments in any key order.
             session = self.person_request.session_id if self.person_request else None
-            key = (self.request_actor, session, self._read_class(), json.dumps(value, sort_keys=True, separators=(",", ":")))
+            read_class = self._read_class()
+            if value["name"] == "people":
+                read_class = "background"
+            key = (self.request_actor, session, read_class, json.dumps(value, sort_keys=True, separators=(",", ":")))
             # A request keeps the queue window it started with, even when it
             # joins a shared read and then asks for itself.
             admission = self.server.read_admission
@@ -815,7 +836,8 @@ class Handler(BaseHTTPRequestHandler):
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
                 view,
-                begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
+                begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
+                self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()
@@ -1041,6 +1063,10 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("outline_version"), str):
                 result["outline_version"] = capabilities["outline_version"]
+            if "prose" in capabilities:
+                result["prose"] = capabilities["prose"]
+            if "steady_dossier_order" in capabilities:
+                result["steady_dossier_order"] = capabilities["steady_dossier_order"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:
@@ -1092,13 +1118,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _public_file(self, name, *, page_bearer=None):
         query = urlsplit(self.path).query
-        body = self.server.build.asset(name, query)
+        page = name.lstrip("/") in ("", "index.html")
+        placeholder = b"__AIM_SESSION_TOKEN__"
+        body = None
+        if page and self.headers.get("X-AIM-Session-Check") in ("active", "passive"):
+            # Open pages need the session, not the cold page's module preloads.
+            # Both listeners choose the bearer before calling this method.
+            if placeholder in self.server.build.files.get("index.html", b""):
+                body = b'<!doctype html><meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">'
+        if body is None:
+            body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
-        if name.lstrip("/") in ("", "index.html"):
+        if page:
             if page_bearer is None:
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
-            body = body.replace(b"__AIM_SESSION_TOKEN__", html.escape(page_bearer, quote=True).encode())
+            body = body.replace(placeholder, html.escape(page_bearer, quote=True).encode())
             return self._send(200, body, 'text/html; charset=utf-8')
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
@@ -1324,7 +1359,7 @@ def runner_gone(store_factory, emit):
     return gone
 
 
-def health_due(store_factory, emit):
+def health_due(store_factory, emit, serving_since):
     """What the live feed calls when Core's next health moment comes with no act first (a lease that
     ended unrenewed, a stop that lasted): have Core settle what is red at once, say what Core
     answered, and return its status, or None when Core could not be told."""
@@ -1332,8 +1367,12 @@ def health_due(store_factory, emit):
     from .contract import StoreError
 
     def due(due_ms):
+        started_ms = serving_since()
+        if started_ms is None:
+            return None
         try:
-            record = store_factory().settle_health_due(due_ms)
+            with serving_clock(started_ms):
+                record = store_factory().settle_health_due(due_ms)
             status = record["status"]
         except (AuthorityError, StoreError, RunnerError) as error:
             code = getattr(error, "code", None)
@@ -1401,7 +1440,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
         # at start delays its first message and never disables it.
         try:
             server.live_feed = LiveFeed(*live, runner_gone=runner_gone(store_factory, _stderr),
-                                        health_due=health_due(store_factory, _stderr), actor=actor)
+                                        health_due=health_due(store_factory, _stderr, lambda: server.serving_started_ms),
+                                        actor=actor)
         except (WatchError, OSError):
             server.live_feed = None
     return server

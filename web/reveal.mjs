@@ -59,9 +59,11 @@ export function scrollPadding(style, side) {
   return Number.isFinite(value) ? value : 0;
 }
 
-// Scrolls el's nearest scrolling box, at once, by revealBy. The area is what
-// of that box shows in the window, less its scroll-padding.
-export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false, scroller } = {}) {
+// Scrolls el's nearest scrolling box by revealBy. The area is what of that
+// box shows in the window, less its scroll-padding. A rendered editor can
+// supply its caret rectangle while keeping the field's scrolling parent.
+export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false,
+  scroller, bottomGap = 0, scrollerBehavior = 'instant', selectionRect } = {}) {
   if (!el?.getBoundingClientRect || !el.isConnected) return;
   const doc = el.ownerDocument, view = doc.defaultView, box = scroller ?? scrollerOf(el);
   const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: view.innerHeight };
@@ -69,7 +71,7 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? view.innerHeight);
   const area = { top: Math.max(shown.top, top) + scrollPadding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - scrollPadding(style, 'Bottom') };
-  const selection = el.getBoundingClientRect();
+  const selection = selectionRect ?? el.getBoundingClientRect();
   // Sticky controls and the bottom shelf declare what they cover.
   for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {
     if (cover.contains(el)) continue;
@@ -80,9 +82,13 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
     if (cover.dataset.selectionOccluder === 'bottom') area.bottom = Math.max(area.top, rect.top);
   }
   if (onlyOffscreen && selection.bottom > area.top && selection.top < area.bottom) return;
+  if (bottomGap && selection.bottom > area.bottom) {
+    const spare = area.bottom - area.top - (selection.bottom - selection.top);
+    area.bottom -= Math.max(0, Math.min(bottomGap, spare));
+  }
   const by = Math.round(revealBy(selection, area, margin));
   if (!by) return;
-  if (box) box.scrollBy({ top: by, behavior: 'instant' });
+  if (box) box.scrollBy({ top: by, behavior: scrollerBehavior });
   else view.scrollBy({ top: by, behavior: 'instant' });
 }
 

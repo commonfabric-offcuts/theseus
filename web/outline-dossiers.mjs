@@ -1,13 +1,24 @@
+import { railLink } from './rail-links.mjs';
+import { swipeLanding } from './after-paint.mjs';
 // The reader's starred dossiers under loaded topic rows (715). Each topic is
 // read in bounded star pages; the existing guard owns every navigation.
-import { messagePreview } from './message-preview.mjs';
-import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
+import { glyph } from './glyphs.mjs';
+import { observePictureStar } from './image-stars.mjs';
+import { attachmentTitle, dossierPreview } from './message-preview.mjs';
+import { routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
 
 const PAGE = 50, TOPICS_PER_PAGE = 20;
-export const dossierTitle = item => item.name || messagePreview({ ...item, preview: true }) || 'Untitled dossier';
+const pictureKey = star => JSON.stringify([star.source_ref.id, star.attachment_id]);
+function updatePicture(stars, update) {
+  const key = pictureKey(update);
+  const next = stars.filter(item => pictureKey(item) !== key);
+  if (update.starred) next.unshift(update);
+  return next;
+}
+export const dossierTitle = item => item.name || dossierPreview({ ...item, preview: true }) || 'Untitled dossier';
 export function dossierRows(stars) {
   const seen = new Set();
   return stars.filter(star => {
@@ -17,8 +28,13 @@ export function dossierRows(stars) {
   });
 }
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+const option = e => !e.defaultPrevented && e.button === 0 && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+const starredRow = 'a.ol-dossier[data-dossier-id], a.ol-page[data-page-id], a.ol-image[data-image-key]';
+const starTopicId = ({ dataset }) => dataset.topicId ?? dataset.starTopicId;
+const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
+  left <= clientX && clientX < right && top <= clientY && clientY < bottom;
 
-// The two projections of a newly visible topic share one request. Batch
+// The star projections of a newly visible topic share one request. Batch
 // before reaching the document's foreground queue, and send one slice at a
 // time even when a large group has just opened.
 export class OutlineStarPages {
@@ -28,10 +44,10 @@ export class OutlineStarPages {
     this.running = false;
     this.timer = null;
   }
-  first(handles, name, topic, current) {
+  first(handles, name, topic, current, { foreground = false } = {}) {
     return new Promise((resolve, reject) => {
       const row = this.waiting.get(topic) ?? [];
-      row.push({ handles, name, current, resolve, reject });
+      row.push({ handles, name, current, foreground, resolve, reject });
       this.waiting.set(topic, row);
       this.schedule();
     });
@@ -62,7 +78,7 @@ export class OutlineStarPages {
     this.running = true;
     try {
       const instance = handles.bootstrap.instance_id;
-      const readClass = supportsAdmission(handles.bootstrap) ? 'background' : 'foreground';
+      const readClass = supportsAdmission(handles.bootstrap) && !jobs.some(job => job.foreground) ? 'background' : 'foreground';
       const answer = checkedView(await this.outline.read('outline_star_pages',
         { topic_ids: [...topics] }, readClass, current), instance);
       const ids = [...topics], rows = answer.items;
@@ -95,7 +111,8 @@ export class OutlineStarPages {
 }
 
 export class OutlineDossiers {
-  constructor(outline, {pages = false} = {}) {
+  constructor(outline, {pages = false, pictures = false} = {}) {
+    this.pictureStars = pictures;
     this.pageStars = pages;
     this.outline = outline; this.states = new Map(); this.epoch = 0;
     this.observer = new outline.doc.defaultView.MutationObserver(records => {
@@ -103,11 +120,11 @@ export class OutlineDossiers {
       // Their own mutation echo used to synchronously read every parent again.
       if (records.some(record => !record.target.closest?.('.ol-dossiers'))) this.sync();
     });
-    this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open']});
+    this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open','data-star-topic-id']});
     const Observer = outline.doc.defaultView.IntersectionObserver;
     this.viewport = Observer ? new Observer(entries => {
       for (const { target, isIntersecting } of entries) {
-        const state = this.states.get(target.dataset.topicId ?? target.dataset.parentTopicId);
+        const state = this.states.get(starTopicId(target) ?? target.dataset.parentTopicId);
         if (!state?.visible) continue;
         if (target === state.parent) state.parentVisible = isIntersecting;
         else if (target === state.box) state.boxVisible = isIntersecting;
@@ -118,6 +135,7 @@ export class OutlineDossiers {
         if (this.pageStars && state.inViewport && !visible) state.stale = true;
         state.inViewport = visible;
         if (visible) this.reveal(state);
+        else this.deferRecovery(state);
       }
     }) : null;
     const rail = outline.host.closest('.rail');
@@ -152,7 +170,9 @@ export class OutlineDossiers {
       stars: state.stars.map(star => this.pageStars
         ? { topic_id: star.topic_id, star: star.star, item_id: star.item_id, title: star.title, owner_scope: star.owner_scope }
         : { topic_id: star.topic_id, star: star.star, dossier: {
-          id: star.dossier.id, name: dossierTitle(star.dossier), unread: star.dossier.unread, addressed: star.dossier.addressed,
+          id: star.dossier.id, name: star.dossier.title_from ? star.dossier.name : dossierTitle(star.dossier),
+          ...(star.dossier.title_from && { title_from: star.dossier.title_from }),
+          unread: star.dossier.unread, addressed: star.dossier.addressed,
           oldest_unread: star.dossier.oldest_unread?.id ? { id: star.dossier.oldest_unread.id } : undefined,
           removal: star.dossier.removal?.kind === 'retracted' ? { kind: 'retracted' } : undefined,
         } }),
@@ -171,12 +191,24 @@ export class OutlineDossiers {
       this.saved.set(state.id, state);
     }
   }
+  clearNotice(state) {
+    state.notices?.clear(state);
+    state.notices = null;
+  }
   clearRecoveries() {
+    for (const state of this.states.values()) this.clearNotice(state);
+    if (this.recoveries?.size) this.outline.scheduleStarRecovery?.();
     this.recoveries?.clear(); this.unhear?.(); this.unhear = null;
   }
   cancelRecovery(state) {
+    if (this.recoveries?.get(state)?.attempt !== undefined) this.outline.scheduleStarRecovery?.();
     this.recoveries?.delete(state);
     if (!this.recoveries?.size) { this.unhear?.(); this.unhear = null; }
+  }
+  deferRecovery(state) {
+    if (this.recoveries?.get(state)?.attempt === undefined) return;
+    state.stale = true;
+    this.cancelRecovery(state);
   }
   waitForContact(state, error, more, current, token, cursor) {
     if (!unreached(error) || !['retry', 'reconnect'].includes(readFailure(error).kind)) return;
@@ -192,6 +224,7 @@ export class OutlineDossiers {
     Promise.resolve().then(() => {
       this.recoveryScheduled = false;
       for (const [state, pending] of this.recoveries ?? []) {
+        if (pending.attempt !== undefined) continue;
         if (!pending.current() || pending.more && state.next !== pending.cursor) {
           this.cancelRecovery(state);
           continue;
@@ -206,29 +239,38 @@ export class OutlineDossiers {
     });
   }
   parents() {
-    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id]')].filter(el =>
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id], [data-star-topic-id]')].filter(el =>
       (el.getClientRects().length && !el.closest('[inert]')) ||
-      (this.saved?.has(el.dataset.topicId) && !el.closest('[hidden], details:not([open])')));
-    return [...new Map(parents.map(parent => [parent.dataset.topicId, parent])).values()];
+      (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
+    return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
   }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
-    const parents = this.parents(), ids = new Set(parents.map(el => el.dataset.topicId));
+    if (this.pictureStars && !this.outline.handles.bootstrap.read_formats?.image_stars?.includes('image-stars-v1')) return;
+    const landing = swipeLanding(this.outline.doc?.defaultView);
+    if (landing) {
+      // Several mutations can request the same layout read.
+      this.pendingSync ??= landing.then(() => { this.pendingSync = null; this.sync(); });
+      return;
+    }
+    const parents = this.parents(), ids = new Set(parents.map(starTopicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
         this.viewport?.unobserve(state.parent);
         this.viewport?.unobserve(state.box);
         state.pendingMore = null;
+        this.clearNotice(state);
         state.box.remove(); state.visible = false;
+        this.deferRecovery(state);
       }
     }
     for (const parent of parents) {
-      const id = parent.dataset.topicId;
+      const id = starTopicId(parent);
       let state = this.states.get(id);
       const saved = this.saved?.get(id);
       if (!state) {
         const box = this.outline.doc.createElement('div');
-        box.className = 'ol-dossiers' + (this.pageStars?' ol-pages':''); box.dataset.parentTopicId = id;
+        box.className = 'ol-dossiers' + (this.pictureStars ? ' ol-pictures' : this.pageStars ? ' ol-pages' : ''); box.dataset.parentTopicId = id;
         state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
         this.states.set(id, state);
         if (saved) {
@@ -242,6 +284,7 @@ export class OutlineDossiers {
         if (state.visible) this.viewport?.unobserve(state.parent);
         state.visible = true; state.parent = parent;
         state.stale ||= returned;
+        if (returned && state.error?.lostContact) this.paint(state);
         state.parentVisible = state.boxVisible = false;
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
@@ -256,8 +299,10 @@ export class OutlineDossiers {
   place({ parent, box }) {
     // TopicRail can redraw the rows. Keep each known child immediately after
     // its parent, with Notebook pages after the dossier rows.
-    const after = this.pageStars && parent.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
-      ? parent.nextElementSibling : parent;
+    let after = parent;
+    if ((this.pageStars || this.pictureStars) && after.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages):not(.ol-pictures)'))
+      after = after.nextElementSibling;
+    if (this.pictureStars && after.nextElementSibling?.matches('.ol-pages')) after = after.nextElementSibling;
     if (after.nextElementSibling !== box) {
       after.after(box);
       this.viewport?.observe(box);
@@ -266,7 +311,10 @@ export class OutlineDossiers {
   reveal(state) {
     if (!this.outline.handles || this.outline.starsPaused) return;
     this.place(state);
-    if (state.busy || this.recoveries?.get(state)?.more) return;
+    const recovery = this.recoveries?.get(state);
+    if (state.busy || recovery?.more || recovery?.attempt !== undefined) return;
+    if (state.error?.kind === 'retry' && (this.outline.doc?.visibilityState === 'hidden' ||
+        this.outline.handles.topicReadAllowed?.() === false)) return;
     const pending = state.pendingMore;
     state.pendingMore = null;
     if (pending && state.next === pending.cursor && pending.current()) {
@@ -290,7 +338,7 @@ export class OutlineDossiers {
       return active && this.epoch === epoch && move === this.outline.starMove && (!handles || active === handles) &&
         binding === JSON.stringify(bindingOf(active.bootstrap)) && this.states.get(id) === state &&
         state.visible !== false && state.box.isConnected !== false && state.parent?.isConnected !== false &&
-        state.parent?.dataset?.topicId === id && state.parent?.getClientRects?.().length !== 0 &&
+        state.parent && starTopicId(state.parent) === id && state.parent.getClientRects?.().length !== 0 &&
         !state.parent?.closest?.('[inert]') && this.outline.doc?.visibilityState !== 'hidden' &&
         active.topicReadAllowed?.() !== false && active.starContinuationCurrent?.() !== false;
     };
@@ -298,9 +346,12 @@ export class OutlineDossiers {
   }
   refresh(alreadyReading = null, topicIds = null) {
     const parents = this.sync() ?? [];
-    return Promise.all(parents.filter(parent => !topicIds || topicIds.has(parent.dataset.topicId)).map(parent => {
-      const state = this.states.get(parent.dataset.topicId);
+    return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
+      const state = this.states.get(starTopicId(parent));
       if (state?.inViewport === false) { state.stale = true; return true; }
+      // A failed change window must keep its checkpoint. Its next refresh
+      // cannot bypass the rail's backoff with another scoped request.
+      if (this.recoveries?.get(state)?.attempt !== undefined && !state.busy) return false;
       if (this.recoveries?.get(state)?.more) {
         // Keep this change window pending while the exact continuation waits
         // for contact. Refresh its extent after that continuation settles.
@@ -310,10 +361,10 @@ export class OutlineDossiers {
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
       return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
-        ? state.busy : this.load(state, false, null, Boolean(topicIds));
+        ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
-  async load(state, more = false, recovering = null, scoped = false) {
+  async load(state, more = false, recovering = null, { scoped = false, foreground = false, retry = null } = {}) {
     const handles = this.outline.handles;
     if (!state) return true;
     if (!handles || this.outline.starsPaused) {
@@ -325,14 +376,15 @@ export class OutlineDossiers {
       return state.busy;
     }
     if (more && state.next === null) return true;
-    this.cancelRecovery(state);
+    if (!retry) this.cancelRecovery(state);
     state.stale = false;
     const epoch = this.epoch, firstCursor = more ? state.next : null;
     const binding = JSON.stringify(bindingOf(handles.bootstrap)), token = handles.api?.token;
     const owned = () => epoch === this.epoch && handles === this.outline.handles &&
       binding === JSON.stringify(bindingOf(handles.bootstrap));
     const mine = () => owned() && (!recovering || recovering());
-    const current = () => mine() && (!more || state.next === firstCursor);
+    const current = () => mine() && (!more || state.next === firstCursor) &&
+      (!retry || this.recoveries.get(state) === retry && retry.current());
     const recoveryCurrent = () => mine() && this.states?.get(state.id) === state && state.visible !== false &&
       state.box.isConnected !== false && state.parent?.isConnected !== false &&
       state.parent?.getClientRects?.().length !== 0 &&
@@ -342,13 +394,13 @@ export class OutlineDossiers {
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
-        const name = this.pageStars ? 'memory_stars' : 'stars';
+        const name = this.pictureStars ? 'image_stars' : this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
-          const batch = !more && cursor === null && !scoped && !state.error &&
+          const batch = !more && cursor === null && !scoped &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
           const raw = batch
-            ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
+            ? await this.outline.starPages.first(handles, name, state.id, () => current() && state.visible && state.inViewport, { foreground })
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
           if (!current()) return null;
           if (batch && raw === null) {
@@ -358,7 +410,8 @@ export class OutlineDossiers {
           }
           const answer = checkedView(raw, handles.bootstrap.instance_id);
           if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || !Number.isSafeInteger(s.star) ||
-              (this.pageStars ? !s.item_id : !s.dossier?.id)) ||
+              (this.pictureStars ? !s.attachment_id || s.source_ref?.kind !== 'message' || !s.source_ref.id ||
+                (!s.removal && s.attachment?.id !== s.attachment_id) : this.pageStars ? !s.item_id : !s.dossier?.id)) ||
               !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor)))
             throw Error('The outline stars could not be confirmed.');
           return answer;
@@ -391,6 +444,7 @@ export class OutlineDossiers {
           cursor = answer.next_cursor;
         } while (!more && cursor !== null && state.extent !== null && cursor > state.extent);
         if (!current()) return true;
+        if (retry) this.cancelRecovery(state);
         state.stars = stars; state.next = cursor;
         state.prefixCleared = false;
         state.extent = stars.at(-1)?.star ?? null;
@@ -399,23 +453,41 @@ export class OutlineDossiers {
         if (this.pageStars) this.outline.warmOutlineScopes?.();
       } catch(error) {
         if (!current()) return true;
+        if (retry) this.cancelRecovery(state);
         state.error = readFailure(error);
+        state.error.more = more;
+        // An answered failure belongs to the shared starred-list clock.
+        // Only a first page waiting for contact goes into Connection.
+        state.error.lostContact = !more && state.error.kind === 'retry' && unreached(error);
         const previousStars = state.stars;
         if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
         if (state.stars !== previousStars) state.prefixCleared = true;
         this.paint(state);
-        this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
+        if (!more && state.error.kind === 'retry' && !unreached(error)) {
+          // An error response is itself contact. Only the shared clock can
+          // retry it, and only while this same row is still in view.
+          const visible = () => state.inViewport !== false && !this.outline.starsPaused &&
+            !state.parent?.closest?.('[inert]') && recoveryCurrent();
+          this.recoveries ??= new Map();
+          // Only a background miss owes a press. A failed foreground
+          // request has already served it and resumes normal backoff.
+          const requested = !foreground && retry?.requested;
+          this.recoveries.set(state, { attempt: retry ? retry.attempt + 1 : 0, current: visible, requested });
+          this.outline.scheduleStarRecovery?.();
+        } else this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {
         // Publication can become ineligible while this request is out (for
         // example, its group is folded). Settlement still releases its own
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
           state.busy = null; state.box.setAttribute('aria-busy','false');
+          if (retry && this.recoveries.get(state) === retry) this.deferRecovery(state);
           if (more && !accepted && !current() && owned()) {
             state.stale = true;
             state.again = false;
           }
-          if (mine() && state.stale && state.visible && state.inViewport) queueMicrotask(() => this.reveal(state));
+          if (mine() && state.stale && state.visible && state.inViewport && (!retry || recoveryCurrent()))
+            queueMicrotask(() => this.reveal(state));
         }
       }
       // The waiting refresh must include this newer read's result. Otherwise
@@ -423,7 +495,8 @@ export class OutlineDossiers {
       if (mine() && state.again && !this.recoveries?.get(state)?.more) {
         const scoped = state.again === 'scoped';
         state.again = false;
-        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, scoped);
+        if (this.recoveries?.get(state)?.attempt !== undefined) return false;
+        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, { scoped });
         state.stale = true;
       }
       return accepted;
@@ -432,20 +505,122 @@ export class OutlineDossiers {
     handles.api?.openingTiming?.trackStarWork(reading);
     return state.busy;
   }
+  openWindow(link) {
+    link.focus({ preventScroll: true });
+    // The composer forwards the pressed rail link, regardless of which star list owns it.
+    const { handles, menus } = this.outline;
+    if (link.starredPicture) {
+      if (!link.starredPicture.removal) handles?.floatStarredImage?.(link.starredPicture, link);
+      return;
+    }
+    const { page } = link.pageTarget;
+    if (page) {
+      if (!handles?.floatStarredPage?.(page, link)) menus?.notice('The note window could not be opened here.', link);
+    } else if (!handles?.floatStarredDossier?.(link.pageTarget, link)) {
+      menus?.notice('The dossier window could not be opened here.', link);
+    }
+  }
+
+  starBehindBackdrop(event) {
+    if (!option(event)) return null;
+    const { doc, host } = this.outline;
+    const rail = doc.getElementById('rail');
+    if (!rail || !containsPoint(rail.getBoundingClientRect(), event)) return null;
+    // The modal makes the rail inert. Remember the drawn row before a
+    // scroll or refresh can move a different star under this press.
+    return [...host.querySelectorAll(starredRow)].find(link => containsPoint(link.getBoundingClientRect(), event)) ?? null;
+  }
+
+  openWindowFromBackdrop(event, pressed) {
+    if (!option(event) || !pressed) return false;
+    const link = this.outline.doc.elementFromPoint(event.clientX, event.clientY)?.closest(starredRow);
+    if (link !== pressed) return false;
+    this.openWindow(link);
+    return true;
+  }
+
+  captureChange(topicId) {
+    const state = this.states.get(topicId), epoch = this.epoch, before = state?.stars;
+    if (!state?.visible || !state.loaded || state.error) return;
+    return star => {
+      if (epoch !== this.epoch || state !== this.states.get(topicId) || !state.visible || state.error) return;
+      // A concurrent read may have learned of a removal, lost access or
+      // another tab's later choice. Never overlay its result with old media.
+      if (state.busy || state.stars !== before) {
+        void this.load(state, false, null, { scoped: true });
+        return;
+      }
+      state.stars = updatePicture(state.stars, star);
+      this.paint(state);
+    };
+  }
+
+  pictureRow(state, star) {
+    observePictureStar(this.outline.handles?.bootstrap, star);
+    const doc = this.outline.doc, id = pictureKey(star);
+    let link = state.links.get(id);
+    if (!link) {
+      link = doc.createElement('a');
+      link.className = 'ol-dossier ol-image';
+      link.dataset.imageKey = id;
+      link.tabIndex = -1;
+      link.onclick = event => {
+        if (option(event)) {
+          event.preventDefault();
+          event.stopPropagation?.(); // Keep the drawer open for a narrow-screen notice.
+          this.openWindow(link);
+        } else if (plain(event)) {
+          event.preventDefault();
+          if (!link.starredPicture.removal) this.outline.open(link.pageTarget, link.starTitle);
+        }
+      };
+      state.links.set(id, link);
+    }
+    link.starredPicture = star;
+    const target = { kind: 'image', id: star.attachment_id, message: star.source_ref.id };
+    if (!link.pageTarget || link.starRevision !== star.star_revision || link.removalKind !== star.removal?.kind) {
+      link.pageTarget = target;
+      link.starRevision = star.star_revision;
+      link.removalKind = star.removal?.kind;
+    }
+    const title = star.removal ? star.removal.kind === 'unsent' ? 'Unsent message' : 'Retracted message'
+      : attachmentTitle(star) || star.attachment.name || 'Picture';
+    link.starTitle = title;
+    link.title = 'Starred picture: ' + title;
+    link.setAttribute('aria-label', link.title);
+    const words = doc.createElement('span');
+    words.className = 'ol-dossier-words';
+    words.textContent = title;
+    words.classList.toggle('retracted-words', Boolean(star.removal));
+    link.replaceChildren('★ ', glyph('image', doc, '0.9em'), ' ', words);
+    paintRemoval(link, star, doc);
+    if (star.removal) delete link.dataset.href;
+    else railLink(link, routeHref(target), true);
+    return link;
+  }
+
   paint(state) {
     const doc = this.outline.doc, nodes = [], alive = new Set();
     const focusedRetry = state.box.querySelector?.('[data-retry]') === doc.activeElement;
-    for (const star of this.pageStars?state.stars:dossierRows(state.stars)) {
+    if (this.pictureStars) {
+      for (const star of state.stars) {
+        alive.add(pictureKey(star));
+        nodes.push(this.pictureRow(state, star));
+      }
+    } else for (const star of this.pageStars?state.stars:dossierRows(state.stars)) {
       const item = star.dossier, id = this.pageStars?star.item_id:item.id, title = this.pageStars?(star.title||'Notebook page'):dossierTitle(item);
       const target=this.pageStars?{kind:star.owner_scope?.kind??'topic',id:star.owner_scope?.id??state.id,page:id}:{kind:'topic',id:state.id,message:id,land:'dossier'};
       let link = state.links.get(id);
       if (!link) {
         link = doc.createElement('a'); link.className = 'ol-dossier'; if(this.pageStars){link.classList.add('ol-page');link.dataset.pageId=id;}else link.dataset.dossierId = id; link.tabIndex = -1;
         link.onclick = event => {
-          if (!plain(event)) return;
+          if (option(event)) {
+            event.preventDefault();
+            return this.openWindow(link);
+          } else if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
-          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.title);
+          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.starTitle);
           const handles = this.outline.handles, epoch = this.epoch;
           // The shell may hold a navigation while it changes runs. Only
           // this run’s still-current outline row can authorize a local landing.
@@ -453,26 +628,28 @@ export class OutlineDossiers {
             link.isConnected && target === link.pageTarget && !state.stale && !state.busy && !state.error;
           // Cross-topic navigation clones the route. Keep this local check out of the cloned route.
           const landing = useDrawn() ? Object.defineProperty({ ...target }, 'drawnStarredDossier', { value: useDrawn }) : target;
-          this.outline.open(landing, link.title);
+          this.outline.open(landing, link.starTitle);
         };
         state.links.set(id, link);
       }
       link.pageTarget=target;
+      link.starTitle = title;
       if(this.pageStars)link.notebookScope=star.owner_scope??{kind:'topic',id:state.id};
-      let words = link.querySelector('.ol-dossier-words');
-      if (!words) {
-        words = doc.createElement('span'); words.className = 'ol-dossier-words';
-        link.replaceChildren('★ ', words);
-      }
-      words.replaceChildren(title);
+      const prior = link.querySelector('.ol-dossier-words');
+      const words = prior ?? doc.createElement('span');
+      if (!prior) words.className = 'ol-dossier-words';
+      if (words.textContent !== title) words.replaceChildren(title);
+      // Detaching a pressed title can cancel the browser's click. Only
+      // dossier rows need to clear and rebuild their unread badge here.
+      if (!this.pageStars || !prior) link.replaceChildren('★ ', words);
       link.unreadTarget = null;
       let counted = '';
       if (!this.pageStars) {
-        const badge = paintUnread(words, item);
+        const badge = paintUnread(link, item);
         if (badge) {
           counted = `, ${item.unread} unread`;
           if (item.oldest_unread?.id) {
-            badge.dataset.lands = 'unread'; badge.title = UNREAD_TIP;
+            badge.dataset.lands = 'unread';
             link.unreadTarget = {...target, message:item.oldest_unread.id, land:true};
             counted += '. Return shows the oldest unread message';
           }
@@ -480,16 +657,40 @@ export class OutlineDossiers {
       }
       words.classList.toggle('retracted-words', item?.removal?.kind === 'retracted');
       paintRemoval(link, item, doc);
-      link.title = title; link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
-      link.href = routeHref(target);
+      link.setAttribute('aria-label', (this.pageStars?'Starred page: ':'Starred dossier: ') + title + counted);
+      railLink(link, routeHref(target), true);
       alive.add(id); nodes.push(link);
     }
     for (const [id, link] of state.links) if (!alive.has(id)) {
       if (link === doc.activeElement) state.parent.focus();
       state.links.delete(id);
     }
-    const noun=this.pageStars?'pages':'dossiers';
-    if (state.error) {
+    const noun = this.pictureStars ? 'pictures' : this.pageStars ? 'pages' : 'dossiers';
+    const notices = state.error?.lostContact && this.outline.handles?.api?.readNotices;
+    if (state.notices && (state.notices !== notices || !state.visible)) this.clearNotice(state);
+    if (notices && state.visible && !state.notices) {
+      state.notices = notices;
+      notices.offer(state, 'starred ' + noun, () => this.load(state, false, null, { foreground: true }),
+        () => { state.notices = null; },
+        { message: 'Starred ' + noun + ' could not be read.', label: 'Retry starred ' + noun, immediate: true, quiet: true });
+    }
+    if (state.error?.kind === 'retry' && state.error.more) {
+      const line = state.box.querySelector('.ol-star-retry') ?? doc.createElement('span');
+      if (!line.childElementCount) {
+        line.className = 'ol-star-retry muted';
+        line.setAttribute('role', 'status');
+        const retry = doc.createElement('button');
+        retry.type = 'button'; retry.textContent = 'Retry'; retry.tabIndex = -1; retry.dataset.retry = '';
+        line.append("Couldn't load more · ", retry);
+      }
+      const cursor = state.next;
+      line.querySelector('button').onclick = () => {
+        const pending = this.recoveries?.get(state);
+        if (state.next === cursor && (!pending || pending.more && pending.current()))
+          return this.load(state, true, pending?.current);
+      };
+      nodes.push(line);
+    } else if (state.error && state.error.kind !== 'retry') {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;
       const retry = state.box.querySelector?.('[data-retry]') ?? doc.createElement('button'); retry.type='button'; retry.textContent='Retry starred '+noun; retry.dataset.retry=''; retry.tabIndex=-1;
@@ -497,18 +698,24 @@ export class OutlineDossiers {
         const pending = this.recoveries?.get(state);
         if (pending?.more && state.next === pending.cursor && pending.current())
           return this.load(state, true, pending.current);
-        return this.load(state);
+        return this.load(state, false, null, { foreground: true });
       };
       nodes.push(notice,retry);
-    } else if (state.next !== null) {
+    } else if (!state.error && state.next !== null) {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);
     }
     // Keep each title's element (and its native focus) while its words change.
-    if (focusedRetry && !state.error) state.parent?.focus();
+    if (focusedRetry && !nodes.some(node => node.contains(doc.activeElement))) state.parent?.focus();
     for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);
     this.outline.scheduleSnapshot?.();
+  }
+
+  repaintPictureTitles() {
+    for (const state of this.states.values()) {
+      if (state.stars.some(star => star.dossier?.title_from)) this.paint(state);
+    }
   }
 }

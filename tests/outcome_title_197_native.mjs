@@ -110,9 +110,9 @@ try {
       assert.equal((await view(workspace)).title, latest);
       const rowTitle = page.locator('.ol-outcome[data-workspace-id="' + workspace + '"] .ol-name');
       await page.waitForFunction(({ workspace, latest }) =>
-        document.querySelector('.ol-outcome[data-workspace-id="' + workspace + '"] .ol-name')?.title === latest,
+        document.querySelector('.ol-outcome[data-workspace-id="' + workspace + '"] .ol-name .ol-title')?.textContent === latest,
       { workspace, latest });
-      assert.equal(await rowTitle.getAttribute('title'), latest);
+      assert.equal(await rowTitle.getAttribute('title'), null);
 
       await page.locator('.outcome-topic-card[data-topic-id="' + topic + '"]').click();
       await page.waitForURL(url => url.searchParams.get('topic') === topic);
@@ -126,7 +126,7 @@ try {
       const sheet = searchPage.locator('#new-message-sheet');
       await sheet.getByRole('tab', { name: 'Search' }).click();
       await sheet.locator('#inline-search-query').fill(token);
-      await sheet.getByRole('option', { name: 'Search everywhere', exact: true }).click();
+      assert.equal(await sheet.getByRole('button', { name: /^All my outcomes/ }).getAttribute('aria-pressed'), 'true');
       const result = sheet.getByRole('option').filter({ hasText: 'Notes on ' + token });
       await result.waitFor();
       assert.equal(await result.locator(':scope > span').first().textContent(), latest);

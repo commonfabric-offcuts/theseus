@@ -134,9 +134,7 @@ export class FloatingWindow {
         this.resizing = true;
       },
       move: (x, y) => {
-        const ratio = this.aspect;
-        const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
-        this.place({ width, height: initial.height + y, resize: true });
+        this.place({ width: initial.width + x, height: initial.height + y, resize: true });
         changed(false);
       },
       end: () => {
@@ -149,7 +147,6 @@ export class FloatingWindow {
 
   setName(label) {
     this.name.textContent = label;
-    this.name.title = label;
     this.panel.setAttribute('aria-label', label);
   }
 
@@ -164,20 +161,22 @@ export class FloatingWindow {
     this.placementStyle[property] = value;
   }
 
+  chromeHeight() {
+    this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
+    return this.header.offsetHeight + this.footerHeight + 2;
+  }
+
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
     const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
     const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
-    this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
-    const chrome = this.header.offsetHeight + this.footerHeight + 2;
+    const chrome = this.chromeHeight();
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;
     const minWidth = Math.min(minimumWidth, maxWidth);
     const minHeight = Math.min(Math.max(chrome + 1, this.minimumHeight()), maxHeight);
-    const widthFromHeight = this.aspect ? (maxHeight - chrome) * this.aspect : maxWidth;
-    width = clamp(width, minWidth, Math.min(maxWidth, Math.max(minWidth, widthFromHeight)));
-    height = this.aspect ? width / this.aspect + chrome : height;
-    height = clamp(height, minHeight, maxHeight);
+    width = this.maximized ? availableWidth : clamp(width, minWidth, maxWidth);
+    height = this.maximized ? availableHeight : clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;
     // Repositioning from a document mutation observer must settle without writing the same attributes again.
@@ -188,11 +187,13 @@ export class FloatingWindow {
     this.setPlacementStyle('width', width + 'px');
     this.setPlacementStyle('height', state.folded ? '' : height + 'px');
     const shownHeight = state.folded ? this.panel.offsetHeight : height;
+    const foldOffset = Math.max(0, height - shownHeight);
     const dock = this.dockedPosition?.(width, shownHeight);
-    if (dock) Object.assign(state, dock);
-    state.x = clamp(state.x, 0, availableWidth - width);
-    state.y = clamp(state.y, 0, availableHeight - shownHeight);
-    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${state.y + margin}px)`);
+    state.x = clamp(dock?.x ?? state.x, 0, availableWidth - width);
+    const top = clamp(dock?.y ?? state.y + foldOffset, 0, availableHeight - shownHeight);
+    // Store the expanded top so a drag on the bar also moves the full frame.
+    state.y = top - foldOffset;
+    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${top + margin}px)`);
     this.layout?.();
   }
 }

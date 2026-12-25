@@ -5,14 +5,18 @@ import { isPictureAttachment } from './api.mjs';
 import { placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { messagePictures } from './image-window-links.mjs';
 
 export function removedAttachmentText(attachment) {
   return `Removed: ${attachment.name} (${attachment.content_type}, ${attachment.size_bytes} bytes)`;
 }
 
 const model = new WeakMap();
-let messageAttachmentActions = null, menuRevision = 0;
-export const configureAttachmentMenus = actions => { messageAttachmentActions = actions; };
+let messageAttachmentActions = null, picturePins = null, menuRevision = 0;
+export function configureAttachmentMenus(actions, pinItems) {
+  messageAttachmentActions = actions;
+  picturePins = pinItems;
+}
 
 export function bindAttachmentMenu(control, actions) {
   const bound = model.has(control);
@@ -38,7 +42,7 @@ export function bindAttachmentMenu(control, actions) {
       doc.removeEventListener('pointerdown', cancel, true);
     }
     if (!current()) return;
-    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
+    const items = [...(selected.pinItems?.() ?? []), ...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
     openMessageMenu({ anchor, at, label: selected.label, items, sheet: true,
       requirePress: true, doc, win: doc.defaultView });
   }, { clearSecondarySelection: true });
@@ -59,10 +63,12 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
   const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
   const additional = source?.kind === 'message' && topicId && messageAttachmentActions
     ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
-  return { inline, label, current, notice, address, read, additional };
+  const pinItems = source?.kind === 'message' && topicId
+    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId, inline }) : null;
+  return { inline, label, current, notice, address, read, additional, pinItems };
 }
 
-export function wireFileOpen(control, options) {
+export function fileOpenActions(control, options) {
   const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
   let observedDownloads;
@@ -77,8 +83,13 @@ export function wireFileOpen(control, options) {
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
       read: async () => (await actions.read()).blob, current, notice, downloads: observedDownloads });
   };
-  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };
+}
+
+export function wireFileOpen(control, options) {
+  const actions = fileOpenActions(control, options);
+  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return actions.open(); };
+  return actions;
 }
 
 export function sentFileTile(control, options) {
@@ -97,6 +108,7 @@ export function sentFileTile(control, options) {
 export function paintSentAttachmentTiles(strip, attachments, options) {
   const doc = strip.ownerDocument;
   const { source, api, instanceId, current } = options;
+  const pictures = messagePictures(options.pictureAttachments ?? attachments, source, options.topicId);
   for (const attachment of attachments) {
     if (attachment.removal) {
       const removed = doc.createElement('span');
@@ -110,7 +122,8 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
         if (!current()) return null;
         const media = await api.media(instanceId, attachment, source, { messagePicture: true });
         return current() && media.inline ? media.blob : null;
-      }, undefined, { alt: attachment.name, imageSource: { attachment, source_ref: source, topic_id: options.topicId } });
+      }, undefined, { alt: attachment.name, later: options.later,
+        imageSource: { attachment, source_ref: source, topic_id: options.topicId, pictures } });
       bindAttachmentMenu(host, { ...attachmentActions({ ...options, attachment, inline: true }),
         anchor: () => host.querySelector('img') });
     } else {
@@ -147,10 +160,11 @@ function watchFileDownloads(host, current) {
   };
 }
 
-// A file page shows verified metadata and leaves saving the bytes to Download.
-// The only URL carrying file bytes has an opaque content type.
+// A file page shows verified metadata, with a picture when its source allows it.
+// The separate Download URL carries opaque bytes.
 export async function openAttachment(control, { name, size, read, current, notice, downloads }) {
   if (control.getAttribute('aria-busy') === 'true' || !current()) return;
+  downloads ??= watchFileDownloads(control, current);
   control.setAttribute('aria-busy', 'true');
   let tab, releaseDownload;
   try {
@@ -160,31 +174,54 @@ export async function openAttachment(control, { name, size, read, current, notic
     const doc = tab.document;
     doc.title = name;
     doc.body.textContent = 'Opening file…';
-    const bytes = await read();
+    const result = await read();
+    if (result.preview) {
+      if (tab.closed) return;
+      if (!current()) { tab.close(); return; }
+      result.preview(tab);
+      notice('');
+      return;
+    }
+    const bytes = result.blob ?? result;
+    const filename = result.blob ? result.name ?? name : name;
     if (tab.closed) return;
     if (!current()) { tab.close(); return; }
     const main = doc.createElement('main'), title = doc.createElement('h1'), details = doc.createElement('p');
     const download = doc.createElement('a');
-    title.textContent = name;
+    doc.title = title.textContent = filename;
     details.textContent = fileSize(size ?? bytes.size);
     const urls = tab.URL;
     const url = urls.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    let picture;
+    if (result.picture) {
+      picture = doc.createElement('img');
+      picture.className = 'attachment-file-picture';
+      picture.alt = filename;
+      picture.src = urls.createObjectURL(bytes);
+    }
     releaseDownload = () => {
       // A closed tab has already released the URLs it created.
       if (!tab.closed && download.href === url) {
         urls.revokeObjectURL(url);
         download.removeAttribute('href');
-        download.textContent = 'File no longer available';
+        // The picture stays, as a PDF's tab does: its URL belongs to this tab and goes when the tab closes.
+        download.textContent = picture ? 'To download, open this file again' : 'File no longer available';
       }
       downloads?.delete(releaseDownload);
     };
     download.href = url;
     downloads?.add(releaseDownload);
     tab.addEventListener('pagehide', releaseDownload, { once: true });
-    download.download = name;
+    download.download = filename;
     download.textContent = 'Download';
     main.className = 'attachment-file-page';
-    main.append(title, details, download);
+    main.toggleAttribute('data-picture', Boolean(picture));
+    main.append(...(picture ? [picture] : []), title, details, download);
+    // A new tab has no width of its own, so a phone would draw it at desktop scale.
+    const viewport = doc.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    doc.head.append(viewport);
     const styles = doc.createElement('link');
     styles.rel = 'stylesheet';
     styles.href = new URL('/aim.css', control.ownerDocument.location.href).href;

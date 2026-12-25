@@ -1,3 +1,4 @@
+import { snoozeTime } from './ask-snooze.mjs';
 import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 // Core owns the question. Terminal facts survive older cover/source reads.
 
@@ -8,7 +9,9 @@ export class QuestionStates {
     if (id && terminalQuestion(value) && !this.closed.has(id)) this.closed.set(id, value);
     const closed = this.closed.get(id);
     // Closure is immutable; topic archival is current presentation, not a fact to pin.
-    return closed && value?.archived !== undefined ? { ...closed, archived: value.archived } : closed ?? value;
+    if (!closed || value?.archived === undefined) return closed ?? value;
+    const checks = terminalQuestion(value) ? value.checks : null;
+    return { ...closed, archived: value.archived, ...(checks && { checks }) };
   }
   remove(id) { if (id) this.removed.add(id); }
   of(item) {
@@ -22,8 +25,18 @@ export class QuestionStates {
     const archived = this.archived && (!this.topicId || topicId === this.topicId);
     const hidden = wait => archived || this.closed.has(wait.ask_id ?? wait.message_id) || this.removed.has(wait.ask_id ?? wait.message_id);
     const removed = row => this.removed.has(row.ask_id) || this.removed.has(row.answer?.reply_id);
-    if (!waits.some(hidden) && !answers.some(removed)) return cover;
+    const unavailable = id => this.removed.has(id) || this.closed.get(id)?.state === 'withdrawn';
+    const hideHero = cover?.hero && unavailable(cover.hero.message_id);
+    const hidePayloadImage = cover?.payload?.image && unavailable(cover.payload.message_id);
+    const quiet = entry => this.removed.has(entry.reply_id) || hidden(entry);
+    if (!hideHero && !hidePayloadImage && !waits.some(hidden) && !answers.some(removed) && !cover?.no_responses?.some(quiet)) return cover;
     const kept = { ...cover, waiting: waits.filter(wait => !hidden(wait)) };
+    if (hideHero) delete kept.hero;
+    if (hidePayloadImage) {
+      kept.payload = { ...cover.payload, has_other_attachments: false };
+      delete kept.payload.image;
+    }
+    if (cover.no_responses) kept.no_responses = cover.no_responses.filter(entry => !quiet(entry));
     if (answers.length) kept.answered_choices = answers.filter(row => !removed(row));
     if (cover.quote_wait_indices) kept.quote_wait_indices = cover.quote_wait_indices.filter((_, index) => !hidden(waits[index]));
     return kept;
@@ -50,14 +63,20 @@ export function questionPill(doc, item, { nameOf = id => id, resolve = null, bus
   function paint() {
     const answered = waitingAnswered(doc, { ask_id: item.id ?? item.source_ref?.id, actor_id: viewer, revision: item.revision });
     const waiting = answered ? question.waiting_on.filter(id => id !== viewer) : question.waiting_on;
-    const words = `Waiting on ${waiting.map(nameOf).join(', ')}`;
+    const timers = question.snoozed?.filter(timer => waiting.includes(timer.actor_id)) ?? [];
+    const awake = waiting.filter(id => !timers.some(timer => timer.actor_id === id));
+    const words = [awake.length && 'Waiting on ' + awake.map(nameOf).join(', '),
+      ...timers.map(timer => {
+        const label = timer.actor_id === viewer ? 'Snoozed' : 'Snoozed by ' + nameOf(timer.actor_id);
+        return label + ' · ' + snoozeTime(timer.until_ms);
+      })].filter(Boolean).join(' · ');
     node.hidden = waiting.length === 0;
     if (node.textContent !== words) node.textContent = words;
     if (node.type === 'button') node.setAttribute('aria-label', `${words}. Mark resolved`);
   }
   if (question.may_resolve && resolve) {
     node.type = 'button'; node.disabled = busy;
-    node.title = 'Mark this question resolved';
+    node.setAttribute('aria-label', 'Mark this question resolved');
     node.onclick = () => resolve(item.id ?? item.source_ref.id);
   }
   if (viewer && question.waiting_on.includes(viewer)) watchAnswerFeedback(node, paint);

@@ -1,5 +1,6 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
-import { busyCode } from './api.mjs';
+import { attemptOf, busyCode, isReadCancellation, unreached } from './api.mjs';
+import { LiveReads } from './read-notices.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -18,7 +19,12 @@ export function supportsAdmission(bootstrap) {
 export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
-  const result = kind => ({ kind, code: code ?? 'READ_FAILED', message: busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
+  // A cancelled read is asked again quietly, including a cancellation while
+  // the transport was reading a response body. An explicit Core refusal keeps its words.
+  const attempt = attemptOf(value);
+  const cancelled = isReadCancellation(value) ||
+    (!code && attempt?.details === null && isReadCancellation(attempt.cause));
+  const result = kind => ({ kind, code: code ?? 'READ_FAILED', ...(unreached(value) ? { unreached: true } : {}), message: cancelled || busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
   if (code === 'CLEANUP_DEFERRED') return result('defer');
@@ -29,7 +35,7 @@ export function readFailure(value) {
   if (busyCode(code) || code === 'RESOURCE_NOT_CURRENT' || error?.retryable === true ||
       status >= 500 && ['REQUEST_UNCONFIRMED', 'CAPABILITIES_UNAVAILABLE'].includes(code)) return result('retry');
   if (!code && status >= 500 && status < 600) return result('retry');
-  if (!code && (value?.name === 'AbortError' || value?.name === 'AttemptError' && status === 0 || value instanceof TypeError)) return result('retry');
+  if (cancelled || !code && (value?.name === 'AttemptError' && status === 0 || value instanceof TypeError)) return result('retry');
   return result('diagnostic');
 }
 
@@ -58,10 +64,12 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
       typeof answer.has_more !== 'boolean') throw diagnostic('The changes page is malformed.');
   const end = answer.has_more ? answer.continuation : answer.checkpoint;
   validateCursor(end, bootstrap, scope, answer.has_more ? 'continuation' : 'checkpoint');
-  if (answer.has_more ? answer.checkpoint !== null || answer.covered_versions !== null || !answer.items.length
+  const privateScope = scope.kind === 'actor';
+  if (answer.has_more ? answer.checkpoint !== null || answer.covered_versions !== null || (!privateScope && !answer.items.length)
     : answer.continuation !== null || !versions(answer.covered_versions)) throw diagnostic('A partial changes page cannot be a checkpoint.');
   if (input === null && (answer.items.length || answer.has_more)) throw diagnostic('The baseline must precede view loading.');
-  let previous = input?.after_seq ?? 0;
+  const start = input?.after_seq ?? 0;
+  let previous = start;
   const upper = answer.has_more ? end.through_seq : end.after_seq;
   if (upper < previous || input?.kind === 'continuation' && upper !== input.through_seq) throw diagnostic('The changes window moved backwards or changed.');
   const covered = answer.has_more ? end.covered_versions : answer.covered_versions;
@@ -71,11 +79,16 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
   for (const item of answer.items) {
     if (!integer(item.seq) || item.seq <= previous || item.seq > upper || !integer(item.version) || item.version < 1 ||
         typeof item.resource_id !== 'string' || !item.resource_id || typeof item.resource_kind !== 'string' || !item.resource_kind ||
-        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link'].includes(item.resource_kind) || item.resource_kind === 'topic' && item.resource_id !== scope.id) ||
+        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link', 'topic_knowledge', 'topic_knowledge_uses', 'topic_pulse', 'topic_pulse_refresh', 'topic_pulse_cadence'].includes(item.resource_kind) ||
+          ['topic', 'topic_knowledge', 'topic_knowledge_uses', 'topic_pulse', 'topic_pulse_refresh', 'topic_pulse_cadence'].includes(item.resource_kind) && item.resource_id !== scope.id) ||
         scope.kind === 'workspace' && item.resource_kind === 'workspace' && item.resource_id !== scope.id) throw diagnostic('The change key is malformed or outside this topic.');
     previous = item.seq;
   }
-  if (answer.has_more && end.after_seq !== previous) throw diagnostic('The continuation does not follow its keys.');
+  if (answer.has_more) {
+    const advances = privateScope ? end.after_seq > start && end.after_seq >= previous && end.after_seq < upper
+      : end.after_seq === previous;
+    if (!advances) throw diagnostic('The continuation does not follow its keys.');
+  }
   return answer;
 }
 export const changesPage = (answer, bootstrap, topicId, input = null) => scopedChangesPage(answer, bootstrap, { kind: 'topic', id: topicId }, input);
@@ -120,25 +133,43 @@ export class RevisionTargets {
 }
 
 const timers = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t) };
+const LAG_NOTICE_MS = 20_000;
 export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
-    status = () => {}, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
+    status = () => {}, lagStatus = null, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
     live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
-    actorRead = () => {}, changeGap = () => {} }) {
-    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild,
-      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, changeGap });
+    actorRead = () => {}, actorChanges = () => {}, changeGap = () => {}, topicKnowledge = false }) {
+    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, lagStatus, authorityLost, denied, rebuild,
+      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, actorChanges, changeGap,
+      topicKnowledge });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
     this.announcedContent = 0; this.classifyingContent = 0; this.classifiedContent = 0;
     this.dirty = new Map(); this.serial = 0; this.epoch = 0; this.visible = true;
+    this.reads = new Map();
     this.enabled = supportsAdmission(bootstrap) && Boolean(checkpoint);
     this.disposed = false; this.stopped = false; this.requested = false; this.running = null; this.timer = null; this.failures = 0;
+    this.lagTimer = null; this.lagging = false;
   }
-  invalidate(key, version = 0, force = false) {
+  forget(key) {
     const old = this.dirty.get(key);
-    if (!old || force || version > old.version) this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+    this.reads.get(old)?.stop();
+    this.reads.delete(old);
+    this.dirty.delete(key);
+  }
+  invalidate(key, version = 0, force = false, actsVersion = key === 'acts' ? version : null) {
+    const old = this.dirty.get(key);
+    // Waiting carries the same actor version as the act that changed it.
+    // A mixed or forced refresh must still check every dependent list.
+    const combined = old?.actsVersion && old.actsVersion !== actsVersion;
+    if (!old || force || combined || version > old.version) {
+      this.reads.get(old)?.stop();
+      this.reads.delete(old);
+      this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial,
+        ...(!old && !force && actsVersion && { actsVersion }) });
+    }
   }
   // Live announces a commit before the scoped reads can say what changed.
   // A private move is announced to the actor, so both scopes must catch up.
@@ -148,6 +179,27 @@ export class Freshness {
       this.actorCheckpoint.after_seq < through;
   }
   clearTimer() { if (this.timer !== null) this.timers.clearTimeout(this.timer); this.timer = null; }
+  trackLag() {
+    if (!this.lagStatus || this.lagging || this.lagTimer !== null) return;
+    this.lagTimer = this.timers.setTimeout(() => {
+      this.lagTimer = null;
+      if (this.disposed || this.stopped || !this.visible || this.settled || !this.bindingMatches()) return;
+      this.lagging = true;
+      this.lagStatus(true);
+    }, LAG_NOTICE_MS);
+  }
+  clearLag() {
+    if (this.lagTimer !== null) this.timers.clearTimeout(this.lagTimer);
+    this.lagTimer = null;
+    if (this.lagging) {
+      this.lagging = false;
+      this.lagStatus(false);
+    }
+  }
+  restartLag() {
+    this.clearLag();
+    if (!this.settled && (this.running || this.requested || this.continuation || this.dirty.size)) this.trackLag();
+  }
   schedule(delay = 500) {
     this.clearTimer();
     // While the live stream is up, each new commit asks for a pass, so no timer
@@ -162,14 +214,19 @@ export class Freshness {
     this.visible = visible; this.clearTimer();
     if (visible) return this.request(options);
     if (options?.contentChanged) ++this.announcedContent;
-    this.interrupt();
+    this.interrupt(); this.clearLag();
   }
-  interrupt() { ++this.epoch; }
-  dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); }
+  // A foreground read can supersede a pass without making the page current.
+  interrupt() {
+    ++this.epoch;
+    for (const reads of this.reads.values()) reads.stop();
+    this.reads.clear();
+  }
+  dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); this.clearLag(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
   current(epoch) { return !this.disposed && !this.stopped && epoch === this.epoch && this.bindingMatches(); }
   async stopAuthority(failure) {
-    this.stopped = true; this.interrupt(); this.clearTimer();
+    this.stopped = true; this.interrupt(); this.clearTimer(); this.clearLag();
     const parked = this.authorityLost(bindingOf(this.bootstrap), failure);
     this.status(failure); await parked;
   }
@@ -198,19 +255,22 @@ export class Freshness {
     while (input && current()) {
       const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
       if (!current()) return;
+      this.actorChanges(answer.items);
       const files = new Map(), fileWorkspaces = new Map(), taggedTopics = new Set(), taggedWorkspaces = new Set();
       for (const item of answer.items) {
         if (item.resource_kind === 'actors' && item.resource_id === this.bootstrap.instance_id && integer(item.version))
           this.invalidate('actors', item.version);
         if (item.resource_kind === 'dossier_move' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('dossier_move', item.version);
         // Archive and Trash change which of this reader's asks can be reached from the topic bar.
-        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic');
+        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic', 0, false, item.version);
         if (item.resource_kind === 'whisper' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('whisper:' + item.version, item.version);
         if (item.resource_kind === 'topic_links' && item.resource_id === this.topicId) this.invalidate('topic_links', item.seq);
         // A thumbs-up or go-ahead answer on a message (docs/thumbs.md): its key names the message.
         if (item.resource_kind === 'reaction' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('reaction:' + item.resource_id, item.version);
         // A star, a stack's name, a join or a place in this topic (docs/reply-stacks.md): the topic's acts are read again.
         if (item.resource_kind === 'source_cover' && item.resource_id === this.topicId) this.invalidate('acts', 0, true);
+        // A picture can become unavailable or come back without a cover write.
+        if (item.resource_kind === 'file_carriers' && item.resource_id === this.topicId) this.invalidate('acts', 0, true);
         if (item.resource_kind === 'acts' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('acts', item.version);
         // A message edited, by the person here or on another device (docs/message-edit.md): its key names the
         // message and the revision; a message this page has not loaded is read with its page.
@@ -268,6 +328,7 @@ export class Freshness {
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
     this.requested ||= changes; this.clearTimer();
+    if (this.requested || this.continuation || this.dirty.size) this.trackLag();
     if (!this.running) {
       this.running = this.drain().finally(() => { this.running = null; this.schedule(this.delay ?? 500); });
     }
@@ -278,6 +339,22 @@ export class Freshness {
     this.delay = failure.kind !== 'retry' ? 500 : Math.min(5000, 500 * 2 ** Math.min(this.failures++, 4) + Math.floor(this.random() * 100));
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
+  }
+  async refreshResource(key, captured, read, current) {
+    if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current, captured.actsVersion);
+    let reads = this.reads.get(captured);
+    if (!reads) {
+      reads = new LiveReads(this.api.readNotices, read, () => current() && this.dirty.get(key) === captured);
+      this.reads.set(captured, reads);
+    }
+    try {
+      return await reads.run(view => this.refresh(key, captured.version, view, () => reads.active(), captured.actsVersion));
+    } finally {
+      if (!reads.waiting.size || this.dirty.get(key) !== captured || !current()) {
+        reads.stop();
+        this.reads.delete(captured);
+      }
+    }
   }
   async drain() {
     const epoch = this.epoch;
@@ -299,7 +376,9 @@ export class Freshness {
             this.classifyingContent = this.announcedContent;
           }
           const input = this.continuation ?? this.checkpoint;
-          const answer = changesPage(await read('changes', { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input }), this.bootstrap, this.topicId, input);
+          const args = { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input };
+          if (this.topicKnowledge) args.topic_knowledge = true;
+          const answer = changesPage(await read('changes', args), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
           // Recording every invalidation precedes checkpoint progress; resource
           // success is independent and failures remain in the dirty map.
@@ -319,8 +398,9 @@ export class Freshness {
         if (entry) {
           const [key, captured] = entry;
           let complete;
-          try { complete = await this.refresh(key, captured.version, read, current); }
+          try { complete = await this.refreshResource(key, captured, read, current); }
           catch (error) {
+            if (current() && this.dirty.get(key) !== captured) continue;
             if (!current() || readFailure(error).kind !== 'retry') throw error;
             failed.set(key, error); continue;
           }
@@ -332,7 +412,11 @@ export class Freshness {
           await this.yieldRead();
         }
       }
-      if (current()) { this.failures = 0; this.settled = true; this.status({ kind: 'current', message: '' }); }
+      if (current()) {
+        this.failures = 0; this.settled = true;
+        this.clearLag();
+        this.status({ kind: 'current', message: '' });
+      }
     } catch (error) {
       if (!current()) return;
       const failure = readFailure(error);
@@ -370,14 +454,94 @@ export class Freshness {
       } else if (failure.kind === 'forbidden') {
         await this.stopDenied(failure, read, current);
       } else if (['retry', 'defer', 'superseded'].includes(failure.kind)) {
-        this.retryLater(failure);
+        this.retryLater(this.reads.size ? { ...failure, message: '' } : failure);
       } else { this.stopped = true; this.clearTimer(); this.status(failure); }
     } finally {
+      if (this.stopped) { this.interrupt(); this.clearLag(); }
       // A command/recovery probe may have learned the new authority first.
       // Epoch cancellation stays quiet; an actual changed binding does not.
       if (!this.disposed && !this.stopped && !this.bindingMatches()) {
         await this.stopAuthority({ kind: 'authority', code: 'AUTHORITY_CHANGED', message: 'The runtime authority changed.' });
       }
     }
+  }
+}
+
+export function memoryStarVersions(items) {
+  const stars = new Map();
+  let statusAll = false;
+  for (const item of items ?? []) {
+    if (!item || typeof item.resource_id !== 'string' || !item.resource_id) continue;
+    if (item.resource_kind === 'memory_star' && integer(item.version) && item.version > 0) {
+      stars.set(item.resource_id, Math.max(stars.get(item.resource_id) ?? 0, item.version));
+    } else if (item.resource_kind === 'workspace') {
+      statusAll = true;
+    }
+  }
+  if (statusAll) stars.statusAll = true;
+  return stars;
+}
+
+export const hasActorPageSignals = stars =>
+  stars === null || Boolean(stars && (stars.size || stars.statusAll));
+
+export class ActorStarChanges {
+  constructor({ bootstrap, read, current = () => true, binding = () => bootstrap }) {
+    Object.assign(this, { bootstrap, readView: read, current, binding });
+    this.enabled = supportsAdmission(bootstrap);
+    this.cursor = null;
+    this.bindingKey = null;
+    this.initialized = false;
+  }
+  observe(event) {
+    if (event?.state === 'live') this.cursor = null;
+  }
+  identity() { return JSON.stringify(bindingOf(this.binding())); }
+  async read(cursor = null) {
+    const binding = this.binding(), scope = { kind: 'actor', id: binding.actor };
+    return scopedChangesPage(await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }), binding, scope, cursor);
+  }
+  async baseline() {
+    if (!this.enabled) return false;
+    this.baselining ??= (async () => {
+      const identity = this.identity();
+      const page = await this.read();
+      if (!this.current() || identity !== this.identity()) return false;
+      this.cursor = copy(page.checkpoint);
+      this.bindingKey = identity;
+      this.initialized = true;
+      return true;
+    })().finally(() => { this.baselining = null; });
+    return this.baselining;
+  }
+  async next() {
+    if (!this.enabled) return { stars: undefined, accept() {} };
+    if (this.bindingKey !== this.identity()) this.cursor = null;
+    if (!this.cursor) {
+      await this.baseline();
+      return { stars: null, accept() {} };
+    }
+    const identity = this.identity(), items = [];
+    let cursor = this.cursor, page;
+    try {
+      do {
+        page = await this.read(cursor);
+        if (!this.current() || identity !== this.identity()) return { stars: new Map(), accept() {} };
+        items.push(...page.items);
+        cursor = page.continuation;
+      } while (page.has_more);
+    } catch (error) {
+      if (readFailure(error).kind === 'resync') {
+        this.cursor = null;
+        await this.baseline().catch(() => false);
+        return { stars: null, accept() {} };
+      }
+      throw error;
+    }
+    const checkpoint = copy(page.checkpoint);
+    return {
+      stars: memoryStarVersions(items),
+      accept: () => { if (this.current() && identity === this.identity()) this.cursor = checkpoint; },
+    };
   }
 }

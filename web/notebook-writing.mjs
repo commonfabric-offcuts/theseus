@@ -79,12 +79,23 @@ export class NotebookWriting {
     this.observe(source);
     return { revision: source.source_ref.revision, content: content(source), source };
   }
-  async readStatus() {
-    if(this.closed||this.pending||this.running||this.actionPending||this.actionRunning)return;
+  async readStatus({force=false}={}) {
+    if(this.closed||this.actionPending||this.actionRunning||(!force&&(this.pending||this.running)))return false;
     const state=await this.api.view('memory_status',{item_id:this.item});
     if(state.instance_id!==this.bootstrap.instance_id||state.source_ref?.kind!=='memory'||state.source_ref.id!==this.item||
         !Number.isSafeInteger(state.source_ref.revision))throw Error('The page status could not be confirmed.');
-    this.observe(state);this.notify();
+    if(this.closed||this.actionPending||this.actionRunning)return false;
+    if(this.pending||this.running){
+      if(!force)return false;
+      if(this.pageState){
+        const nextStar=Number.isSafeInteger(state.star_revision)&&state.star_revision>=(this.pageState.star_revision??0)
+          ?{starred:Boolean(state.starred),star_revision:state.star_revision}:{};
+        this.pageState={...this.pageState,reader_may_delete:Boolean(state.reader_may_delete),...nextStar};
+        this.notify();
+      }
+      return true;
+    }
+    this.observe(state);this.notify();return true;
   }
   async open(beforeRetry = async () => {}, preparedSource = null) {
     const held = await this.store.get();
@@ -98,7 +109,9 @@ export class NotebookWriting {
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
     const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
-    await beforeRetry(this);
+    // An Undo owner can decline a superseded journal before this opening
+    // replays, refreshes or writes anything belonging to the newer action.
+    if (await beforeRetry(this) === false) return;
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) await this.flush();
@@ -116,7 +129,10 @@ export class NotebookWriting {
     const next = { ...seen.content, ...copy(patch) };
     if (sameContent(next, seen.content)) return false;
     let merged;
-    if(sameContent(seen.content,this.value)) merged=next;
+    // A Text restore may predate a hidden card change even when the visible
+    // field has already synced. Keep both versions if the owner was ambiguous.
+    if(mode==='text-conflict') merged=null;
+    else if(sameContent(seen.content,this.value)) merged=next;
     else if(mode==='cards' && acts.length && applyCardActs(seen.content.body,acts)===next.body) {
       // Structural gestures retain their card identity across a delayed redraw.
       const body=rebaseCardActs(seen.content.body,this.value.body,acts);
@@ -190,7 +206,9 @@ export class NotebookWriting {
             receipt.result.source_ref?.kind !== 'memory' || receipt.result.source_ref.id !== this.item ||
             receipt.result.source_ref.revision !== receipt.result.revision) throw Error('The saved revision does not match this page.');
         for (const described of this.base.source.attachments) if (described.name) this.described.set(described.id, described);
-        const source = { ...this.base.source, ...copy(sent.args), source_ref: copy(receipt.result.source_ref),
+        const nextNotebook = Number.isSafeInteger(receipt.result.notebook_version)
+          ? { relevant_versions: { ...this.base.source.relevant_versions, notebook: receipt.result.notebook_version } } : {};
+        const source = { ...this.base.source, ...copy(sent.args), source_ref: copy(receipt.result.source_ref), ...nextNotebook,
           attachments: sent.args.attachments.map(ref => this.described.get(ref.id) ?? ref) };
         // own: the person's own revision, which Core counts as read by them (notebook-sheet.mjs reads the others).
         if (this.pageState?.source_ref.revision > receipt.result.revision) {

@@ -2181,7 +2181,7 @@
   },
   {
    "item": 462,
-   "act": "A press on the row of the page being read keeps the keys on the row, wearing their ring",
+   "act": "A press on the row of the page being read keeps the keys on the row without a ring",
    "break": [
     [
      "web/in-place-navigation.mjs",
@@ -2196,7 +2196,7 @@
   },
   {
    "item": 462,
-   "act": "A press on an outline row whose move the page refuses keeps the keys on the row pressed, wearing their ring",
+   "act": "A press on an outline row whose move the page refuses keeps the keys on the row pressed without a ring",
    "break": [
     [
      "web/in-place-navigation.mjs",
@@ -11662,7 +11662,7 @@
   },
   {
    "item": 462,
-   "act": "A click or a tap on an outline row selects it as the keys would: its place opens and the keys stay on the row, wearing their ring",
+   "act": "A click or a tap on an outline row selects it as the keys would: its place opens and the keys stay on the row without a ring",
    "break": [
     [
      "web/key-tree.mjs",
@@ -11672,22 +11672,22 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
    "item": 462,
-   "act": "The row a press selects wears the keys' ring",
+   "act": "A pointer press selects the row without drawing a keyboard ring",
    "break": [
     [
      "web/key-tree.mjs",
-     "    el.focus({ preventScroll: true, focusVisible: true });",
-     "    el.focus({ preventScroll: true });"
+     "    if (row) this.focusRow(row.el, false);",
+     "    if (row) this.focusRow(row.el, true);"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11702,7 +11702,7 @@
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11722,11 +11722,11 @@
   },
   {
    "item": 462,
-   "act": "At 390 the outline's drawer opens again on the row tapped, ringed",
+   "act": "At 390 the outline's drawer opens again on the row tapped without a ring",
    "break": [
     [
      "web/rails.mjs",
-     "    shell.drawerFocus = () => rail.drawerOpened();\n",
+     "    shell.drawerFocus = pointer => rail.drawerOpened(pointer);\n",
      ""
     ]
    ],
@@ -11737,7 +11737,7 @@
   },
   {
    "item": 462,
-   "act": "Waiting on you pressed opens the question in the Reader, and closing it gives the keys back to the row pressed, ringed",
+   "act": "Waiting on you pressed opens the question in the Reader, and closing it gives the keys back to the row pressed without a ring",
    "break": [
     [
      "web/key-tree.mjs",
@@ -11787,12 +11787,12 @@
   },
   {
    "item": 462,
-   "act": "However the Reader closes, what opened it gets the focus back wearing the ring it wore: Waiting on you tapped on a phone is ringed again when its question is closed",
+   "act": "However the Reader closes, what opened it gets the focus back wearing the ring it wore: tapping Waiting on you and closing its question leaves no ring",
    "break": [
     [
      "web/reader.mjs",
-     "      back.focus({ preventScroll: true, focusVisible: true });",
-     "      back.focus({ preventScroll: true });"
+     "    if (back === this.opener && this.openerRinged) {",
+     "    if (back === this.opener) {"
     ]
    ],
    "check": {
@@ -11806,7 +11806,7 @@
    "break": [
     [
      "web/key-tree.mjs",
-     "      try { place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true }); } finally { this.placing = false; }",
+     "        place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });",
      "      try { place.el.focus({ preventScroll: true, focusVisible: true }); } finally { this.placing = false; }"
     ]
    ],
@@ -11832,17 +11832,17 @@
   },
   {
    "item": 462,
-   "act": "The outline's row a press selected keeps the keys' ring when the page reached draws it again",
+   "act": "The outline keeps pointer focus without a ring when the page reached draws the row again",
    "break": [
     [
      "web/key-tree.mjs",
-     "      try { place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true }); } finally { this.placing = false; }",
-     "      try { place.el.focus({ preventScroll: true }); } finally { this.placing = false; }"
+     "        place.el.focus(this.ringed ? { preventScroll: true, focusVisible: true } : { preventScroll: true });",
+     "        place.el.focus({ preventScroll: true, focusVisible: true });"
     ]
    ],
    "check": {
     "native": "rail",
-    "case": "rail a press on an outline row opens its place in place with the keys kept on the row"
+    "case": "rail desktop pointer focus stays quiet on current and newly opened rows"
    }
   },
   {
@@ -11877,7 +11877,7 @@
   },
   {
    "item": 462,
-   "act": "A tap on a row in the drawer is the person's choice again after a move begun elsewhere: the drawer opens on it, ringed",
+   "act": "A tap on a row in the drawer is the person's choice again after a move begun elsewhere: the drawer opens on it without a ring",
    "break": [
     [
      "web/key-tree.mjs",
@@ -17527,13 +17527,12 @@
    "break": [
     [
      "web/outline-rail.mjs",
-     "title: tip, tabIndex: -1 });",
-     "title: tip });"
+     "id, tabIndex: -1 });",
+     "id });"
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "rail on a laptop each pencil is quiet until the pointer"
+    "node": "tests/ui_outline_disclosure_902.test.mjs"
    }
   },
   {
@@ -17789,13 +17788,12 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "      if (row.item) paintMarks(link, row.item, reader);\n",
+     "      if (row.item) paintMarks(link, row.item, reader, undefined, false);\n",
      ""
     ]
    ],
    "check": {
-    "native": "rail",
-    "case": "a Build topic shows once, in the right rail, carrying"
+    "node": "tests/ui_rails.test.mjs"
    }
   },
   {
@@ -18641,11 +18639,11 @@
   },
   {
    "item": 127,
-   "act": "Each mark is a glyph named and titled in words, and never a control",
+   "act": "Each mark is a glyph named in words and never a control",
    "break": [
     [
      "web/marks.mjs",
-     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words); mark.title = words;",
+     "mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', words);",
      "mark.setAttribute('role', 'button'); mark.tabIndex = 0;"
     ]
    ],
@@ -18845,17 +18843,17 @@
   },
   {
    "item": 127,
-   "act": "Who began a stack is titled in full on its head row, so a name cut short on a phone can still be read",
+   "act": "Who began a stack stays in the head row text when visually shortened",
    "break": [
     [
      "web/reply-stacks.mjs",
-     " who.title = who.textContent;",
-     ""
+     "else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');",
+     "else detailText(who, '');"
     ]
    ],
    "check": {
     "native": "card-marks",
-    "case": "head rows at 1280px light"
+    "case": "full stack author stays in the head row text"
    }
   },
   {
@@ -19908,13 +19906,13 @@
    "break": [
     [
      "web/card-images.mjs",
-     "    host.setAttribute('aria-label', `Image: ${name}`); host.title = name;",
-     "    host.title = name;"
+     "    host.setAttribute('aria-label', `Image: ${name}`);",
+     "    host.removeAttribute('aria-label');"
     ]
    ],
    "check": {
-    "native": "reading",
-    "case": "reading thumbnails"
+    "native": "card-marks",
+    "case": "card thumbnail has its accessible filename"
    }
   },
   {
@@ -30182,12 +30180,12 @@
   },
   {
    "item": 643,
-   "act": "The topic Add button reads Done while the agent choices and field show",
+   "act": "The topic Add button is named Done while the agent choices and field show",
    "break": [
     [
      "web/people.mjs",
-     "this.openerWord.textContent = open ? 'Done' : '+ Add';",
-     "this.openerWord.textContent = '+ Add';"
+     "const label = open ? 'Done' : 'Add to this topic';",
+     "const label = 'Add to this topic';"
     ]
    ],
    "check": {
@@ -30197,12 +30195,12 @@
   },
   {
    "item": 643,
-   "act": "The topic Add button reads Done while the agent choices and field show in Safari’s engine",
+   "act": "The topic Add button is named Done while the agent choices and field show in Safari’s engine",
    "break": [
     [
      "web/people.mjs",
-     "this.openerWord.textContent = open ? 'Done' : '+ Add';",
-     "this.openerWord.textContent = '+ Add';"
+     "const label = open ? 'Done' : 'Add to this topic';",
+     "const label = 'Add to this topic';"
     ]
    ],
    "check": {
@@ -31752,12 +31750,12 @@
   },
   {
    "item": 613,
-   "act": "A topic row's unread count says in its tooltip that it shows the oldest unread message",
+   "act": "A topic row tells screen readers that Return opens its oldest unread message without showing a tooltip",
    "break": [
     [
      "web/topic-navigation.mjs",
-     "    count.dataset.lands = 'unread'; count.title = UNREAD_TIP;",
-     "    count.dataset.lands = 'unread';"
+     "    keys.textContent = '. Return shows the oldest unread message'; host.append(keys);",
+     "    keys.textContent = ''; host.append(keys);"
     ]
    ],
    "check": {
@@ -32686,8 +32684,8 @@
    "break": [
     [
      "web/cover-refresh.mjs",
-     "status.textContent = local.error;",
-     "status.textContent = local.error || (pending ? 'Awaiting new cover' : 'Requesting update');"
+     "const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;",
+     "const statusText = error || (pending ? 'Awaiting new cover' : 'Requesting update');"
     ]
    ],
    "check": {

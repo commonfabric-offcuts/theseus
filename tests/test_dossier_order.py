@@ -40,7 +40,7 @@ class DossierOrderCase(fixtures.AsideCase):
         self.post('Own reply keeps it below', actor='owner', reply_to=reply)
         self.assertTrue(self.position(b)['below'])
         self.assertEqual(self.order([c] + ids), [c, a, b])
-        self.post('Wake B', reply_to=reply)
+        self.post('Wake B', reply_to=reply, addressees=['owner'], intent='tell')
         self.assertFalse(self.position(b)['below'])
         self.assertEqual(self.order([c] + ids), [b, c, a], 'return is at the top, despite old placement')
         self.post('Someone else moves A up', actor='agent-b', reply_to=a)
@@ -66,7 +66,7 @@ class DossierOrderCase(fixtures.AsideCase):
         self.assertEqual(self.position(a)['aside_revision'], 3)
         self.assertTrue(self.position(a)['below'])
         self.assertEqual(self.position(a)['starred'], [a])
-        self.post('A visible reply returns the starred dossier', reply_to=a)
+        self.post('A directed reply returns the starred dossier', reply_to=a, addressees=['owner'], intent='tell')
         self.assertFalse(self.position(a)['below'])
         self.assertEqual(self.order([a,b,c]), [a,c,b])
 
@@ -115,7 +115,7 @@ class DossierOrderCase(fixtures.AsideCase):
         key = self.position(a)['order_key'] - 1
         self.committed(self.command('stack.place', {'key':key}, target={'message_id': b}, expected={'place_revision':0}))
         self.committed(self.aside(b, self.latest()))
-        self.post('Wake', reply_to=b)
+        self.post('Wake', reply_to=b, addressees=['owner'], intent='tell')
         self.assertEqual(self.order([a,b]), [b,a])
         self.committed(self.command('stack.place', {'key':key}, target={'message_id': b}, expected={'place_revision':1}))
         self.assertEqual(self.order([a,b]), [a,b], 'a new own move is not swallowed by an old place act with the same value')
@@ -126,16 +126,49 @@ class DossierOrderCase(fixtures.AsideCase):
         self.committed(self.aside(second, revision=1))
         self.assertEqual(self.order([first, second]), [first, second])
 
+    def test_item_1187_explicit_return_preserves_the_current_rank_and_fences_moves(self):
+        neighbor, root = self.post("Neighbor"), self.post("Close this dossier")
+        target = {"message_id": root}
+        original = self.position(root)["order_key"]
+        self.committed(self.command("stack.aside", {"through": self.latest(), "keep": True},
+                                    target=target, expected={"aside_revision": 0}))
+        saved_rank = self.position(neighbor)["order_key"] - 1
+        self.committed(self.command("stack.place", {"key": saved_rank}, target=target,
+                                    expected={"place_revision": 0}))
+        dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        closed = next(row for row in dock["items"] if row["root_id"] == root)
+        self.assertTrue(closed["kept"])
+        self.assertEqual(closed["placement"]["order_key"], saved_rank)
+
+        self.rejected(self.command("stack.aside", {"through": None, "key": original},
+                                   target=target, expected={"aside_revision": 1}), "REVISION_CONFLICT")
+        self.rejected(self.command("stack.aside", {"through": None, "key": original},
+                                   target=target, expected={"aside_revision": 1, "place_revision": 1}),
+                      "REVISION_CONFLICT")
+        for revision, key in ((1, saved_rank - 1), (2, saved_rank)):
+            self.committed(self.command("stack.place", {"key": key}, target=target,
+                                        expected={"place_revision": revision}))
+        self.rejected(self.command("stack.aside", {"through": None, "key": saved_rank},
+                                   target=target, expected={"aside_revision": 1, "place_revision": 1}),
+                      "REVISION_CONFLICT")
+        self.assertTrue(self.position(root)["below"])
+        self.committed(self.command("stack.aside", {"through": None, "key": saved_rank},
+                                    target=target, expected={"aside_revision": 1, "place_revision": 3}))
+        self.assertFalse(self.position(root)["below"])
+        self.assertEqual(self.position(root)["order_key"], saved_rank)
+        self.assertEqual(self.order([neighbor, root]), [neighbor, root])
+        self.assertEqual(closed["placement"]["place_revision"], 1)
+
     def test_item_415_archive_undo_cannot_overwrite_a_concurrent_reply(self):
         for before_archive in (True, False):
             with self.subTest(before_archive=before_archive):
                 root, newer = self.post(), self.post()
                 before, through = self.position(root), self.latest()
                 if before_archive:
-                    self.post('Reply before the archive reaches Core', reply_to=root)
+                    self.post('Reply before the archive reaches Core', reply_to=root, addressees=['owner'], intent='tell')
                 self.committed(self.aside(root, through))
                 if not before_archive:
-                    self.post('Reply while the other tab offers Undo', reply_to=root)
+                    self.post('Reply while the other tab offers Undo', reply_to=root, addressees=['owner'], intent='tell')
                 raised = self.position(root)
                 self.rejected(self.command('stack.aside', {'through': None, 'key': before['order_key']},
                                            target={'message_id': root}, expected={'aside_revision': 1}), 'REVISION_CONFLICT')
@@ -180,7 +213,7 @@ class DossierOrderCase(fixtures.AsideCase):
             return self.store.view('owner', view, {'topic_id': 't1', 'limit': 1, **args})
 
         self.assertEqual(page('topic_open_dossiers')['items'][0]['root_id'], newest)
-        self.post('Visible reply to the archived dossier', reply_to=old)
+        self.post('A reply for the reader', reply_to=old, addressees=['owner'], intent='tell')
         orders = []
         for view, rows in (('topic_open_dossiers', 'items'), ('topic_dossiers', 'dossiers')):
             current, order = page(view), []

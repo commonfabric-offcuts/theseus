@@ -5,10 +5,47 @@
 // and what the right rail finds in messages. The native rail checks
 // (tests/outcome_rail_native.mjs) press the same things in a real browser.
 import test from 'node:test';
+import { CoverAsks } from '../web/cover-ask.mjs';
 import assert from 'node:assert/strict';
 import { asksIn, rowCount, totals, elsewhere, elsewhereWords, shownUnder, Opened, OutlineRail } from '../web/outline-rail.mjs';
 import { movesInPlace, hasRails, Places, Scope, Shell, Superseded, oneAtATime, buildOf, servedBuild } from '../web/in-place-navigation.mjs';
 import { linksIn, pullRequest, isPreview, thingsIn, waitingFor, SectionFolds } from '../web/things-rail.mjs';
+
+import { RailForYou } from '../web/rail-for-you.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+
+test('the open drawer replaces outdated previews when counts arrive or change mid-read', async () => {
+  const doc = escapeDocument(), rail = doc.createElement('div'), chips = doc.createElement('div');
+  doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+  doc.body.append(rail);
+  rail.className = 'rail open';
+  rail.append(chips);
+  const onlyWaiting = doc.createElement('button');
+  chips.append(onlyWaiting);
+  const reads = [];
+  const handles = {
+    forYouDismissals: () => new Map(), displayPerson: id => id,
+    view: () => new Promise(resolve => reads.push(text => resolve({ items: [{ wait: { author_id: 'Desk', text } }] }))),
+  };
+  const row = new RailForYou({ doc, host: chips, handles, onlyWaiting, sessionFenced: () => false });
+  await row.refresh(); // Drawer opens before the outline has a count.
+  assert.equal(reads.length, 0);
+  row.count(2);
+  assert.equal(reads.length, 1);
+  row.count(1);
+  reads[0]('Already handled');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.preview.textContent, '');
+  assert.equal(reads.length, 2);
+  reads[1]('Still waiting');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row.preview.textContent, 'Desk: Still waiting');
+  row.count(0);
+  assert.equal(row.preview.textContent, '');
+  rail.classList.remove('open');
+  row.count(3);
+  assert.equal(reads.length, 2);
+});
 
 const asks = n => ({ light: 'waiting', short: { kind: 'asks', count: n } });
 
@@ -164,6 +201,40 @@ function shellAt(href, { guard = () => true, build = null, served = undefined } 
   return { shell, win, h, moves, page, goTo, moving, started, up };
 }
 
+test('the drawer sheet takes one Back, including a refused dismissal, without moving the page', async () => {
+  const { shell, h, win, moves } = shellAt('?topic=t1');
+  let canLeave = false;
+  const release = shell.railSheetHistory(async () => {
+    if (!canLeave) return false;
+    release();
+    return true;
+  });
+  assert.deepEqual(h.entries, [win.location.href]);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.deepEqual(h.went, [1], 'restore the sheet entry while its draft needs attention');
+  await shell.popstate({ state: { aimPlace: 1 } });
+  canLeave = true;
+  await shell.popstate({ state: { aimPlace: 0 } });
+  assert.equal(shell.railSheet, null);
+  assert.deepEqual(h.went, [1]);
+  assert.deepEqual(moves, []);
+  assert.equal(shell.places.index, 0);
+});
+
+test('closing the drawer sheet unwinds its entry before proceeding to a dossier', async () => {
+  const { shell, h, moves } = shellAt('?topic=t1');
+  const release = shell.railSheetHistory(() => assert.fail('already closed'));
+  release();
+  release();
+  assert.deepEqual(h.went, [-1]);
+  shell.go({ kind: 'topic', id: 't2' });
+  assert.equal(moves.length, 0);
+  await shell.popstate({ state: { aimPlace: 0 } });
+  await Promise.resolve();
+  assert.equal(moves.length, 1);
+  assert.equal(h.entries.at(-1), '?topic=t2');
+});
+
 test('901 a link between supported places moves in place with a new entry; other routes load', () => {
   const { shell, h, moves } = shellAt('?topic=t1');
   assert.equal(shell.go({ kind: 'topic', id: 't2' }), true);
@@ -307,6 +378,73 @@ test('a confirmed new build reloads the same address only when the hidden page c
   assert.equal(shell.reloadHiddenBuild(), false);
   assert.deepEqual(win.order, ['depart', 'reload']);
   assert.equal(win.location.href, 'http://aim.test/?topic=t1');
+});
+
+test('1538 the shell checks an unsaved cover Ask before departure and again after the build read', async () => {
+  const { shell } = shellAt('?topic=t1');
+  const asks = new CoverAsks({});
+  const entry = { controls: new Set(), writing: { body: 'Keep this Ask' }, editor: { snapshot: () => entry.writing } };
+  asks.drafts.set('ask', entry);
+  shell.guard(() => asks.unprotected);
+  const failed = Promise.withResolvers();
+  asks.journal = { save: () => failed.promise };
+  const saving = asks.save(entry);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  failed.reject(Error('journal full'));
+  await saving;
+  assert.equal(entry.saveFailed, true);
+  assert.throws(() => shell.checkWriting(), /safely saved/);
+  asks.journal.save = async () => 'saved';
+  await asks.save(entry);
+  shell.checkWriting();
+  const way = { still: () => true };
+  assert.equal(shell.mayLeave(way), true);
+  asks.journal.save = async () => { throw Error('journal full again'); };
+  await asks.save(entry);
+  assert.throws(() => shell.mayLeave(way), /safely saved/);
+});
+
+test('1543 a late guard refusal restores only the requesting rail move and its initially open drawer', async () => {
+  for (const [initial, served, accepts, expected] of [
+    [true, 'A', true, ['restore', 'open']], [false, 'A', true, ['restore']],
+    [true, 'B', true, ['restore', 'open']], [true, 'A', false, ['restore']],
+  ]) {
+    const read = answerable(), { shell, moves, h } = shellAt('?topic=t1', { build: 'A', served: read.served });
+    const events = [];
+    let open = initial, blocked = false;
+    shell.drawer = { isOpen: () => open, close() { open = false; }, open() { events.push('open'); open = true; } };
+    shell.guard(() => blocked);
+    shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+    assert.equal(await shell.open({ kind: 'workspace', id: 'w2' }, 'Two', () => {
+      events.push('restore');
+      return accepts;
+    }), true);
+    assert.equal(open, false);
+    blocked = true;
+    await read.answer(served);
+    assert.deepEqual(events, expected);
+    assert.deepEqual([moves, h.entries], [[], []]);
+  }
+});
+
+test('1543 a queued press keeps its own drawer and pointer state through a deferred guard', async () => {
+  const read = answerable(), { shell } = shellAt('?topic=t1', { build: 'A', served: read.served });
+  let open = true, pointer, blocked = false;
+  shell.drawer = { isOpen: () => open, close() { open = false; }, open(byTap) { pointer = byTap; open = true; } };
+  shell.page.open = (target, title, options) => shell.go(target, undefined, title, undefined, options);
+  shell.guard(() => blocked);
+  shell.by = 'pointer';
+  shell.deferredNavigation = true;
+  const moved = shell.open({ kind: 'topic', id: 't2' }, 'Two', () => true);
+  shell.by = 'keys';
+  shell.deferredNavigation = false;
+  shell.settleOwed();
+  assert.equal(await moved, true);
+  assert.equal(open, false);
+  blocked = true;
+  await read.answer('A');
+  assert.equal(open, true);
+  assert.equal(pointer, true);
 });
 
 test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
@@ -805,6 +943,15 @@ test('the right rail shows each Build topic once: each piece in Now with its top
   assert.deepEqual(buildRows(undefined, undefined), { now: [], review: [], other: [] });
 });
 
+test('the Build rail uses the marked list title for a Now piece', async () => {
+  const { buildRows } = await import('../web/things-rail.mjs');
+  const item = { id: 'long', title: '😀'.repeat(999) + '…', title_truncated: true };
+  const piece = { topic: { id: 'long', title: '😀'.repeat(64) }, items: [1] };
+  const { now } = buildRows([piece], [], { building: [item] });
+  assert.equal(now[0].title, item.title);
+  assert.equal(now[0].item, item);
+});
+
 test('a row of the right rail\'s Now carries its topic\'s marks from Core\'s Build topics being built, whatever page of them it falls on', async () => {
   const { buildRows } = await import('../web/things-rail.mjs');
   const piece = topic => ({ topic: { id: topic, title: 'Piece in ' + topic }, items: [1], stage: { name: 'Build', entered_ms: 5 } });
@@ -889,22 +1036,35 @@ test('the right rail\'s read of the Build topics brings Core\'s list of those be
 // its oldest unread message, and the rest of the row opens it as before (docs/rails.md).
 test('a press on a Build row\'s unread count opens its topic at the oldest unread message; the rest of the row opens it as before', async t => {
   const { ThingsRail } = await import('../web/things-rail.mjs');
-  const { paintMarks } = await import('../web/topic-navigation.mjs');
   const { miniDocument } = await import('./fixtures/mini_dom.mjs');
   const doc = miniDocument(), had = globalThis.document;
   globalThis.document = doc; t.after(() => { globalThis.document = had; });
   const opened = [], closed = [];
-  const rail = { doc, wide: { matches: false }, close: shut => closed.push(shut), handles: { open: (target, title) => opened.push([target, title]) } };
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    doc, wide: { matches: false }, close: shut => closed.push(shut),
+    handles: { workspaceId: 'garden', bootstrap: { actor: 'tony' },
+      open: (target, title) => opened.push([target, title]) },
+  });
   const row = (id, unread) => {
-    const link = ThingsRail.prototype.placeLink.call(rail, { kind: 'topic', id }, 'Beds ' + id);
-    paintMarks(link, { id, title: 'Beds ' + id, unread, addressed: 0 }, 'tony');
+    const title = 'Beds ' + id;
+    const item = { id, title, unread, addressed: unread, state: unread ? 'waiting' : 'active',
+      waiting_on: unread ? ['tony'] : [] };
+    const section = rail.pipelineSection({ rows: { now: [], review: [], other: [{ title, topic: id, item }] } },
+      { topicId: 'elsewhere' }, 1);
+    const link = section.node().querySelector('a.row');
     return [link, link.querySelector('.unread-count')];
   };
   const [link, count] = row('t-beds', 3);
-  assert.deepEqual([count.dataset.lands, count.title], ['unread', 'Show the oldest unread message']);
+  assert.ok(count, 'the Build row retains its unread mark');
+  assert.equal(count.classList.contains('addressed'), true);
+  assert.deepEqual([count.dataset.lands, count.getAttribute('title')], ['unread', null]);
+  const wait = link.querySelector('.topic-state.mine');
+  assert.ok(wait, 'the Build row keeps its waiting mark');
+  assert.equal(wait.textContent, 'Waiting on you');
+  assert.equal(wait.getAttribute('title'), null);
   link.onclick({ button: 0, target: count, preventDefault() {} });
   link.onclick({ button: 0, target: link, preventDefault() {} });
-  assert.deepEqual(opened, [[{ kind: 'topic', id: 't-beds', at: 'unread' }, 'Beds t-beds'], [{ kind: 'topic', id: 't-beds' }, 'Beds t-beds']]);
+  assert.deepEqual(opened, [[{ kind: 'topic', id: 't-beds', at: 'unread' }, 'Beds t-beds'], [{ kind: 'topic', id: 't-beds', at: 'waiting' }, 'Beds t-beds']]);
   assert.deepEqual(closed, [false, false], 'on a phone the drawer closes either way');
   const [, none] = row('t-calm', 0);
   assert.equal(none, null, 'a topic with nothing unread shows no count');
@@ -943,4 +1103,27 @@ test('844 the outline reads its own current-outcome topics when the home keeps i
   rail.loadTopics({id:'w1'});
   rail.loadTopics({id:'w2'});
   assert.deepEqual(read,['w1','w2'],'the topic page consumes the same retained current rail, without a duplicate read');
+});
+
+test('1046 a superseded list read cannot remove the pending topic slot', async () => {
+  const outline = Object.create(OutlineRail.prototype);
+  const projections = [], settled = [];
+  const rail = { epoch: 0, pages: { readAt: 1 }, creating: new Map([['t-new', { confirmed: true }]]),
+    paint() { if (!this.creating.has('t-new')) settled.push('t-new'); },
+    load: () => new Promise(resolve => projections.push(resolve)) };
+  const outcome = { rail };
+  Object.assign(outline, { handles: {}, outcomes: new Map([['w1', outcome]]), ownRail: () => rail });
+  outline.refreshAfterCreation('w1', 't-new');
+
+  rail.pages.readAt++;
+  rail.epoch++;
+  projections[0](true);
+  await Promise.resolve();
+  assert.equal(projections.length, 2, 'an older projection does not stand in for the invalidated post-create read');
+  assert.deepEqual(settled, []);
+
+  rail.pages.readAt++;
+  projections[1](true);
+  await Promise.resolve();
+  assert.deepEqual(settled, ['t-new'], 'a fresh root list can confirm the topic is now elsewhere');
 });

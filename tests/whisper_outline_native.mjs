@@ -56,7 +56,8 @@ export function commandRoutes704(p) {
 export function undecidedWhisper704(draft, agent) {
   assert.ok(draft.whisper == null, 'no explicit privacy choice before Send');
   const kindOf = name => name === agent ? 'agent' : 'human';
-  assert.equal(choiceOf(draft, draft.addressees, kindOf, { answeringWhisper: true }).choice, 'whisper', 'reply-to-whisper default is private to its one agent');
+  const state = choiceOf(draft, draft.addressees, kindOf, { answeringWhisper: true });
+  assert.ok(state.choice === 'whisper' && !state.waitingForRecipient, 'reply-to-whisper default is private to its one agent');
   assert.deepEqual(sending(draft, draft.addressees, kindOf, { answeringWhisper: true }), { whisper: true, intent: null });
 }
 
@@ -432,9 +433,9 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             : state.includes('folded') ? card(id) + ' > .message-folded > .folded-author' : h.words(id);
           await h.centre(p, target);
           if (selected) {
-            // A folded row unfolds on a phone tap; native keys select the row
-            // without changing the fold. Keys also prove focus remains visible.
-            if (state.includes('folded')) {
+            // Keyboard selection draws the extra dashed focus stroke on a
+            // compact dossier. A pointer leaves only its privacy edge.
+            if (state.includes('folded') || state.includes('header')) {
               await p.key('ArrowDown');
               for (let n = 0; n < 12 && !(await h.lit(p)).includes(id); n++) await p.key('ArrowDown');
             } else if (mobile) await h.tap(p, target); else await p.point(target, 'move');

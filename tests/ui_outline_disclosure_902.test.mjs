@@ -1,9 +1,11 @@
+import { withReaderArchive } from './fixtures/reader_archive.mjs';
 // Actual outline, topic-list and key-tree owners. This adapter supplies DOM
 // structure/events, local storage and read answers only: no browser, geometry,
 // subprocess, Core, HTTP, application server or native-input claim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
+import { sidebarInvalidation } from '../web/sidebar-refresh.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { Element, matches } from './fixtures/mini_dom.mjs';
 import { book, scopeOf } from '../web/outline-order.mjs';
@@ -54,7 +56,7 @@ class OutlineElement extends Element {
     (this.listeners[type] ??= []).push({ listener, capture: options === true || options?.capture === true });
   }
   removeEventListener(type, listener) { this.listeners[type] = (this.listeners[type] ?? []).filter(entry => entry.listener !== listener); }
-  focus() { this.document.activeElement = this; emit(this, 'focusin'); }
+  focus(options) { this.focusOptions = options; this.document.activeElement = this; emit(this, 'focusin'); }
   blur() { this.document.activeElement = this.document.body; emit(this, 'focusout', { relatedTarget: this.document.body }); }
 }
 
@@ -76,10 +78,10 @@ const memory = () => {
   const values = new Map(), writes = [];
   return { values, writes, getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value); writes.push([key, value]); } };
 };
-const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, ...extra });
+const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, conversation_id: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
+async function fixture(t, { storage = memory(), monograms = null, actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -91,11 +93,24 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   doc.body = doc.createElement('body'); doc.body.root = true; doc.activeElement = doc.body;
   doc.getElementById = id => [...doc.body.descendants()].find(node => node.id === id) ?? null;
+  withReaderArchive(doc);
   doc.querySelector = selector => selector === '#main > .topic-header' ? null : doc.body.querySelector(selector);
   doc.defaultView = { matchMedia: () => ({ matches: phone }), MutationObserver: class { observe() {} disconnect() {} } };
-  const pencil = doc.createElement('button'); pencil.id = 'new-message'; pencil.append(doc.createElement('svg')); doc.body.append(pencil);
+  const create = doc.createElement('button'); create.id = 'new-message';
+  for (const drawing of ['pencil', 'folder-plus']) {
+    const svg = doc.createElement('svg');
+    svg.setAttribute(`data-${drawing}-glyph`, '');
+    create.append(svg);
+  }
+  doc.body.append(create);
   const rail = doc.createElement('aside'); rail.id = 'rail'; rail.className = 'rail'; doc.body.append(rail);
   const host = doc.createElement('div'); host.id = 'outline'; rail.append(host);
+  if (monograms) {
+    doc.documentElement = { dataset: { oneOutcome: monograms.on ? 'on' : '' } };
+    doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+    doc.defaultView.performance = { getEntriesByType: () => [{ type: monograms.navigation }] };
+    host.style = { removeProperty() {} };
+  }
   globalThis.document = doc;
   const reads = [], moves = [], rows = outcomes ?? [item('w1'), item('w2'), item('w3', { unread: 0, cover_waiting: 1 })];
   let refuseTopics = false;
@@ -125,7 +140,8 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
     }
     assert.fail('Unexpected read: ' + name);
   };
-  const outline = new OutlineRail({ host, doc, storage, read, open: (target, title) => { moves.push([target, title]); return true; } });
+  const outline = new OutlineRail({ host, doc, storage, tabStorage: monograms?.tabStorage, read, open: (target, title) => { moves.push([target, title]); return true; } });
+  if (monograms) outline.list.before = node => host.insertBefore(node, outline.list);
   const handles = id => ({ bootstrap: { instance_id: instance, actor }, workspaceId: id, workspaceTitle: 'Outcome ' + id,
     route: { kind: 'workspace', id }, navigationCurrent, view: read, api: { command() { assert.fail('Disclosure sent a command'); } } });
   const flush = async () => {
@@ -142,7 +158,10 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
     if (openingTiming) outline.startStars(next);
     await flush();
   };
-  if (!openingTiming) await arrive(here);
+  if (monograms?.home) {
+    outline.begin(false);
+    outline.ready({ ...handles(null), route: { kind: 'root' } });
+  } else if (!openingTiming) await arrive(here);
   return { outline, doc, storage, reads, moves, rows, arrive, flush,
     outcome: id => outline.outcomes.get(id), click: (node, options) => emit(node, 'click', options),
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
@@ -209,6 +228,31 @@ test('957 an older workspace response leaves the title usable without offering a
   assert.equal(picker.root.hidden, false); assert.equal(picker.trigger.dataset.color, 'blue');
 });
 
+test('1567 count refresh accepts optional needs_you and rejects invalid counts atomically', async t => {
+  const instance = '1567-counts';
+  const f = await fixture(t, { instance, outcomes: [item('w1'), item('w2')] });
+  const build = { unread: 1, addressed: 1 };
+  const row = { unread: 2, addressed: 1, build, cover_waiting: 0, light: null };
+  const refresh = (first, second = {}) => f.outline.loadCounts(async () => ({
+    instance_id: instance, items: [{ ...row, id: 'w1', ...first }, { ...row, id: 'w2', ...second }],
+  }), f.outline.handles, () => true);
+  const loaded = () => f.outline.pages.loaded.get('w1');
+  await refresh({ needs_you: 3, build: { ...build, needs_you: 1 } }, { needs_you: 0 });
+  assert.equal(loaded().needs_you, 3);
+  assert.equal(loaded().build.needs_you, 1);
+  for (const value of [-1, 0.5, null, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    for (const bad of [{ needs_you: value }, { build: { ...build, needs_you: value } }]) {
+      await assert.rejects(refresh({ needs_you: 4 }, bad), /counts could not be confirmed/);
+      assert.equal(loaded().needs_you, 3);
+    }
+  }
+  await assert.rejects(refresh({ unknown: 1 }), /counts could not be confirmed/);
+  await refresh({ unread: 5 });
+  assert.equal(loaded().unread, 5);
+  assert.equal(Object.hasOwn(loaded(), 'needs_you'), false);
+  assert.equal(Object.hasOwn(loaded().build, 'needs_you'), false);
+});
+
 test('957 unconfirmed count decoration cannot block counts or inherit a previous color revision', async t => {
   const f = await fixture(t, { instance: '957-unconfirmed-counts', outcomes: [item('w1', { color: 'blue', color_revision: 1 })] });
   const counts = extra => ({ id: 'w1', unread: 7, addressed: 0, build: { unread: 0, addressed: 0 }, cover_waiting: 0, light: null, ...extra });
@@ -237,6 +281,14 @@ test('902 disclosure opens and folds two actual topic lists without navigation o
   assert.deepEqual(f.moves, []);
   assert.equal(f.reads.some(([name]) => name === 'workspace' || name === 'outcome_light'), false);
   assert.ok(f.reads.some(([name, args]) => name === 'workspace_topics' && args.workspace_id === 'w2'));
+});
+
+test('a folded outcome keeps its creation buttons out of the Tab order', async t => {
+  const f = await fixture(t);
+  const outcome = f.outcome('w2');
+  assert.equal(outcome.disclosure.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual([outcome.newFolder.tabIndex, outcome.newTopic.tabIndex], [-1, -1]);
+  assert.equal(outcome.newTopic.getAttribute('aria-label'), 'New topic in Outcome w2');
 });
 
 test('902 disclosure is a separate ordinary Tab button before the name with current expanded and controlled-list attributes', async t => {
@@ -321,12 +373,47 @@ test('902 actual tree arrows and Command arrows keep their expansion and child-f
   const f = await fixture(t), second = f.outcome('w2');
   second.name.focus(); f.key(second.name, 'ArrowRight'); await f.flush();
   assert.equal(second.topics.hidden, false);
-  f.key(second.name, 'ArrowRight'); assert.equal(f.doc.activeElement === second.newTopic, true);
+  f.key(second.name, 'ArrowRight'); assert.equal(f.doc.activeElement === second.balloon, true);
+  f.key(second.balloon, 'ArrowRight'); assert.equal(f.doc.activeElement === second.newTopic, true);
   f.key(second.newTopic, 'ArrowLeft'); assert.equal(f.doc.activeElement === second.name, true);
   f.key(second.name, 'ArrowLeft'); await f.flush(); assert.equal(second.topics.hidden, true);
   f.key(second.name, 'ArrowRight', { metaKey: true }); await f.flush(); assert.equal(second.topics.hidden, false);
   f.key(second.name, 'ArrowLeft', { metaKey: true }); await f.flush(); assert.equal(second.topics.hidden, true);
   assert.deepEqual(f.moves, []);
+});
+
+test('1128 the arrow keys reach both paginated closed-topic groups’ More buttons', async t => {
+  const f = await fixture(t), outcome = f.outcome('w1');
+  f.outline.setOpen(outcome, true);
+  await f.flush();
+  const rail = outcome.rail;
+  const [active, done, archived] = rail.lists;
+  const page = { instance_id: active.pages.instanceId, next_cursor: null };
+  active.pages.accept({ ...page, items: [], groups: { done: 2, archived: 2 } });
+  for (const list of [done, archived]) {
+    const topic = {
+      id: 't-' + list.name, title: list.name, workspace_id: outcome.id, list_position: 1,
+      state: list === done ? 'done' : 'active', archived: list === archived,
+    };
+    list.details.open = true;
+    list.pages.accept({ ...page, items: [topic], next_cursor: topicPosition(topic) });
+  }
+  rail.paint();
+  f.outline.tree.refresh();
+
+  const lastDone = done.host.querySelector('a[data-href]');
+  const lastArchived = archived.host.querySelector('a[data-href]');
+  assert.equal(done.more.hidden, false);
+  assert.equal(archived.more.hidden, false);
+  lastDone.focus();
+  f.key(lastDone, 'ArrowDown');
+  assert.ok(f.doc.activeElement === done.more, 'Down from the last Done topic reaches More Done');
+  f.key(done.more, 'ArrowDown');
+  assert.ok(f.doc.activeElement === lastArchived, 'Down from More Done reaches the first Archived topic');
+  f.key(lastArchived, 'ArrowDown');
+  assert.ok(f.doc.activeElement === archived.more, 'Down from the last Archived topic reaches More Archived');
+  f.key(archived.more, 'ArrowUp');
+  assert.ok(f.doc.activeElement === lastArchived, 'Up from More Archived returns to the last Archived topic');
 });
 
 test('921 Shift-Command sets the default for later outcomes and keeps subsequent fold exceptions', async t => {
@@ -404,39 +491,44 @@ test('921 failed local saves remain on the page and merge other-tab choices when
   assert.deepEqual(['w1', 'w2', 'w3', 'w4'].map(id => rebuilt.isOpen(id)), [false, true, false, true]);
 });
 
-test('902 plain name navigation keeps disclosure;1041 Option name clicks dim without navigation or reads', async t => {
-  const f = await fixture(t), second = f.outcome('w2');
+test('902 plain name presses toggle disclosure and 1041 Option presses dim in place', async t => {
+  const f = await fixture(t, { here: 'w2' }), second = f.outcome('w2');
   f.outline.setOpen(second, true); await f.flush();
-  f.click(second.name); assert.equal(second.topics.hidden, false);
+  f.click(second.name); assert.equal(second.topics.hidden, true);
   f.click(second.name, { detail: 0 });
-  assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2'], [{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  await f.flush(); assert.equal(second.topics.hidden, false);
+  assert.deepEqual(f.moves, []);
   const reads = f.reads.length;
   const beforeCommand = JSON.stringify(f.outline.dimming.choices.value);
   assert.equal(f.click(second.name, { metaKey: true }).defaultPrevented, false, 'Command belongs to the browser');
   assert.equal(JSON.stringify(f.outline.dimming.choices.value), beforeCommand);
-  assert.equal(f.moves.length, 2);
+  assert.equal(f.moves.length, 0);
   const modified = f.click(second.name, { altKey: true });
-  assert.equal(modified.defaultPrevented, true); assert.equal(f.moves.length, 2);
+  assert.equal(modified.defaultPrevented, true); assert.equal(f.moves.length, 0);
   assert.equal(second.li.dataset.dimmed, 'true'); assert.equal(second.topics.hidden, false);
   f.click(second.name, { altKey: true }); assert.equal(second.li.dataset.dimmed, 'false');
   f.click(second.name, { altKey: true, shiftKey: true });
   assert.equal(second.li.dataset.dimmed, 'false'); assert.equal(f.outcome('w3').li.dataset.dimmed, 'true');
-  assert.equal(f.moves.length, 2); assert.equal(f.reads.length, reads);
+  assert.equal(f.moves.length, 0); assert.equal(f.reads.length, reads);
 });
 
-test('902 phone first name tap expands without navigation or drawer bubbling; next tap navigates', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
-  let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[href]')) drawerLinks++; });
+test('902 phone name taps expand and fold while the balloon opens the outcome', async t => {
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
+  f.click(second.disclosure); await f.flush();
+  let drawerLinks = 0; f.outline.host.addEventListener('click', event => { if (event.target.closest('a[data-href]')) drawerLinks++; });
   const first = f.click(second.name); await f.flush();
   assert.equal(first.stopped, true); assert.equal(second.topics.hidden, false);
   assert.deepEqual(f.moves, []); assert.equal(drawerLinks, 0);
-  f.click(second.name); assert.equal(f.moves.length, 1); assert.equal(drawerLinks, 1);
-  assert.ok(second.disclosure); f.click(second.disclosure); await f.flush();
+  f.click(second.name); await f.flush();
+  assert.equal(second.topics.hidden, true);
+  assert.equal(f.moves.length, 0); assert.equal(drawerLinks, 0);
+  f.click(second.balloon);
+  assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
   assert.equal(second.topics.hidden, true); assert.equal(f.moves.length, 1); assert.equal(drawerLinks, 1);
 });
 
-test('902 disclosure arrows and Command arrows act in place while Return on a phone name navigates', async t => {
-  const f = await fixture(t, { phone: true }), second = f.outcome('w2');
+test('902 disclosure arrows, Command arrows and Return on a phone name act in place', async t => {
+  const f = await fixture(t, { phone: true, here: 'w2' }), second = f.outcome('w2');
   assert.ok(second.disclosure);
   for (const metaKey of [false, true]) {
     const right = f.key(second.disclosure, 'ArrowRight', { metaKey }); await f.flush();
@@ -444,7 +536,102 @@ test('902 disclosure arrows and Command arrows act in place while Return on a ph
     f.key(second.disclosure, 'ArrowLeft', { metaKey }); await f.flush(); assert.equal(second.topics.hidden, true);
   }
   assert.deepEqual(f.moves, []);
-  f.click(second.name, { detail: 0 }); assert.equal(f.moves.length, 1);
+  f.click(second.name, { detail: 0 }); await f.flush();
+  assert.equal(second.topics.hidden, false); assert.deepEqual(f.moves, []);
+});
+
+test('1284 name opens a different outcome and leaves its topics open for both click and Return', async t => {
+  const f = await fixture(t, { phone: true, outcomes: [item('w1'), item('w2', { conversation_id: 'c2' })] });
+  const other = f.outcome('w2');
+  assert.equal(other.name.dataset.href, '?topic=c2');
+  assert.equal(other.name.dataset.href, other.balloon.dataset.href);
+  assert.equal(other.name.hasAttribute('title'), false);
+  assert.equal(other.topics.hidden, true);
+  for (const detail of [1, 0]) {
+    const event = f.click(other.name, { detail }); await f.flush();
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(event.stopped, false, 'a navigation reaches the phone drawer');
+    assert.equal(other.topics.hidden, false);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'c2' }, 'Outcome w2']);
+  }
+  assert.equal(f.outcome('w1').topics.hidden, false);
+  assert.deepEqual(f.moves, []);
+});
+
+test('1284 an ordinary topic in the same outcome still opens its page, where the name only folds', async t => {
+  const f = await fixture(t, { outcomes: [item('w1', { conversation_id: 'home' })] });
+  await f.arrive('w1', 'topic');
+  const row = f.outcome('w1');
+  assert.equal(row.name.hasAttribute('aria-current'), false);
+  f.click(row.name); await f.flush();
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'home' }, 'Outcome w1']]);
+  assert.equal(row.topics.hidden, false);
+  f.outline.handles.route = { kind: 'topic', id: 'home' };
+  f.outline.handles.topic = { ...f.outline.handles.topic, id: 'home', kind: 'conversation' };
+  f.outline.paint();
+  assert.equal(row.name.getAttribute('aria-current'), 'page');
+  for (const detail of [1, 0]) {
+    assert.equal(f.click(row.name, { detail }).stopped, true);
+    assert.equal(row.topics.hidden, detail === 1);
+  }
+  await f.arrive('w1', 'conversation');
+  assert.equal(f.click(row.name).stopped, true);
+  assert.equal(f.moves.length, 1);
+});
+
+test('1284 name follows the balloon as the destination changes and modified presses leave disclosure alone', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  assert.equal(row.name.dataset.href, '?workspace=w2');
+  for (const options of [{ metaKey: true }, { ctrlKey: true }, { button: 1 }]) {
+    assert.equal(f.click(row.name, options).defaultPrevented, false);
+  }
+  assert.equal(row.topics.hidden, true);
+  assert.deepEqual(f.moves, []);
+  f.click(row.name);
+  assert.deepEqual(f.moves.pop(), [{ kind: 'workspace', id: 'w2' }, 'Outcome w2']);
+  await f.flush();
+  row.rail.pages.conversation = { id: 'new-home', unread: 2, kind: 'conversation' };
+  f.outline.paintConversation(row);
+  assert.equal(row.name.dataset.href, '?topic=new-home&at=unread');
+  assert.equal(row.name.dataset.href, row.balloon.dataset.href);
+  f.click(row.name);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'new-home', at: 'unread' }, 'Outcome w2']]);
+});
+
+test('1291 the outcome name and balloon skip other people’s Conversation questions', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const other = { actor_id: 'agent', message_id: 'other', since_ms: 1 };
+  row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 0, asks: [other],
+    waiting_on: ['agent'], wait_counts: { questions: 0, to_accept: 0 } };
+  f.outline.paintConversation(row);
+  assert.deepEqual(f.outline.conversationTarget(row), { kind: 'topic', id: 'home' });
+  for (const link of [row.balloon, row.name]) {
+    assert.equal(link.dataset.href, '?topic=home');
+    f.click(link);
+    assert.deepEqual(f.moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w2']);
+  }
+});
+
+test('1291 Conversation gives unread priority and resolves personal waits on arrival', async t => {
+  const f = await fixture(t);
+  const row = f.outcome('w2');
+  f.click(row.disclosure); await f.flush();
+  const mine = (message_id, since_ms) => ({ actor_id: 'reader', message_id, since_ms });
+  const topic = row.rail.pages.conversation = { id: 'home', kind: 'conversation', unread: 1,
+    asks: [{ actor_id: 'agent', message_id: 'other' }, { ...mine('held', 1), withheld: true },
+      { ...mine('checked', 2), checking: true }, mine('later', 4), mine('first', 3)] };
+  const target = () => f.outline.conversationTarget(row);
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'unread' });
+  topic.unread = 0;
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
+  f.outline.paintConversation(row);
+  for (const link of [row.name, row.balloon]) assert.equal(link.dataset.href, '?topic=home&at=waiting');
+  topic.asks = topic.asks.slice(0, 1);
+  topic.wait_counts = { questions: 0, to_accept: 1 };
+  assert.deepEqual(target(), { kind: 'topic', id: 'home', at: 'waiting' });
 });
 
 test('46 an outcome badge follows the first unread topic in the loaded rail order', async t => {
@@ -459,15 +646,9 @@ test('46 an outcome badge follows the first unread topic in the loaded rail orde
   assert.deepEqual(outcome.parts.host.children.map(link => link.dataset.topicId), ['read', 'unread-b', 'unread-a']);
   f.click(outcome.disclosure); await f.flush();
   const beforeReads = f.reads.length, beforeWrites = f.storage.writes.length;
-  const badge = outcome.title.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
-  f.click(outcome.name, { detail: 0 });
-  f.click(outcome.title);
-  assert.deepEqual(f.moves, [
-    [{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B'],
-    [{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B'],
-    [{ kind: 'workspace', id: 'w2' }, 'Outcome w2'],
-  ]);
+  assert.deepEqual(f.moves, [[{ kind: 'topic', id: 'unread-b', at: 'unread' }, 'Unread B']]);
   assert.equal(f.reads.length, beforeReads);
   assert.equal(f.storage.writes.length, beforeWrites);
 });
@@ -486,9 +667,8 @@ test('83 a cold outcome badge waits for topics and opens the first unread in rai
   book.learn(scopeOf('w2'), { ids: ['read', 'unread-b', 'unread-a'], revision: 1 });
   assert.equal(outcome.rail, null);
   const beforeWrites = f.storage.writes.length;
-  const badge = outcome.title.querySelector('.unread-count');
+  const badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
-  f.click(outcome.name, { detail: 0 });
   assert.deepEqual(f.moves, [], 'the home does not open while the first read is pending');
   releaseTopics();
   await outcome.rail.loading;
@@ -504,7 +684,7 @@ test('83 a cold phone outcome badge opens its home after a confirmed empty rail'
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   }), outcome = f.outcome('w2');
   const beforeWrites = f.storage.writes.length;
-  const press = f.click(outcome.title.querySelector('.unread-count'));
+  const press = f.click(outcome.unreadMark.querySelector('.rail-pip'));
   assert.equal(press.stopped, true, 'keep the phone drawer open while topics are pending');
   assert.deepEqual(f.moves, []);
   releaseTopics();
@@ -525,7 +705,7 @@ for (const hasUnread of [true, false]) {
       if (args.workspace_id === 'w2' && args.cursor) return nextPage;
     } });
     const outcome = f.outcome('w2');
-    f.click(outcome.title.querySelector('.unread-count'));
+    f.click(outcome.unreadMark.querySelector('.rail-pip'));
     await outcome.rail.loading;
     assert.deepEqual(f.moves, [], 'a full read page with a continuation cannot establish emptiness');
     assert.ok(outcome.rail.loading, 'the next page is being read');
@@ -542,7 +722,7 @@ test('83 a failed cold read leaves the current page and allows retry from the ba
   const f = await fixture(t, { topicRows: { w2: [] }, beforeTopics({workspace_id}) {
     if (workspace_id === 'w2' && fail) throw Error('Topics unavailable');
   } });
-  const outcome = f.outcome('w2'), badge = outcome.title.querySelector('.unread-count');
+  const outcome = f.outcome('w2'), badge = outcome.unreadMark.querySelector('.rail-pip');
   f.click(badge);
   await outcome.rail.loading;
   assert.deepEqual(f.moves, []);
@@ -559,8 +739,8 @@ test('83 a new navigation while a cold badge awaits its read wins', async t => {
     beforeTopics: ({workspace_id}) => workspace_id === 'w2' ? response : undefined,
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.title.querySelector('.unread-count'));
-  f.click(f.outcome('w3').title);
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
+  f.click(f.outcome('w3').balloon);
   releaseTopics();
   await outcome.rail.loading;
   assert.deepEqual(f.moves, [[{ kind: 'workspace', id: 'w3' }, 'Outcome w3']]);
@@ -578,7 +758,7 @@ test('83 local navigation supersedes a cold badge even without a shell departure
     },
   });
   const outcome = f.outcome('w2');
-  f.click(outcome.title.querySelector('.unread-count'));
+  f.click(outcome.unreadMark.querySelector('.rail-pip'));
   landingSerial++;
   releaseTopics();
   await outcome.rail.loading;
@@ -594,17 +774,17 @@ test('902 a refused topic read keeps the disclosed outcome and exposes the exist
 });
 
 
-test('944 desktop name navigation, topic arrival and reconstruction preserve manual disclosure without writing it', async t => {
+test('944 desktop balloon navigation, topic arrival and reconstruction preserve manual disclosure', async t => {
   const storage = memory(), f = await fixture(t, { storage });
   assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,true,true], 'desktop outcomes without a choice start folded');
   assert.equal(storage.writes.length, 0, 'initial arrival writes no disclosure');
   f.click(f.outcome('w2').disclosure); await f.flush();
   const before = storage.writes.length;
-  f.click(f.outcome('w3').name); await f.arrive('w3');
+  f.click(f.outcome('w3').balloon); await f.arrive('w3');
   assert.deepEqual(f.moves.at(-1)[0], {kind:'workspace',id:'w3'});
   assert.deepEqual(['w1','w2','w3'].map(id=>f.outcome(id).topics.hidden), [true,false,true]);
   await f.arrive('w3','topic');
-  assert.equal(storage.writes.length, before, 'name/home/topic arrival never writes an open mark');
+  assert.equal(storage.writes.length, before, 'balloon and topic arrival never write an open mark');
   const restored = await fixture(t, {storage,here:'w3'});
   assert.deepEqual(['w1','w2','w3'].map(id=>restored.outcome(id).topics.hidden), [true,false,true]);
   restored.click(restored.outcome('w2').disclosure); await restored.flush();
@@ -637,12 +817,36 @@ test('372 desktop uses the waiting pill and topic row, with no hidden cycle cont
   assert.deepEqual(f.moves.map(([target])=>target.message),['m-372-old','m-372-next']);
 });
 
+test('1380 the Outline keeps pointer focus quiet and rings the same row on keyboard return', async t => {
+  const f = await fixture(t, { phone: true });
+  const { name } = f.outcome('w1');
+  f.outline.drawerOpened(false);
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: true });
+  f.click(name);
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: false });
+  for (const pointer of [false, true, false, true]) {
+    f.outline.drawerOpened(pointer);
+    assert.equal(f.doc.activeElement, name);
+    assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: !pointer });
+  }
+  f.key(name, 'ArrowDown');
+  const next = f.doc.activeElement;
+  assert.notEqual(next, name);
+  assert.deepEqual(next.focusOptions, { preventScroll: true, focusVisible: true });
+  f.key(next, 'ArrowUp');
+  assert.equal(f.doc.activeElement, name);
+  assert.deepEqual(name.focusOptions, { preventScroll: true, focusVisible: true });
+});
+
 test('372 phone drawer retains its visible cycle control and loses it on desktop resize',async t=>{
   const f=await fixture(t,{phone:true,outcomes:[item('w2',{light:{light:'waiting',short:{kind:'asks',count:2}}})]});
   const outcome=f.outcome('w2');assert.ok(outcome.waiting);assert.equal(outcome.waiting.hidden,false);
   const button=outcome.waiting;button.focus();
   f.doc.defaultView.matchMedia=()=>({matches:false});f.outline.paint();
   assert.equal(outcome.waiting,null);assert.equal(f.doc.activeElement,outcome.name);
+  assert.deepEqual(outcome.name.focusOptions, { preventScroll: true, focusVisible: false });
   f.doc.defaultView.matchMedia=()=>({matches:true});f.outline.paint();
   assert.ok(outcome.waiting);assert.notEqual(outcome.waiting,button);
 });
@@ -731,4 +935,345 @@ test('1005 topic pages and outcome homes consume one persistent rail; clearing c
  assert.deepEqual(outcome.parts.host.children,nodes);rail.updateCurrent(null);
  assert.deepEqual(outcome.parts.host.children,nodes);assert.equal(nodes[0].getAttribute('aria-current'),null);
  await f.arrive('w2');assert.equal(f.outcome('w1').rail,rail);assert.deepEqual(outcome.parts.host.children,nodes);
+});
+
+test('1538 plain monogram presses use the name destination, even from a topic in the selected outcome', async t => {
+  const f = await fixture(t, { phone: true, monograms: { on: true },
+    outcomes: [item('w1', { conversation_id: 'home' }), item('w2')] });
+  const { outline, moves } = f;
+  const first = outline.single.tiles.get('w1'), legacy = outline.single.tiles.get('w2');
+  await f.arrive('w1', 'topic');
+  for (const detail of [1, 0]) {
+    f.click(first, { detail });
+    await Promise.resolve();
+    assert.deepEqual(moves.pop(), [{ kind: 'topic', id: 'home' }, 'Outcome w1']);
+  }
+  outline.handles.route.id = 'home';
+  f.click(legacy, { metaKey: true });
+  assert.deepEqual([...outline.single.open], ['w1', 'w2']);
+  f.click(first);
+  assert.deepEqual([...outline.single.open], ['w1']);
+  f.click(legacy, { shiftKey: true });
+  f.key(legacy, ' ');
+  assert.deepEqual(moves, [], 'already there, range and toggle only affect the list');
+  f.click(legacy);
+  await Promise.resolve();
+  assert.deepEqual(moves, [[{ kind: 'workspace', id: 'w2' }, 'Outcome w2']]);
+  assert.deepEqual([...outline.single.open], ['w2']);
+});
+
+test('1538 choosing the current monogram cancels an earlier unread badge lookup', async t => {
+  const topics = Promise.withResolvers();
+  const f = await fixture(t, { monograms: { on: false }, topicRows: { w2: [] },
+    beforeTopics: ({ workspace_id }) => workspace_id === 'w2' ? topics.promise : undefined });
+  const second = f.outcome('w2');
+  const badge = second.unreadMark.querySelector('.rail-pip');
+  assert.ok(badge);
+  f.click(badge);
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  f.click(f.outline.single.tiles.get('w1'));
+  topics.resolve();
+  await second.rail.loading;
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(f.moves, [], 'the delayed lookup must not take over the current outcome');
+});
+
+test('1538 a refused or superseded move never replaces the remembered monogram selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true }, phone: true });
+  const strip = outline.single;
+  const saved = storage.getItem(strip.key);
+  outline.open = async () => false;
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+  const pending = Promise.withResolvers();
+  outline.open = () => pending.promise;
+  const move = outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  pending.resolve(true);
+  await move;
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+});
+
+test('1543 a late refusal restores the previous stack, saved choice and range anchor only for that press', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single;
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  await outline.pressMonogram('w3', 'toggle');
+  const saved = storage.getItem(strip.key);
+  outline.setFilter('waiting');
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.equal(outline.filter, null);
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w1', 'w3']);
+  assert.equal(strip.id, 'w3');
+  assert.equal(strip.anchor, 'w3');
+  assert.equal(outline.filter, 'waiting');
+  assert.equal(storage.getItem(strip.key), saved);
+
+  await outline.pressMonogram('w2', 'only');
+  await outline.pressMonogram('w3', 'toggle');
+  assert.equal(refusals.shift()(), false, 'a newer rail gesture wins');
+  assert.deepEqual([...strip.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2', 'w3']);
+  await flush();
+});
+
+test('1543 overlapping plain presses restore the original choice if neither move lands', async t => {
+  const { outline, flush, storage, arrive } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  const refusals = [];
+  outline.open = (target, title, restore) => { refusals.push(restore); return true; };
+  for (const next of ['w2', 'w3']) {
+    await outline.pressMonogram('w2', 'only');
+    const queued = outline.pressMonogram(next, 'only');
+    assert.equal(refusals.shift()(), false, 'the older press cannot restore over the queue');
+    await queued;
+    assert.deepEqual([...strip.open], [next]);
+    await flush();
+    assert.equal(refusals.shift()(), true);
+    assert.deepEqual([...strip.open], ['w1']);
+    assert.equal(storage.getItem(strip.key), saved);
+  }
+
+  await outline.pressMonogram('w2', 'only');
+  await arrive('w2');
+  assert.equal(refusals.shift()(), false, 'arrival commits the selection even if the strip survives');
+  await outline.pressMonogram('w3', 'only');
+  await flush();
+  assert.equal(refusals.shift()(), true);
+  assert.deepEqual([...strip.open], ['w2']);
+  assert.deepEqual(JSON.parse(storage.getItem(strip.key)), ['w2']);
+});
+
+test('1543 a rejected toggle of the sole pending choice leaves recovery intact', async t => {
+  const { outline, flush, storage, click } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  let refuse;
+  outline.open = (target, title, restore) => { refuse = restore; return true; };
+  await outline.pressMonogram('w2', 'only');
+  click(strip.tiles.get('w2'), { metaKey: true });
+  assert.deepEqual([...strip.open], ['w2']);
+  await flush();
+  assert.equal(refuse(), true);
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a queued press rejected by the first guard also rolls back the unsettled move', async t => {
+  const { outline, flush, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = () => true;
+  await outline.pressMonogram('w2', 'only');
+  await flush();
+  outline.open = () => false;
+  await outline.pressMonogram('w3', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1543 a refusal before the opener resolves prevents a later optimistic selection', async t => {
+  const { outline, storage } = await fixture(t, { monograms: { on: true } });
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  outline.open = (target, title, restore) => { restore(); return true; };
+  await outline.pressMonogram('w2', 'only');
+  assert.deepEqual([...strip.open], ['w1']);
+  assert.equal(storage.getItem(strip.key), saved);
+});
+
+test('1538 single and stacked trees hide outcome disclosures until the strip is turned off', async t => {
+  const f = await fixture(t, { monograms: { on: true } });
+  assert.equal(f.outcome('w1').disclosure.hidden, true);
+  f.outline.pressMonogram('w2', 'toggle');
+  assert.equal(f.outline.list.hasAttribute('data-stacked'), true);
+  for (const id of ['w1', 'w2']) assert.equal(f.outcome(id).disclosure.hidden, true);
+  f.doc.documentElement.dataset.oneOutcome = '';
+  f.outline.paint();
+  for (const id of ['w1', 'w2']) {
+    assert.equal(f.outcome(id).disclosure.hidden, false);
+    assert.equal(f.outcome(id).disclosure.disabled, false);
+  }
+});
+
+test('1505 clearing an empty New filter keeps the selected tree, scroll memory and range anchor', async t => {
+  const f = await fixture(t, { outcomes: ['w1', 'w2', 'w3'].map(id => item(id, { unread: 0 })) });
+  const { doc, outline, storage } = f;
+  doc.documentElement = { dataset: { oneOutcome: 'on' } };
+  doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
+  outline.list.before = node => outline.host.insertBefore(node, outline.list);
+  outline.host.style = { removeProperty() {} };
+  outline.paint();
+  outline.pressMonogram('w2', 'only');
+  await f.flush();
+  const strip = outline.single, saved = storage.getItem(strip.key);
+  strip.scrolls.set('w2', 90);
+  outline.setFilter('new');
+  await f.flush();
+  assert.equal(outline.empty.hidden, false);
+  outline.setFilter(null);
+  assert.equal(storage.getItem(strip.key), saved);
+  assert.deepEqual([...outline.single.open], ['w2']);
+  assert.equal(outline.single.scrolls.get('w2'), 90);
+  assert.equal(outline.single.anchor, 'w2');
+});
+
+test('1505 scoped read marks load the newly visible unread tree without changing the saved set', async t => {
+  const ids = ['w1', 'w2', 'w3'];
+  const f = await fixture(t, {
+    monograms: { on: true, navigation: 'navigate' },
+    outcomes: ids.map(id => item(id, { unread: 1 })),
+    topicRows: Object.fromEntries(ids.map(id => [id, [
+      { id: 't-' + id, title: id, workspace_id: id, unread: 1, state: 'active' },
+    ]])),
+  });
+  const { outline, storage } = f;
+  outline.pressMonogram('w1', 'only');
+  outline.setFilter('new');
+  await f.flush();
+  const saved = storage.getItem(outline.single.key);
+  const topicReads = id => f.reads.filter(([name, args]) => name === 'workspace_topics' && args.workspace_id === id).length;
+  assert.deepEqual([...outline.single.open], ['w1']);
+  assert.equal(topicReads('w2'), 0);
+  const view = outline.handles.view;
+  outline.handles.view = (name, args, lane) => name !== 'workspace_counts' ? view(name, args, lane) : Promise.resolve({
+    instance_id: outline.bootstrap.instance_id,
+    items: args.workspace_ids.map(id => ({ id, unread: id === 'w1' ? 0 : 1,
+      addressed: 0, cover_waiting: 0, light: null, build: { unread: 0, addressed: 0 } })),
+  });
+  const dirty = sidebarInvalidation([{ scope: { kind: 'actor' },
+    items: [{ resource_kind: 'mark', resource_id: 't-w1' }] }], outline.changeContext());
+  assert.deepEqual([...dirty.topicWorkspaces], ['w1']);
+  assert.equal(await outline.reload(dirty), true);
+  assert.deepEqual([...outline.single.open], ['w2']);
+  assert.equal(topicReads('w2'), 1);
+  assert.ok(f.outcome('w2').parts.host.querySelector('a[data-topic-id="t-w2"]'));
+  assert.equal(await outline.reload(dirty), true);
+  assert.equal(topicReads('w2'), 1, 'another mark outside the open tree does not reload it');
+  assert.equal(topicReads('w3'), 0, 'other closed unread trees remain lazy');
+  assert.equal(storage.getItem(outline.single.key), saved);
+  outline.setFilter(null);
+  assert.deepEqual([...outline.single.open], ['w1']);
+});
+
+test('1505 a reloaded document restores the exact set once, then explicit On includes the current topic', async t => {
+  const storage = memory(), tabStorage = memory();
+  tabStorage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: true, navigation: 'reload', tabStorage } });
+  const { doc, outline } = f;
+  assert.deepEqual([...outline.single.open], ['w2']);
+  doc.documentElement.dataset.oneOutcome = '';
+  outline.paint();
+  await f.arrive('w3', 'topic');
+  doc.documentElement.dataset.oneOutcome = 'on';
+  outline.paint();
+  assert.deepEqual([...outline.single.open], ['w2', 'w3']);
+  assert.deepEqual(JSON.parse(storage.getItem(outline.single.key)), ['w2', 'w3']);
+});
+
+test('1505 first enable after reloading with the switch Off also includes the current outcome', async t => {
+  const storage = memory(), tabStorage = memory();
+  tabStorage.setItem('aim-next.monograms.["fixture-902","reader"]', '["w2"]');
+  const f = await fixture(t, { storage, monograms: { on: false, navigation: 'reload', tabStorage } });
+  f.doc.documentElement.dataset.oneOutcome = 'on';
+  f.outline.paint();
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+});
+
+const monogramKey = 'aim-next.monograms.["fixture-902","reader"]';
+const selection = store => JSON.parse(store.getItem(monogramKey));
+const inTab = (t, storage, tabStorage, navigation, here = 'w1', home = false) =>
+  fixture(t, { storage, here, monograms: { on: true, navigation, tabStorage, home } });
+
+test('1610 reload and history keep this tab’s single or stacked choice after a second tab changes', async t => {
+  const device = memory(), a = memory(), b = memory();
+  const first = await inTab(t, device, a, 'navigate');
+  const second = await inTab(t, device, b, 'navigate', 'w2');
+  assert.deepEqual(selection(device), ['w2']);
+  assert.deepEqual(selection(a), ['w1']);
+  assert.deepEqual([...(await inTab(t, device, a, 'reload')).outline.single.open], ['w1']);
+  await first.outline.pressMonogram('w3', 'toggle');
+  assert.deepEqual(selection(device), ['w1', 'w3']);
+  await second.outline.pressMonogram('w1', 'toggle');
+  assert.deepEqual(selection(b), ['w2', 'w1']);
+  for (const type of ['reload', 'back_forward']) {
+    const restored = await inTab(t, device, a, type, 'w2');
+    assert.deepEqual([...restored.outline.single.open], ['w1', 'w3']);
+    assert.deepEqual(selection(device), ['w2', 'w1'], 'restoring is not a new choice');
+  }
+});
+
+test('1610 a restored stack reveals the current topic even when its outcome comes second', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  tab.setItem(monogramKey, '["w1","w3"]');
+  for (const type of ['reload', 'back_forward']) {
+    const { single } = (await inTab(t, device, tab, type, 'w3')).outline;
+    assert.deepEqual([...single.open], ['w1', 'w3']);
+    assert.equal(single.id, 'w3');
+    assert.deepEqual(selection(tab), ['w1', 'w3']);
+    assert.deepEqual(selection(device), ['w2']);
+  }
+});
+
+test('1610 a fresh destination replaces both inherited and device selections, then arrivals add', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  tab.setItem(monogramKey, '["w3"]');
+  const f = await inTab(t, device, tab, 'navigate', 'w1');
+  assert.deepEqual([...f.outline.single.open], ['w1']);
+  assert.deepEqual(selection(tab), ['w1']);
+  assert.deepEqual(selection(device), ['w1']);
+  await f.arrive('w2', 'topic');
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  assert.deepEqual(selection(device), ['w1', 'w2']);
+});
+
+test('1610 home copies last used once, before any destination opens a rail', async t => {
+  const device = memory(), tab = memory();
+  tab.setItem(monogramKey, '["w3"]');
+  device.setItem(monogramKey, '["w1","w2"]');
+  const f = await inTab(t, device, tab, 'navigate', null, true);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  device.setItem(monogramKey, '["w3"]');
+  await f.arrive('w1', 'topic');
+  assert.deepEqual([...f.outline.single.open], ['w1', 'w2']);
+  assert.deepEqual(selection(tab), ['w1', 'w2']);
+  assert.deepEqual(selection(device), ['w3']);
+});
+
+test('1610 absent or malformed tab state on reload never reads another tab’s choice', async t => {
+  const device = memory(), tab = memory();
+  device.setItem(monogramKey, '["w2"]');
+  for (const value of ['null', '{', '[42,null]']) {
+    tab.setItem(monogramKey, value);
+    const f = await inTab(t, device, tab, 'reload');
+    assert.deepEqual([...f.outline.single.open], ['w1']);
+    assert.deepEqual(selection(tab), ['w1']);
+    device.setItem(monogramKey, '["w2"]');
+  }
+});
+
+test('1626 Waiting follows private totals even when no active outcomes are listed', async t => {
+  const { outline } = await fixture(t, { outcomes: [], here: null });
+  const people = outline.peopleRail;
+  const update = count => people.refreshPrivateWaiting({
+    ...outline.handles,
+    view: async () => ({ instance_id: outline.handles.bootstrap.instance_id, count }),
+  }, () => true);
+  await update(1);
+  outline.setFilter('waiting');
+  assert.equal(outline.waitingCount.textContent,'1');
+  assert.equal(outline.empty.hidden,true);
+  await update(0);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'Nothing is waiting on you.');
+  await update(1);
+  assert.equal(outline.empty.hidden,true);
+  outline.setFilter(null);
+  assert.equal(outline.empty.hidden,false);
+  assert.equal(outline.empty.textContent,'No outcomes are available yet.');
 });

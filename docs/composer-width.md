@@ -23,7 +23,12 @@ On a desktop, opening or changing Reader layout restores that surface's choice,
 clamped to the current window and existing CSS minimum/maximum. An automatic
 clamp never overwrites the remembered choice: a later larger window restores it.
 Missing or malformed choices use the existing defaults: min(72rem, viewport -
-48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. Refused
+48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. While
+the New message sheet is open, mode changes keep its widest outer width. Design
+shares that width or grows the sheet to fit both panes. Closing Design gives
+the writing the freed room. Beside a docked Notebook, the pencil stays in the
+feed column and shows the preview inside the sheet. Closing the sheet clears
+any automatic growth and keeps the writer's own width choice. Refused
 browser storage leaves the current page's in-memory choices working; it cannot
 promise persistence after reconstruction.
 
@@ -36,6 +41,13 @@ replace a remembered desktop choice. Returning to a desktop and opening again
 restores the desktop choice.
 The topic's composer resting in the feed and Notebook pages keep their existing
 layout; these are not new floating composer surfaces.
+
+When the open desktop Pencil sheet is narrower than 584px, its mode tabs
+sit above the audience, save status, and Close controls. The audience chip
+takes the available width on the second row and ellipsizes long names. A
+docked Notebook can narrow the sheet independently of the viewport. Viewports
+up to 760px use the phone header layout.
+
 The shared Reader reply bar inside a message card (721) also keeps its card's
 width. Its edges are hidden, outside Tab order and inactive while embedded.
 Returning the same Reader to its full surface restores its edges and chosen
@@ -68,15 +80,16 @@ engines; Wide is laptop only, as the actual Reader supports it there only.
 States are derived from the adapters and `writingState`: empty, writing,
 saving a draft, preparing a send, refused image with Attach as download and
 Remove, adopting/read-only, error notice, unavailable access with Retry access,
-unconfirmed access, access checking, conflict with Review versions, invalid
+unconfirmed access, access checking, a historical draft conflict, invalid
 composition/read-only, saved-copy discovery/read-only, blocked and ready
-runtime-authority recovery with Review versions, and a private note. New
+runtime-authority recovery, and a private note. New
 message has topic access and the same review/recovery branches, but no private
 note. Authority recovery blocks Send and adding images while keeping local
 typing available; discovery with no local version and invalid composition are
-distinct read-only branches. Each review case opens Review versions by a native
-press, reads the exact writing and authority controls, then closes back to the
-composer before resizing it.
+distinct read-only branches. The historical review cases open the dialog by
+a native press, read the writing and authority controls, then close it before
+resizing the composer. Today Check recovery handles unresolved work. Ordinary
+draft saves and offline text restoration need no dialog.
 Busy and saving use held real requests. Image refusal, adopting and source
 unavailability are seeded on the real owner/state objects, and their actual
 DOM adapters paint the controls; the image refusal does not claim to test file

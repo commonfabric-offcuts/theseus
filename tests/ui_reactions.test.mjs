@@ -12,8 +12,51 @@ import { MessageMenu } from '../web/message-menu.mjs';
 import { adoptWordsRevision } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { AttemptError } from '../web/api.mjs';
+import { emojiMatches, refreshEmojiPicker } from '../web/emoji-picker.mjs';
+import { categories } from '../web/data/emoji-picker-data.mjs';
 
 const reactions = more => ({ version: 3, thumbs: [], answers: [], thumb_revision: 1, answer_revision: 0, ...more });
+
+test('reaction repaint needs no picker on the reader’s own message', () => {
+  assert.doesNotThrow(() => refreshEmojiPicker());
+});
+
+test('emoji search uses name and CLDR word prefixes across the nine categories', () => {
+  const catalog = categories.flatMap(([, emoji]) => emoji);
+  assert.equal(categories.length, 9);
+  assert.equal(new Set(catalog.map(([emoji]) => emoji)).size, catalog.length);
+  assert.ok(catalog.every(([emoji]) => !/[🏻-🏿]/u.test(emoji)));
+  assert.deepEqual(emojiMatches(catalog, 'TADA').map(([emoji]) => emoji), ['🎉']);
+  assert.ok(emojiMatches(catalog, 'laugh tears').some(([emoji]) => emoji === '😂'));
+  assert.ok(!emojiMatches(catalog, 'ada').some(([emoji]) => emoji === '🎉'), 'a substring inside a keyword is not a prefix');
+  assert.deepEqual(emojiMatches(catalog, '❤').map(([emoji]) => emoji), ['❤️']);
+});
+
+test('an acknowledged emoji stays painted through a lost confirmation read and supplies its revision to the next press', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 1 };
+  const item = { id: 'm', reactions: reactions({ emoji: [], emoji_revisions: {} }) };
+  const requests = [];
+  const gate = Promise.withResolvers();
+  const acts = new Reactions({ instanceId: 'i', viewer: 'tony', authority: () => authority, api: {
+    command: async request => {
+      requests.push(request);
+      if (requests.length === 1) await gate.promise;
+      return { instance_id: 'i', operation_id: request.operation_id, kind: request.kind, recorded: true,
+        status: 'committed', result: { message_id: 'm', emoji: '🎉', reacted: request.args.reacted, emoji_revision: requests.length } };
+    },
+    view: async () => { throw Error('Lost reactions response'); },
+  } });
+  const adding = acts.react(item, '🎉', true);
+  assert.equal(acts.emojiFeedback(item)[0].reacted, true);
+  assert.equal(acts.emojiFeedback(item)[0].revision, null);
+  gate.resolve();
+  await adding;
+  assert.equal(acts.emojiFeedback(item)[0].revision, 1);
+  await acts.react(item, '🎉', false);
+  assert.deepEqual(requests.map(request => request.expected.emoji_revision), [0, 1]);
+  assert.equal(acts.emojiFeedback(item)[0].reacted, false);
+  assert.deepEqual(acts.emojiFeedback({ ...item, reactions: reactions({ emoji_revisions: { '🎉': 2 } }) }), []);
+});
 
 test('a message\'s reactions are what Core said, none when it said nothing, and a malformed answer is refused', () => {
   assert.deepEqual(reactionsOf({}), { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });
@@ -47,7 +90,7 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   const item = { id: 'm', author_id: 'aim-core', reactions: reactions({ thumbs: [{ actor_id: 'dan' }, { actor_id: 'tony' }] }) };
   paintReactions(c, item, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-count mine', '👍 2dan, You', 'thumb']]);
-  assert.equal(line(c).children[0].title, 'Thumbs-up: dan, you. Press to take yours off.');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, you. Press to take yours off.');
   assert.equal(line(c).children[0].tagName, 'BUTTON');
   assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'true');
   assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, you. Press to take yours off.');
@@ -55,13 +98,13 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   const { doc: d2, card: other } = card();
   paintReactions(other, item, 'eve', 'human', d2);
   assert.deepEqual(parts(other), [['reaction-count', '👍 2dan, tony', 'thumb']]);
-  assert.equal(line(other).children[0].title, 'Thumbs-up: dan, tony. Press to add yours.');
+  assert.equal(line(other).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, tony. Press to add yours.');
   assert.equal(line(other).children[0].getAttribute('aria-pressed'), 'false');
   // The author's own message: the count reads, but is no press.
   const { doc: d3, card: own } = card();
   paintReactions(own, item, 'aim-core', 'agent', d3);
   assert.deepEqual(parts(own), [['reaction-count', '👍 2dan, tony', null]]);
-  assert.equal(line(own).children[0].title, 'Thumbs-up: dan, tony.');
+  assert.equal(line(own).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, tony.');
   assert.equal(line(own).children[0].tagName, 'SPAN');
 });
 
@@ -72,13 +115,13 @@ test('compact thumb chips use registered names for reactors missing from the pag
   const options = { nameOf: () => 'Someone' };
   paintReactions(c, item, 'tony', 'human', doc, null, options);
   assert.equal(line(c).children[0].querySelector('.reaction-who').textContent, 'Archive reviewer');
-  assert.equal(line(c).children[0].title, 'Thumbs-up: Archive reviewer. Press to add yours.');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: Archive reviewer. Press to add yours.');
 
   const theirThumb = { actor_id: 'tony' };
   const updated = { ...item, reactions: reactions({ version: 4, thumbs: [archived, theirThumb] }) };
   paintReactions(c, updated, 'tony', 'human', doc, null, options);
   assert.equal(line(c).children[0].querySelector('.reaction-who').textContent, 'Archive reviewer, You');
-  assert.equal(line(c).children[0].title, 'Thumbs-up: Archive reviewer, you. Press to take yours off.');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: Archive reviewer, you. Press to take yours off.');
 });
 
 test('a go-ahead ask offers the person it asks ✅ and 🚫, marks their answer, and says what others answered', () => {
@@ -113,8 +156,8 @@ test('a card with nothing to say carries no line, and a line already showing wha
   paintReactions(c, { ...item, reactions: reactions({ version: 5 }) }, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-first', '👍', 'thumb']]);
   assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'false');
-  assert.equal(line(c).children[0].title, 'Thumbs-up: none yet. Press to mark it read and understood.');
-  assert.equal(line(c).children[0].getAttribute('aria-label'), line(c).children[0].title);
+  assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: none yet. Press to mark it read and understood.');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), line(c).children[0].getAttribute('aria-label'));
   paintReactions(c, { id: 'm', author_id: 'tony' }, 'tony', 'human', doc);
   assert.equal(c.children.length, 0, 'an own message with no thumbs carries no offer or line');
 });
@@ -128,7 +171,7 @@ test('an edit splits the thumbs using loaded timestamps and marks the reader’s
   assert.deepEqual(parts(c), [['reaction-count mine', '👍 2You, dan', 'thumb']]);
   paintReactions(c, { ...item, revision: 2, edited_ms: 200 }, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-count', '👍 1dan', 'thumb'], ['reaction-count reaction-stale', '👍 1', 'thumb-again']]);
-  assert.equal(line(c).children[1].title, 'Thumbed before the latest edit: you');
+  assert.equal(line(c).children[1].getAttribute('aria-label'), 'Thumbed before the latest edit: you');
   assert.equal(line(c).children[1].getAttribute('aria-label'), 'Thumbed before the latest edit: you');
   assert.equal(line(c).children[1].getAttribute('aria-pressed'), 'false');
   assert.equal(line(c).children[1].querySelector('.reaction-stale-emoji').textContent, '👍');

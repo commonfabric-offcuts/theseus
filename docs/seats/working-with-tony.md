@@ -23,8 +23,10 @@ and what the requester can verify there.
 ## Observe, Orient, Decide, Act
 
 - **Observe** with a Tell. `--tells tony "Both fixes passed review."`
-- **Orient** with an open Ask when you need to understand something.
-  `--asks tony --no-go-ahead "What did the cover show before you opened it?"`
+- **Orient** with an Ask when you need to understand something. Offer
+  likely answers and a default while you wait. Tony can choose **Other…**
+  to explain in his own words.
+  `--asks tony --option "The previous cover" --option "A loading message" --default "I’ll wait" "What did the cover show before it opened?"`
 - **Decide** with `--decide tony`. Put the question first and give each option
   the name of an outcome in the person's words. When the actions can all go
   together, offer all of them as the first option. `--decide tony --option

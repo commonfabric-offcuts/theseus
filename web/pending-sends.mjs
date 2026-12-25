@@ -3,9 +3,10 @@ import { cardClass } from './author-colors.mjs';
 import { paintAuthor } from './marks.mjs';
 import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintCardImages, dropCardImages } from './card-images.mjs';
+import { paintCardImages, layoutCardPictures, dropCardImages } from './card-images.mjs';
 import { samePin } from './upload-state.mjs';
 import { cardIn } from './fold.mjs';
+import { sendAttemptTime, sendFailureKey, notSentLabel } from './send-failure.mjs';
 
 const retained = new WeakMap(), adopted = new WeakSet();
 const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map()); return retained.get(host); };
@@ -21,6 +22,10 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   restore = null,
   scroll = delta => host.ownerDocument.defaultView.scrollBy({ top: delta, behavior: 'instant' }) } = {}) {
   const doc = host.ownerDocument, active = doc.activeElement;
+  const candidate = active?.closest?.('[data-pending-send]');
+  const card = candidate && host.contains(candidate) ? candidate : null;
+  const cards = host.querySelectorAll('[data-pending-send]');
+  if (!card && !cards.length) return paint();
   // During a feed repaint automatic focus belongs to the submission, but
   // the reading position stays with the page. A pending control can own it
   // while its card still represents the local submission.
@@ -30,10 +35,9 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
     return selected?.isCollapsed === false &&
       !(node?.contains(selected.anchorNode) && node?.contains(selected.focusNode));
   };
-  const card = active?.closest?.('[data-pending-send]');
   // A browser reparent can blur a connected descendant to BODY. The captured
   // owner, rather than post-move focus, decides whether the hold still applies.
-  let held = card && host.contains(card) && current() && !selectionOutside(card) ? card : null;
+  let held = card && current() && !selectionOutside(card) ? card : null;
   let before = held ? top(held) : null;
   const edge = doc.defaultView.innerHeight ?? Infinity;
   if (held && (before >= edge || before < 0 && held.getBoundingClientRect().bottom <= 0)) before = null;
@@ -41,7 +45,7 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   // Active writing/selection elsewhere keeps the existing list hold instead.
   const writing = /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName) || active?.isContentEditable;
   if (!held && current() && !writing && doc.getSelection?.()?.isCollapsed !== false) {
-    for (const candidate of host.querySelectorAll('[data-pending-send]')) {
+    for (const candidate of cards) {
       const value = top(candidate);
       if (candidate.getClientRects().length && value >= 0 && value < edge) { held = candidate; before = value; break; }
     }
@@ -77,7 +81,7 @@ export function pendingSendReplyTo(item) {
     typeof source.whisper === 'boolean' && (!source.whisper || item.snapshot?.whisper === true) ? ref.id : null;
 }
 
-export function pendingSendVisual(editor, item, { authorKind = 'human', parent = null } = {}) {
+export function pendingSendVisual(editor, item, { authorKind = 'human', parent = null, pictureSize = () => undefined } = {}) {
   const snapshot = item.snapshot;
   const replyTo = pendingSendReplyTo(item);
   // Unknown, unrelated or private-incompatible parent words are not context
@@ -90,7 +94,9 @@ export function pendingSendVisual(editor, item, { authorKind = 'human', parent =
     const entry = link && editor.uploadState.entries.find(entry => entry.selection_id === link.selection_id);
     const ready = entry?.ready_descriptor;
     if (!ready || ready.media_id !== ref.id || ready.state !== 'ready' || ready.media_revision !== 2) return { ...ref };
-    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline'].filter(key => ready[key] !== undefined).map(key => [key, ready[key]])) };
+    const size = ready.width && ready.height ? { width: ready.width, height: ready.height } : pictureSize(ref);
+    return { ...ref, ...Object.fromEntries(['name', 'content_type', 'size_bytes', 'sha256', 'inline']
+      .filter(key => ready[key] !== undefined).map(key => [key, ready[key]])), ...size };
   });
   return { id: `local:${editor.context.instanceId}:${item.id}`, topic_id: item.topicId,
     author_id: editor.context.actor, author_kind: authorKind, body: snapshot.body, attachments,
@@ -108,59 +114,101 @@ export function clearPendingSends(host) {
 export function paintPendingSends(host, editors, { topicId, placed = () => false, target = () => null,
   windowTarget = () => null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
+  errorOf = (_editor, item) => item.status === 'refused' ? item.receipt?.error ?? null : null,
+  failureReason = () => '',
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
-  readImage = async () => null, displayRules = [], end = null } = {}) {
+  readImage = async () => null, pictureLayout = null, displayRules = [], editableCode = () => false, end = null } = {}) {
   if (!host) return;
   if (!current()) { clearPendingSends(host); return; }
   const doc = host.ownerDocument, kept = new Set(), cards = cardsOf(host), groups = new Map();
-  for (const editor of editors) for (const item of editor.submissions ?? []) {
-    if (!item.presentPending || item.detached || item.topicId !== topicId || adopted.has(item)) continue;
-    if (item.status === 'confirmed' && placed(item.receipt?.result?.message_id)) continue;
-    const id = item.id; kept.add(id);
-    let card = cards.get(id);
-    if (!card) {
-      card = doc.createElement('div'); card.tabIndex = -1; card.setAttribute('role', 'article');
-      card.dataset.pendingSend = id;
-      const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
-      const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Check confirmation';
-      card.append(retry); cards.set(id, card);
+  let restoreFocus;
+  for (const editor of editors) {
+    const rows = [];
+    for (const item of editor.submissions ?? []) {
+      if (item.topicId !== topicId) continue;
+      // Keep a specific refusal visible only until the person edits or
+      // sends again. Recovery from a lost reply already has its own notice.
+      if (item.restoredWriting && (item.receipt?.error?.code === 'SEND_NOT_RECEIVED' ||
+          item.restoredVersion !== editor.localVersion || item !== editor.submissions.at(-1))) {
+        const card = cards.get(item.id);
+        if (card) restored(editor, item, card);
+        continue;
+      }
+      if (!item.presentPending || item.detached || adopted.has(item) ||
+          item.status === 'confirmed' && placed(item.receipt?.result?.message_id)) {
+        if (rows.length) rows.at(-1).key = null;
+        continue;
+      }
+      const error = errorOf(editor, item), refused = item.status === 'refused' || Boolean(error);
+      const key = refused ? sendFailureKey(item, error) : null;
+      const offeredWindow = windowTarget(item), floating = offeredWindow?.isConnected ? offeredWindow : null;
+      const prior = rows.at(-1);
+      if (key && prior?.key === key && prior.floating === floating) {
+        prior.folded.push(prior.item.id);
+        Object.assign(prior, { item, error, refused });
+      } else rows.push({ item, key, error, refused, floating, folded: [] });
     }
-    const message = visual(editor, item);
-    card.className = cardClass(message, editor.context.actor) + ' pending-send';
-    const heading = card.querySelector(':scope > .message-author'); author(heading, message);
-    let status = card.querySelector('.pending-send-state');
-    if (!status) { status = doc.createElement('span'); status.className = 'pending-send-state'; status.setAttribute('role', 'status'); heading.append(status); }
-    paintCardWords(card, message, cardWordOptions(message, { displayRules }));
-    let reply = card.querySelector(':scope > .message-reply-to');
-    if (message.reply_to) {
-      if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }
-      paintReplyLine(reply, message, { nameOf });
-    } else reply?.remove();
-    paintCardImages(card, message, async attachment => {
-      if (!current() || item.detached) return null;
-      const blob = await readImage(editor, item, attachment);
-      return current() && !item.detached ? blob : null;
-    }, false);
-    const automatic = checking(editor, item);
-    const active = automatic || underway(editor, item) && !item.blocked;
-    const state = item.status === 'confirmed' ? 'Sent — placing…' : item.status === 'refused'
-      ? item.restoredWriting ? 'Not sent — writing restored' : 'Not sent — writing kept here'
-      : item.blocked || !active ? 'Confirmation unknown — writing kept here' : 'Sending…';
-    const words = automatic ? '' : state;
-    if (status.textContent !== words) status.textContent = words;
-    card.dataset.sendState = item.status;
-    if (item.restoredWriting) restored(editor, item, card);
-    const retry = card.querySelector('.pending-send-check'); retry.hidden = active || item.status === 'refused';
-    retry.textContent = item.status === 'confirmed' ? 'Show sent reply' : 'Check confirmation';
-    retry.onclick = event => { event?.stopPropagation(); check(editor, item); };
-    // The frozen reply destination resolves a dossier container, never the
-    // immediate parent card. Canonical records and local submissions stay apart.
-    const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);
-    const floating = windowTarget(item);
-    const container = floating?.isConnected ? floating : offered && host.contains(offered) ? offered : host;
-    if (!groups.has(container)) groups.set(container, []);
-    groups.get(container).push(card);
+    for (const row of rows) {
+      const { item, error, refused, floating, folded } = row;
+      const id = item.id; kept.add(id);
+      let card = cards.get(id);
+      if (!card) {
+        card = doc.createElement('div'); card.tabIndex = -1; card.setAttribute('role', 'article');
+        card.dataset.pendingSend = id;
+        const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
+        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Show sent reply';
+        card.append(retry); cards.set(id, card);
+      }
+      const message = visual(editor, item);
+      card.className = cardClass(message, editor.context.actor) + ' pending-send';
+      const heading = card.querySelector(':scope > .message-author'); author(heading, message);
+      let status = card.querySelector('.pending-send-state');
+      if (!status) { status = doc.createElement('span'); status.className = 'pending-send-state'; status.setAttribute('role', 'status'); heading.append(status); }
+      // Match the confirmed card's presentation so adoption keeps its word nodes and their focus.
+      paintCardWords(card, message, cardWordOptions(message, { displayRules, copyFences: 'feed', editableCode: editableCode(message) }));
+      let reply = card.querySelector(':scope > .message-reply-to');
+      if (message.reply_to) {
+        if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }
+        paintReplyLine(reply, message, { nameOf });
+      } else reply?.remove();
+      paintCardImages(card, message, async attachment => {
+        if (!current() || item.detached) return null;
+        const blob = await readImage(editor, item, attachment);
+        return current() && !item.detached ? blob : null;
+      }, false);
+      layoutCardPictures(card, message, pictureLayout);
+      const automatic = checking(editor, item);
+      const active = automatic || underway(editor, item) && !item.blocked;
+      const time = refused ? sendAttemptTime(item) : '';
+      const state = item.status === 'confirmed' ? 'Sent — placing…' : refused
+        ? notSentLabel(item, folded.length + 1) + (time ? ` · ${time}` : '')
+        : item.blocked || !active ? 'Confirmation unknown — writing kept here' : 'Sending…';
+      const words = automatic && !refused ? '' : state;
+      if (status.textContent !== words) status.textContent = words;
+      card.dataset.sendState = refused ? 'refused' : item.status;
+      let reason = card.querySelector('.pending-send-reason');
+      if (refused) {
+        if (!reason) {
+          reason = doc.createElement('p'); reason.className = 'pending-send-reason';
+          card.insertBefore(reason, heading.nextElementSibling);
+        }
+        reason.textContent = failureReason(item, error);
+      } else reason?.remove();
+      if (folded.some(id => cards.get(id)?.contains(doc.activeElement))) {
+        restoreFocus = () => card.focus({ preventScroll: true });
+      }
+      if (item.restoredWriting) restored(editor, item, card);
+      const action = card.querySelector('.pending-send-check');
+      action.hidden = active || item.status !== 'confirmed';
+      action.onclick = action.hidden ? null : event => { event?.stopPropagation(); return check(editor, item); };
+      // The frozen reply destination resolves a dossier container, never the
+      // immediate parent card. Canonical records and local submissions stay apart.
+      const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);
+      const container = floating?.isConnected ? floating : offered && host.contains(offered) ? offered : host;
+      if (!groups.has(container)) groups.set(container, []);
+      groups.get(container).push(card);
+    }
   }
   for (const [id, card] of cards) if (!kept.has(id)) { dropCardImages(card); card.remove(); cards.delete(id); }
   // One reverse cursor per dossier/root group avoids detaching A then B on
@@ -176,6 +224,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       before = card;
     }
   }
+  restoreFocus?.();
 }
 
 // The canonical painter calls this only after its authorized page is admitted.
@@ -194,7 +243,7 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
     if (!card?.isConnected) return null;
     const active = host.ownerDocument.activeElement;
     const refocus = card === active || card.contains(active);
-    for (const node of card.querySelectorAll('.pending-send-state, .pending-send-check')) node.remove();
+    for (const node of card.querySelectorAll('.pending-send-state, .pending-send-check, .pending-send-reason')) node.remove();
     delete card.dataset.pendingSend; delete card.dataset.sendState; card.classList.remove('pending-send');
     cards.delete(item.id); adopted.add(item);
     return { card, refocus, active, item, editor };

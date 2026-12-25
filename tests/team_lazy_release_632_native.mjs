@@ -26,7 +26,8 @@ async function check(engine, width, theme, action, failure) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
   try {
     const { origin } = await fixture.control({ method: 'ready' });
-    const url = origin + (directTeam ? '/?team=w1&member=agent-a' : '/?topic=t1');
+    const start = origin + (directTeam ? '/?team=w1&member=agent-a' : '/?topic=t1');
+    const url = directTeam ? start : start + '&view=agents';
     const page = await context.newPage();
     page.setDefaultTimeout(6500);
     page.on('pageerror', error => result.errors.push(error.message));
@@ -40,17 +41,26 @@ async function check(engine, width, theme, action, failure) {
     const grid = page.locator('#team-page .team-grid');
     const card = grid.locator('[data-team-actor="agent-a"]');
     const day = page.locator('[data-agent-view="agent-a"]');
-    const add = page.getByRole('button', { name: /^\+ New agent$/i });
+    const add = page.getByRole('button', { name: directTeam ? '+ New agent' : 'New agent…', exact: true });
     const form = page.locator('.agent-creation-card');
     const agents = page.locator('#topic-team-link');
     const all = page.getByRole('radio', { name: /^All agents · / });
-    await page.goto(url);
+    await page.goto(start);
     await ready();
-    const historyBefore = await page.evaluate(() => {
+    const markEntry = () => page.evaluate(() => {
       history.replaceState({ ...history.state, testEntry: 'kept' }, '');
       return { length: history.length, state: history.state };
     });
+    // Team must preserve its original entry through both All agents and New
+    // agent. Only the topic tab opens a new history entry of its own.
+    const teamEntry = directTeam ? await markEntry() : null;
+    const initialLength = await page.evaluate(() => history.length);
     if (action !== 'Agents' && !directTeam) { await press(agents); await card.waitFor(); }
+    const showShelf = async () => {
+      const shelf = page.locator('.topic-roster-toggle');
+      if (await shelf.getAttribute('aria-expanded') === 'false') await press(shelf);
+    };
+    if (action === 'New' || failure === 'superseded') await showShelf();
     if (directTeam) await press(all);
     const open = () => press(action === 'Agents' ? agents : action === 'Day' ? card.getByRole('button', { name: 'Builder', exact: true }) : add);
     const shown = () => (action === 'Agents' ? card : action === 'Day' ? day : form).waitFor();
@@ -83,9 +93,11 @@ async function check(engine, width, theme, action, failure) {
         await press(add);
         await started;
       }
-      const failedAsset = page.waitForResponse(r => r.url().includes('/b/' + result.release.before + '/') && r.url().endsWith('/' + asset));
-      await open();
-      assert.equal((await failedAsset).status(), 404, 'the actual adapter refuses a prior build asset');
+      const [failedAsset] = await Promise.all([
+        page.waitForResponse(r => r.url().includes('/b/' + result.release.before + '/') && r.url().endsWith('/' + asset)),
+        open(),
+      ]);
+      assert.equal(failedAsset.status(), 404, 'the actual adapter refuses a prior build asset');
       const notice = page.locator('.team-load-failure:visible');
       await notice.getByText('Theseus updated.', { exact: true }).waitFor();
       assert.equal(await notice.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
@@ -96,6 +108,10 @@ async function check(engine, width, theme, action, failure) {
         assert.equal(await notice.count(), 1, 'a late form failure does not replace the selected day');
         assert.equal(result.requests.filter(r => r.path === '/api/build').length, 1);
       }
+      assert.equal(page.url(), url);
+      const historyBefore = teamEntry ?? await markEntry();
+      if (directTeam) assert.deepEqual(await page.evaluate(() => ({ length: history.length, state: history.state })), teamEntry);
+      assert.equal(historyBefore.length, initialLength + (directTeam ? 0 : 1));
       const reload = notice.getByRole('button', { name: 'Reload', exact: true });
       const confirmReload = async accepted => {
         await page.evaluate(() => window.addEventListener('beforeunload', event => {
@@ -118,7 +134,9 @@ async function check(engine, width, theme, action, failure) {
         await page.reload();
         await ready();
         assert.equal(page.url(), url);
-        assert.equal(await agents.getAttribute('aria-expanded'), 'false');
+        // The durable tab address survives. Only the marked reload can reopen the day.
+        await card.waitFor();
+        assert.equal(await agents.getAttribute('aria-expanded'), 'true');
         await day.waitFor({ state: 'hidden' });
       } else {
         await Promise.all([page.waitForNavigation(), failure === 'accepted' ? confirmReload(true) : press(reload)]);
@@ -133,7 +151,8 @@ async function check(engine, width, theme, action, failure) {
         await shown();
         assert.ok(result.requests.some(r => r.path.includes('/b/' + result.release.after + '/') && r.path.endsWith('/' + asset)));
         if (action === 'Agents') {
-          await page.getByRole('radiogroup', { name: 'Agents shown' }).waitFor();
+          await showShelf();
+          await page.getByRole('heading', { name: /^In this topic · \d+$/ }).waitFor();
           await add.waitFor();
         }
         if (action === 'Day') {
@@ -160,12 +179,12 @@ async function check(engine, width, theme, action, failure) {
       const retry = notice.getByRole('button', { name: 'Try again', exact: true });
       await retry.waitFor();
       assert.equal(await notice.getByRole('button', { name: 'Reload', exact: true }).count(), 0);
-      const feed = notice.getByRole('button', { name: '‹ Feed', exact: true });
-      await feed.waitFor();
-      for (const button of [feed, retry]) {
-        assert.ok(await button.evaluate(node => node.classList.contains('choice-chip')));
-        if (phone) assert.ok((await button.boundingBox()).height >= 44);
+      if (!directTeam && action !== 'Day') {
+        await notice.getByRole('button', { name: '‹ Feed', exact: true }).waitFor({ state: 'hidden' });
+        await page.getByRole('tab', { name: 'Feed', exact: true }).waitFor();
       }
+      assert.ok(await retry.evaluate(node => node.classList.contains('choice-chip')));
+      if (phone) assert.ok((await retry.boundingBox()).height >= 44);
       await page.screenshot({ path: join(output, name + '.png') });
       await press(retry);
       await shown();

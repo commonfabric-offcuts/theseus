@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal
+from .operation_records import spent_confirmation
 from .message_edit import DELIVERY_COLUMNS, _rebuilt_deliveries
 from .refresh_delivery import REQUEST_GUARD
 from .answer_delivery import ANSWER_DELIVERIES, ANSWER_INDEX, ANSWER_GUARD
@@ -118,9 +119,12 @@ def refuse_unsent_projection(db, ids):
 def first_exposures(db, actor, ids):
     if not ids:
         return []
+    # Drive this check from the bounded list of returned IDs. An author-first
+    # join can visit every message by each human before filtering to the page.
     return [row[0] for row in db.execute(
-        "SELECT m.id FROM messages m JOIN actors author ON author.id=m.author_id WHERE author.kind='human' "
-        "AND m.id IN (SELECT value FROM json_each(?)) AND m.author_id<>? "
+        "SELECT m.id FROM (SELECT DISTINCT value FROM json_each(?)) page "
+        "CROSS JOIN messages m ON m.id=page.value CROSS JOIN actors author ON author.id=m.author_id "
+        "WHERE author.kind='human' AND m.author_id<>? "
         "AND m.seq>max((SELECT seq FROM message_removal_horizon),(SELECT seq FROM message_edit_horizon)) AND " + VISIBLE +
         " AND NOT EXISTS (SELECT 1 FROM message_first_exposures e WHERE e.message_id=m.id)", (json.dumps(ids), actor))]
 
@@ -169,9 +173,21 @@ class Removal:
         from .delivery import _now_ms
         now = _now_ms()
         readers = self._message_readers(db, message, actor)
+        former_root = None
         if kind == 'unsent':
+            from . import dossier_wakes
             affected_waits = self._cover_wait_roots(db, [message['id']])
+            if message['private_to'] is None:
+                workspace_id = db.execute('SELECT workspace_id FROM topics WHERE id=?', (message['topic_id'],)).fetchone()[0]
+                if dossier_wakes.enabled(db, workspace_id):
+                    former_root = dossier_wakes.public_root(db, message['id'])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
+        if former_root is not None:
+            dossier_wakes.refresh_public_dossiers(db, workspace_id, former_root, None, message['id'])
+        from .health_watchers import edit_watch_removed
+        for source_id in edit_watch_removed(db, message["id"]):
+            author = db.execute("SELECT author_id FROM messages WHERE id=?", (source_id,)).fetchone()[0]
+            self._change(db, "actor", author, "answered_in", source_id, 1)
         for source in db.execute(
                 "SELECT DISTINCT m.id,m.topic_id,m.author_id,m.private_to FROM health_post_answers l "
                 "JOIN messages m ON m.id=l.source_id WHERE l.answer_id=?", (message["id"],)):
@@ -213,6 +229,7 @@ class Removal:
         affected += self._removed_waits(db, message['author_id'], topic, message['id'], by=actor)
         db.execute('UPDATE conversation_items SET settled=1 WHERE message_id=?', (message['id'],))
         self._removed_conversation_answer(db, message['id'])
+        self._sync_blocked_pieces_in_topic(db, topic['id'], now=now)
         if kind == 'unsent':
             affected += self._clear_unsent_reopening(db, message['id'], topic['id'])
             if message['private_to'] is None:
@@ -265,6 +282,7 @@ class Removal:
         from .outcome_asks import record_ask
         from .questions import QUESTION_BACK, exact_reply_start
         from .reactions import answered_yes
+        from .stale_asks import silence_closed
         from .standing_conversation import is_conversation
         message = db.execute('SELECT id,author_id,intent,addressees,reply_to,seq,private_to FROM messages WHERE id=?', (message_id,)).fetchone()
         affected = []
@@ -290,6 +308,8 @@ class Removal:
                           (topic['id'], actor, message['seq'], QUESTION_BACK + message_id)
                           + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
+            if silence_closed(db, ask['id'], actor) or spent_confirmation(db, ask['id']):
+                continue
             linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
                                 "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                                 (ask['id'], actor)).fetchone()

@@ -23,7 +23,7 @@ function railFixture() {
   const subject=Object.create(OutlineRail.prototype);
   Object.defineProperty(subject,'phone',{value:false});
   Object.assign(subject,{run:1,outcomes:new Map(),doc:{visibilityState:'visible',getElementById:()=>null},
-    dimming:{bind(){}},opened:{read(){}},initialize(){},paint(){},changeContext:context,
+    dimming:{bind(){}},opened:{read(){}},folderOpened:{read(){}},initialize(){},paint(){},changeContext:context,
     reload:async dirty=>{
       loads.push(dirty);
       const result = heldLoad ?? okay;
@@ -173,7 +173,7 @@ test('failed selected views retain their checkpoint, and a retired run publishes
 test('scoped Notebook/private star changes and opaque outcome keys preserve exact owners',async()=>{
   assert.ok(owner,'sidebar change owner exists');
   const ctx=context();
-  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
+  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars','topics']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
     const dirty=owner.sidebarInvalidation([{scope:{kind:scope,id:scope==='workspace'?'w':'t'},items:[key(kind,id)]}],ctx);
     assert.deepEqual([...dirty].sort(),wanted);
   }
@@ -217,8 +217,9 @@ test('one topic appearing twice shares a single stars or memory_stars request pe
 test('actual load reads changed topics/counts without reloading empty stars or Notebook projections',async()=>{
   const calls=[],subject=Object.create(OutlineRail.prototype),ctx=context();
   const handles={bootstrap,route:{kind:'topic'},workspaceId:'w',view:async()=>{throw Error('unexpected projection');}};
-  Object.assign(subject,{handles,run:1,outcomesKey:'first',pages:{loaded:new Map(),order:null,next:null},
+  Object.assign(subject,{handles,run:1,outcomes:new Map(),outcomesKey:'first',pages:{loaded:new Map(),order:null,next:null},
     dossiers:{states:new Map(),refresh:async()=>{calls.push('stars');return[true];}},notebookStars:{states:new Map(),refresh:async()=>{calls.push('pages');return[true];}},
+    imageStars:{states:new Map(),refresh:async()=>{calls.push('pictures');return[true];}},
     paint(){},shownItems:()=>[{id:'w'},{id:'w2'}],isOpen:()=>true,outcome:item=>item,
     loadTopics:async item=>{calls.push('topics:'+item.id);return true;},loadCounts:async()=>calls.push('counts')});
   ctx.starredTopics.clear();const dirty=owner?owner.sidebarInvalidation([{scope:{kind:'workspace',id:'w'},items:[key('topic')]}],ctx):new Set(['topics','counts']);
@@ -228,7 +229,7 @@ test('actual load reads changed topics/counts without reloading empty stars or N
 test('closed authorized outcomes keep their count scope; direct private topics keep topic scope',()=>{
   const subject=Object.create(OutlineRail.prototype);
   Object.assign(subject,{handles:{route:{kind:'topic'},topic:{id:'direct',workspace_id:'unlisted'}},pages:{loaded:new Map([['w',{}]])},
-    outcomes:new Map([['w',{rail:{pages:{items:[{id:'t'}]}}}]]),isOpen:()=>false,dossiers:{states:new Map()},notebookStars:{states:new Map()}});
+    outcomes:new Map([['w',{rail:{pages:{items:[{id:'t'}]}}}]]),isOpen:()=>false,dossiers:{states:new Map()},notebookStars:{states:new Map()},imageStars:{states:new Map()}});
   assert.equal(typeof subject.changeContext,'function');
   assert.deepEqual(subject.changeContext().scopes,[{kind:'workspace',id:'w'},{kind:'topic',id:'direct'}]);
 });

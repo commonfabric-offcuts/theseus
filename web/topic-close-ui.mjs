@@ -15,7 +15,7 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
   if (!ui || ui.key !== key) {
     ui?.dispose?.();
     const projection = closingTopics(doc); projection.configure(binding);
-    ui = { key, doc, shell, binding, projection, dismissed: new Set(), error: null, journal: null, actions: null, owner: null, visible: 20 };
+    ui = { key, doc, shell, binding, projection, error: null, journal: null, actions: null, owner: null, visible: 20 };
     const listeners = [];
     const on = (target, type, listener) => { if (!target?.addEventListener) return; if (nativeAdd) nativeAdd.call(target, type, listener); else target.addEventListener(type, listener); listeners.push([target, type, listener]); };
     ui.dispose = () => { ui.journal?.close(); for (const [target, type, listener] of listeners) target.removeEventListener?.(type, listener); };
@@ -23,7 +23,7 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
     ui.render = () => {
       if (documents.get(doc) !== ui) return;
       let host = doc.getElementById('topic-close-notice');
-      const ordered = [...(ui.actions?.rows.values() ?? [])].filter(row => !ui.dismissed.has(row.id) &&
+      const ordered = [...(ui.actions?.rows.values() ?? [])].filter(row => row.dismissed !== true &&
         (!['committed', 'undone'].includes(row.phase) || row.error || row.undo?.receipt?.status === 'rejected'))
         .sort((a, b) => Number(['pending','uncertain','undo_pending'].includes(b.phase)) - Number(['pending','uncertain','undo_pending'].includes(a.phase)) || b.at - a.at);
       if (!ui.error && !ordered.length) { host?.remove(); return; }
@@ -34,7 +34,6 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
       };
       if (ui.error) { const line = doc.createElement('p'); line.textContent = ui.error; nodes.push(line); }
       for (const row of ordered.slice(0, ui.visible)) {
-        if (ui.dismissed.has(row.id)) continue;
         const line = doc.createElement('p'), title = row.topic.title, archive = row.envelope.args.archived === true;
         const action = archive ? 'Archive' : 'Done', currentRuntime = ui.actions.current(row);
         line.dataset.topicCloseId = row.id;
@@ -46,7 +45,7 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
         if (currentRuntime && ['pending', 'uncertain', 'undo_pending'].includes(row.phase)) line.append(' ', button('Retry', () => ui.actions.drive(row.id)));
         if (ui.actions.canUndo(row)) line.append(' ', button('Undo', () => ui.actions.undo(row.id)));
         line.append(' ', button('Open topic', () => ui.owner?.open({ kind: 'topic', id: row.topic.id }, row.topic.title)));
-        if (['committed', 'rejected', 'undone'].includes(row.phase)) line.append(' ', button('Dismiss', () => { ui.dismissed.add(row.id); ui.render(); }));
+        if (ui.actions.canDismiss(row)) line.append(' ', button('Dismiss', () => ui.actions.dismiss(row.id)));
         nodes.push(line);
       }
       if (ordered.length > ui.visible) nodes.push(button('More saved topic changes', () => { ui.visible += 20; ui.render(); }));
@@ -62,7 +61,8 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
           },
           changed: row => { projection.set(row); ui.render(); },
         });
-        await ui.actions.load(); ui.journal.subscribe(id => ui.actions.sync(id).catch(error => { ui.error = error.message; ui.render(); })); ui.usable = true;
+        ui.journal.subscribe(id => ui.actions.sync(id).catch(error => { ui.error = error.message; ui.render(); }));
+        await ui.actions.load(); ui.usable = true;
       } catch (error) { ui.storageError = `Saved topic changes could not be opened on this device. ${error.message}`; }
     })();
     on(win, 'online', () => { if (documents.get(doc) === ui) ui.actions?.resume().catch(error => { ui.error = error.message; ui.render(); }); });
@@ -88,6 +88,10 @@ export async function topicCloseUI({ doc, shell, api, bootstrap, open, current }
     Promise.resolve(open({ kind: 'workspace', id: row.workspaceId }, 'Outcome')).catch(error => { ui.error = `The topic change is kept. ${error.message}`; ui.render(); });
   };
   return {
+    async undo(id) {
+      await ui.actions?.undo(id);
+      return ui.actions?.rows.get(id)?.phase === 'undone';
+    },
     send(topic, envelope) {
       if (!closesTopic(envelope)) return api.command(envelope);
       if (!ui.actions || !ui.usable) return Promise.reject(Error(ui.storageError ?? ui.error ?? 'The topic change could not be kept on this device.'));

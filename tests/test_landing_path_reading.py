@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from threading import Barrier, Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tools.landing import landing_path_reading as tool
 from tools.landing import compare_ordinary, release_group
@@ -21,6 +21,64 @@ OBSERVATION = {"piece_revision": 4, "freeze_revision": 2, "approval": None, "rel
 
 def _answer(value, exit_code=0):
     return subprocess.CompletedProcess([], exit_code, json.dumps(value).encode(), b"")
+
+
+class BindingReadCase(unittest.TestCase):
+    def setUp(self):
+        self.binding = {"actor_id": "builder", "instance_id": "i"}
+        self.success = _answer({"v": 1, "binding": self.binding})
+        self.busy = _answer({"error": {"code": "DATABASE_BUSY", "message": "Read is temporarily unavailable"}}, 75)
+        self.plain = subprocess.CompletedProcess([], 75, b"", b"DATABASE_BUSY: Try this read again\n")
+
+    def check_lookup(self, replies, refusal=None):
+        settings = {"seat": "builder", "coordinator": "/fixture", "work": "/fixture"}
+        cli = ["bound-cli", "--profile", "selected"]
+        with patch.object(tool.config, "cli", return_value=cli) as selected, \
+                patch.object(tool, "_run", side_effect=replies) as run, patch("time.sleep") as sleep:
+            if refusal is None:
+                self.assertEqual(tool.Recorder(settings).binding, self.binding)
+            else:
+                with self.assertRaises(tool.Refused) as caught:
+                    tool.Recorder(settings)
+                self.assertEqual(str(caught.exception), refusal)
+        selected.assert_called_once_with(settings)
+        self.assertEqual(run.call_args_list, [call([*cli, "binding"])] * len(replies))
+        self.assertEqual(sleep.call_args_list, [call(0.5), call(1.0)][:len(replies) - 1])
+
+    def test_busy_read_retries_only_the_same_binding_and_recovers(self):
+        self.check_lookup([self.success])
+        self.check_lookup([self.busy, self.success])
+        self.check_lookup([self.plain, self.busy, self.success])
+
+    def test_persistent_busy_reports_the_last_refusal_without_another_sleep(self):
+        self.check_lookup([self.busy, self.plain, self.busy], "DATABASE_BUSY: Read is temporarily unavailable")
+        self.check_lookup([self.plain] * 3, "DATABASE_BUSY: Try this read again")
+
+    def test_a_real_refusal_or_failed_exit_cannot_supply_a_binding(self):
+        for code, status in (("BINDING_MISMATCH", 2), ("OTHER_TEMPORARY_ERROR", 75), ("FORBIDDEN", 0)):
+            with self.subTest(code=code):
+                response = _answer({"v": 1, "binding": self.binding,
+                                    "error": {"code": code, "message": "Keep this refusal"}}, status)
+                self.check_lookup([response], code + ": Keep this refusal")
+        self.check_lookup([_answer({"v": 1, "binding": self.binding}, 75)], "The tool refused")
+
+    def test_invalid_success_still_refuses_the_configured_seat(self):
+        reason = "The reading needs the configured landing seat binding"
+        for wrapper in ({"binding": self.binding}, {"v": 2, "binding": self.binding},
+                        {"v": True, "binding": self.binding}, {"v": 1.0, "binding": self.binding}, {"v": 1},
+                        {"v": 1, "binding": []}, {"v": 1, "binding": {"actor_id": "other"}}):
+            with self.subTest(wrapper=wrapper):
+                self.check_lookup([_answer(wrapper)], reason)
+                self.check_lookup([self.busy, _answer(wrapper)], reason)
+
+    def test_an_unrelated_diagnostic_or_bad_json_does_not_retry(self):
+        other = subprocess.CompletedProcess([], 75, b"", b"OTHER: unrelated to DATABASE_BUSY")
+        self.check_lookup([other], "The tool returned no complete JSON (exit 75)")
+        self.check_lookup([_answer([])], "The tool returned no JSON object")
+        for error in ("DATABASE_BUSY", {"code": "DATABASE_BUSY", "message": []}):
+            self.check_lookup([_answer({"error": error}, 75)], "The tool returned an invalid binding error")
+        self.check_lookup([subprocess.CompletedProcess([], 0, b"{", b"DATABASE_BUSY")],
+                          "The tool returned no complete JSON (exit 0)")
 
 
 class LandingPathReadingCase(unittest.TestCase):
@@ -84,7 +142,7 @@ class LandingPathReadingCase(unittest.TestCase):
 
                 with patch.object(release_group, "_head", side_effect=heads.__getitem__), \
                         patch.object(release_group, "inside_admission", return_value=False), \
-                        patch.object(release_group, "verify_carry", return_value=spec["tree"]), \
+                        patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)), \
                         patch.object(release_group, "Recorder", return_value=recorder), \
                         patch.object(release_group.config, "load", return_value=settings), \
                         patch.object(release_group, "current_options", return_value={"revision": 7}), \
@@ -175,7 +233,7 @@ class LandingPathReadingCase(unittest.TestCase):
             first, second = [source["carry"] for source in sources]
             tree = git("merge-tree", "--write-tree", first, second)
             candidate = git("commit-tree", tree, "-p", first, "-p", second, "-m", "Group")
-            self.assertEqual(release_group.verify_carry(repo, candidate, base, sources), tree)
+            self.assertEqual(release_group.verify_carry(repo, candidate, base, sources), (tree, None))
             with self.assertRaisesRegex(release_group.Refused, "parents, in order"):
                 release_group.verify_carry(repo, candidate, base, sources[::-1])
             altered = git("commit-tree", second + "^{tree}", "-p", first, "-p", second, "-m", "Omit first")
@@ -199,7 +257,7 @@ class LandingPathReadingCase(unittest.TestCase):
             selected = {"option": "group", "status": "ready",
                         "group": {"comparison_sha256": digest, "sources": sources}}
             options = {"revision": 9, "selected": selected, "selected_offer": offer}
-            with patch.object(release_group, "verify_carry", return_value=spec["tree"]) as verify:
+            with patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)) as verify:
                 self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
                                  (dict(offer, comparison_sha256=digest), comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
@@ -284,7 +342,7 @@ class LandingPathReadingCase(unittest.TestCase):
                       "topic": {"id": "t-group"}, "landing_offer": dict(offer, merge_commit=merge)}
             recorder = Mock(settings={"workspace": "w"})
             recorder.view.return_value = {"item": {"piece": record, "stage": {"stage_id": "checks"}}}
-            with patch.object(release_group, "verify_carry") as verify:
+            with patch.object(release_group, "verify_carry", return_value=(tree, None)) as verify:
                 self.assertEqual(release_group.resumed_group(folder, spec, recorder, merge), (offer, comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
             recorder.view.assert_called_once_with("pipeline_item", {"workspace_id": "w", "number": 4})

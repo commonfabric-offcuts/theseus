@@ -21,6 +21,7 @@ LINK_ORIGIN = "https://example.invalid/"
 LONG_LINK = LINK_ORIGIN + "r" * (200 - len(LINK_ORIGIN))
 NOTEBOOK = "phone-width-notebook"
 AGENT_NAME = "WideWriter" + "W" * 30
+COMPOSER_TOPIC = "phone-composer-topic"
 
 
 def seed(case):
@@ -89,13 +90,40 @@ def main():
         listener = Thread(target=server.serve_forever)
         listener.start()
         try:
+            composer_root = None
             for line in sys.stdin:
                 request = json.loads(line)
-                if request["method"] != "ready":
+                if request["method"] == "ready":
+                    answer = {"origin": server.origin, "root": root, "notebook": NOTEBOOK}
+                elif request["method"] == "prepare_wiki_filing":
+                    wiki = case.committed(case.command("wiki.create", {
+                        "name": "Layout Wiki", "purpose": "keeps", "keeper_id": "agent-a",
+                    }, {"topic_id": "t1"}))["wiki_id"]
+                    case.committed(case.command("knowledge.propose", {
+                        "subject": "Long dossier filing line", "words": "LongUnbrokenProposedFact" * 12,
+                        "why": "Measure a filing sheet on a phone.",
+                        "source": {"kind": "message", "ref": root},
+                    }, {"wiki_id": wiki, "topic_id": "t1"}, actor="agent-a"))
+                    answer = {"ready": True}
+                elif request["method"] == "prepare_composer":
+                    composer_root = case.topic(COMPOSER_TOPIC, "Writing at the station")["id"]
+                    case.post(
+                        "The trains are still stopping at this station.\n\n" * 8,
+                        ms=int(time.time() * 1000), actor="agent-a", topic=COMPOSER_TOPIC,
+                        reply_to=composer_root, reply_without_quote="Continue the keyboard viewport fixture.",
+                    )
+                    answer = {"topic": COMPOSER_TOPIC}
+                elif request["method"] == "reply_above_composer":
+                    message = case.post(
+                        "The courier is at the next stop.\n\n" + "Use the shorter platform entrance.\n\n" * 7,
+                        ms=int(time.time() * 1000), actor="agent-a", topic=COMPOSER_TOPIC,
+                        intent="tell", addressees=["owner"], reply_to=composer_root,
+                        reply_without_quote="Continue the keyboard viewport fixture.",
+                    )
+                    answer = {"message": message}
+                else:
                     raise ValueError(request["method"])
-                print(json.dumps({"id": request["id"], "answer": {
-                    "origin": server.origin, "root": root, "notebook": NOTEBOOK,
-                }}), flush=True)
+                print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
         finally:
             server.shutdown()
             server.server_close()

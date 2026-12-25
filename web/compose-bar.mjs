@@ -9,6 +9,7 @@ import { nameForId } from './actor-names.mjs';
 // shows them.
 import { showLine } from './lines.mjs';
 import { revealSelection } from './reveal.mjs';
+import { revealFieldCaret } from './notebook-caret.mjs';
 
 const PHONE = '(max-width: 760px)';
 const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search]';
@@ -88,8 +89,7 @@ function chosenHeight(win, editor) {
   return undefined;
 }
 
-// Reveal replies within the For you window or sheet, or in the page for a
-// reply docked in the feed.
+// Reveal replies in the scroll area that owns their composer.
 export function revealCardReply(field, win = globalThis.window) {
   if (!field?.closest?.('#reader[data-card-reply], .card-reply-composer')) return;
   const box = field.closest('.field-box');
@@ -100,6 +100,15 @@ export function revealCardReply(field, win = globalThis.window) {
     revealWithin(forYouBody, box, composer && sendButton(composer));
     return;
   }
+  const composer = field.closest('.card-reply-composer');
+  const body = composer?.closest('.message-window-body');
+  if (body) {
+    const scrollerBehavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    revealSelection(composer, { scroller: body, viewport: win.visualViewport, margin: 0, bottomGap: 12, scrollerBehavior });
+    return;
+  }
+  // A window's fixed footer is already outside its scrolling body.
+  if (composer?.closest('.message-window-footer')) return;
   const rect = box.getBoundingClientRect(), vv = win.visualViewport;
   const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
@@ -285,8 +294,11 @@ export class ComposeBar {
     });
     field.addEventListener('input', () => {
       if (taller && !field.value) rememberHeight(win, this.editor?.());
-      this.fit();
+      this.fit({ editing: true });
     });
+    for (const type of ['blur', 'keydown', 'pointerdown', 'wheel']) {
+      field.addEventListener(type, () => this.releasePencilCaret(), { passive: true });
+    }
     for (const [name, opener] of Object.entries(openers)) {
       opener.setAttribute('aria-controls', panels[name].id);
       opener.setAttribute('aria-expanded', 'false');
@@ -353,6 +365,7 @@ export class ComposeBar {
     this.win.removeEventListener('click', this.outsideClick, true);
     this.phone.removeEventListener('change', this.widthChanged); this.observer.disconnect();
     if (this.fitFrame != null) { this.win.cancelAnimationFrame(this.fitFrame); this.fitFrame = null; }
+    this.releasePencilCaret();
   }
 
   // Naming someone on a phone is two steps (docs/reader.md). The who panel
@@ -447,7 +460,9 @@ export class ComposeBar {
   // what is shown now. Told as the composer's size changes (constructor) and
   // checked again as a key arrives (heard). Returns whether it put one away.
   unseen() {
-    if (!this.panel || shown(this.root)) return false;
+    // The inline dossier Reply shares the surrounding box's grid. Its
+    // display-contents wrapper has no rectangle of its own.
+    if (!this.panel || shown(this.root) || shown(this.field) || shown(this.panels[this.panel])) return false;
     this.close();
     return true;
   }
@@ -579,8 +594,8 @@ export class ComposeBar {
     taller.setAttribute('aria-pressed', String(tall));
     taller.firstElementChild.textContent = tall ? '⌄' : '⌃';
     const reply = taller.classList.contains('reply-height');
-    taller.title = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
-    taller.setAttribute('aria-label', taller.title);
+    const label = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
+    taller.setAttribute('aria-label', label);
   }
 
   // Fit the writing to the compact cap, then the expanded cap as needed.
@@ -589,11 +604,12 @@ export class ComposeBar {
   // the wide column), aim.css says --fit: none and the height is left alone.
   // A hidden twin measures natural height without collapsing the active
   // field under its caret. The existing hold still retains adjacent content.
-  fit() {
+  fit({ editing = false } = {}) {
     const field = this.field, style = this.win.getComputedStyle(field);
     const editor = this.editor?.();
     if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
-    if (style.getPropertyValue('--fit').trim() === 'none') {
+    let fit = style.getPropertyValue('--fit').trim();
+    if (fit === 'none') {
       field.style.height = ''; this.root.toggleAttribute('data-full-field', false); return;
     }
     const keep = field.scrollTop, back = this.holds();
@@ -615,11 +631,46 @@ export class ComposeBar {
     if (this.taller && this.state === 'writing') {
       const tall = Boolean(field.value) && (chosenHeight(this.win, editor) ?? (full && wanted > normalMax));
       if (tall !== wasTall || this.taller.getAttribute('aria-pressed') !== String(tall)) this.setTall(tall);
-      if (tall !== wasTall) max = parseFloat(this.win.getComputedStyle(field).maxHeight);
+      if (tall !== wasTall) {
+        const current = this.win.getComputedStyle(field);
+        max = parseFloat(current.maxHeight);
+        fit = current.getPropertyValue('--fit').trim();
+      }
     }
-    field.style.height = `${Number.isFinite(max) ? Math.min(wanted, max) : wanted}px`;
+    // The desktop pencil's grid can change its limit without another edit.
+    const height = fit === 'css-limit' || !Number.isFinite(max) ? wanted : Math.min(wanted, max);
+    field.style.height = `${height}px`;
     field.scrollTop = keep;
     back();
+    if (editing && fit === 'css-limit') this.queuePencilCaret();
+  }
+
+  releasePencilCaret() {
+    if (this.caretFrame == null) return;
+    this.win.cancelAnimationFrame(this.caretFrame);
+    this.caretFrame = null;
+  }
+
+  queuePencilCaret() {
+    if (this.caretFrame != null) this.win.cancelAnimationFrame(this.caretFrame);
+    // WebKit can restore the native paste scroll after the first paint.
+    // Reveal the caret once the resized field has painted.
+    this.caretFrame = this.win.requestAnimationFrame(() => {
+      this.caretFrame = this.win.requestAnimationFrame(() => {
+        this.caretFrame = null;
+        const { field } = this;
+        if (this.doc.activeElement !== field) return;
+        const style = this.win.getComputedStyle(field);
+        if (style.getPropertyValue('--fit').trim() !== 'css-limit') return;
+        const maximum = field.scrollHeight - field.clientHeight;
+        if (maximum <= 0) return;
+        if (field.selectionStart === field.value.length) {
+          field.scrollTop = field.scrollHeight;
+          return;
+        }
+        revealFieldCaret(field);
+      });
+    });
   }
 
   measure(field) {

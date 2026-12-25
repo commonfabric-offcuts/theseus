@@ -13,6 +13,12 @@ const cases = [
   ['paper-dark', chromium, 1280, 'dark'],
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
+  ['open-row-desktop', chromium, 1280, 'light'],
+  ['open-row-phone', webkit, 390, 'dark'],
+  ['open-row-single-desktop', chromium, 1280, 'light'],
+  ['open-row-single-check', chromium, 1280, 'light'],
+  ['dismissed-row-desktop', chromium, 1280, 'light'],
+  ['dismissed-row-phone', webkit, 390, 'dark'],
   ['short-dock', chromium, 1280, 'light'],
   ['partial-count', chromium, 1280, 'light'],
   ['moved-reply', chromium, 1280, 'light'],
@@ -24,6 +30,92 @@ const cases = [
 ];
 const results = [];
 
+async function checkDismissedWait({ label, page, fixture, origin, phone }) {
+  const { preview, popped, checking, opened } = await fixture.control({ method: 'dismissed-wait-header' });
+  const firstCardBeforeRefresh = [];
+  let completeReadStarted = false;
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (args?.topic_id !== 't1') return route.continue();
+    if (!completeReadStarted && name === 'topic_dossier_counts') {
+      firstCardBeforeRefresh.push(await page.locator('#messages .message-card').first().isVisible());
+      if (phone && firstCardBeforeRefresh.length === 1)
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', message: 'Fixture read unavailable' } } });
+      completeReadStarted = true;
+    } else if (!completeReadStarted && ['topic_opening', 'topic_unread'].includes(name)) {
+      const response = await route.fetch();
+      const body = await response.json();
+      const counts = name === 'topic_opening' ? body.feed?.counts : body.agent_attention;
+      if (counts) delete counts.waiting_roots;
+      return route.fulfill({ response, json: body });
+    }
+    return route.continue();
+  });
+  const recovered = phone ? page.waitForResponse(response => response.ok() &&
+    response.url().endsWith('/api/view') && response.request().postDataJSON()?.name === 'topic_dossier_counts') : null;
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  const header = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+  const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+  const activate = control => phone ? control.tap() : control.click();
+  const row = root => panel.locator(`[data-dossier="${root}"]`);
+  const waiting = number => header.and(page.locator(`[aria-label="${phone ? `For you · ${number}` : `${number} for you`}"]`)).waitFor();
+  const tally = number => panel.locator(phone ? '#for-you-sheet-title' : '.floating-window-name').filter({
+    hasText: new RegExp(`^For you · ${number}$`),
+  }).waitFor();
+  const railFilter = page.locator('#outline-only-waiting');
+  const railTally = number => railFilter.locator('.n').filter({
+    hasText: new RegExp(`^${number}$`),
+  }).waitFor({ state: 'attached' });
+
+  await waiting(4);
+  if (recovered) await recovered;
+  await page.waitForFunction(() => document.querySelector('#messages .message-card')?.getClientRects().length);
+  const openedCard = page.locator(`#messages .reply-stack[data-dossier="${opened}"]`);
+  await openedCard.evaluate(section => scrollBy(0, section.getBoundingClientRect().top - innerHeight / 4));
+  if (phone) await header.and(page.locator('[aria-haspopup="dialog"]')).waitFor();
+  await activate(header);
+  await tally(4);
+  await row(opened).getByText('open now', { exact: true }).waitFor();
+  if (!phone) {
+    await row(popped).locator('.for-you-pop').click();
+    await row(popped).getByRole('button', { name: /^popped out/ }).waitFor();
+    await waiting(4);
+    await tally(4);
+  }
+
+  await activate(row(checking).getByRole('button', { name: 'Ask if still needed' }));
+  await panel.getByText('Checking · 1', { exact: true }).waitFor();
+  await waiting(3);
+  await tally(3);
+  const feedback = "Asked Builder if it's still needed";
+  await row(checking).getByText(feedback, { exact: false }).waitFor();
+  await page.screenshot({ path: join(output, label + '-still-needed.png') });
+  await row(checking).waitFor({ state: 'detached' });
+
+  await railTally(3);
+  await page.screenshot({ path: join(output, label + '-before-dismissal.png') });
+  const hide = row(preview).locator('button.for-you-dismiss');
+  assert.equal(await hide.getAttribute('aria-label'), 'Hide this dossier until its cover changes');
+  await activate(hide);
+  await row(preview).waitFor({ state: 'detached' });
+  await waiting(2);
+  await tally(2);
+  await railTally(3);
+  assert.equal(await panel.getByText(feedback, { exact: false }).count(), 0);
+  await panel.getByText('Checking · 1', { exact: true }).waitFor();
+  await page.screenshot({ path: join(output, label + '-dismissed.png') });
+
+  await fixture.control({ method: 'dismissed-wait-revise', root: preview });
+  await row(preview).waitFor({ state: 'visible' });
+  await waiting(3);
+  await tally(3);
+  assert.deepEqual(firstCardBeforeRefresh, phone ? [true, true] : [true]);
+  await page.screenshot({ path: join(output, label + '.png') });
+  return { label, broaderThanFirstDossierPage: true, totals: [4, 3, 2, 3], railBeforeAndAfterDismissal: [3, 3], firstCardBeforeRefresh: true,
+    openedRetained: true, poppedRetained: !phone, checkingListed: true, refreshRetried: phone };
+}
+
 for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => name.includes(filter))) {
   const phone = launcher === webkit;
   const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
@@ -31,15 +123,29 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    if (label.startsWith('dismissed-row-')) {
+      const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
+        hasTouch: phone, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(12000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      results.push(await checkDismissedWait({ label, page, fixture, origin, phone }));
+      assert.deepEqual(errors, []);
+      continue;
+    }
     const movedReply = label === 'moved-reply';
     const total = movedReply ? 3 : 9;
     const kept = label.startsWith('kept-');
     const globalDraft = label === 'global-draft';
     const combinedAnchors = label === 'combined-anchors';
     const partial = label === 'partial-count' || combinedAnchors;
+    const openRow = label.startsWith('open-row-');
+    const checkCentered = label === 'open-row-single-check';
+    const singleDossier = label === 'open-row-single-desktop' || checkCentered;
     const { here, elsewhere, first } = await fixture.control(globalDraft
       ? { method: 'agent-card-waits' }
-      : { method: 'for-you-topic-header', recent: partial, moved_reply: movedReply });
+      : { method: 'for-you-topic-header', recent: partial, moved_reply: movedReply,
+          mixed_defaults: openRow, single_dossier: singleDossier });
     const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
       hasTouch: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(12000);
@@ -83,6 +189,134 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     else await trigger.getByText('2', { exact: true }).waitFor();
     const topic = (await page.locator('#topic-title').textContent()).trim();
     const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
+    if (singleDossier) {
+      const center = page.locator('#messages [data-center-dossier]:visible');
+      await center.waitFor();
+      const root = await center.getAttribute('data-dossier');
+      assert.ok(here.includes(root));
+      const reply = page.locator('#inline-center-dossier-reply textarea[id$="-writing-body"]');
+      await reply.waitFor();
+      const draft = 'Keep this centered reply.';
+      await reply.fill(draft);
+      if (checkCentered) {
+        const original = await reply.elementHandle();
+        const assertDraft = async () => {
+          assert.equal(await reply.isVisible(), true, 'the centered Reply field stays visible');
+          assert.equal(await reply.evaluate((field, former) => field === former, original), true);
+          assert.equal(await reply.inputValue(), draft);
+        };
+        await activate(trigger);
+        const row = surface.locator(`[data-dossier="${root}"][data-open-now]`);
+        const check = row.getByRole('button', { name: 'Ask if still needed', exact: true });
+        const refusal = 'This fixture refused the check.';
+        for (const refuse of [true, false]) {
+          const { promise: held, resolve: release } = Promise.withResolvers();
+          const intercept = async route => {
+            const request = route.request().postDataJSON();
+            if (request.kind !== 'for_you.check') return route.continue();
+            await held;
+            if (!refuse) return route.continue();
+            return route.fulfill({ status: 200, json: { v: 1, instance_id: request.instance_id,
+              operation_id: request.operation_id, kind: request.kind, status: 'rejected', recorded: true,
+              error: { code: 'FORBIDDEN', message: refusal } } });
+          };
+          await page.route('**/api/command', intercept);
+          try {
+            await Promise.all([
+              page.waitForRequest(request => request.url().endsWith('/api/command') &&
+                request.postDataJSON().kind === 'for_you.check' && request.postDataJSON().target.ask_id === root),
+              check.click(),
+            ]);
+            await assertDraft();
+            release();
+            if (refuse) await row.getByText(refusal, { exact: true }).waitFor();
+            else await surface.getByText('Checking · 1', { exact: true }).waitFor();
+            await assertDraft();
+          } finally {
+            release();
+            await page.unroute('**/api/command', intercept);
+          }
+          await page.screenshot({ path: join(output, `${label}-${refuse ? 'refused' : 'committed'}.png`) });
+        }
+        assert.deepEqual(errors, []);
+        results.push({ label, keptCenteredDraftDuringCheck: true, keptAfterRefusalAndSuccess: true });
+        continue;
+      }
+      await page.locator('#inline-kind-message').click();
+      await reply.waitFor({ state: 'hidden' });
+      await page.getByRole('tab', { name: /^Knowledge/ }).click();
+      await reply.waitFor({ state: 'hidden' });
+      await activate(trigger);
+      const row = surface.locator(`[data-dossier="${root}"]:visible`);
+      await row.getByRole('button', { name: 'Yes', exact: true }).waitFor();
+      assert.equal(await row.locator('.for-you-open-now').isVisible(), false);
+      await row.getByRole('button', { name: 'Reply…', exact: true }).click();
+      await reply.and(page.locator(':focus')).waitFor();
+      assert.equal(await reply.inputValue(), draft);
+      assert.deepEqual(errors, []);
+      results.push({ label, centeredReplyFocused: true });
+      continue;
+    }
+    if (openRow) {
+      const current = page.locator(`#messages .reply-stack[data-dossier="${here.at(-1)}"]`);
+      await current.evaluate(section => scrollBy(0, section.getBoundingClientRect().top - innerHeight / 4));
+      await activate(trigger);
+      const row = surface.locator('.for-you-list-row[data-open-now]:visible');
+      await row.getByText('open now', { exact: true }).waitFor();
+      const root = await row.getAttribute('data-dossier');
+      assert.ok(here.includes(root));
+      assert.deepEqual((await rows()).sort(), [...here].sort());
+      await row.getByRole('button', { name: 'Yes', exact: true }).waitFor();
+      await row.getByRole('button', { name: /Later/ }).waitFor();
+      await row.getByRole('button', { name: 'Reply…', exact: true }).waitFor();
+      await row.getByRole('button', { name: 'Ask if still needed', exact: true }).waitFor();
+      await row.locator('.for-you-pop').waitFor({ state: 'hidden' });
+      const suffixes = await row.locator('.ask-choice-suffix').allTextContents();
+      assert.equal(suffixes.some(words => words.includes('default')), root !== here[0]);
+      assert.ok(reads.length > 0 && reads.every(args => !Object.hasOwn(args, 'exclude_root')));
+      await page.screenshot({ path: join(output, label + '.png') });
+      if (!phone) {
+        for (const name of [/^Knowledge/, /^Agents$/]) {
+          await page.getByRole('tab', { name }).click();
+          await page.waitForFunction(() => !document.querySelector('.for-you-window [data-open-now]'));
+          await page.getByRole('tab', { name: /^Feed/ }).click();
+          await surface.locator(`[data-dossier="${root}"][data-open-now]`).waitFor({ state: 'attached' });
+        }
+        if (await trigger.getAttribute('aria-expanded') !== 'true') await activate(trigger);
+      }
+      await activate(row.locator('.agent-card-wait-source'));
+      const landed = page.locator(`#messages [data-question-source="${root}"]:focus, #messages [data-id="${root}"]:focus`);
+      await landed.waitFor();
+      if (phone) {
+        assert.equal(await surface.isVisible(), false);
+        await activate(trigger);
+        const sameRow = surface.locator(`[data-dossier="${root}"]`);
+        const dossierName = sameRow.locator('a.agent-card-wait-dossier');
+        await dossierName.waitFor();
+        assert.equal(await dossierName.getAttribute('href'), await sameRow.locator('a.for-you-dossier').getAttribute('href'));
+        await activate(dossierName);
+        await landed.waitFor();
+        assert.equal(await surface.isVisible(), false);
+      } else {
+        const other = here.find(id => id !== root);
+        const otherRow = surface.locator(`[data-dossier="${other}"]`);
+        await otherRow.locator('button.for-you-pop').click();
+        const window = page.locator(`.message-window[data-window-message="${other}"]`);
+        await window.waitFor();
+        await otherRow.getByRole('button', { name: /^popped out/ }).waitFor();
+        await otherRow.getByRole('button', { name: 'Yes', exact: true }).waitFor();
+        await otherRow.getByRole('button', { name: 'Reply…', exact: true }).waitFor();
+        await otherRow.locator('.for-you-pop').waitFor({ state: 'hidden' });
+        assert.deepEqual((await rows()).sort(), [...here].sort());
+        assert.equal(await surface.locator('.floating-window-name').textContent(), 'For you · 2');
+        assert.equal(await trigger.getByText('2', { exact: true }).isVisible(), true);
+        await page.screenshot({ path: join(output, label + '-popped-out.png') });
+      }
+      assert.deepEqual(errors, []);
+      results.push({ label, keptOpenRow: true, landedInFeed: true,
+        ...(phone ? { titleLinkLandedInFeed: true } : { headerMatchesPoppedOutRows: true }) });
+      continue;
+    }
     if (kept) {
       await page.locator('#outcome-kept').waitFor();
       await activate(trigger);
@@ -95,9 +329,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
     }
-    const global = phone ? page.getByRole('button', { name: `For you · ${total}`, exact: true })
+    const entry = phone ? trigger.and(page.getByRole('button', { name: `For you · ${here.length}`, exact: true }))
       : surface.locator('.floating-window-name').filter({ hasText: new RegExp(`^For you · ${total}$`) });
-    await global.waitFor();
+    await entry.waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
     if (label === 'short-dock') {
       const title = surface.locator('.floating-window-title');
@@ -342,7 +576,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      const updatedChip = page.getByRole('button', { name: 'For you · 8', exact: true })
+      const updatedChip = trigger.and(page.getByRole('button', { name: 'For you · 1', exact: true }))
         .and(page.locator('[aria-haspopup=dialog]'));
       await activate(updatedChip);
       try {

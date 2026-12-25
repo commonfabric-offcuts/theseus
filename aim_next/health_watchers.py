@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import READABLE
+from .operation_records import NOT_RUN_NOTICE
 
 POST_DELAY_MS = 5 * 60_000
 POST_NOTICE_GRACE_MS = 10 * 60_000
@@ -13,6 +14,7 @@ NOTICE_BATCH = 8
 ASK_NOTICE_START = "health_ask_notice_start_ms"
 POST_KIND = "owner_post"
 REFRESH_KINDS = ("cover_refresh", "message_refresh")
+EDIT_WATCH = "health.edit_watch.v1:"
 
 # Messages written before their send time was recorded have no watch deadline.
 _ELIGIBLE_POST = ("m.sent_ms IS NOT NULL AND m.private_to IS NULL AND m.writer_id IS NULL AND "
@@ -109,6 +111,53 @@ POST_ANSWER_DOWN = ("DROP TRIGGER health_watch_source_removed", "DROP TABLE heal
 POST_ANSWER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM health_post_answers)"
 
 
+def watch_edit(db, message_id, agent, now):
+    """Use the edit's time for the newly addressed agent's unanswered check."""
+    db.execute(
+        "INSERT INTO health_watches(source_id,agent_id,message_id,kind,owner_id,deadline_ms) "
+        "SELECT id,?,id,'owner_post',author_id,? FROM messages WHERE id=?",
+        (agent, now + POST_DELAY_MS, message_id),
+    )
+    db.execute("INSERT INTO metadata VALUES (?,json_array(?,?))",
+               (EDIT_WATCH + message_id + "/" + agent, message_id, agent))
+
+
+def edit_answered(db, message_id, agent):
+    return db.execute("DELETE FROM metadata WHERE key=?", (EDIT_WATCH + message_id + "/" + agent,)).rowcount > 0
+
+
+def edit_watch_removed(db, message_id):
+    """Drop a removed source and reindex any edit watch its removal reopened."""
+    # health_watch_source_removed counts a generated Run as a direct answer.
+    # Recheck only watches linked to this removed answer before reindexing.
+    db.execute(
+        "UPDATE health_watches SET closed=0 WHERE (source_id,agent_id) IN "
+        "(SELECT source_id,agent_id FROM health_post_answers WHERE answer_id=?) "
+        "AND kind='owner_post' AND closed=1 "
+        "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=health_watches.source_id) "
+        "AND NOT EXISTS (SELECT 1 FROM messages q INDEXED BY message_reply_links "
+        "WHERE q.reply_to=health_watches.source_id AND q.author_id=health_watches.agent_id "
+        "AND q.private_to IS NULL AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=q.id) "
+        "AND " + NOT_RUN_NOTICE.format(m="q") + ")",
+        (message_id,),
+    )
+    prefix = EDIT_WATCH + message_id + "/"
+    db.execute("DELETE FROM metadata WHERE key>=? AND key<?", (prefix, prefix[:-1] + "0"))
+    return [json.loads(row[0])[0] for row in db.execute(
+        "INSERT OR IGNORE INTO metadata "
+        "SELECT ?1||h.source_id||'/'||h.agent_id,json_array(h.source_id,h.agent_id) FROM ("
+        "SELECT reply_to AS source_id,author_id AS agent_id FROM messages WHERE id=?2 AND private_to IS NULL "
+        "UNION SELECT source_id,agent_id FROM health_post_answers WHERE answer_id=?2"
+        ") answers JOIN health_watches h USING(source_id,agent_id) "
+        "JOIN messages m ON m.id=h.message_id "
+        "JOIN message_addressees n ON n.topic_id=m.topic_id AND n.seq=m.seq AND n.actor_id=h.agent_id "
+        "WHERE h.kind='owner_post' AND h.closed=0 "
+        "AND NOT EXISTS (SELECT 1 FROM json_each(m.addressees) sent WHERE sent.value=h.agent_id) "
+        "RETURNING value",
+        (EDIT_WATCH, message_id),
+    )]
+
+
 def answer_links(db, actor, source_ids):
     """Read linked answers by source, with a single neutral fallback for hidden destinations."""
     if not source_ids:
@@ -167,9 +216,12 @@ def owner_asks(db, workspace_id):
         "AND recipient.kind='agent' AND recipient.enabled=1 "
         "CROSS JOIN message_addressees named "
         "ON named.topic_id=topic_waiting.topic_id AND named.actor_id=topic_waiting.actor_id "
-        "CROSS JOIN messages m ON m.seq=named.seq CROSS JOIN topics t ON t.id=m.topic_id "
+        # Check the public author in the index before fetching the message row.
+        "CROSS JOIN messages m INDEXED BY public_actor_writing "
+        "ON m.topic_id=named.topic_id AND m.author_id=? AND m.seq=named.seq AND m.private_to IS NULL "
+        "CROSS JOIN topics t ON t.id=m.topic_id "
         "CROSS JOIN health_watches ON health_watches.source_id=m.id AND health_watches.agent_id=named.actor_id "
-        "WHERE " + WAITS_FROM_AN_ASK + " AND m.author_id=? AND m.intent='ask' AND m.private_to IS NULL "
+        "WHERE " + WAITS_FROM_AN_ASK + " AND m.intent='ask' "
         "AND health_watches.kind='owner_post' AND NOT " + _LINKED_ANSWER_PRESENT +
         # A closed delivery can still have an open conversation Ask or a
         # held record. Skip the rest before consulting Core's Ask state.
@@ -178,9 +230,28 @@ def owner_asks(db, workspace_id):
         "WHERE ask_message_id=m.id AND outcome IS NULL) OR EXISTS (SELECT 1 FROM pipeline_stage_entries "
         "WHERE ask_message_id=m.id AND left_ms IS NULL))",
         (owner[0],))
-    return [row for row in rows if ask_waits(
+    original = [row for row in rows if ask_waits(
         db, {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]},
         row, row["agent_id"])]
+    # An edit adds a watch for that agent without amending the original Ask.
+    # The metadata range indexes only open edit watches. Starting at
+    # health_watches would scan old, unanswered Tells on every Core commit.
+    added = db.execute(
+        "SELECT m.id,m.topic_id,h.source_id,h.agent_id,h.deadline_ms,h.noticed,h.closed "
+        "FROM metadata watched CROSS JOIN health_watches h "
+        "ON h.source_id=json_extract(watched.value,'$[0]') AND h.agent_id=json_extract(watched.value,'$[1]') "
+        "JOIN messages m ON m.id=h.message_id "
+        "JOIN topics t ON t.id=m.topic_id "
+        "JOIN actors recipient ON recipient.id=h.agent_id AND recipient.enabled=1 "
+        "JOIN deliveries d INDEXED BY ordinary_message_delivery "
+        "ON d.message_id=m.id AND d.recipient_id=h.agent_id AND d.revision=1 AND d.answer_id IS NULL "
+        "WHERE watched.key>=? AND watched.key<? "
+        "AND h.kind='owner_post' AND h.owner_id=? AND h.closed=0 AND t.workspace_id=? AND t.archived=0 "
+        "AND t.replaced_by IS NULL AND d.state IN ('pending','acknowledged') "
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)",
+        (EDIT_WATCH, EDIT_WATCH[:-1] + ";", owner[0], workspace_id),
+    )
+    return original + list(added)
 
 
 def red_groups(db, asks, now):

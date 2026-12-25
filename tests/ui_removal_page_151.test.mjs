@@ -19,6 +19,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web/stack-look.css', import.meta.url), 'utf8');
@@ -43,11 +44,13 @@ function section(start, end) {
 const learnedCode = section('function learnMessageRemoval(', '// Who may edit which message here');
 const headCode = section('function observeReadEntry(', 'function revokeMedia()') + section('function refreshDossierHeads(', 'function stackMessages(');
 const authorCode = section('function paintCardAuthor(', '// Who the composers may whisper to');
-const readerCode = section('function readerMessageMenuItems(p)', '// A message\'s withdrawal is permanent');
+const readerCode = section('function dossierDestinations(', 'function openTopicDossierMenu(')
+  + section('function readerMessageMenuItems(p)', '// A message\'s withdrawal is permanent');
 const sharedCode = section('function sharedMessageMenuItems(', '// A feed action that needs the full source');
 const freshnessCode = section('function enableFreshness(', '// What could not be done for want of Theseus');
 const availabilityCode = section('async function checkAvailability(', 'async function checkInlineAvailability(');
-const removalConstruction = section('  const withdrawalPage = shell.page;', "  mountFeedFences($('messages'));");
+const removalConstruction = section('function removalNotice(', 'const failed =')
+  + section('  const withdrawalPage = shell.page;', "  mountFeedFences($('messages'));");
 const documentCleanupCode = section('function dropCardDocuments(', 'function paintCardDocuments(');
 function evaluate(env, code, returned) {
   // Execute the real cleanup dependency used by the extracted removal/head
@@ -253,10 +256,8 @@ test('151 page compact: revealing the unread reply’s parent retains retraction
     message('new-reply', 3, { reply_to: 'parent', author_id: 'other', unread: true })], { unread: item => item.id === 'new-reply' });
   f.state.levels.set('root', 'folded');
   f.arrange();
-  assert.equal(f.entry('parent').hidden, true);
-  const disclosure = f.state.sections.get('root').querySelector('.stack-unread-disclosure');
-  assert.equal(disclosure.textContent, '1 new');
-  disclosure.onclick();
+  assert.equal(f.entry('parent').hidden, false);
+  assert.match(f.state.sections.get('root').querySelector('.stack-new-action').textContent, /1 new/);
   for (let paint = 0; paint < 2; ++paint) {
     f.arrange();
     assert.ok(f.state.contextRows.has('parent'), 'SETUP: actual new-reply context owner selected its parent');
@@ -277,7 +278,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     cleanup: { read: op => op({ readClass: 'background' }), foregroundListeners: new Set() },
     parkAuthority: async () => { parked++; } };
   const clock = { jobs: new Map(), next: 0, setTimeout(fn, ms) { const id = ++this.next; this.jobs.set(id, { fn, ms }); return id; }, clearTimeout(id) { this.jobs.delete(id); } };
-  const states = [], calls = []; let f, parked = 0, fileGaps = 0, agentsClosed = 0, headerAvailable = true;
+  const states = [], calls = []; let f, parked = 0, fileGaps = 0, agentsClosed = 0, knowledgeClosed = 0, liftClosed = 0, headerAvailable = true;
   const cursor = () => ({ v: 1, kind: 'checkpoint', ...bindingOf(identity), scope: { kind: 'topic', id: 'topic' }, after_seq: 0 });
   const api = { view: async (name, args) => {
     calls.push([name, structuredClone(args)]); assert.ok(calls.length < 25, 'SETUP: finite in-memory view budget');
@@ -291,12 +292,14 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     return sourceRead();
   } };
   const base = cardEnvironment(t, { views, registry, doc });
-  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, topicSharedLinks: null,
+  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, singleDossier: null,
+    topicSharedLinks: null, topicKnowledge: null, wikiFiling: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
     checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
     closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},
+    closeTopicKnowledge() { knowledgeClosed++; }, dossierLift: { close() { liftClosed++; } },
     desktopTopicBar: { setAvailable(available) { headerAvailable = available; } },
     paintMarks() {}, changed() {}, $: id => doc.byId(id),
     checkInlineAvailability: async read => checkedView(await read('topic', { topic_id: 'topic' }), identity.instance_id),
@@ -310,7 +313,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
   f.visible = true;
   t.after(() => f.dispose());
   return { f, owner, states, calls, views, writing, registry, clock, parked: () => parked, fileGaps: () => fileGaps,
-    agentsClosed: () => agentsClosed, headerAvailable: () => headerAvailable };
+    agentsClosed: () => agentsClosed, knowledgeClosed: () => knowledgeClosed, liftClosed: () => liftClosed, headerAvailable: () => headerAvailable };
 }
 async function withdrawnDenied(t, thrown) {
   const answer = { instance_id: identity.instance_id, error: { code: 'FORBIDDEN', message: 'Source gone' } };
@@ -346,6 +349,8 @@ test('151 page freshness: source failures keep retry authority and real-topic-de
   assert.equal(denied.f.stopped, true, 'F3_TOPIC: actual topic denial still stops freshness');
   assert.equal(denied.owner.isUnavailable(), true, 'F3_TOPIC: actual topic denial still hides the topic');
   assert.equal(denied.agentsClosed(), 1, 'topic denial also closes Agents');
+  assert.equal(denied.knowledgeClosed(), 1, 'topic denial also closes Knowledge');
+  assert.equal(denied.liftClosed(), 1, 'topic denial also closes the dossier lift sheet');
   assert.equal(denied.headerAvailable(), false, 'topic denial also hides the desktop topic bar');
   const authority = freshnessFixture(t, async () => { throw Object.assign(Error('Authority changed'), { details: { error: { code: 'AUTHORITY_CHANGED' } } }); });
   authority.f.invalidate('withdrawal:ask', 1); await authority.f.request();
@@ -371,17 +376,21 @@ function readerFixture(t, { loaded = true, command = async () => ({ status: 'rej
   if (loaded) views.messagesPage(page([item]), { initial: true });
   const registry = { current: p, runtime: { current: identity.authority }, cancelSave() {}, disposed: false };
   const shell = { page: {} }, sent = [], notices = [], anchor = doc.createElement('button'); let shown;
+  const stepping = doc.createElement('div');
+  stepping.append(doc.createElement('button'), doc.createElement('button'));
   const base = cardEnvironment(t, { views, registry, doc });
   const env = { ...base.env, shell, topic: { id: 'topic' }, removals: null, withdrawals: null, resolutions: null, Removals, Withdrawals, Resolutions,
     api: { command: async request => { sent.push(structuredClone(request)); return command(request); } },
     window: { matchMedia: () => ({ matches: false }) }, outcomeReached: false,
     editRights: () => ({ actor: 'owner', actorKind: 'human', unavailable: false, reached: false }),
     cardScroll: null, mayEdit: () => false, messageEdit: null, updateMenuItem: () => null, updateContext: () => ({}),
-    removalItem, withdrawalItem, learnQuestionWithdrawal() {}, run: action => action(),
+    removalItem, withdrawalItem, dossierReplyMenuItem, learnQuestionWithdrawal() {}, run: action => action(),
     mayStartFrom: () => false, textDisplayMenuItems: () => [],
     reader: { dialog: { open: true }, quotable: false, layoutChoice: null, notice: words => notices.push(words) },
     readerFeedItem: () => views.messages.get(registry.current?.source?.source_ref?.id) ?? null,
-    openMessageMenu: options => { shown = options; }, $: () => anchor,
+    location: { href: 'https://fixture/' }, messageLink: (topic, id) => `?topic=${topic}&message=${id}`,
+    ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS,
+    openMessageMenu: options => { shown = options; }, $: id => id === 'reader-stepping' ? stepping : anchor,
     attention: null, commitReload: null, status: words => notices.push(words),
   };
   const owner = evaluate(env, learnedCode + sharedCode + readerCode + removalConstruction,

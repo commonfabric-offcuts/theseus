@@ -12,6 +12,7 @@ import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 import { DossierSelection } from '../web/dossier-selection.mjs';
 import { KeyTree } from '../web/key-tree.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
@@ -30,6 +31,7 @@ function headerFixture() {
   const menus = [], choices = [{ label: 'the existing menu', act() {} }];
   const env = { $: () => r.list, entryOf, cardIn, views: { messages: r.messages },
     window: { getSelection: () => ({ isCollapsed: true }) }, menu: null, retired: false,
+    openTopicDossierMenu: (item, anchor, first, at) => menus.push({ item, anchor, first, at }),
     messageMenuItems: item => { assert.equal(item.id, 'm-root'); return choices; },
     openMessageMenu: options => menus.push(options) };
   const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), contextCode + ';return messageContextMenu;')(...Object.values({ ...env, ...overrides }));
@@ -44,7 +46,7 @@ for (const selector of ['.stack-head', '.stack-name', '.reply-stack']) {
     const e = f.event(target); f.make()(e);
     assert.equal(e.prevented, true);
     assert.equal(f.menus.length, 1);
-    assert.equal(f.menus[0].items, f.choices);
+    assert.equal(f.menus[0].item.id, 'm-root');
     assert.deepEqual(f.menus[0].at, { x: 73, y: 91 });
   });
 }
@@ -401,11 +403,11 @@ test('863 outcome title and rail list use existing owners, ownership eligibility
   await f.menus.open(f.row);
   const page = outcomeMenuItems(workspace, { actor: 'reader', act() {} });
   assert.deepEqual(f.shown[0].items.map(x => [x.key, x.label]), page.map(x => [x.key, x.label]));
-  assert.deepEqual(page.map(x => x.label), ['New topic', 'Rename…', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
+  assert.deepEqual(page.map(x => x.label), ['New topic', 'New folder', 'Rename…', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
   for (const choice of page) assert.ok(GLYPH_NAMES.includes(choice.glyph), choice.glyph);
-  assert.deepEqual(outcomeMenuItems(workspace, { actor: 'member', act() {} }).map(x => x.key), ['new-topic', 'copy', 'up', 'down']);
+  assert.deepEqual(outcomeMenuItems(workspace, { actor: 'member', act() {} }).map(x => x.key), ['new-topic', 'new-folder', 'copy', 'up', 'down']);
   const coordinator = { ...workspace, coordinator_id: 'helper' };
-  assert.deepEqual(outcomeMenuItems(coordinator, { actor: 'helper', act() {} }).map(x => x.key), ['new-topic', 'rename', 'copy', 'up', 'down']);
+  assert.deepEqual(outcomeMenuItems(coordinator, { actor: 'helper', act() {} }).map(x => x.key), ['new-topic', 'new-folder', 'rename', 'copy', 'up', 'down']);
   assert.deepEqual(outcomeMenuItems({ ...workspace, end: { state: 'archived' } }, { actor: 'reader', act() {} }).map(x => x.key), ['rename', 'copy', 'open', 'onboarding']);
 });
 
@@ -454,6 +456,71 @@ test('168 a rail menu clears a selection made by the secondary click and preserv
   assert.equal(press('contextmenu').prevented, undefined);
   assert.equal(selection.isCollapsed, false);
   assert.equal(opened.length, 2);
+});
+
+test('1575 topic secondary press distinguishes existing row text from Feed text and WebKit selection', () => {
+  const { doc, list, menus, row: dossier } = railFixture();
+  const row = doc.createElement('a'), title = doc.createElement('span');
+  row.dataset.topicId = 'target';
+  row.append(title);
+  list.append(row);
+  const opened = [];
+  menus.open = (target, at) => opened.push([target, at]);
+  let selected;
+  doc.getSelection = () => ({
+    isCollapsed: !selected,
+    rangeCount: selected ? 1 : 0,
+    getRangeAt(index) {
+      assert.equal(index, 0);
+      return { intersectsNode: node => node.contains(selected) };
+    },
+    removeAllRanges() { selected = null; },
+  });
+  const press = (type, target, options = {}) => {
+    const e = { type, target, pointerType: 'mouse', button: 2, pointerId: 1, clientX: 9, clientY: 13,
+      preventDefault() { this.prevented = true; }, stopPropagation() {}, ...options };
+    list.listeners[type](e);
+    return e.prevented;
+  };
+  const feed = doc.createElement('p');
+  for (const transient of [false, true]) {
+    selected = feed;
+    press('pointerdown', title);
+    if (transient) selected = title;
+    assert.equal(press('contextmenu', title), true);
+    assert.equal(selected, transient ? null : feed, 'only the transient link selection is cleared');
+  }
+  assert.deepEqual(opened, [[row, { x: 9, y: 13 }], [row, { x: 9, y: 13 }]]);
+
+  for (const target of [title, dossier]) {
+    selected = target === title ? title : feed;
+    press('pointerdown', target);
+    assert.equal(press('contextmenu', target), undefined);
+    assert.equal(selected, target === title ? title : feed);
+  }
+  selected = title;
+  press('pointerdown', title);
+  selected = null;
+  assert.equal(press('contextmenu', title), undefined, 'the press began in a deliberate selection');
+  for (const tag of ['input', 'textarea', 'div']) {
+    const field = doc.createElement(tag);
+    if (tag === 'div') field.setAttribute('contenteditable', 'true');
+    row.append(field);
+    selected = field;
+    press('pointerdown', field);
+    assert.equal(press('contextmenu', field), undefined);
+    assert.equal(selected, field);
+  }
+  selected = feed;
+  press('pointerdown', title);
+  assert.equal(press('contextmenu', title, { clientX: 30 }), undefined);
+  assert.equal(press('contextmenu', title, { pointerId: 2 }), undefined);
+  assert.equal(opened.length, 2);
+  press('pointerdown', title, { button: 0, ctrlKey: true });
+  assert.equal(press('contextmenu', title), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), undefined);
+  assert.equal(opened.length, 3);
 });
 
 test('218 a secondary press consumes its trailing click without blocking the next activation', () => {
@@ -793,6 +860,7 @@ function dossierUndoFixture() {
   let folded = false;
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     undos: [], list: { ownerDocument: {} },
+    hold: paint => paint(),
     actsOf: () => ({ folded }), entryFor: () => null, arrange() {}, focusOn() {}, say() {},
     act: (kind, item, args) => { folded = args.folded; actions.push({ kind, target: item.id, ...args }); },
   });
@@ -1033,22 +1101,54 @@ test('246 splits an oversized file source read and confirms every source before 
 });
 
 test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
-  const rows = ['a', 'b', 'c'].map(openDossier => ({
-    el: { dataset: { openDossier }, hasAttribute: name => name === 'data-open-dossier' },
-  }));
-  const moves = [], notices = [];
-  const rail = {
-    tree: { list: () => rows },
-    dossierSelection: { has: () => false },
-    handles: { openDossiers: { cursor: [9, 9] }, moveRailDossier: (...args) => { moves.push(args); return true; } },
-    dossierSetMenu: { message: words => notices.push(words) },
+  const page = { items: new Map(['a', 'b', 'c'].map(root_id => [root_id, { root_id }])), cursor: [9, 9] };
+  const row = { isConnected: true, dataset: { openDossier: 'b' } };
+  const calls = [];
+  const dock = {
+    readCurrent: () => true, mayMove: () => true, doc: { getSelection: () => null },
+    popup: { contains: () => false },
+    pageFor: () => page, placements: new Map(), archiveFolds: new Map(), projectPlacement: item => item,
+    planMove: (rows, way) => { calls.push([rows.map(row => row.root_id), way]); return { changes: [] }; },
   };
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, []);
-  assert.deepEqual(notices, ['Open it in the feed to move it.']);
-  rail.handles.openDossiers.cursor = null;
-  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
-  assert.deepEqual(moves, [['b', 'down', ['c', null]]]);
+  const choose = (way, options) => OpenDossiers.prototype.moveChoice.call(dock, row, way, options);
+  assert.equal(choose('down').reason, 'Show more dossiers to move down');
+  assert.deepEqual(calls, []);
+  page.cursor = null;
+  dock.rail = { list: {
+    orderDeferred: true,
+    list: { querySelectorAll: () => ['a', 'c', 'b'].map(openDossier => ({ dataset: { openDossier } })) },
+  } };
+  assert.equal(choose('down').reason, 'The Dossiers order changed. Choose the move again.');
+  assert.deepEqual(calls, []);
+  dock.rail.list.orderDeferred = false;
+  const plan = choose('down');
+  assert.equal(plan.reason, undefined);
+  assert.deepEqual(calls, [[['b', 'c'], 'down']]);
+  assert.equal(plan.current(), true);
+  dock.archiveFolds.set('c', {});
+  assert.equal(plan.current(), false);
+  assert.equal(choose('down').reason, 'A dossier change is still saving');
+  dock.archiveFolds.clear();
+  page.items = new Map([...page.items].map(([id, item]) => [id, { ...item }]));
+  assert.equal(plan.current(), true, 'a refresh of the same positions keeps the move current');
+  const refreshed = page.items.get('c');
+  page.items.set('c', { ...refreshed, placement: { place_revision: 1 } });
+  assert.equal(plan.current(), false, 'a refreshed placement revision invalidates the move');
+  page.items.set('c', refreshed);
+  assert.equal(plan.current(), true);
+  page.items.set('d', { root_id: 'd' });
+  assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
+  page.tag = { key: 'trail' };
+  page.items.set('c', { root_id: 'c', kept: true });
+  assert.equal(choose('down').reason, 'Clear the Dossiers tag to move past closed dossiers');
+  assert.equal(calls.length, 1);
+  assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
+  assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');
+  dock.moving = true;
+  assert.equal(choose('up').reason, 'A move is still saving');
+  dock.moving = false;
+  dock.mayMove = () => false;
+  assert.equal(choose('up').reason, 'This topic is read-only');
 });
 
 test('406 a refused first swap write leaves the neighbor alone and discards Undo', async () => {
@@ -1066,4 +1166,34 @@ test('406 a refused first swap write leaves the neighbor alone and discards Undo
     [{ id: 'picked', acts: { place_revision: 0 } }, { id: 'neighbor', acts: { place_revision: 0 } }], [7, 4], 'down');
   assert.deepEqual(sent, [['stack.place', 'picked', 4]]);
   assert.equal(discarded, true);
+});
+
+test('1510 only the held touch is cancelled when a sheet covers the finger on release', () => {
+  const { list, row } = railFixture();
+  let tick, opens = 0;
+  menuDoor(list, target => target === row ? row : null, () => opens++, {
+    guardSheetRelease: true, clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; } },
+  });
+  const press = kind => {
+    const event = { type: kind, target: row, preventDefault() { this.prevented = true; }, stopPropagation() {},
+      ...(kind === 'click' ? { detail: 0, button: 0 } : { pointerType: 'touch' }) };
+    list.listeners[kind](event);
+    return Boolean(event.prevented);
+  };
+  press('pointerdown');
+  tick();
+  press('pointerup');
+  assert.equal(press('touchend'), true);
+  assert.equal(press('click'), false, 'a cancelled release leaves the next keyboard activation alone');
+  press('pointerdown');
+  tick();
+  press('touchcancel');
+  assert.equal(press('click'), false, 'an interrupted hold cannot swallow keyboard activation either');
+  press('pointerdown');
+  press('pointerup');
+  assert.equal(press('touchend'), false);
+  press('pointerdown');
+  press('pointercancel');
+  assert.equal(press('touchend'), false);
+  assert.equal(opens, 2);
 });

@@ -30,8 +30,16 @@ export function refreshRequest(doc, target) {
   let local = requests.get(key);
   if (!local) {
     local = { busy: false, request: null, confirmed: null, seen: -1, value: null, targetRevision: 0, error: '' };
+    // Browsers can deny the storage getter itself. Warn on activation
+    // unless we actually found a saved request that needs recovery.
+    let saved;
     try {
-      const kept = JSON.parse(doc.defaultView.localStorage.getItem(key) ?? 'null');
+      const storage = doc.defaultView?.localStorage;
+      if (!storage) local.storageFailed = true;
+      else saved = storage.getItem(key);
+    } catch { local.storageFailed = true; }
+    try {
+      const kept = JSON.parse(saved ?? 'null');
       if (kept) {
         if (kept.instance_id !== bootstrap.instance_id || kept.kind !== commandKind(target) ||
             kept.target?.message_id !== target.id || typeof kept.operation_id !== 'string' ||
@@ -40,7 +48,7 @@ export function refreshRequest(doc, target) {
         local.request = kept;
         local.error = 'The update request is not confirmed. Ask again to retry the same request.';
       }
-    } catch (error) { local.error = error.message; local.storageFailed = true; }
+    } catch { local.error = 'The saved update request could not be read safely.'; local.storageFailed = true; }
     requests.set(key, local);
   }
   local.targetRevision = Math.max(local.targetRevision, target.revision);
@@ -49,13 +57,22 @@ export function refreshRequest(doc, target) {
   }
   const repaint = () => {
     for (const node of doc.querySelectorAll('[data-cover-refresh]')) if (node.dataset.coverRefresh === key) painters.get(node)?.();
+    runtime()?.paintWindowUpdate?.();
+  };
+  const retire = request => {
+    if (local.request !== request) return;
+    local.request = null;
+    try {
+      const storage = doc.defaultView.localStorage;
+      // A different tab may already have kept the next request.
+      if (JSON.parse(storage.getItem(key))?.operation_id === request.operation_id) storage.removeItem(key);
+    } catch { /* Core has the fact. */ }
   };
   const state = () => {
     if (local.confirmed && local.seen >= local.confirmed.revision) local.confirmed = null;
     const refresh = local.confirmed?.value ?? local.value;
     if (local.request && refresh?.operation_id === local.request.operation_id) {
-      local.request = null; local.error = '';
-      try { doc.defaultView.localStorage.removeItem(key); } catch { /* Core has the fact. */ }
+      retire(local.request); local.error = '';
     }
     // A late request response cannot revive activity after ordinary edited words arrived.
     const pending = refresh?.state === 'pending' && !(target.type === 'message' && local.targetRevision > refresh.observed_revision);
@@ -81,25 +98,43 @@ export function refreshRequest(doc, target) {
       if (authorityKey(request.expected.authority) !== authorityKey(current.bootstrap.authority)) {
         throw Error('This saved update belongs to an earlier instance binding. It is kept for reconciliation.');
       }
+      const accept = receipt => {
+        if (local.request !== request) return;
+        if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) {
+          throw Error('The update request could not be confirmed. Ask again to retry the same request.');
+        }
+        if (receipt.status === 'committed' && receipt.recorded === true) {
+          // Coalescing keeps another ask's activity ID. The outer receipt
+          // still confirms this exact request, even after the sender returned.
+          if (!local.confirmed || receipt.result.refresh_revision > local.confirmed.revision) {
+            local.confirmed = { value: receipt.result.refresh, revision: receipt.result.refresh_revision };
+          }
+          local.error = '';
+        } else if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
+          local.error = receipt.error?.message ?? 'The update request was refused; the writing is kept.';
+        } else {
+          throw Error(`${receipt.error?.message ?? 'The request is not confirmed'}. Ask again to retry it.`);
+        }
+        retire(request);
+      };
       let receipt;
-      try { receipt = await current.api.command(structuredClone(request)); }
+      try {
+        receipt = await current.api.command(structuredClone(request), {
+          describe: () => target.type === 'cover' ? 'requesting a cover update' : 'requesting a message update',
+          onChecked: answer => {
+            if (local.request !== request) return;
+            accept(answer);
+            repaint();
+            current.changed();
+          },
+        });
+      }
       catch (error) {
+        if (local.request !== request) return;
         const why = notTaken({ error });
         throw Error(`${why.why ?? NOT_TAKEN[why.kind] ?? 'The connection was interrupted'}. The request is not confirmed; ask again to retry it.`, { cause: error });
       }
-      if (receipt?.instance_id !== request.instance_id || receipt.operation_id !== request.operation_id || receipt.kind !== request.kind) {
-        throw Error('The update request could not be confirmed. Ask again to retry the same request.');
-      }
-      if (receipt.status === 'committed' && receipt.recorded === true) {
-        if (!local.confirmed || receipt.result.refresh_revision > local.confirmed.revision) {
-          local.confirmed = { value: receipt.result.refresh, revision: receipt.result.refresh_revision };
-        }
-      } else if (receipt.recorded === true || receipt.error?.code === 'INVALID_ARGUMENT') {
-        local.error = receipt.error?.message ?? 'The update request was refused; the writing is kept.';
-      } else {
-        throw Error(`${receipt.error?.message ?? 'The request is not confirmed'}. Ask again to retry it.`);
-      }
-      doc.defaultView.localStorage.removeItem(key); local.request = null;
+      accept(receipt);
     } catch (error) { local.error = error.message; }
     finally { local.busy = false; repaint(); current.changed(); }
   };
@@ -109,16 +144,27 @@ export function refreshRequest(doc, target) {
 const requestLink = (doc, topicId, messageId, words = '') => linkNode(doc, words,
   { route: { kind: 'topic', id: topicId, message: messageId }, written: true });
 
+const requestLineClass = 'refresh-request-line';
+
 // One latest line per target, from the same monotonic state as its control.
 // Old request messages keep their links and get no retrospective line.
 export function refreshLine(doc, target, context) {
   const request = refreshRequest(doc, target);
   if (!request) return null;
-  if (!request.state().refresh?.request_id) return null;
+  // A pinned cover's menu is outside Deep dive. Its feedback must stay
+  // visible even before the first request has a receipt or if it fails.
+  const pinned = target.type === 'cover' && context.pinnedCover;
+  if (!pinned && !request.state().refresh?.request_id) return null;
   let drawn = null;
-  const line = doc.createElement('span'); line.className = 'refresh-request-line'; line.dataset.coverRefresh = request.key;
+  const line = doc.createElement('span'); line.className = requestLineClass; line.dataset.coverRefresh = request.key;
+  if (pinned) line.setAttribute('role', 'status');
   const draw = () => {
-    const { refresh } = request.state(), completed = refresh?.state === 'completed';
+    const { refresh, busy, error } = request.state(), completed = refresh?.state === 'completed';
+    if (pinned && (busy || error)) {
+      line.hidden = false;
+      line.textContent = error || 'Requesting an update…';
+      return;
+    }
     if (target.type === 'message') {
       const state = JSON.stringify([refresh, context.nameOf(refresh?.by), context.nameOf(refresh?.recipient), context.nameOf(refresh?.completed_by)]);
       if (state === drawn) return;
@@ -146,63 +192,114 @@ export function coverUpdateMenuItem(doc, cover) {
   return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
 }
 
-export function windowUpdateState({ refresh, pending, busy }) {
-  if (busy) return { label: 'Requesting update', disabled: true };
-  if (pending) {
-    const until = refresh.at_ms + 6000;
-    return until > Date.now()
-      ? { label: 'Asked just now', words: 'Asked just now', disabled: true, until }
-      : { label: 'Update requested', disabled: true };
-  }
-  const until = refresh?.completed_ms + 6000;
-  return until > Date.now() ? { label: 'Updated', disabled: true, until } : { label: 'Ask for update' };
+// A pin retains its own wording. Both dossier menus use the same request as the cover corner.
+export function dossierCoverUpdateMenuItem(doc, stack, nameOf) {
+  const cover = stackCover(stack, { alone: true, provenance: true });
+  if (!writtenCover(cover)) return null;
+  const update = coverUpdateMenuItem(doc, cover);
+  if (!update) return null;
+  const { pending, busy, refresh } = update.state();
+  const recipient = pending && nameOf(refresh.recipient);
+  const label = pending ? `Awaiting ${recipient}’s new cover` :
+    busy ? 'Requesting an update' : 'Update cover';
+  return { ...update, label, awaiting: pending || busy };
 }
 
-function activity(doc, target, context, existing = null) {
+function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {
+  if (pending || busy) {
+    const recipient = (pending && refresh?.recipient) || writer;
+    const name = recipient ? nameOf(recipient) : 'the writer';
+    return { label: `Asked ${name} to update this ${field}`, waiting: true };
+  }
+  const until = refresh?.completed_ms + 6000;
+  return until > Date.now() ? { label: 'Updated', until } : { label: 'Ask for update' };
+}
+
+function activity(doc, target, context, existing = null, header = null) {
   let request = refreshRequest(doc, target);
   if (!request) return null;
-  const isCover = target.type === 'cover';
-  if (!isCover && existing?.dataset.coverRefresh === request.key && activityUpdates.has(existing)) {
+  const { windowStatus } = context;
+  const isCover = target.type === 'cover', inWindow = Boolean(windowStatus);
+  if ((inWindow || !isCover) && existing?.dataset.coverRefresh === request.key && activityUpdates.has(existing)) {
     activityUpdates.get(existing)(target, context, request);
     return existing;
   }
   let drawn = null, windowTimer;
-  const host = doc.createElement('span'); host.className = isCover ? 'cover-refresh' : 'message-update'; host.dataset.coverRefresh = request.key;
+  // A new window starts without the prior notice. The request keeps its retry data.
+  let priorError = inWindow ? request.state().error : '';
+  // The title bar keeps a stable button in its Tab order, even while
+  // the corner swaps its button for a status or a legacy request link.
+  const host = header ? existing ?? doc.createElement('button') : doc.createElement('span');
+  host.className = header ? 'stack-tool' : isCover ? 'cover-refresh' : inWindow ? 'message-window-update-control' : 'message-update';
+  if (header) host.dataset.tool = 'update';
+  host.dataset.coverRefresh = request.key;
   const draw = () => {
-    const { refresh, pending, busy, error } = request.state();
-    if (!isCover) {
-      const state = JSON.stringify([refresh, pending, busy, error, context.topicId,
-        refresh && [context.nameOf(refresh.recipient), context.nameOf(refresh.by), context.nameOf(refresh.completed_by)]]);
-      if (state === drawn) return;
-      drawn = state;
+    const state = request.state();
+    const { refresh, pending, busy, error: requestError } = state;
+    if (!requestError) priorError = '';
+    const error = requestError === priorError ? '' : requestError;
+    const windowState = inWindow ? windowUpdateState(state, context.nameOf, context.writer, target.type) : null;
+    const legacy = !header && pending && Boolean(refresh.request_message_id), open = legacy ? '. Open the request' : '';
+    if (inWindow || !isCover) {
+      const snapshot = inWindow ? [windowState, error, legacy && refresh.request_message_id, context.topicId]
+        : [refresh, pending, busy, error, context.topicId,
+          refresh && [context.nameOf(refresh.recipient), context.nameOf(refresh.by), context.nameOf(refresh.completed_by)]];
+      const visible = JSON.stringify(snapshot);
+      if (visible === drawn) return;
+      drawn = visible;
     }
-    const legacy = pending && Boolean(refresh.request_message_id), open = legacy ? '. Open the request' : '';
     const label = pending ? (isCover ? (target.first ? `Asked ${context.nameOf(refresh.recipient)} to write a cover${open}` : `Awaiting ${context.nameOf(refresh.recipient)}’s new cover${open}`)
       : `Asked ${context.nameOf(refresh.recipient)} to update this message${open}`)
       : busy ? 'Requesting an update' : target.first ? 'Ask for a cover' : 'Ask the writer to refresh this cover';
-    const control = legacy ? requestLink(doc, context.topicId, refresh.request_message_id)
-      : doc.createElement(pending ? 'span' : 'button');
-    control.className = isCover ? 'cover-refresh-glyph' : 'message-update-activity';
-    control.title = label; control.setAttribute('aria-label', label); control.dataset.pending = String(pending || busy);
-    if (context.windowHeader) {
-      const { words, label, until } = windowUpdateState({ refresh: pending ? refresh : null, pending, busy });
-      control.textContent = words || '↻';
-      control.title = legacy ? `${label}. Open the request` : label;
-      control.setAttribute('aria-label', control.title);
+    const control = header ? host : legacy ? requestLink(doc, context.topicId, refresh.request_message_id)
+      : doc.createElement(pending && !inWindow ? 'span' : 'button');
+    if (!header) control.className = isCover ? 'cover-refresh-glyph' : inWindow ? 'message-window-update' : 'message-update-activity';
+    const name = windowState ? windowState.label + open : label;
+    const sameGlyph = header && control.getAttribute('aria-label') === name;
+    if (!sameGlyph) control.setAttribute('aria-label', name);
+    control.dataset.pending = String(pending || busy);
+    if (windowState) {
+      const { waiting, until } = windowState;
+      if (waiting) {
+        const dots = waitingDots(doc, name);
+        dots.setAttribute('role', 'status');
+        control.append(dots);
+      } else control.textContent = '↻';
       doc.defaultView.clearTimeout(windowTimer);
-      if (until && pending) windowTimer = doc.defaultView.setTimeout(() => {
-        if (host.isConnected) draw();
+      if (until) windowTimer = doc.defaultView.setTimeout(() => {
+        if (host.isConnected) { draw(); runtime()?.paintWindowUpdate?.(); }
       }, until - Date.now() + 1);
-    } else control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
-    if (!pending) {
-      control.type = 'button'; control.setAttribute('aria-disabled', String(busy));
-      control.onclick = async event => { event.stopPropagation(); await request.send(); };
+    } else if (!sameGlyph) {
+      const icon = pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17);
+      if (header) control.replaceChildren(icon);
+      else control.append(icon);
     }
-    const status = doc.createElement('span'); status.className = 'cover-refresh-status'; status.setAttribute('role', 'status'); status.textContent = error;
+    if (header || (!legacy && (!pending || inWindow))) {
+      control.type = 'button';
+      const disabled = pending || busy || Boolean(windowState?.until);
+      control.setAttribute('aria-disabled', String(disabled));
+      control.onclick = async event => {
+        event.stopPropagation();
+        if (!disabled) await request.send();
+      };
+    }
+    if (header) {
+      // Keep keyboard focus on the waiting dots. The click guard above
+      // enforces aria-disabled for pointer and keyboard activations.
+      header.showError(error);
+      return;
+    }
+    const status = windowStatus ?? activityStatus(doc);
+    const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;
+    if (status.textContent !== statusText) status.textContent = statusText;
     const focused = host.contains(doc.activeElement);
-    const line = !isCover ? refreshLine(doc, target, context) : null;
-    host.hidden = !isCover && !(pending || busy || error || refresh?.request_id);
-    host.replaceChildren(...(isCover || pending || busy ? [control] : []), status, ...(line ? [line] : []));
+    if (inWindow) {
+      host.replaceChildren(control);
+    } else {
+      const line = !isCover ? refreshLine(doc, target, context) : null;
+      host.hidden = !isCover && !(pending || busy || error || refresh?.request_id);
+      host.replaceChildren(...(isCover || pending || busy ? [control] : []), status, ...(line ? [line] : []));
+    }
     if (focused && !host.hidden && control.isConnected) control.focus({ preventScroll: true });
   };
   activityUpdates.set(host, (nextTarget, nextContext, nextRequest) => {
@@ -211,20 +308,39 @@ function activity(doc, target, context, existing = null) {
   painters.set(host, draw); draw(); return host;
 }
 
-export function refreshControl(doc, cover, context) {
-  return activity(doc, coverTarget(cover), context);
+function activityStatus(doc) {
+  const status = doc.createElement('span');
+  status.className = 'cover-refresh-status';
+  status.setAttribute('role', 'status');
+  return status;
 }
-// The header and all dossier menus use this same admission and request owner.
+
+export function coverRefreshTool(doc, cover, first, context, existing, showError) {
+  const target = cover ? coverTarget(cover) : first;
+  return target && activity(doc, target, context, existing, { showError });
+}
+
+export function coverRequestError(doc) {
+  const status = activityStatus(doc);
+  status.classList.add(requestLineClass);
+  return status;
+}
+
+export function refreshControl(doc, cover, context, existing) {
+  return activity(doc, coverTarget(cover), { ...context, writer: cover.writer ?? cover.by }, existing);
+}
+
+export function messageWindowUpdate(doc, item, context, existing) {
+  if (!mayAskForUpdate(item, context.viewer)) return null;
+  return activity(doc, messageTarget(item), { ...context, writer: item.author_id ?? item.author }, existing);
+}
+// The request line and dossier menus share the first-cover request owner.
 export function firstCoverTarget(stack) {
   const cover = stackCover(stack, { alone: true });
   if (stack.id !== stack.dossier || writtenCover(cover)) return null;
   const acts = stack.head.acts ?? {};
   return { type: 'cover', first: true, id: stack.id, revision: cover?.revision ?? acts.cover_revision ?? 0,
     refresh: cover?.refresh ?? acts.cover_refresh, refresh_revision: cover?.refresh_revision ?? acts.cover_refresh_revision ?? 0 };
-}
-export function firstCoverControl(doc, stack, context) {
-  const target = firstCoverTarget(stack);
-  return target ? activity(doc, target, context) : null;
 }
 export function firstCoverMenuItem(doc, stack) {
   const target = firstCoverTarget(stack), request = target && refreshRequest(doc, target);
@@ -233,13 +349,16 @@ export function firstCoverMenuItem(doc, stack) {
   if (pending && refresh.request_id) return null;
   return pending ? { label: 'Open the cover request', glyph: 'link',
     act: () => requestLink(doc, stack.head.topic_id, refresh.request_message_id, 'Open the cover request').click() }
-    : { label: 'Ask for a cover', glyph: 'coverplus', act: () => request.send() };
+    : { label: 'Ask for a cover', glyph: 'coverplus', act: request.send, state: request.state };
 }
 const refreshGlyph = 'refresh';
 export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
-  return request ? { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state } : null;
+  return request ? {
+    label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state,
+    windowState: state => windowUpdateState(state, context.nameOf, item.author_id ?? item.author),
+  } : null;
 }
 export function messageUpdateActivity(doc, item, context, existing = null) {
   if (!mayAskForUpdate(item, context.viewer) && !item.acts?.message_refresh?.request_id) return null;

@@ -1,5 +1,5 @@
-// The Reader's edit mode (docs/message-edit.md): in place of the message's
-// words, a field holding them, with Save (⌘Return) and Cancel under it. The
+// The card edits rendered words and the Reader edits their Markdown.
+// Both fields use one message session and save path (docs/message-edit.md). The
 // reply beside it is left as it is. What the field says and which controls
 // it offers follow the writing's state (message-edit-writing.mjs):
 // - editing: the words, saved in Core as the edit's draft as they are written
@@ -17,6 +17,12 @@
 //   take an edit of this message from this person now;
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
+import { afterPaint } from './after-paint.mjs';
+import { revealSelection } from './reveal.mjs';
+import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
+import { renderedInput } from './rendered-input.mjs';
+import { WritingInput } from './writing-input.mjs';
+import { MentionPick } from './mention-pick.mjs';
 import { ENDED } from './message-edit-writing.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
 import { paintImageRows } from './image-rows.mjs';
@@ -43,8 +49,22 @@ export function messageEditPoint(words, x, y) {
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
 }
 
+// Only the active card owns the gesture. The Reader's reply pane and
+// divider are independent of the message being edited.
+export function messageEditSurface(field, target) {
+  if (!field || field.contains(target)) return false;
+  const card = field.closest('.message-card, #reader');
+  if (!card || target.closest('.message-card, #reader') !== card) return false;
+  if (card.id === 'reader' && !target.closest('.reader-header, #message-edit') &&
+      !target.classList.contains('reading-pane')) return false;
+  const control = target.closest('a, button, input, select, textarea, label, summary, img, [contenteditable], [tabindex], ' +
+    '[role=button], [role=link], [role=menu], [role=listbox], .chip, .card-image, .image-choice, .card-reply-composer');
+  // The card itself is a keyboard stop with role=button.
+  return !control || control === card;
+}
+
 export function focusMessageEdit(field, point = null) {
-  const normalized = text => text.replace(/\r\n?/g, '\n');
+  const normalized = text => field.applySourceEdit ? text : text.replace(/\r\n?/g, '\n');
   const text = typeof point?.text === 'string' ? normalized(point.text) : null;
   const at = text !== null && Number.isSafeInteger(point.offset) && field.value.startsWith(text)
     ? normalized(point.text.slice(0, point.offset)).length : field.value.length;
@@ -75,15 +95,58 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, words, cancel = () => writing.cancel(), beforeSave = () => {}, done = () => {}, doc = globalThis.document }) {
-    Object.assign(this, { host, writing, done, doc });
+  constructor({ host, writing, words, cardMembers, nameOf = id => id, cancel = () => writing.cancel(), beforeSave = () => {}, done = () => {}, doc = globalThis.document }) {
+    Object.assign(this, { host, writing, nameOf, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
-    this.field = node('textarea', 'message-edit-field');
-    this.field.id = 'message-edit-field';
-    this.field.rows = 1;
+    // Only the card supplies a live roster. Its WritingInput handles keys,
+    // while MessageEditWriting remains the sole draft and session owner.
+    if (cardMembers) {
+      const field = this.field = renderedInput(node('div', 'message-edit-field'), { body: writing.value });
+      field.id = 'card-edit-field';
+      this.body = node('div', 'message-edit-body');
+      this.body.append(field);
+      Object.assign(this, new RenderedTools({field, node, control, doc}));
+      const input = new WritingInput({ field });
+      this.mentions = new MentionPick({ field, members: cardMembers,
+        admits: () => !input.readOnly(), insert: text => input.insertText(text) });
+      field.addEventListener('keydown', event => {
+        if (!event.defaultPrevented && !field.composing) input.writingKey(event);
+      });
+      // A rendered replacement can leave the caret offscreen. Wait for
+      // the feed's resize observers to settle before scrolling the range.
+      const reveal = () => {
+        if (!doc.defaultView) return;
+        this.cancelReveal ??= afterPaint(doc.defaultView, () => {
+          this.cancelReveal = null;
+          const selection = doc.getSelection();
+          if (doc.activeElement !== field || field.composing || !selection?.isCollapsed ||
+              !field.contains(selection.focusNode)) return;
+          const range = selection.getRangeAt(0);
+          let rect = range.getBoundingClientRect();
+          if (!rect.height) {
+            // A boundary after the last link, rule or fence has no next
+            // child. Reveal just the adjacent edge, even for a tall block.
+            const { startContainer: parent, startOffset: at } = range;
+            const next = parent.childNodes[at];
+            const edge = (next ?? parent.lastChild ?? parent).getBoundingClientRect?.();
+            if (!edge?.height) return;
+            const height = Math.min(edge.height, parseFloat(doc.defaultView.getComputedStyle(field).lineHeight) || 1);
+            rect = new doc.defaultView.DOMRect(edge.left, next ? edge.top : edge.bottom - height, edge.width, height);
+          }
+          return () => revealSelection(field, { selectionRect: rect, margin: 0,
+            bottomGap: 8, viewport: doc.defaultView.visualViewport });
+        });
+      };
+      field.addEventListener('input', () => { this.mentions.update(); reveal(); });
+      field.addEventListener('select', () => { if (this.mentions.open) this.mentions.update(); reveal(); });
+    } else {
+      this.field = node('textarea', 'message-edit-field');
+      this.field.id = 'message-edit-field';
+      this.field.rows = 1;
+      this.field.value = writing.value;
+    }
     this.field.setAttribute('aria-label', 'Your message');
-    this.field.value = writing.value;
     if (words && doc.defaultView) {
       const style = doc.defaultView.getComputedStyle(words);
       for (const key of ['fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'fontStretch', 'fontFeatureSettings',
@@ -94,12 +157,18 @@ export class MessageEdit {
     this.field.addEventListener('input', () => { writing.edit(this.field.value); writing.touch(); });
     // A touch of the field renews Core's hold on the message (message-edit-writing.mjs, touch).
     for (const name of ['keydown', 'focus', 'pointerdown']) this.field.addEventListener(name, () => writing.touch());
+    this.askLine = node('div', 'message-edit-asks');
+    this.askWords = node('span');
+    this.askWords.setAttribute('role', 'status');
+    this.askChoice = control("Don't ask", 'toggle-ask');
+    this.askChoice.onclick = () => writing.toggleAsk();
+    this.askLine.append(this.askWords, this.askChoice);
     this.conflictBox = node('div', 'message-edit-conflict');
     this.conflictBox.setAttribute('role', 'group');
     this.conflictBox.setAttribute('aria-label', SAY.conflict);
     this.savedWords = node('pre', 'message-edit-saved');
     this.mine = control('Save mine', 'mine'); this.useSaved = control('Use saved', 'saved');
-    this.mine.title = 'Save your words over the newer revision'; this.useSaved.title = 'Let your words go and keep the saved message';
+
     this.mine.onclick = () => { beforeSave(this.field); return writing.resolve(true); };
     this.useSaved.onclick = () => writing.resolve(false);
     this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
@@ -109,31 +178,42 @@ export class MessageEdit {
     this.retry = control('Try again', 'retry');
     this.retry.onclick = () => { beforeSave(this.field); return writing.retry(); };
     this.here = control('Edit here', 'here', 'quiet');
-    this.here.title = 'Take the edit back to this device';
     this.here.onclick = () => writing.retake();
-    this.cancel = control('Esc Cancel', 'cancel');
+    this.cancel = control(cardMembers ? 'Cancel' : 'Esc Cancel', 'cancel');
     this.cancel.setAttribute('aria-label', 'Cancel');
-    this.cancel.title = 'Cancel the edit: the message stays as it was';
     this.cancel.onclick = cancel;
-    this.save = control('⌘↵ Save', 'save');
-    this.save.setAttribute('aria-label', 'Save the edit');
-    this.save.title = 'Save the edit (⌘ Return)';
+    this.save = control(cardMembers ? 'Done' : '⌘↵ Save', 'save');
+    if (cardMembers) this.save.append(node('span', 'message-edit-shortcut', ' ⌘↵'));
+    this.save.setAttribute('aria-label', cardMembers ? 'Done' : 'Save the edit');
+    if (cardMembers) this.save.setAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter');
     this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
     const feedback = node('div', 'message-edit-feedback');
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');
+    if (cardMembers) {
+      const hint = node('span', 'message-edit-hint');
+      hint.append(node('kbd', '', 'esc'), ' cancel');
+      actions.append(hint);
+    }
     actions.append(this.cancel, this.save);
     this.bar = node('div', 'message-edit-bar');
     this.bar.append(feedback, actions);
     if (writing.images) {
       this.chips = node('div', 'attachments image-strip message-edit-attachments');
-      this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)));
+      this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)), true);
       listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
     }
-    host.replaceChildren(this.field, ...(this.chips ? [this.chips] : []), this.conflictBox, this.bar);
+    host.replaceChildren(...(this.tools ? [this.toolbar, this.body] : [this.field]),
+      ...(this.chips ? [this.chips] : []), this.askLine, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
     this.paint();
+  }
+  dispose() {
+    this.cancelReveal?.();
+    this.marks?.dispose();
+    this.mentions?.dispose();
+    this.field.dispose?.();
   }
   paint() {
     const w = this.writing, state = w.state;
@@ -146,6 +226,11 @@ export class MessageEdit {
       if (this.doc.activeElement === this.field) this.field.setSelectionRange?.(w.value.length, w.value.length);
     }
     this.field.readOnly = state === 'saving' || w.readOnly || Boolean(w.pending);
+    if (this.tools) {
+      if (this.field.readOnly) this.mentions.close();
+      paintRenderedTools(this.field, this);
+    }
+    this.paintAsks();
     this.conflictBox.hidden = state !== 'conflict';
     if (state === 'conflict') {
       this.savedWords.textContent = w.conflict?.body ?? 'The saved words could not be read. Use saved shows them.';
@@ -164,15 +249,16 @@ export class MessageEdit {
       : w.images?.notice || w.images?.block || (state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : SAY.draft);
     const showDraft = status === SAY.draft;
     this.bar.toggleAttribute('data-draft-label', showDraft);
-    if (showDraft) {
+    if (this.tools && (showDraft || status === SAY.confirmed)) {
+      const label = 'Editing in place · saved as you type';
+      if (this.status.textContent !== label) this.status.textContent = label;
+    } else if (showDraft) {
       if (this.status.textContent !== SAY.draft) {
         this.status.textContent = '';
         this.status.replaceChildren('Editing ', this.draftDetail);
       }
-      this.status.title = SAY.draft;
     } else {
       if (this.status.textContent !== status) this.status.textContent = status;
-      this.status.removeAttribute('title');
     }
     this.status.dataset.state = w.elsewhere && state === 'editing' ? 'elsewhere' : state;
     // Save is the one way to send: off while sending, while the words are
@@ -183,6 +269,32 @@ export class MessageEdit {
     if (this.chips && w.images.uploads) this.paintImages();
     this.cancel.disabled = state === 'saving' || w.over;
     this.host.dataset.state = this.status.dataset.state;
+  }
+
+  paintAsks() {
+    const w = this.writing, agents = w.newAgents;
+    this.askLine.hidden = !agents.length;
+    if (this.askLine.hidden) return;
+    const { whisper, private_to } = w.message;
+    this.askChoice.hidden = Boolean(whisper);
+    this.askChoice.disabled = this.field.readOnly || w.over;
+    const label = w.doNotAsk ? 'Ask' : "Don't ask";
+    if (this.askChoice.textContent !== label) this.askChoice.textContent = label;
+    const names = agents.map(({ id, name }) => name || this.nameOf(id));
+    const shown = names.length > 3 ? names.slice(0, 2) : names;
+    const recipient = whisper ? this.nameOf(private_to) : null;
+    const key = JSON.stringify([names, recipient, w.doNotAsk]);
+    if (key === this.askWords.dataset.paint) return;
+    this.askWords.dataset.paint = key;
+    const bold = name => { const el = this.doc.createElement('strong'); el.textContent = name; return el; };
+    const words = shown.flatMap((name, i) => i === 0 ? [bold(name)]
+      : [i === shown.length - 1 && names.length <= 3 ? ' and ' : ', ', bold(name)]);
+    if (names.length > 3) words.push(` and ${names.length - 2} more`);
+    if (whisper) {
+      this.askWords.replaceChildren(...words, " won't see this. A whisper stays between you and ", bold(recipient), '.');
+    } else {
+      this.askWords.replaceChildren(w.doNotAsk ? "Saving won't ask " : 'Saving also asks ', ...words, '.');
+    }
   }
 
   paintImages() {

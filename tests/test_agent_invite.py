@@ -99,6 +99,25 @@ class Core(InviteCase):
         self.assertEqual(set(catalog['resolved_roles']), {'build', 'preview', 'audit'})
         self.assertNotIn('history', catalog)
 
+    def test_inviting_an_agent_fills_a_vacancy_but_returning_an_invitation_does_not(self):
+        target = {"workspace_id": "w1"}
+
+        def clear():
+            result = self.command("workspace.coordinator_set", {"actor_id": None}, target, {"workspace_revision": self.version()})
+            self.assertEqual(result["status"], "committed", result)
+
+        clear()
+        first = self.store.command("owner", self.envelope())
+        self.assertEqual(first["status"], "committed", first)
+        self.assertEqual(self.store.view("owner", "conversation", target)["conversation"]["coordinator"]["actor_id"],
+                         first["result"]["agent"]["id"])
+        clear()
+        before = self.version()
+        again = self.store.command("owner", self.envelope())
+        self.assertEqual(again["result"]["agent"], first["result"]["agent"])
+        self.assertEqual(self.version(), before)
+        self.assertIsNone(self.store.view("owner", "conversation", target)["conversation"]["coordinator"])
+
     def test_the_owner_invites_an_agent_who_is_registered_and_on_the_team_in_one_act(self):
         before = self.version()
         receipt = self.store.command("owner", self.envelope("Release  scribe ", harness="codex"))
@@ -291,6 +310,8 @@ class SignIn(InviteCase):
         self.assertEqual((profile.actor_id, profile.instance_id, profile.db_path), ("release-scribe", "test-instance", self.path.resolve()))
         self.assertEqual(profile.store().view("release-scribe", "capabilities", {})["actor_kind"], "agent")
         words = self.sign_in(receipt)["prompt"]
+        self.assertIn("When you need an answer from a person, ask one question and give two to four choices "
+                      "and a default. They can always press Other… and write their own.", words)
         root = Path(__file__).resolve().parents[1]
         for said in ("You are Release scribe", "You run in Claude Code.", "Your Theseus ID is release-scribe; people address you as @release-scribe.",
                      "the outcome “Isolated test”", "Your sign-in file is %s." % path,

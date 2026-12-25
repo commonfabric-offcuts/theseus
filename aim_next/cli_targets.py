@@ -34,6 +34,8 @@ def register(verb):
     asking.add_argument("--ask")
     asking.add_argument("--ask-in", dest="ask_in", metavar="TOPIC")
     target.add_argument("--ask-wait", help="literal ask_wait JSON for --ask-in")
+    target.add_argument("--long", metavar="REASON", help="length exception for the Ask sent by --ask-in")
+    target.add_argument("--no-tldr", metavar="REASON", help="summary exception for the Ask sent by --ask-in")
     target.add_argument("text")
     settle = verb("target-settle")
     settle.add_argument("outcome")
@@ -136,13 +138,19 @@ class TargetVerbs:
                     args["ask"]["ask_wait"] = json.loads(options.ask_wait)
                 except (ValueError, TypeError):
                     self.refuse("INVALID_ARGUMENT", "--ask-wait needs a JSON object; nothing was sent")
+            if options.no_tldr is not None:
+                args["ask"]["no_tldr"] = options.no_tldr
+            if options.long is not None:
+                args["ask"]["long_reason"] = options.long
         if options.ask_wait is not None and not options.ask_in:
             self.refuse("INVALID_ARGUMENT", "--ask-wait goes with --ask-in; nothing was sent")
+        if options.long is not None and not options.ask_in:
+            self.refuse("INVALID_ARGUMENT", "--long requires --ask-in")
+        if options.no_tldr is not None and not options.ask_in:
+            self.refuse("INVALID_ARGUMENT", "--no-tldr goes with --ask-in; nothing was sent")
         result = self.command("target.propose", {"workspace_id": options.outcome}, args,
                               {"target_revision": current["relevant_versions"]["checks"]})
         self.out.plain("target revision %d %s" % (result["revision"], "is current" if result["current"] else "waits on the owner"))
-        if options.ask_in and result.get("ask_message_id"):
-            self.choice_advisory(args["ask"]["body"], args["ask"].get("ask_wait"))
 
     def do_target_settle(self):
         options = self.options

@@ -55,6 +55,23 @@ class QuestionResolution932(fixtures.ReaderCase):
         for mid in [first, second, third]:
             self.assertEqual(self.question(mid)["state"], "waiting")
 
+    def test_exchange_waits_keep_their_cover_and_return_to_for_you(self):
+        first = self.ask()
+        second = self.ask(reply_to=first, exchange="crew-week")
+        third = self.ask(reply_to=first, exchange="paint-color")
+        cover = self.store.view("owner", "dossier_cover", {"message_id": first})["cover"]
+        self.assertEqual({wait["ask_id"] for wait in cover["waiting"]}, {first, second, third})
+        for ask in (third, second, first):
+            cards = self.store.view("owner", "for_you", {})["items"]
+            self.assertEqual(next(card["wait"]["ask_id"] for card in cards if card["root_id"] == first), ask)
+            self.committed(self.resolve(ask))
+
+    def test_unlabeled_replacement_reports_the_older_sequence_and_null_label(self):
+        first = self.ask(return_receipt=True)
+        replacement = self.ask(reply_to=first["message_id"], return_receipt=True)
+        self.assertEqual(replacement["replaced_questions"],
+                         [{"message_id": first["message_id"], "seq": first["seq"], "label": None}])
+
     def test_resolve_authority_retry_and_atomic_wait_removal_without_words(self):
         ask = self.ask(actor="agent-b", asked=["owner"], go_ahead=True)
         before = self.sql("SELECT * FROM messages"), self.sql("SELECT * FROM deliveries")
@@ -143,8 +160,14 @@ class QuestionResolution932(fixtures.ReaderCase):
     def test_legacy_source_linked_manual_cover_is_cleared_with_its_question(self):
         ask = self.ask(actor='owner', asked=['agent-a'])
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})
-        self.committed(self.command('stack.cover', {'nature': 'Question', 'waiting': [{'text': 'Legacy question?', 'default': 'Wait', 'message_id': ask}]},
+        self.committed(self.command('stack.cover', {'nature': 'Question', 'waiting': [{'text': 'Legacy question?', 'default': 'Wait'}]},
             target={'message_id': ask}, expected={'cover_revision': cover['cover_revision']}))
+        # New writes refuse a link to the owner's own question. Restore the old
+        # source in this temporary record before exercising resolution.
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.waiting[0].message_id',?) "
+                 "WHERE message_id=? AND kind='cover' AND revision=?", (ask, ask, cover['cover_revision'] + 1))
+        linked = self.store.view('owner', 'dossier_cover', {'message_id': ask})['cover']
+        self.assertEqual(linked['waiting'][0]['message_id'], ask)
         self.committed(self.resolve(ask, 'owner'))
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})['cover']
         self.assertFalse((cover or {}).get('waiting'))

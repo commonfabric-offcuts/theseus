@@ -1,10 +1,32 @@
 from __future__ import annotations
 
 from .contract import LIMITS, Refusal, _identifier, _json, _page_size
+from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS, LINKED_CHANGE_READABLE
+
+
+_CHANGE_PAGE = (
+    "SELECT c.seq,c.resource_kind,{key} AS resource_id,c.version FROM changes c "
+    "WHERE c.scope_kind=:scope_kind AND c.scope_id=:scope_id AND c.seq>:after AND c.seq<=:upper "
+    "ORDER BY c.seq LIMIT :limit"
+)
+_SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id")
+_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(
+    key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) AND ({LINKED_CHANGE_READABLE}) THEN "
+        f"CASE WHEN c.resource_kind='linked_knowledge' THEN json_extract(c.resource_id,'$[1]') "
+        f"ELSE {DISPUTE_KEY} END END")
+
 
 
 _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
                   "actor_id", "scope", "after_seq"}
+
+
+def latest_workspace_resource_change(db, workspace_id, kind, resource_id):
+    return db.execute(
+        "SELECT seq,version FROM changes INDEXED BY source_cover_changes "
+        "WHERE scope_kind='workspace' AND scope_id=? AND resource_kind=? AND resource_id=? "
+        "ORDER BY seq DESC LIMIT 1", (workspace_id, kind, resource_id),
+    ).fetchone()
 
 
 def _scope(value):
@@ -46,7 +68,7 @@ def _cursor(value):
 
 
 class Changes:
-    def _change_access(self, db, actor, scope):
+    def _change_access(self, db, actor, scope, *, topic_knowledge=False):
         """The scope's versions, and the scopes its keys are read from: a topic's own,
         and its outcome's record keys (Store._outcome_change)."""
         if scope["kind"] == "actor":
@@ -55,23 +77,31 @@ class Changes:
             return {}, [scope, {"kind": "directory", "id": self.instance_id}]
         if scope["kind"] == "topic":
             record = self._topic(db, actor, scope["id"])
-            return {"topic": record["version"]}, [scope, {"kind": "outcome", "id": record["workspace_id"]}]
+            sources = [scope, {"kind": "outcome", "id": record["workspace_id"]}]
+            if topic_knowledge and (record["owner_id"] == actor or db.execute(
+                    "SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
+                    (record["workspace_id"], actor)).fetchone()):
+                sources.append({"kind": "topic_knowledge", "id": scope["id"]})
+            return {"topic": record["version"]}, sources
         record = self._workspace(db, actor, scope["id"])
         return {"workspace": record["version"]}, [scope]
 
     def _view_changes(self, db, actor, args):
         if "windows" in args:
             return self._page_change_windows(db, actor, args)
-        if set(args) - {"scope", "cursor", "limit"}:
+        if set(args) - {"scope", "cursor", "limit", "topic_knowledge"}:
             raise Refusal("INVALID_ARGUMENT", "Use one exact scope or a bounded set of windows")
         scope, limit = _scope(args.get("scope")), _page_size(args)
+        topic_knowledge = args.get("topic_knowledge", False)
+        if type(topic_knowledge) is not bool or (topic_knowledge and scope["kind"] != "topic"):
+            raise Refusal("INVALID_ARGUMENT", "Knowledge signals need one exact topic scope")
         cursor = _cursor(args["cursor"]) if "cursor" in args else None
         identity = dict(v=1, instance_id=self.instance_id, actor_id=actor, scope=scope,
                         authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
         if cursor is not None and any(cursor[key] != value for key, value in identity.items()):
             raise Refusal("RESYNC_REQUIRED", "Changes cursor belongs to another actor, scope or authority; explicitly reload this scope")
         # Every continuation rechecks current access. A cursor never grants it.
-        versions, sources = self._change_access(db, actor, scope)
+        versions, sources = self._change_access(db, actor, scope, topic_knowledge=topic_knowledge and cursor is not None)
         # The global right edge is constant work even for an empty scope.
         # AUTOINCREMENT and transaction-local _change writes prevent seq reuse
         # or publication after an already observed committed upper boundary.
@@ -86,8 +116,9 @@ class Changes:
         if cursor is not None and cursor["kind"] == "continuation":
             versions = dict(cursor["covered_versions"])
 
-        def response(items, more=False):
-            continuation = (dict(identity, kind="continuation", after_seq=items[-1]["seq"],
+        def response(items, after=None):
+            more = after is not None
+            continuation = (dict(identity, kind="continuation", after_seq=after,
                                  through_seq=upper, covered_versions=versions) if more else None)
             return {"instance_id": self.instance_id, "scope": scope, "baseline": cursor is None,
                     "items": list(items), "has_more": more, "continuation": continuation,
@@ -99,20 +130,25 @@ class Changes:
         # No retention/pruning exists. Global gaps and a zero/old position are
         # valid; a future pruning feature must persist an explicit history floor.
         # Each source is read in its own index range, so a page still reads at most
-        # limit + 1 keys from each; the first limit + 1 of them all are a page's.
+        # limit + 1 keys from each. Knowledge's range requires outcome membership.
+        # Project denied actor keys as NULL inside the bounded raw page.
+        # Advance through them without returning their identities.
         rows = sorted((row for source in sources for row in db.execute(
-            "SELECT seq,resource_kind,resource_id,version FROM changes WHERE scope_kind=? AND scope_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
-            (source["kind"], source["id"], cursor["after_seq"], upper, limit + 1)).fetchall()), key=lambda row: row["seq"])[:limit + 1]
-        items = []
-        for row in rows[:limit]:
-            items.append(dict(row))
-            candidate = response(items, len(rows) > len(items))
-            if len(_json(candidate).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
-                items.pop()
-                if not items:
-                    raise Refusal("VIEW_TOO_LARGE", "A change key cannot fit in the bounded response")
-                return response(items, True)
-        return response(items, len(rows) > len(items))
+            _ACTOR_CHANGE_PAGE if source["kind"] == "actor" else _SCOPE_CHANGE_PAGE,
+            {"scope_kind": source["kind"], "scope_id": source["id"], "after": cursor["after_seq"],
+             "upper": upper, "limit": limit + 1, "actor": actor}).fetchall()), key=lambda row: row["seq"])[:limit + 1]
+        items, consumed = [], cursor["after_seq"]
+        for index, row in enumerate(rows[:limit]):
+            if row["resource_id"] is not None:
+                items.append(dict(row))
+                candidate = response(items, row["seq"] if index + 1 < len(rows) else None)
+                if len(_json(candidate).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                    items.pop()
+                    if not items:
+                        raise Refusal("VIEW_TOO_LARGE", "A change key cannot fit in the bounded response")
+                    return response(items, consumed)
+            consumed = row["seq"]
+        return response(items, consumed if len(rows) > limit else None)
 
     def _page_change_windows(self, db, actor, args):
         """One snapshot of explicitly named canonical scopes, with changed rail rows.
@@ -144,7 +180,7 @@ class Changes:
             affected = set()
             if deliveries:
                 for row in db.execute('SELECT d.topic_id,EXISTS(SELECT 1 FROM delivery_reasons r WHERE r.delivery_id=d.id '
-                                      "AND r.reason!='subscription') AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
+                                      "AND r.reason NOT IN ('subscription','dossier')) AS direct FROM deliveries d WHERE d.recipient_id=? AND d.id IN (%s)"
                                       % ','.join('?'*len(deliveries)), (actor,)+tuple(deliveries)):
                     affected.add(row['topic_id'])
                     answer['attention_changed'] |= bool(row['direct'])
@@ -164,6 +200,7 @@ class Changes:
                                                  unread=sum(row[0] for row in totals.values()),
                                                  addressed=sum(row[1] for row in totals.values()))
             if changed:
+                from .contract import topic_management_roles
                 from .store import _TOPIC_SUMMARY
                 # The IDs came only from authorized workspace scopes, but a
                 # projection still checks current topic access before reading.
@@ -173,7 +210,8 @@ class Changes:
                                   'WHERE t.id IN (%s)' % ','.join('?'*len(changed)), tuple(sorted(changed))).fetchall()
                 workspaces = sorted({row['workspace_id'] for row in rows})
                 builds = set().union(*(self._build_topics(db, ident) for ident in workspaces))
-                answer['topics'] = self._topic_items(db, actor, rows, builds)
+                roles = topic_management_roles(db, actor, workspaces)
+                answer['topics'] = self._topic_items(db, actor, rows, builds, roles)
                 answer['counts'] = self._view_workspace_counts(db, actor, {'workspace_ids':workspaces})['items'] if workspaces else []
         if len(_json(answer).encode('utf-8')) > LIMITS['summary_utf8_bytes']:
             raise Refusal('VIEW_TOO_LARGE', 'These change windows and rows exceed the bounded page; retain their cursors')

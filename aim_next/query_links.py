@@ -22,14 +22,28 @@ def query_link(params):
 _ESCAPE = re.compile(r"\\([" + re.escape(punctuation) + r"])")
 _RUN = re.compile(r"`+")
 _SCHEME = re.compile(r"https?://", re.IGNORECASE)
+# A root query starts with /?, a parameter assignment or a known route flag.
+_QUERY_START = re.compile(
+    r"/\?(?=[A-Za-z])|\?(?=[A-Za-z][\w.-]*=|(?:health|people|work-through)(?![\w-]))"
+)
 _ADDRESS_STOPS = frozenset("<>\"'`“”‘’…")
 _TRAILING = frozenset(".,;:!?*_~")
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 _REVISION = re.compile(r"[1-9][0-9]{0,17}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}\Z")
+_ID_TARGETS = {
+    "m": ("message", "messages"),
+    "t": ("topic", "topics"),
+    "n": ("page", "memory_items"),
+    "wiki": ("wiki", "knowledge_wikis"),
+    "kp": ("wiki_page", "knowledge_pages"),
+    "k": ("fact", "knowledge_facts"),
+}
+_ID_LINK = re.compile(r"([a-z]{1,4})-([0-9a-f]{8,32})")
 _TOPIC_ID = re.compile(r"t-[0-9a-f]{32}\Z")
 _CARD_ID = re.compile(r"c-[0-9a-f]{32}\Z")
-_SPELLING = "Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE or a link printed by aim-next note link PAGE."
+_SPELLING = ("Use ?topic=TOPIC, ?topic=TOPIC&message=MESSAGE, or a link printed by "
+             "aim-next link ID or aim-next note link PAGE.")
 _ORIGINS = ContextVar("query_link_origins", default=())
 _ORIGIN_KEY = "internal_link_origins"
 
@@ -67,7 +81,47 @@ def _bare_ends(line, start, escaped):
     return trimmed, end
 
 
-def _line_targets(line):
+def bare_address_spans(line):
+    """Bare HTTP(S) spans in a preview line after written links become labels."""
+    escaped = {match.start(1) for match in _ESCAPE.finditer(line)}
+    end = 0
+    for scheme in _SCHEME.finditer(line):
+        start = scheme.start()
+        if start < end or _word_before(line, start):
+            continue
+        stop, end = _bare_ends(line, start, escaped)
+        if _usable_web_target(line[start:stop]):
+            yield start, stop
+
+
+def bare_query_spans(line):
+    """Root-relative query spans, leaving surrounding punctuation in prose."""
+    escaped = {match.start(1) for match in _ESCAPE.finditer(line)}
+    end = 0
+    for match in _QUERY_START.finditer(line):
+        start = match.start()
+        if start < end or start in escaped or _word_before(line, start):
+            continue
+        stop, end = _bare_ends(line, start, escaped)
+        yield start, stop
+
+
+def _usable_web_target(target):
+    # The reader leaves malformed web links literal. Reuse the browser host
+    # rules without imposing a saved workspace link's path or length limits.
+    from .workspace_links import _host
+    try:
+        parts = urlsplit(target)
+        # Older urlsplit accepts signed ports and ignores junk after IPv6.
+        authority = parts.netloc.rpartition("@")[2]
+        if not re.fullmatch(r"(?:\[[0-9a-fA-F]*:[0-9a-fA-F:.]*\]|[^:\[\]]+)(?::[0-9]*)?", authority):
+            return False
+        return bool(_origin(parts) and _host(parts.hostname))
+    except ValueError:
+        return False
+
+
+def _line_targets(line, *, named_only=False):
     """Raw spans of named and bare links, skipping escapes and inline code."""
     ticks = {match.start(): match.end() for match in _RUN.finditer(line)}
     next_run, code_end = {}, {}
@@ -114,7 +168,8 @@ def _line_targets(line):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if (target.startswith(("?", "/?")) or _SCHEME.match(target)
+                    if (target.startswith(("?", "/?"))
+                            or (_SCHEME.match(target) and (not named_only or _usable_web_target(target)))
                             or (angled and target.lower().startswith(("/", "~", "file:")))):
                         named[opening] = (start, stop, angled, end)
                         last_link_end = end
@@ -131,13 +186,14 @@ def _line_targets(line):
             n = code_end[n] or ticks[n]
         elif line[n] in "hH" and _SCHEME.match(line, n) and not _word_before(line, n):
             stop, end = _bare_ends(line, n, escaped)
-            yield n, stop, False
+            if not named_only:
+                yield n, stop, False
             n = end
         else:
             n += 1
 
 
-def _written_targets(body):
+def _written_targets(body, *, named_only=False):
     """The raw destination spans outside fenced code blocks."""
     offset, fence = 0, None
     lines = body.splitlines(keepends=True)
@@ -150,11 +206,16 @@ def _written_targets(body):
             following = lines[index + 1].rstrip("\r\n") if index + 1 < len(lines) else ""
             marker = _fence_open(line, following)
             if marker is None:
-                for start, end, angled in _line_targets(line):
+                for start, end, angled in _line_targets(line, named_only=named_only):
                     yield offset + start, offset + end, angled
             else:
                 fence = marker or None
         offset += len(raw)
+
+
+def named_link_overhead(body):
+    """Code points hidden by named links, including [](), and <> when present."""
+    return sum(end - start + 4 + 2 * angled for start, end, angled in _written_targets(body, named_only=True))
 
 
 def _might_link(body, start):
@@ -197,8 +258,7 @@ def _internal_route(address, origins=()):
             for value in params.values():
                 _identifier(value)
             route = _route_target(params)
-            _check_fragment(parts.fragment, params)
-            return route
+            return _check_fragment(parts.fragment, params) or route
     except (ValueError, Refusal):
         pass
     raise _unopenable("The destination is not a complete Theseus link.")
@@ -214,6 +274,13 @@ def _route_target(params):
         return ("topic", topic, None, None)
     if topic and params.get("message") and keys <= {"topic", "message", "land"} and params.get("land", "only") in ("only", "dossier", "waiting"):
         return ("message", params["message"], ("topic", topic), None)
+    if topic and params.get("wiki"):
+        if keys == {"topic", "wiki"}:
+            return ("wiki", params["wiki"], ("topic", topic), None)
+        if keys in ({"topic", "wiki", "page"}, {"topic", "wiki", "wiki_page"}):
+            page = params.get("page", params.get("wiki_page"))
+            if page:
+                return ("wiki_page", page, (params["wiki"], topic), None)
     if params.get("page") and bool(topic) != bool(workspace) and keys <= {"topic" if topic else "workspace", "page", "revision"}:
         revision = params.get("revision")
         if revision is None or _REVISION.fullmatch(revision):
@@ -247,6 +314,8 @@ def _check_fragment(fragment, params):
         raise _unopenable("The link has an invalid menu action.")
     action, choice = menu["act"], menu.get("choice")
     keys = set(params)
+    if keys == {"topic"} and action == "wiki-fact" and choice:
+        return ("fact", _identifier(choice, "fact_id"), ("topic", params["topic"]), None)
     if keys == {"topic"} and action in ("topic-rename", "topic-settings", "topic-write") and choice is None:
         return
     if keys == {"workspace"} and action in ("onboarding", "outcome-rename") and choice is None:
@@ -315,7 +384,8 @@ class InternalLinks:
                 raise
         return self._topic(db, reader, self._named_link_topic(db, reader, ident, workspace))
 
-    def _link_destination(self, db, reader, kind, ident, scope=None, revision=None, *, workspace=None, allow_name=False):
+    def _link_destination(self, db, reader, kind, ident, scope=None, revision=None, *,
+                          workspace=None, allow_name=False, report_retired=False):
         if kind == "topic":
             topic = self._link_topic(db, reader, ident, workspace, allow_name)
             return query_link({"topic": topic["id"]}), topic["title"]
@@ -330,6 +400,22 @@ class InternalLinks:
                     raise Refusal("FORBIDDEN", "No readable image")
             name = self._act_value(db, ident, "name", "") or {}
             return query_link({"topic": topic["id"], "message": ident}), name.get("name") or "Message in " + topic["title"]
+        if kind == "fact":
+            fact = self._knowledge_fact(db, reader, ident)
+            topic = self._topic(db, reader, fact["topic_id"])
+            if scope and scope != ("topic", topic["id"]):
+                raise _unopenable("That fact is not in the named topic.")
+            link = query_link({"topic": topic["id"]}) + "#" + urlencode({"act": "wiki-fact", "choice": fact["id"]})
+            return link, fact["subject"]
+        if kind == "wiki":
+            wiki = self._wiki(db, reader, ident)
+            topic = self._topic(db, reader, wiki["topic_id"])
+            if scope and scope[1] != topic["id"]:
+                raise Refusal("FORBIDDEN", "No permission for this Wiki")
+            return query_link({"topic": topic["id"], "wiki": ident}), wiki["name"]
+        if kind == "wiki_page":
+            wiki = self._wiki_page_link_destination(db, reader, ident, scope, report_retired=report_retired)
+            return query_link({"topic": wiki["topic_id"], "wiki": wiki["id"], "page": ident}), wiki["page_name"]
         if kind == "page":
             page = self._memory_identity(db, reader, ident)
             actual_scope = (page["scope_kind"], page["scope_id"])
@@ -367,12 +453,53 @@ class InternalLinks:
             return query_link({kind: ident}), workspace["title"]
         return "?", "Outcomes"
 
+    def _view_id_links(self, db, actor, args):
+        targets = []
+        for ident in args["ids"]:
+            match = _ID_LINK.fullmatch(ident)
+            if not match or match[1] not in _ID_TARGETS:
+                raise Refusal("INVALID_ARGUMENT", "Give a Theseus ID with 8 to 32 lowercase hex digits")
+            targets.append((ident, *_ID_TARGETS[match[1]], len(match[2]) == 32))
+
+        items = []
+        for ident, kind, table, full in targets:
+            full_id = ident
+            if not full:
+                # The final ASCII hex digit always has a successor in SQLite's binary order.
+                upper = ident[:-1] + chr(ord(ident[-1]) + 1)
+                rows = db.execute(f"SELECT id FROM {table} WHERE id >= ? AND id < ? LIMIT 2",
+                                  (ident, upper)).fetchall()
+                # Count all matches before checking access, even if only one is readable.
+                if len(rows) != 1:
+                    continue
+                full_id = rows[0][0]
+                if not re.fullmatch(r"[0-9a-f]{32}", full_id.partition("-")[2]):
+                    continue
+            try:
+                link, title = self._link_destination(db, actor, kind, full_id)
+            except Refusal as error:
+                if error.code != "FORBIDDEN":
+                    raise
+                continue
+            items.append({"id": ident, "full_id": full_id, "kind": kind, "link": link, "title": title})
+        return {"instance_id": self.instance_id, "items": items}
+
     def _view_internal_link(self, db, actor, args):
         kind, ident, revision = args.get("kind"), _identifier(args.get("id")), args.get("revision")
-        if kind not in ("topic", "message", "page") or ("revision" in args and (
-                kind != "page" or type(revision) is not int or not 1 <= revision < 10**18)):
-            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, or Notebook page and an optional page revision")
-        link, title = self._link_destination(db, actor, kind, ident, revision=revision)
+        if kind not in ("topic", "message", "page", "wiki", "wiki_page", "fact"):
+            raise Refusal("INVALID_ARGUMENT", "Name a message, topic, Notebook page, Wiki, Wiki page, or fact")
+        if "revision" in args and (kind != "page" or type(revision) is not int or not 1 <= revision < 10**18):
+            raise Refusal("INVALID_ARGUMENT", "Only a Notebook page can take a revision")
+        location = {"topic_id", "wiki_id"} & args.keys()
+        scope = None
+        if location:
+            if kind == "wiki" and location == {"topic_id"}:
+                scope = ("topic", _identifier(args["topic_id"], "topic_id"))
+            elif kind == "wiki_page" and location == {"topic_id", "wiki_id"}:
+                scope = (_identifier(args["wiki_id"], "wiki_id"), _identifier(args["topic_id"], "topic_id"))
+            else:
+                raise Refusal("INVALID_ARGUMENT", "Give a topic for the Wiki or a topic and Wiki for the page")
+        link, title = self._link_destination(db, actor, kind, ident, scope, revision, report_retired=scope is not None)
         return {"instance_id": self.instance_id, "link": link, "title": title}
 
     def _checked_destination(self, db, writer, recipients, route, *, workspace=None, allow_name=False):
@@ -393,8 +520,6 @@ class InternalLinks:
         return link
 
     def _checked_message_words(self, db, writer, recipients, body, workspace, *, protected=0):
-        if not _might_link(body, protected):
-            return body
         recipients = tuple(sorted(set(recipients) - {writer}))
         checked, parts, previous = set(), [body[:protected]], protected
         origins = None
@@ -422,20 +547,26 @@ class InternalLinks:
         if not _might_link(body, protected):
             return body
         topic = self._topic(db, writer, message["topic_id"])
-        # An edit follows the original addressed and subscription deliveries.
-        # Subscriptions count while their reader still takes part in that epoch.
-        if message["private_to"] is not None:
-            recipients = (message["private_to"],)
-        else:
-            recipients = [row[0] for row in db.execute(
-                "SELECT DISTINCT d.recipient_id FROM deliveries d INDEXED BY ordinary_message_delivery "
-                "JOIN actors a ON a.id=d.recipient_id AND a.enabled=1 "
-                "JOIN delivery_reasons r ON r.delivery_id=d.id "
-                "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
-                "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
-                "(r.reason='addressed' OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
-                (message["id"],),
-            )]
+        recipients = ()
+        if self._actor_kind(db, writer) == "agent":
+            if message["private_to"] is not None:
+                recipients = (message["private_to"],)
+            else:
+                # Prefer the original addressees even if they are now disabled.
+                # Subscriptions count within the original participation epoch.
+                rows = db.execute(
+                    "SELECT d.recipient_id,r.reason,a.enabled FROM deliveries d INDEXED BY ordinary_message_delivery "
+                    "JOIN actors a ON a.id=d.recipient_id "
+                    "JOIN delivery_groups g ON g.id=d.group_id "
+                    "JOIN delivery_reasons r ON r.delivery_id=d.id "
+                    "LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=d.recipient_id "
+                    "WHERE d.message_id=? AND d.revision=1 AND d.answer_id IS NULL AND "
+                    "(r.reason='addressed' OR (r.reason='dossier' AND g.active=1) "
+                    "OR (r.reason='subscription' AND p.active=1 AND p.epoch=r.participant_epoch))",
+                    (message["id"],),
+                ).fetchall()
+                addressed = [row for row in rows if row["reason"] == "addressed"]
+                recipients = [row["recipient_id"] for row in (addressed or rows) if row["enabled"]]
         return self._checked_message_words(db, writer, recipients, body, topic["workspace_id"], protected=protected)
 
     def _payload_link(self, db, actor, link, workspace):

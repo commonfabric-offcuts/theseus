@@ -1,6 +1,7 @@
 // Modeled geometry/event adapter only. Constructors do no Core/HTTP/browser
 // work and import no test bodies. Pixel layout and native input stay separate.
 import { Element, matches } from './mini_dom.mjs';
+import { withReaderArchive } from './reader_archive.mjs';
 import { TopicRail, TopicPages } from '../../web/topic-navigation.mjs';
 import { OutlineRail } from '../../web/outline-rail.mjs';
 import { book } from '../../web/outline-order.mjs';
@@ -25,6 +26,7 @@ class Row extends Element {
   }
   dispatch(type, event) { for (const fn of [...(this.listenerMap.get(type) ?? [])]) fn(event); }
   get ownerDocument() { return this.document; }
+  get parentElement() { return this.parent; }
   get firstChild() { return this.children[0] ?? null; }
   get nextElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)+1] ?? null; }
   get textContent() { return (this.words ?? '') + this.children.map(c => typeof c === 'string' ? c : c.textContent).join(''); }
@@ -59,16 +61,23 @@ export function foldFixture({ count = 10, phone = false, view = 'full', storage 
     return { map, getItem: k => map.has(k) ? map.get(k) : null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
   })();
   const doc = { activeElement: null, createElement: tag => new Row(tag, doc) };
-  const pencil = doc.createElement('button'); pencil.append(doc.createElement('svg'));
-  doc.getElementById = id => id === 'new-message' ? pencil : null;
+  const newMessage = doc.createElement('button');
+  for (const drawing of ['pencilGlyph', 'folderPlusGlyph']) {
+    const svg = doc.createElement('svg');
+    svg.dataset[drawing] = '';
+    newMessage.append(svg);
+  }
+  doc.getElementById = id => id === 'new-message' ? newMessage : null;
   doc.createElementNS = (_ns,tag) => doc.createElement(tag);
+  withReaderArchive(doc);
   doc.defaultView = { localStorage: store, matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,
     requestAnimationFrame: callback => { const id = ++serial; frames.set(id,callback); return id; }, cancelAnimationFrame: id => frames.delete(id) };
   if (view === 'none') delete doc.defaultView;
   else if (view === 'partial') doc.defaultView = {localStorage: store, matchMedia: () => ({matches:phone})};
   globalThis.document = doc;
   const list = doc.createElement('div'); list.root = true;
-  const moved = [], source = { doc, list, storage: store, outcomes: new Map(), topicLine() {}, open: (...args) => moved.push(args) };
+  const moved = [], source = { doc, list, storage: store, outcomes: new Map(), topicLine() {},
+    finishPendingTopicName: OutlineRail.prototype.finishPendingTopicName, open: (...args) => moved.push(args) };
   const outcome = OutlineRail.prototype.outcome.call(source, {id:workspaceId,title:'Fold fixture'});
   const rows = customRows ?? Array.from({length:count},(_,i) => ({id:'t'+i,title:'Topic '+i,workspace_id:outcome.id,list_position:100-i,unread:i===7?3:0,state:'active',archived:false}));
   const pages = new TopicPages('fold-1161-instance',outcome.id,null);

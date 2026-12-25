@@ -53,13 +53,14 @@ import os
 import re
 import uuid
 
-from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
+from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, _prefix
 from .database_contention import longest_write
 from .query_links import query_link
+from .removal import unsent
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
+from . import codex_quota, health_watchers, hosted_connector_health, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
 from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
@@ -70,6 +71,8 @@ THROUGH = ("accepted", "queued", "acted", "completed")
 FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
+EXTERNAL_DELIVERY_GRACE_MS = 15 * MINUTE_MS
+EXTERNAL_SEAT_RECENT_MS = 24 * 60 * MINUTE_MS
 RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
@@ -79,6 +82,7 @@ ANNOUNCED_KEY = "health_announced"
 DUE_KEY = "health_due"
 # What is red, kept by every settling with the commit it is true at: {"red": [...], "seq": N}.
 LIGHT_KEY = "health_light"
+HOST_ATTENTION = "host_attention"
 
 
 def _review_role_warnings(db, workspace_id, auditors):
@@ -687,6 +691,10 @@ class Health:
         if asks is None:
             asks = health_watchers.owner_asks(db, release_workspace_id(db))
         reds = {}
+        alert = db.execute("SELECT value FROM metadata WHERE key=?", (HOST_ATTENTION,)).fetchone()
+        if alert is not None:
+            # Only the key travels on the live feed. The full Health view supplies the line.
+            reds[HOST_ATTENTION] = {"kind": HOST_ATTENTION, "posted": False, "record": alert[0]}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
@@ -718,6 +726,8 @@ class Health:
                     reds["parked:" + agent] = fact
         for key in health_watchers.red_groups(db, asks, now):
             reds[key] = {"kind": key, "posted": False}
+        if hosted_connector_health.active(db).fetchone():
+            reds["connector_sign_in"] = {"kind": "connector_sign_in", "posted": False}
         return reds
 
     @staticmethod
@@ -762,7 +772,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, owner_notice_posted=False):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -779,7 +789,11 @@ class Health:
         With always False (the server's settling) it commits only when what is
         red, the moment kept for it, or what is told changed, and returns
         whether it advanced the commit."""
+        from . import snoozes, stale_asks
+
         clock_posted = self._clock_settle_due(db, now)
+        stale_changed = stale_asks.settle_due(self, db, now)
+        snooze_changed = snoozes.settle_due(self, db, now)
         if owner_wait_notices.deadline(db) is None:
             owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
         routes = self._health_routes(db)
@@ -790,7 +804,7 @@ class Health:
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or owner_notice_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or stale_changed or snooze_changed or watcher_posted or notice_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
@@ -830,6 +844,23 @@ class Health:
             db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (DUE_KEY, str(due)))
         return True
 
+    @staticmethod
+    def _health_notice_ids(announced, key):
+        entry = announced.get(key)
+        notices = entry.get("notices") if isinstance(entry, dict) else None
+        return notices if isinstance(notices, dict) else {}
+
+    def _health_recovery_parent(self, db, announced, workspace_id, topic_id, cleared):
+        # The saved references name open conditions only. Seek the one shared
+        # root by primary key, without scanning older Conversation notices.
+        ids = [self._health_notice_ids(announced, key).get(workspace_id) for key in cleared]
+        if not ids or not all(isinstance(mid, str) and mid == ids[0] for mid in ids):
+            return None
+        root = db.execute(
+            "SELECT id FROM messages WHERE id=? AND topic_id=? AND author_id=? "
+            "AND reply_to IS NULL AND private_to IS NULL", (ids[0], topic_id, HEALTH_ACTOR)).fetchone()
+        return root["id"] if root and not unsent(db, root["id"]) else None
+
     def _health_tell(self, db, now, routes, every):
         """When what is told changed, keep it and post one notice per outcome concerned; returns
         whether it wrote. What was last told is kept in metadata only to post the difference: it is
@@ -845,48 +876,69 @@ class Health:
             return False
         went_red = {key: fact for key, fact in told.items() if key not in announced}
         went_green = {key: self._health_cleared(db, key, now) for key in announced if key not in told}
-        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (ANNOUNCED_KEY, json.dumps({key: {"actor_id": fact.get("actor_id")} for key, fact in told.items()},
-                                              sort_keys=True, separators=(",", ":"))))
+        kept = {key: {"actor_id": fact.get("actor_id"), "notices": dict(self._health_notice_ids(announced, key))}
+                for key, fact in told.items()}
         # Who each change concerns: an agent's change, that agent; the runner's, every agent it wakes.
         concerned = {}
         for key in set(went_red) | set(went_green):
             agents = sorted(routes) if key == "runner" else [key.split(":", 1)[1]]
             for agent in agents:
                 concerned.setdefault(agent, set()).add(key)
-        if not concerned:
-            return True
-        marks = ",".join("?" * len(concerned))
         outcomes, about = {}, {}
-        for workspace_id, agent in db.execute(
-                "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
-                "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
-                list(concerned) * 2):
-            outcomes.setdefault(workspace_id, set()).update(concerned[agent])
-            about.setdefault(workspace_id, set()).add(agent)
+        if concerned:
+            marks = ",".join("?" * len(concerned))
+            for workspace_id, agent in db.execute(
+                    "SELECT workspace_id,actor_id FROM workspace_members WHERE actor_id IN (%s) "
+                    "UNION SELECT id,coordinator_id FROM workspaces WHERE coordinator_id IN (%s) ORDER BY 1,2" % (marks, marks),
+                    list(concerned) * 2):
+                outcomes.setdefault(workspace_id, set()).update(concerned[agent])
+                about.setdefault(workspace_id, set()).add(agent)
         for workspace_id in sorted(outcomes):
             keys = outcomes[workspace_id]
             conversation = self._conversation_of(db, workspace_id)
             if conversation is None:
                 continue
-            lines = notice_lines({key: went_red[key] for key in keys if key in went_red},
-                                 {key: went_green[key] for key in keys if key in went_green}, told)
+            red = {key: went_red[key] for key in keys if key in went_red}
+            green = {key: went_green[key] for key in keys if key in went_green}
+            lines = notice_lines(red, green, told)
             body = "Health: %s\n\nThe Health page, under the instance name, says more; agents can run aim-next health." % " ".join(lines)
             if not self._health_author(db):
-                return True
+                break
             # The people in it see the link light; only an agent the notice is not about gets it as work.
             people = {row[0] for row in db.execute("SELECT p.actor_id FROM topic_participants p JOIN actors a ON a.id=p.actor_id "
                                                    "WHERE p.topic_id=? AND p.active=1 AND a.kind='human'", (conversation["id"],))}
+            settled_for = about[workspace_id] | people
+            snapshot = {"body": body, "attachments": [], "quotes": [], "addressees": []}
+            if not red:
+                parent = self._health_recovery_parent(db, announced, workspace_id, conversation["id"], green)
+                if parent:
+                    snapshot["reply_to"] = parent
+            if "runner" in keys:
+                coordinator = db.execute(
+                    "SELECT a.id FROM workspaces w JOIN actors a ON a.id=w.coordinator_id "
+                    "JOIN topic_participants p ON p.actor_id=a.id AND p.topic_id=? AND p.active=1 "
+                    "WHERE w.id=? AND a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED,
+                    (conversation["id"], workspace_id)).fetchone()
+                if coordinator:
+                    actor = coordinator["id"]
+                    if "runner" in green and not (concerned.get(actor, set()) & (keys - {"runner"})):
+                        settled_for.discard(actor)
+                    if actor not in settled_for:
+                        snapshot.update(intent="tell", addressees=[actor])
             db.execute("SAVEPOINT health_notice")
             try:
-                self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
-                              {"body": body, "attachments": [], "quotes": [], "addressees": []}, topic=conversation,
-                              settled_for=about[workspace_id] | people)
+                result, _ = self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, conversation["id"],
+                                          snapshot, topic=conversation, settled_for=settled_for)
             except Refusal:
                 # A notice that cannot be posted there (its conversation is full,
                 # say) leaves the act it reports alone; the page still says it.
                 db.execute("ROLLBACK TO health_notice")
+            else:
+                for key in red:
+                    kept[key]["notices"][workspace_id] = result["message_id"]
             db.execute("RELEASE health_notice")
+        db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (ANNOUNCED_KEY, json.dumps(kept, sort_keys=True, separators=(",", ":"))))
         return True
 
     def _health_due(self, db, now, reds, asks, notice_started):
@@ -895,9 +947,19 @@ class Health:
         The running runner's lease's end (it is red once that passes
         unrenewed), and when a runner's absence will have lasted long enough
         to be told."""
+        from . import snoozes, stale_asks
+
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
+        snooze_due = snoozes.next_due(db)
+        if snooze_due is not None:
+            # Live ignores a due time it has already delivered. Rearm it when
+            # more than one batch shares a deadline.
+            moments.append(snooze_due if snooze_due > now else now + 1)
+        stale_due = stale_asks.next_due(db)
+        if stale_due is not None:
+            moments.append(stale_due)
         watch_due = health_watchers.next_due(db, asks, now, notice_started)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)
@@ -946,7 +1008,8 @@ class Health:
         author = self._health_author(db)
         for row in ready:
             agents = sorted(row["agents"])
-            db.execute("UPDATE health_watches SET noticed=1 WHERE source_id=?", (row["source_id"],))
+            db.executemany("UPDATE health_watches SET noticed=1 WHERE source_id=? AND agent_id=?",
+                           [(row["source_id"], agent) for agent in agents])
             if not author:
                 continue
             topic = db.execute("SELECT * FROM topics WHERE id=?", (row["topic_id"],)).fetchone()
@@ -973,7 +1036,7 @@ class Health:
 
     @staticmethod
     def _health_author(db):
-        """Theseus's own member, registered with its first notice: disabled, so it is never on a
+        """Theseus's own member, disabled so it is never on a
         team, in a list of people, or woken. A member someone registered under that name is
         not Theseus, and notices are never posted as them."""
         row = db.execute("SELECT kind,name,enabled FROM actors WHERE id=?", (HEALTH_ACTOR,)).fetchone()
@@ -981,6 +1044,27 @@ class Health:
             db.execute("INSERT INTO actors(id,kind,name,enabled) VALUES (?,'agent','Theseus',0)", (HEALTH_ACTOR,))
             return True
         return tuple(row) == ("agent", "Theseus", 0)
+
+    def _command_health_attention(self, db, actor, envelope):
+        from .delivery import _now_ms
+
+        if actor != "tony-hands" or self._actor_kind(db, actor) != "agent" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only tony-hands can change the host alert")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"text"}:
+            raise Refusal("INVALID_ARGUMENT", "Give one alert line or null to clear it")
+        text = args["text"]
+        if text is None:
+            db.execute("DELETE FROM metadata WHERE key=?", (HOST_ATTENTION,))
+        else:
+            limit = LIMITS["host_attention_chars"]
+            if (not isinstance(text, str) or len(text) > limit or not text.strip()
+                    or text.splitlines() != [text] or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text)):
+                raise Refusal("INVALID_ARGUMENT", f"Use one nonempty line of up to {limit} characters for the host alert")
+            record = {"actor_id": actor, "set_ms": _now_ms(), "text": text}
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (HOST_ATTENTION, json.dumps(record)))
+        return {"active": text is not None}, []
 
     def _view_health_light(self, db, actor, args):
         """What is red, by key, for the link that heads every page: one read of the rule the page uses."""
@@ -1029,6 +1113,7 @@ class Health:
     def _command_message_answered_in(self, db, actor, envelope):
         from .message_edit import is_held
         from .delivery import _now_ms
+        from .operation_records import generated_action_notice
         from .removal import value as removal
         from .stacks import StackRoots
 
@@ -1054,6 +1139,8 @@ class Health:
             raise Refusal("FORBIDDEN", "The answer must be readable by you and the post’s author") from None
         if answer["private_to"] is not None or removal(db, answer["id"]) or is_held(db, answer["id"], _now_ms()):
             raise Refusal("FORBIDDEN", "The answer must be a readable public message")
+        if generated_action_notice(db, answer["id"]):
+            raise Refusal("INVALID_ARGUMENT", "Choose an authored answer to the post")
         if answer["seq"] <= source["seq"]:
             raise Refusal("INVALID_ARGUMENT", "Choose an answer written after the post")
         if source["topic_id"] == answer["topic_id"]:
@@ -1071,6 +1158,7 @@ class Health:
             (source["id"], actor, answer["id"]),
         )
         db.execute("UPDATE health_watches SET closed=1 WHERE source_id=? AND agent_id=?", (source["id"], actor))
+        health_watchers.edit_answered(db, source["id"], actor)
         self._announce_answer_link(db, source, actor)
         return dict(result, changed=True), []
 
@@ -1124,7 +1212,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance, topic_open_timing
+        from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         quota_homes = {}
@@ -1154,21 +1242,29 @@ class Health:
         agents = []
         rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
                           f"coalesce((SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id "
-                          "ORDER BY version DESC LIMIT 1),0) AS role_mask "
+                          "ORDER BY version DESC LIMIT 1),0) AS role_mask, "
+                          "coalesce(json_extract(tell.value,'$.count'),0) AS question_in_tell, "
+                          "coalesce(json_extract(ask.value,'$.count'),0) AS choices_needed "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
+                          "LEFT JOIN metadata tell ON tell.key=?||a.id LEFT JOIN metadata ask ON ask.key=?||a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
-                          (AGENT_LIMIT,)).fetchall()
+                          (ask_guidance.REFUSAL_PREFIX + ask_guidance.QUESTION_IN_TELL + ":",
+                           ask_guidance.REFUSAL_PREFIX + ask_guidance.CHOICES_NEEDED + ":", AGENT_LIMIT)).fetchall()
         for row in rows:
             route = routes.get(row["id"])
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
             # person who wrote it (whispers.READ_BY).
             waiting, oldest = db.execute(
-                "SELECT count(*),min(coalesce(ar.at_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
+                "SELECT count(*),min(coalesce(ar.at_ms,edit.edited_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
                 "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
-                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
+                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id "
+                "LEFT JOIN message_revisions edit ON d.revision>1 AND edit.message_id=d.message_id AND edit.revision=d.revision "
+                "WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
+            if row["question_in_tell"] or row["choices_needed"]:
+                item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
             observation = wake_diagnostics.health(db, row['id'], now)
             if observation is not None:
                 item['wake_read'] = observation
@@ -1187,6 +1283,15 @@ class Health:
                     item["waking"] = True
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
+            if (route is None and execution is None and not item.get("failing") and not item.get("not_answering")
+                    and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS):
+                # A hosted seat can lose its pin. Private replies must never change shared Health.
+                last = db.execute(
+                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=:agent AND private_to IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent) "
+                    "ORDER BY seq DESC LIMIT 1", {"agent": row["id"]}).fetchone()
+                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
+                    item["external_delivery_overdue"] = True
             agents.append(item)
         workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
@@ -1207,7 +1312,12 @@ class Health:
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
-                "longest_database_write": longest_write(self.path)}
+                "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db),
+                "agent_prose_override": agent_prose.read_count(db, agent_prose.OVERRIDES)}
+        if HOST_ATTENTION in reds:
+            answer[HOST_ATTENTION] = json.loads(reds[HOST_ATTENTION]["record"])
+        if "connector_sign_in" in reds:
+            answer["connector_sign_in"] = hosted_connector_health.visible(db, actor)
         seats_by_home = collections.defaultdict(list)
         for agent in agents:
             seat = agent["actor_id"]
@@ -1266,7 +1376,7 @@ def report_lines(answer, at):
         runner_words = "stopped answering%s" % when(runner.get("since_ms"), "at")
     else:
         runner_words = "never run here"
-    problems = []
+    problems = [answer[HOST_ATTENTION]["text"]] if HOST_ATTENTION in answer else []
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
     signal = answer.get("owner_signal") or {}
@@ -1287,8 +1397,12 @@ def report_lines(answer, at):
                 retry = _count(retrying, "message", "messages") + " will try again"
                 uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
                 problems.append(f"Signal to {person['name']}: {retry}{uncertain}.")
+    problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
+        if agent.get("external_delivery_overdue"):
+            problems.append(f"{agent['actor_id']} hasn't picked up its messages"
+                            + when(agent["waiting_since_ms"]) + ", so its watcher may have stopped.")
         if failing:
             since = when(failing.get("since_ms"))
             line = "%s can't be woken: %s. Why: %s." % (agent["actor_id"], (
@@ -1361,6 +1475,12 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    overrides = answer.get("agent_prose_override")
+    if overrides and overrides["count"]:
+        lines.append("Long message overrides: " + str(overrides["count"]) + when(overrides["last_ms"], "last at"))
+    tldr = answer.get("tldr_missing")
+    if tldr and tldr["count"]:
+        lines.append("Missing TL;DRs: " + str(tldr["count"]) + when(tldr["last_ms"], "last at"))
     if answer.get("queue_audit"):
         lines.append("Audit: " + answer["queue_audit"])
     lines.extend(quotas)
@@ -1424,6 +1544,11 @@ def report_lines(answer, at):
         waiting = "%d waiting%s" % (agent["waiting"], when(agent.get("waiting_since_ms"))) if agent.get("waiting") else "nothing waiting"
         reached = " · a wake last got through%s" % when(agent.get("reached_ms"), "at") if isinstance(agent.get("reached_ms"), int) else ""
         lines.append("  %s  %s · %s%s" % (agent["actor_id"].ljust(width), state, waiting, reached))
+        refused = agent.get("ask_refusals")
+        if refused:
+            tells = _count(refused["question_in_tell"], "question in a Tell", "questions in Tells")
+            asks = _count(refused["choices_needed"], "Ask", "Asks")
+            lines.append(f"    Sends refused: {tells}, {asks} without choices or Go ahead.")
         recovery = (agent.get('execution') or {}).get('replacement')
         if recovery:
             lines.append('    Thread replaced%s: %s -> %s; completed turns %s.' % (

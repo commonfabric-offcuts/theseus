@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ForYouWindow } from '../web/for-you-window.mjs';
 
+test('For you replaces its next deadline refresh and requests a new list at the boundary', () => {
+  const cleared = [], scheduled = [], refreshes = [];
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    win: { clearTimeout: timer => cleared.push(timer), setTimeout: (callback, delay) => scheduled.push({ callback, delay }) },
+    refresh: delay => refreshes.push(delay),
+  });
+  panel.refreshAtDeadline(1500);
+  panel.refreshAtDeadline(250);
+  assert.equal(cleared.at(-1), 1);
+  assert.equal(scheduled.at(-1).delay, 250);
+  scheduled.at(-1).callback();
+  assert.deepEqual(refreshes, [0]);
+  assert.equal(panel.deadlineTimer, null);
+});
+
 test('a retained reply uses the returned dossier topic for the scoped tally', () => {
   const draft = { item: { root_id: 'waiting-root', topic_id: 'original' }, superseded: true };
   const scope = {
@@ -89,9 +104,11 @@ test('switching from an outcome to Everywhere discards the old cursor and late p
   await panel.load();
   finishOldPage({ count: 4, items: [], next_cursor: null, elsewhere: 78 });
   assert.equal(await oldPage, undefined);
+  const notices = { wiki_deadlines: true,
+    deadline_time_zone: new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC' };
   assert.deepEqual(reads, [
-    { window: true, releases: true, workspace_id: 'design', cursor: oldCursor },
-    { window: true, releases: true },
+    { window: true, releases: true, ...notices, workspace_id: 'design', cursor: oldCursor },
+    { window: true, releases: true, ...notices },
   ]);
   assert.equal(panel.count, 82);
   assert.equal(panel.elsewhere, 0);
@@ -99,7 +116,7 @@ test('switching from an outcome to Everywhere discards the old cursor and late p
 });
 
 test('the phone sheet keeps its retained reply visible when its outcome has no waits', () => {
-  const element = { hidden: false, querySelector: () => ({}) };
+  const element = { hidden: false, hasAttribute: () => false, querySelector: () => ({}) };
   const draft = { item: { root_id: 'waiting-root' }, element, superseded: true };
   const panel = Object.assign(Object.create(ForYouWindow.prototype), {
     rows: new Map([['waiting-root', draft]]),
@@ -110,9 +127,10 @@ test('the phone sheet keeps its retained reply visible when its outcome has no w
     loaded: true,
     cursor: null,
     doc: { activeElement: null },
-    list: { children: [element] },
+    list: { children: [element], firstElementChild: element },
     showsRow: () => true,
     onDesktopOutcome: () => false,
+    isPoppedOut: () => false,
   });
 
   panel.paintRows(null, [], 0);

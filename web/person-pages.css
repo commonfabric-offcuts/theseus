@@ -1,0 +1,379 @@
+/* People share the outline and its monogram strip. Only the outline's own
+   outcome rows are replaced when a person occupies the second column. */
+#outline[data-single][data-person] > .ol-list { display:none }
+#outline[data-single] > .person-column {
+  grid-column:2; min-width:0; height:var(--ol-screen); overflow-y:auto; overscroll-behavior:contain;
+  margin-left:.25rem
+}
+.person-face, .person-monogram {
+  display:grid; place-items:center; flex:none; border-radius:50%; color:var(--ink);
+  background:color-mix(in srgb,var(--ink) 13%,var(--paper))
+}
+#rail .person-face[class*="agent-"] { background:var(--agent-tag) }
+#rail .person-row, #rail .person-topic, .person-column-head {
+  display:flex; align-items:center; gap:.5rem; position:relative; width:100%; min-width:0;
+  min-height:32px; padding:.27rem .75rem; border:0; border-radius:.44rem; background:none;
+  text-align:start; color:var(--ink); font-size:.88rem; font-weight:500
+}
+#rail .person-row, .person-column-head strong { font-size:.96rem; font-weight:650 }
+.person-row .person-face { width:18px; height:18px; font-size:7.5px; font-weight:700 }
+#rail :is(.person-row,.person-topic):hover { background:var(--row-hover) }
+#rail .person-row[aria-current=page] { background:var(--row-current) }
+#rail #outline .person-row[data-dimmed=true]:not(:hover,[aria-current=page]),
+#rail #outline[data-only=waiting] .person-topic:not([data-waiting],:hover,[aria-current=page]) {
+  color:var(--muted); font-weight:500
+}
+#rail #outline [data-person-new][data-dimmed=true]:not(:hover,[aria-current=page])::before,
+#rail #outline[data-only=waiting] .person-topic:not([data-waiting],:hover,[aria-current=page]) .person-new-count {
+  visibility:hidden
+}
+.person-count:not([hidden]) {
+  display:inline-grid; place-items:center; flex:none; min-width:14px; height:14px; padding:0 2px;
+  background:var(--highlight); color:var(--highlight-ink); border-radius:1rem; font:700 9px/1 system-ui
+}
+.person-row .person-count, .person-pencil { margin-left:auto }
+.person-tile .person-count { position:absolute; top:-5px; right:-6px; box-shadow:0 0 0 2px var(--paper) }
+#rail [data-person-new]::before {
+  content:""; position:absolute; top:calc(50% - 4px); left:0; width:4px; height:8px;
+  background:var(--ink); border-radius:0 4px 4px 0
+}
+#rail .person-tile[data-person-new]::before { left:calc(14px - var(--ol-strip-width) / 2) }
+#rail .person-tile[data-last-person] { margin-bottom:.7rem }
+.person-tile[data-last-person]::after {
+  content:""; position:absolute; width:24px; height:1px; bottom:-.7rem;
+  background:color-mix(in srgb,var(--ink) 28%,transparent)
+}
+#rail .person-column-head { padding-inline:.25rem; margin-bottom:.25rem }
+.person-column-head .outcome-light {
+  width:10px; height:10px; border-radius:50%; background:var(--muted); flex:none
+}
+.person-column-head .outcome-light[data-light] { background:var(--highlight) }
+#rail .person-pencil { padding:0; min-width:30px; color:var(--muted); background:none; border:0 }
+#rail .person-topic { padding-inline:1rem .3rem; gap:.35rem }
+#rail .person-topic[aria-current] { background:var(--highlight); color:var(--highlight-ink); font-weight:600 }
+.person-topic small, .person-shared-row small, .person-tell small, .person-place { font-size:.75rem; font-weight:450; color:var(--muted) }
+.person-name, .person-topic > :first-child, .person-topic small, .person-column-head strong, .person-tell span, .person-tell small,
+.person-shared-label, .person-shared-label small, .person-keeper > :first-child {
+  min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis
+}
+.person-topic > :first-child { flex-shrink:0; max-width:68% }
+.person-row-wait, .person-new-count { flex:none; margin-left:auto; font-size:.72rem; font-weight:700 }
+.person-new-count { background:color-mix(in srgb,currentColor 10%,transparent); padding:.1rem .36rem; border-radius:1rem }
+.person-new-count + .person-row-wait { margin-left:0 }
+.person-column h3 { margin:.72rem .75rem .32rem; font-size:.625rem; letter-spacing:.12em; font-weight:650; text-transform:uppercase; color:var(--muted); overflow-wrap:anywhere }
+
+/* The feed remains mounted so saved writing, Undo and the reader keep
+   their usual lifetimes when switching between a person's four views. */
+body[data-person-page] :is(#topic-people,#topic-description,#workspace-name,#topic-menu,#topic-title-rename,
+  #new-message,#phone-note,.topic-header-bar:not(.person-bar),.topic-header-roster,.cover-ask,#feed-wheelhouse .wh-first),
+body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#topic-pins,.feed-filters,#messages:not(:has(dialog[open]))),
+#things[data-person] > :not(.person-tells,.things-head) { display:none }
+.person-eyebrow, .person-link, .person-activity, .person-shared-row, .person-tell {
+  appearance:none; border:0; background:none; color:inherit; font:inherit; cursor:pointer;
+  padding:0; text-align:start; border-radius:0; min-height:0
+}
+@media (min-width:761px) {
+  body[data-person-page] .title-row { gap:0; align-items:center }
+  body[data-person-page] .topic-title-area { flex:0 1 auto }
+  body[data-person-page] .open-dossiers-count { margin-inline-end:0 }
+}
+.person-eyebrow { color:var(--muted); font-size:.8rem }
+.person-message.chip { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-size:.78rem; font-weight:600; padding:.3rem .73rem; margin-left:1rem; min-width:0; max-width:100% }
+.person-message span { overflow:hidden; text-overflow:ellipsis }
+.person-message svg { flex:none }
+.person-bar { position:relative; top:auto; min-height:44px }
+.person-bar .topic-header-wait { margin-left:auto; white-space:nowrap }
+.person-content { margin:1.35rem 0; overflow-wrap:anywhere; min-width:0 }
+.person-summary { color:var(--muted); font-size:.75rem; line-height:1.5; margin:0 0 1.6rem }
+.person-summary strong, .person-summary .person-link { color:var(--ink); font-weight:600 }
+.person-link { text-decoration:underline dotted; text-underline-offset:.2em }
+.person-link:hover, .person-eyebrow:hover { color:var(--ink); text-decoration:underline }
+.person-heading { display:flex; align-items:center; gap:.6rem; margin:1.25rem 0 .6rem; font-size:.6875rem; letter-spacing:.1em; font-weight:650; color:var(--muted); text-transform:uppercase }
+.person-heading::after { content:""; height:1px; background:var(--line); flex:1 }
+.person-activity {
+  display:grid; width:100%; grid-template-columns:.75rem 4.5rem minmax(0,1fr) auto;
+  gap:.2rem .65rem; align-items:start; min-height:44px; padding:.8rem .35rem; border-bottom:1px solid var(--line)
+}
+.person-activity:hover, .person-shared-row:hover, .person-tell:hover { background:var(--row-hover) }
+.person-activity time { grid-row:1; grid-column:2; font:.75rem/1.25rem ui-monospace,monospace; font-variant-numeric:tabular-nums; color:var(--muted); text-align:right; white-space:nowrap }
+.person-excerpt { grid-row:1; grid-column:3; min-width:0; white-space:normal; overflow-wrap:anywhere; font-size:.875rem; line-height:1.25rem; font-weight:500; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.person-excerpt strong { font-weight:650 }
+.person-activity .open-dossier-unread { grid-row:1; grid-column:1; align-self:center }
+.person-activity .topic-state { grid-row:1; grid-column:4; max-width:10rem; overflow:hidden; text-overflow:ellipsis }
+.person-place { grid-column:3; grid-row:2 }
+.person-waiting .wh-status { display:flex; align-items:center; gap:.5rem }
+.person-waiting.outgoing .wh-wait { border:1px solid var(--line); background:none }
+.person-waiting.outgoing .wh-status::before { background:none; box-shadow:inset 0 0 0 1px var(--muted) }
+.person-waiting .wh-actions { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap }
+.person-waiting .wh-detail { color:var(--muted); font-size:.75rem; margin-bottom:.5rem }
+.person-waiting .wh-question { font-weight:650; line-height:1.4; margin-block:.5rem }
+.person-waiting .wh-explanation { white-space:pre-wrap; margin-top:.75rem }
+.person-content .wh-more { color:var(--muted); font-size:.8125rem; margin-top:.75rem; background:none; border:0 }
+.person-shelves, .person-topics .knowledge-shelf { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:1rem }
+.person-topics .knowledge-shelf { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .75rem }
+.person-shelf { min-width:0 }
+.person-shared-row { display:flex; width:100%; min-width:0; overflow:hidden; align-items:center; gap:.6rem; padding:.6rem; border-bottom:1px solid var(--line); font-size:.875rem; font-weight:600; min-height:44px }
+.person-shared-row small, .person-tell small, .person-tell span { display:block }
+.person-shared-row > :first-child, .person-shared-row > small { flex:none; white-space:nowrap }
+.person-shared-label { flex:1 1 0 }
+.person-shared-row > .person-keeper { display:flex; max-width:45%; gap:.25em }
+.person-keeper > :last-child { flex:none }
+.person-outcomes .knowledge-shelf { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,6.5rem),1fr)) }
+.person-outcomes .person-shared-row { flex-direction:column; text-align:center; border-bottom:0 }
+.person-outcomes .person-shared-label {
+  flex:none; width:100%; white-space:normal; overflow-wrap:anywhere;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2
+}
+.person-shared-row > .person-gold, .person-tell[data-signal=new] > svg { color:var(--highlight-text) }
+.person-monogram { width:44px; height:44px; font-size:.8125rem }
+.person-tells { padding:.6rem; border-radius:.75rem; background:var(--panel); min-width:0 }
+.person-tells .person-heading { margin:.2rem 0 .45rem; padding-bottom:.7rem; border-bottom:1px solid var(--line) }
+.person-tells .person-heading::after { display:none }
+.person-tells h3 span { margin-left:auto }
+#things .person-tell { display:grid; align-items:center; width:100%; grid-template-columns:16px minmax(0,1fr) 10px; gap:.4rem; padding:.55rem .38rem; font-size:.8125rem }
+.person-tell .open-dossier-unread:not([data-signal]) { visibility:hidden }
+@media (max-width:760px) {
+  #rail :is(.person-row,.person-topic,.person-pencil) { min-height:44px }
+  body[data-person-page] .title-row { flex-wrap:wrap; justify-content:start; gap:5px }
+  body[data-person-page] .topic-title-area { flex-basis:100%; min-width:0 }
+  .person-message.chip { margin:0; min-height:44px }
+  .person-bar .topic-header-tabs { width:100%; justify-content:space-between; gap:4px }
+  .person-bar .topic-header-tab { min-height:44px; font-size:clamp(.72rem,3.5vw,.9rem); gap:4px }
+  .person-bar .topic-header-wait { display:none }
+  .person-activity { grid-template-columns:.75rem 3.6rem minmax(0,1fr) auto; gap:.25rem .4rem; padding-inline:0 }
+  .person-activity time { font-size:.6875rem }
+  .person-excerpt { grid-column:3/-1 }
+  .person-activity .topic-state { grid-row:2; max-width:6.5rem }
+  .person-topics .knowledge-shelf, .person-shelves { grid-template-columns:minmax(0,1fr); gap:0 }
+  .person-waiting .wh-actions button { min-height:44px }
+}
+.person-phone-wait { display:none }
+.person-waiting .wh-wait + .wh-wait { margin-top:.625rem }
+body[data-person-page] #messages > .wh-topic .wh-first { display:none }
+@media(max-width:760px) {
+  .person-phone-wait:not([hidden]) { display:inline-flex; margin-inline-start:auto; min-height:44px }
+}
+
+@media (max-width:700px) { .person-bar .topic-header-tab svg { display:none } }
+
+/* A DM has no dossier count or rename pencil to reserve space for. */
+body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-title { max-inline-size:100% }
+
+/* A private transcript flows forward. Keep the registered composer beside
+   the messages so its drafts and uploads survive switches between tabs. */
+#messages[data-direct] {
+  --dm-own: #3d7a62;
+  --dm-own-text: white;
+  --dm-badge-gap: 3px;
+  --dm-peer: #262628;
+  --dm-text: var(--ink);
+  --dm-width: 68%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  min-height: calc(100dvh - 15rem);
+  padding: 0 .25rem;
+  box-sizing: border-box;
+  overflow-anchor: none;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-look]) #messages[data-direct] { --dm-peer: #e9e9eb }
+}
+:root[data-look=paper] #messages[data-direct] { --dm-peer: #e9e9eb; --dm-text: #111 }
+body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-person],.open-dossiers-count),
+body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
+body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-pins, .feed-filters, #agent-coordination-show),
+#messages[data-direct] #new-message-sheet:not([open]), #messages[data-direct][hidden] { display:none }
+.dm-time, .dm-unread, .dm-before {
+  color:var(--muted); align-self:center; font-size:.74rem; margin:1.1rem 0 .45rem;
+}
+#messages[data-direct] > .dm-status {
+  max-width:var(--dm-width); margin:.2rem 0 0; font-size:.74rem; color:var(--muted); overflow-wrap:anywhere;
+}
+#messages[data-direct] > .dm-status.dm-mine { text-align:end }
+.dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
+.dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
+.dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }
+.dm-before, .dm-parent { border:0; background:none; color:var(--muted); cursor:pointer }
+.dm-parent {
+  max-width:var(--dm-width); margin:.55rem 0 .15rem; padding:0 .6rem;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:.8rem; min-height:1.4rem;
+}
+.dm-parent:hover { text-decoration:underline }
+#messages[data-direct] .dm-parent:disabled { cursor:default }
+#messages[data-direct] .dm-mine { align-self:flex-end }
+#messages[data-direct] > .dm-bubble, #messages[data-direct] > .pending-send {
+  --pointer-lit-field:color-mix(in srgb, var(--dm-fg) 14%, var(--dm-bg));
+  --dm-bg:var(--dm-peer);
+  --dm-fg:var(--dm-text);
+  display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch;
+  position:relative; flex:none; width:fit-content; min-width:0; max-width:var(--dm-width);
+  box-sizing:border-box; height:auto; min-height:0; max-height:none; overflow:visible;
+  gap:0; margin:.55rem 0 0; padding:.5rem .8rem; border:0; border-radius:1.15rem;
+  font-size:.98rem; line-height:1.38; font-weight:400; text-align:start;
+  overflow-wrap:anywhere; color:var(--dm-fg); background:var(--dm-bg);
+  box-shadow:none; cursor:text; -webkit-touch-callout:none;
+}
+#messages[data-direct] > :is(.dm-bubble.own-message,.pending-send) {
+  --pointer-lit-field:color-mix(in srgb, #000 22%, var(--dm-own));
+  --dm-bg:var(--dm-own); --dm-fg:var(--dm-own-text); align-self:flex-end; justify-content:flex-end;
+}
+#messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
+#messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
+/* A short retraction still needs room for the status below it, which is
+   capped at the width of the bubble. */
+#messages[data-direct] > .dm-bubble:has(+ .dm-status) { min-width:min(8.5rem,var(--dm-width)) }
+#messages[data-direct] > .dm-bubble.own-message:is([data-group=first],[data-group=middle]) { border-bottom-right-radius:.35rem }
+#messages[data-direct] > .dm-bubble.own-message:is([data-group=last],[data-group=middle]) { border-top-right-radius:.35rem }
+#messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=first],[data-group=middle]) { border-bottom-left-radius:.35rem }
+#messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=last],[data-group=middle]) { border-top-left-radius:.35rem }
+#messages[data-direct] > .dm-bubble > .message-preview {
+  --passage-ink:var(--dm-fg);
+  display:block; max-height:none; min-width:0; overflow:visible; padding:0; margin:0;
+  font:inherit; color:inherit; overflow-wrap:anywhere; white-space:pre-wrap; mask:none;
+}
+#messages[data-direct] .dm-bubble .message-preview :is(p,.md-p) { margin:0; font:inherit; color:inherit }
+#messages[data-direct] .dm-bubble .message-preview pre { max-width:100%; overflow:auto; white-space:pre-wrap }
+#messages[data-direct] .dm-bubble .message-preview a { color:inherit; text-decoration:underline; white-space:normal }
+#messages[data-direct] .dm-bubble.own-message .message-preview :is(code,.inline-code) {
+  background:rgba(255,255,255,.18); color:var(--dm-own-text); border:0; padding:0 .14em; border-radius:.2rem;
+}
+/* Picture layout measures the available strip. Don't shrink a fit-content
+   bubble down to its own percentage-sized thumbnail on each measurement. */
+#messages[data-direct] > .dm-bubble:has(> .card-images > .card-image) {
+  min-width:min(14rem,var(--dm-width));
+}
+#messages[data-direct] .dm-bubble .card-image, #messages[data-direct] .dm-bubble .card-image img {
+  width:100%; max-width:100%; border-radius:1.15rem; object-fit:contain;
+}
+#messages[data-direct] .dm-bubble .card-document { max-width:100%; overflow-wrap:anywhere }
+/* Size the card to the unbroken glyphs, even when many badges wrap.
+   Align the actions with the glyphs below the last row of badges. */
+#messages[data-direct] > .dm-bubble[data-dm-emoji]:not([data-card-edit],[data-card-reply]) {
+  --dm-badge-actions:calc(100% - .95rem);
+  --pointer-lit-field:transparent; width:min-content; padding:0 .1rem; background:transparent;
+}
+#messages[data-direct] > .dm-bubble[data-dm-emoji]:not([data-card-edit]) > .message-preview {
+  font-size:2.6rem; line-height:1.12; white-space:nowrap; min-width:max-content;
+}
+#messages[data-direct] .dm-bubble > .message-reactions {
+  position:static; display:flex; gap:var(--dm-badge-gap); min-height:0; min-width:0; margin:0;
+  padding:0; color:var(--ink); flex-wrap:wrap;
+}
+#messages[data-direct] .dm-bubble .message-emoji { display:contents }
+#messages[data-direct] .dm-bubble .reaction-first { display:none }
+/* Keep the row in flow. The negative margins take back one badge height
+   plus the bubble padding, so extra rows make space instead of overlapping. */
+#messages[data-direct] > .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) {
+  margin-top:1.25rem;
+}
+#messages[data-direct] .dm-bubble > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  order:-1; margin:-1.55rem -1.4rem -.35rem; justify-content:flex-end;
+}
+#messages[data-direct] .dm-bubble.own-message > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  justify-content:flex-start;
+}
+/* On a bare emoji, grow towards the middle of the transcript so even
+   a second reaction clears the glyph. Keep Add anchored to the card. */
+#messages[data-direct] .dm-bubble[data-dm-emoji]:not([data-card-edit],[data-card-reply]) > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  align-self:flex-start; width:fit-content; max-width:min(20rem, 100vw - 100% - 4rem);
+  margin:-1.05rem -100vw -.85rem calc(100% - .1rem); justify-content:flex-start;
+}
+#messages[data-direct] .dm-bubble.own-message[data-dm-emoji]:not([data-card-edit],[data-card-reply]) > .message-reactions:has(.reaction-count:not(.emoji-add)) {
+  align-self:flex-end; margin-right:calc(100% - .1rem); margin-left:-100vw; justify-content:flex-end;
+}
+#messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add) {
+  display:inline-flex; position:relative; flex:none; box-sizing:border-box;
+  width:1.9rem; height:1.9rem; min-width:0; min-height:0; max-width:none;
+  border:2px solid var(--look-bench, var(--paper)); border-radius:1rem;
+  padding:0; gap:0; font-size:1rem; line-height:1; box-shadow:none;
+  background:var(--dm-peer); color:var(--dm-text); overflow:visible;
+}
+#messages[data-direct] .dm-bubble .reaction-count.mine:not(.emoji-add) {
+  background:var(--dm-own); color:var(--dm-own-text);
+}
+#messages[data-direct] .dm-bubble .reaction-count:has(> .dm-reaction-number) {
+  width:auto; min-width:1.9rem; padding:0 .35rem; gap:.35rem;
+}
+#messages[data-direct] .dm-reaction-number { font-size:.8rem }
+#messages[data-direct] .dm-bubble .dm-actions,
+#messages[data-direct] .dm-bubble .emoji-add {
+  position:absolute; left:100%; top:50%; transform:translateY(-50%);
+  opacity:0; pointer-events:none;
+}
+/* Leave every badge clickable while the pointer travels to Add or Reply. */
+#messages[data-direct] .dm-bubble:has(> .message-reactions .reaction-count:not(.emoji-add)) :is(.dm-actions,.emoji-add) {
+  top:max(1.95rem, var(--dm-badge-actions, 50%));
+}
+#messages[data-direct] .dm-bubble[data-dm-unavailable] :is(.dm-actions,.emoji-add,.message-preview-cue),
+#messages[data-direct] > .pending-send .author-name { display:none }
+#messages[data-direct] .dm-bubble > button.message-preview-cue {
+  color:inherit; font-size:.86rem; text-decoration:underline; background:none; border:0; cursor:pointer;
+}
+#messages[data-direct] .dm-actions { display:flex; align-items:center; padding-left:2.3rem; gap:2px }
+#messages[data-direct] .own-message .dm-actions { left:auto; right:100%; padding:0 2.3rem 0 0 }
+#messages[data-direct] .dm-bubble .emoji-add { left:calc(100% + 3px); z-index:1 }
+#messages[data-direct] .dm-bubble.own-message .emoji-add { left:auto; right:calc(100% + 3px) }
+#messages[data-direct] .dm-bubble :is(.emoji-add,.dm-actions button) {
+  height:2rem; min-height:0; min-width:2rem; padding:0 .35rem; margin:0; cursor:pointer;
+  font-size:.8rem; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:1rem;
+}
+:root[data-look=paper] #messages[data-direct] .dm-bubble.own-message .dm-actions button { color:var(--dm-text) }
+#messages[data-direct] .dm-bubble:focus-within:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
+@media(hover:hover) and (pointer:fine) {
+  #messages[data-direct] .dm-bubble:hover:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
+}
+#messages[data-direct] .dm-bubble:is([data-card-edit],[data-card-reply]) { width:var(--dm-width); background:var(--paper); color:var(--ink) }
+#messages[data-direct] .dm-dock {
+  position:sticky; z-index:4; bottom:0; align-self:stretch; margin-top:auto;
+  background:var(--look-bench,var(--background)); padding:1rem 0 max(.6rem,env(safe-area-inset-bottom));
+}
+#messages[data-direct] #inline-composer:not([hidden]) {
+  display:grid; position:relative; width:100%; max-width:none; box-sizing:border-box;
+  grid-template-columns:auto minmax(0,1fr) auto; align-items:end; gap:0 .4rem;
+  padding:.45rem .45rem .45rem 1rem; margin:0; background:var(--paper);
+  border:1px solid var(--line); border-radius:1.4rem; box-shadow:none;
+}
+#messages[data-direct] #inline-composer:focus-within { border-color:var(--focus) }
+#messages[data-direct] #inline-writing-body:focus { outline:none }
+#messages[data-direct] #inline-composer :is(.compose-head,.compose-actions) { display:contents }
+#messages[data-direct] #inline-composer :is(.sheet-close,.pencil-destination,.who-chip,.taller-field,.to-note,
+  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has(> #inline-save-state:empty)) { display:none }
+#messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
+  grid-column:1/-1; min-width:0;
+}
+#messages[data-direct] #inline-mode-panel { display:block; grid-column:2; grid-row:9; width:100%; min-width:0; padding:0; margin:0; border:0; background:none }
+#messages[data-direct] #inline-writing-body {
+  --fit:content; box-sizing:border-box; display:block; min-height:34px; max-height:32dvh; width:100%;
+  resize:none; padding:.38rem 0; margin:0; border:0; background:none; color:var(--ink); font:inherit; line-height:1.35;
+}
+#messages[data-direct] #inline-plus-button, #messages[data-direct] #inline-send {
+  position:relative; inset:auto; grid-row:9; grid-column:1; display:grid; place-content:center;
+  padding:0; margin:0; width:34px; height:34px; min-width:0; min-height:0; border-radius:50%; border:0;
+  background:none; color:var(--muted); font-size:1.25rem;
+}
+#messages[data-direct] #inline-send { grid-column:3; background:var(--dm-own); color:var(--dm-own-text); opacity:1; font-weight:650 }
+#messages[data-direct] #inline-send > span { display:none }
+#messages[data-direct] #inline-send::before { content:'↑' }
+@media(max-width:760px) {
+  #messages[data-direct] { --dm-width:80% }
+  /* The shared mobile rule requires a 44px target. The transparent
+     extension below supplies it outside the 36px painted circle. */
+  #messages[data-direct] #inline-composer :is(#inline-plus-button,#inline-send) {
+    min-width:36px!important; min-height:36px!important; width:36px; height:36px;
+  }
+  #messages[data-direct] .dm-bubble:not(:focus-visible) :is(.dm-actions,.emoji-add) { visibility:hidden }
+}
+@media(pointer:coarse) {
+  #messages[data-direct] { --dm-badge-gap:max(3px, 44px - 1.9rem) }
+  #messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add)::before {
+    content:''; position:absolute; width:44px; height:44px; left:50%; top:-4px; transform:translateX(-50%);
+  }
+  #messages[data-direct] #inline-send::after, #messages[data-direct] #inline-plus-button::after {
+    content:''; position:absolute; width:44px; height:44px; left:50%; top:50%; transform:translate(-50%,-50%);
+  }
+}

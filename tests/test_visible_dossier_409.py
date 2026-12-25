@@ -22,14 +22,15 @@ class VisibleDossierCase(ReaderCase):
         return self.envelope("message.send", {"topic_id": "t1"},
                              {"submission_id": prepared["submission_id"]}, op=prepared["send_operation_id"])
 
-    def history(self, actor="owner"):
-        return self.store.view(actor, "reply_draft_history", self.scope)["items"]
+    def assert_no_copies(self):
+        self.assertEqual(self.sql("SELECT id FROM submissions WHERE json_type(metadata,'$.discarded_reply') IS NOT NULL"), [])
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE json_type(outcome,'$.result.discarded_dossier_draft') IS NOT NULL"), [])
 
-    def test_visible_dossier_sends_once_and_keeps_other_writing_privately(self):
+    def test_visible_dossier_sends_once_and_discards_replaced_writing(self):
         self.committed(self.save_draft("desktop", self.ref, "t1", "Desktop saved these words"))
         phone = self.visible("phone", "Phone sends these words")
         prepared = self.committed(self.store.command("owner", phone))
-        self.assertEqual(self.history(), [])
+        self.assert_no_copies()
         pending = self.store.view("owner", "editor_state", self.scope)
         self.assertEqual(pending["draft"]["body"], "Desktop saved these words")
         self.assertEqual(pending["submissions"]["reply_through"], 0)
@@ -47,19 +48,13 @@ class VisibleDossierCase(ReaderCase):
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id='t1' AND operation_id='send-phone'"), [(1,)])
         self.rejected(self.store.command("owner", self.visible("late", "Desktop sends too")), "REPLY_ALREADY_PREPARED")
         self.assertEqual(self.store.view("owner", "editor_state", self.scope)["draft"]["body"], "")
-        self.assertEqual(self.history("agent-a"), [])
-        retained = self.history()[0]
-        self.assertEqual(retained["replaced_by"]["id"], sent["message_id"])
-        self.assertEqual([item["body"] for item in retained["versions"]],
-                         ["Desktop saved these words", "Desktop edited while Send waits"])
+        self.assert_no_copies()
+        self.assertNotIn("discarded_dossier_draft", sent)
 
         keep = self.envelope("submission.keep_discarded_reply", {}, {
             "submission_id": prepared["submission_id"], "writing": {"body": "Desktop kept typing"},
         }, expected={"reply_through": 0}, op="discarded:submission-phone:desktop")
-        self.committed(self.store.command("owner", keep))
-        self.assertEqual([(item["body"], item["saved"]) for item in self.history()[0]["versions"]],
-                         [("Desktop saved these words", True), ("Desktop edited while Send waits", True),
-                          ("Desktop kept typing", False)])
+        self.rejected(self.store.command("owner", keep), "DRAFT_HISTORY_RETIRED")
 
     def test_refusal_and_retry_keep_the_other_draft(self):
         self.committed(self.save_draft("desktop", self.ref, "t1", "Desktop kept these words"))
@@ -75,7 +70,7 @@ class VisibleDossierCase(ReaderCase):
             media_removal.remove(self.store, "owner", dict(approved, operation_id="remove-" + media))
             receipt = self.store.command("owner", self.send(prepared))
             self.rejected(receipt, "MEDIA_REMOVED")
-            self.assertEqual(self.history(), [])
+            self.assert_no_copies()
             state = self.store.view("owner", "editor_state", self.scope)
             self.assertEqual(state["draft"]["body"], "Desktop kept these words")
             self.assertEqual(state["submissions"]["reply_through"], 0)
@@ -85,7 +80,7 @@ class VisibleDossierCase(ReaderCase):
         retried = self.committed(self.store.command("owner", self.visible("retry", "Phone sends these words")))
         sent = self.committed(self.store.command("owner", self.send(retried)))
         self.assertEqual(self.source({"kind": "message", "id": sent["message_id"]})["body"], "Phone sends these words")
-        self.assertEqual([item["body"] for item in self.history()[0]["versions"]], ["Desktop kept these words"])
+        self.assert_no_copies()
 
     def test_visible_dossier_keeps_its_topic_and_validates_root_fields(self):
         operation = self.visible("phone", "Not a reply", reply_to=self.opening["id"])
@@ -97,19 +92,26 @@ class VisibleDossierCase(ReaderCase):
         operation["operation_id"] = "missing-source-id"
         self.rejected(self.store.command("owner", operation), "INVALID_ARGUMENT")
 
-    def test_undo_set_aside_does_not_reopen_a_superseded_send(self):
-        first = self.committed(self.store.command("owner", self.visible("first", "Already sent by the other device")))
-        submission = first["submission_id"]
-        self.committed(self.command("submission.set_aside", {"submission_id": submission, "aside": True},
-                                    op="aside:" + submission + ":put"))
-        second = self.committed(self.store.command(
-            "owner", self.visible("second", "Already sent by the other device", first["seq"])))
+    def test_resolution_allows_retry_but_never_a_delayed_second_post(self):
+        first = self.committed(self.store.command("owner", self.visible("first", "Send this once")))
+        operation = self.send(first)
+        self.assertEqual(self.store.view("owner", "operation", {"operation_id": "send-first"})["status"], "unknown")
+        resolve = self.envelope("submission.resolve", {"topic_id": "t1"}, {
+            "submission_id": first["submission_id"], "send_operation_id": "send-first"})
+        decision = self.store.command("owner", resolve)
+        self.committed(decision)
+        self.assertEqual(self.store.command("owner", resolve), decision)
+        refused = self.store.view("owner", "operation", {"operation_id": "send-first"})
+        self.rejected(refused, "SEND_NOT_RECEIVED")
+        self.assertTrue(refused["recorded"])
+        self.assertEqual(refused["kind"], "message.send")
+        self.assertEqual(self.store.view("owner", "editor_state", self.scope)["submissions"]["reply_through"], 0)
+        second = self.committed(self.store.command("owner", self.visible("second", "Send this once")))
         self.committed(self.store.command("owner", self.send(second)))
-        self.committed(self.command("submission.set_aside", {"submission_id": submission, "aside": False},
-                                    op="aside:" + submission + ":undo"))
-        self.rejected(self.store.command("owner", self.send(first)), "REPLY_ALREADY_PREPARED")
-        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id='t1' AND operation_id IN ('send-first','send-second')"),
-                         [(1,)])
+        self.assertEqual(self.store.command("owner", operation), refused)
+        self.committed(self.store.command("owner", self.send(second)))
+        self.assertEqual(self.sql("SELECT operation_id FROM messages WHERE operation_id IN ('send-first','send-second')"),
+                         [("send-second",)])
 
     def test_first_peer_save_can_arrive_during_preparation(self):
         prepared = self.committed(self.store.command("owner", self.visible("phone", "The phone publishes this")))
@@ -120,5 +122,4 @@ class VisibleDossierCase(ReaderCase):
         result = self.committed(self.store.command("owner", self.send(prepared)))
         self.assertEqual(result["next_draft"]["id"], "desktop")
         self.assertEqual(self.store.view("owner", "editor_state", self.scope)["draft"]["body"], "")
-        self.assertEqual([item["body"] for item in self.history()[0]["versions"]],
-                         ["The desktop saves its first draft"])
+        self.assert_no_copies()

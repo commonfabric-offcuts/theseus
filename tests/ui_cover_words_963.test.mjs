@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet, coverKey } from '../web/dossier-cover.mjs';
+import { coverSheet, coverKey, coverPreview, coverSummary } from '../web/dossier-cover.mjs';
 import { formatNodes, sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer:'reader', nameOf:x=>x, topicId:'topic', rootId:'root' };
@@ -45,14 +45,14 @@ test('963 inline-only marks and escapes follow message formatting and unsafe HTM
 });
 test('470 a sentence boundary inside bold keeps the formatting and both source positions',()=>{
   const doc=fixture(),stands='👋 **First sentence. Second sentence** with `code`.';
-  const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
-  const title=words.children[0],body=words.querySelector('.cover-stands-body');
+  const sheet=coverSheet(doc,{...cover,stands},context);
+  const title=sheet.querySelector('.cover-brief'),body=sheet.querySelector('.cover-stands');
   assert.equal(title.text,'👋 First sentence.');
   assert.equal(title.querySelector('strong').text,'First sentence.');
-  assert.equal(body.querySelector('strong').text,' Second sentence');
+  assert.equal(body.querySelector('strong').text,'First sentence. Second sentence');
   assert.equal(body.querySelector('code').text,'code');
   assert.equal(sourcePosition(title.querySelector('strong').children[0],15,true,false),stands.indexOf(' Second'));
-  assert.equal(sourcePosition(body.querySelector('strong').children[0],1,false,false),stands.indexOf('Second'));
+  assert.equal(sourcePosition(body.querySelector('strong').children[0],16,false,false),stands.indexOf('Second'));
 });
 for (const [stands, heading, rawExcerpt] of [
   ['Checks passed.\nThe release is next.', 'Checks passed.', 'passed.\nThe release'],
@@ -62,12 +62,12 @@ for (const [stands, heading, rawExcerpt] of [
   test(`470 separates and quotes the sentence ending in ${JSON.stringify(rawExcerpt)}`,()=>{
     const doc=fixture();
     doc.getSelection=()=>null;
-    const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
-    const title=words.children[0],body=words.querySelector('.cover-stands-body');
+    const sheet=coverSheet(doc,{...cover,stands},context);
+    const title=sheet.querySelector('.cover-brief'),body=sheet.querySelector('.cover-stands');
     const first=title.querySelector('strong')?.children[0] ?? title.children[0];
-    const last=body.children.at(-1);
+    const last=[...body.descendants()].find(n=>n.data?.includes('release'));
     assert.equal(title.text,heading);
-    assert.equal(body.text.trimStart(),'The release is next.');
+    assert.ok(body.text.endsWith('The release is next.'));
     const start=sourcePosition(first,first.data.indexOf('passed'));
     const end=sourcePosition(last,last.data.indexOf('release')+'release'.length,true);
     assert.equal(stands.slice(start,end),rawExcerpt);
@@ -82,6 +82,28 @@ test('963 complete HTML fences keep their existing sandbox and surrounding liter
   assert.match(words.text,/Before \*\*literal\*\*/);
   assert.equal(words.classList.contains('formatted'),false);
 });
+test('1396 text fences beside sandboxed HTML have Copy and keep literal prose and quote offsets', () => {
+  const doc = fixture();
+  // Source mapping walks every descendant, including the Copy icon.
+  for (const method of ['createElement', 'createElementNS', 'createTextNode']) {
+    const create = doc[method];
+    doc[method] = (...args) => {
+      const node = create(...args);
+      return Object.defineProperty(node, 'childNodes', { get: () => node.children });
+    };
+  }
+  doc.getSelection = () => null;
+  const stands = 'Before **literal**\r\n~~~One~~~\r\n~~~html\r\n<button>Run</button>\r\n~~~\r\n~~~text\r\nTwo\r\n~~~\r\nAfter *literal*';
+  const words = coverSheet(doc, { ...cover, stands }, context).querySelector('.cover-stands');
+  assert.equal(words.querySelectorAll('iframe').length, 1);
+  assert.equal(words.querySelector('iframe').getAttribute('sandbox'), 'allow-scripts');
+  assert.match(words.text, /Before \*\*literal\*\*/);
+  assert.match(words.text, /After \*literal\*/);
+  assert.equal(words.querySelectorAll('.fence-copy').length, 2);
+  const blocks = words.querySelectorAll('.md-pre');
+  assert.deepEqual(blocks.map(block => block.text), ['One', 'Two']);
+  for (const block of blocks) assert.equal(sourcePosition(block.children[0], 0), stands.indexOf(block.text));
+});
 test('963 32000 characters, exact source and current revision footer survive formatting',()=>{
   const doc=fixture(),stands='**Ready**\n'+'x'.repeat(31990),input={...cover,stands};
   assert.equal(stands.length,32000);
@@ -91,4 +113,33 @@ test('963 32000 characters, exact source and current revision footer survive for
   assert.ok(sheet.querySelector('.cover-stands').text.endsWith('x'.repeat(31990)));
   assert.equal(sheet.querySelector('.cover-revision-line').querySelector('time').dataset.ms,String(cover.at_ms));
   assert.notEqual(coverKey({...input,revision:8,at_ms:cover.at_ms+1},context),key);
+});
+
+
+test('908 a lead with no period stops at the first paragraph', () => {
+  const doc = fixture();
+  const detail = 'Further detail belongs below the lead. '.repeat(7).trimEnd();
+  const value = { ...cover, stands: 'Build is ready\n\n' + detail };
+  const sheet = coverSheet(doc, value, context);
+  const lead = sheet.querySelector('[data-cover-stands-title]');
+  assert.equal(lead?.text, 'Build is ready');
+  assert.equal(sheet.querySelector('.cover-stands').text, value.stands);
+  assert.equal(coverPreview(doc, value, context).querySelector('.stack-cover-lead').text, lead.text);
+  assert.equal(coverSummary(value, doc), lead.text);
+});
+
+test('908 a standalone list puts the source list behind the fallback lead', () => {
+  const doc = fixture();
+  doc.getSelection = () => null;
+  const stands = '- Build is ready. This is more detail.\n' +
+    Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n');
+  const sheet = coverSheet(doc, { ...cover, stands }, context);
+  const row = sheet.querySelector('.cover-heading');
+  assert.equal(row.querySelector('.cover-brief').text, 'Build is ready.');
+  assert.equal(row.querySelector('.cover-stands-more'), null);
+  assert.equal(sheet.querySelector('.cover-deep-toggle').getAttribute('aria-expanded'), 'false');
+  const first = sheet.querySelector('.cover-deep-body').querySelector('.md-item-words').children[0];
+  const phrase = 'This is more detail.';
+  const start = first.data.indexOf(phrase);
+  assert.equal(stands.slice(sourcePosition(first, start), sourcePosition(first, start + phrase.length, true)), phrase);
 });

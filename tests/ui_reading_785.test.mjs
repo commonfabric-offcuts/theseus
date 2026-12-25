@@ -1,7 +1,9 @@
+import { preparedDossierOf } from '../web/reply-stacks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { keepPendingSendPlace } from '../web/pending-sends.mjs';
+import { captureInteraction, interactionTarget } from '../web/interaction-anchor.mjs';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +13,8 @@ import { reading785Checks, names785, withRestored785, moreLanding785, withDiagno
 import { readingChecks } from './topic_reading_native.mjs';
 import { traceInit785, sourceProbes785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, TRACE_LIMIT785, SETTLEMENT_FRAMES785, wheelSettlement785 } from './reading_785_trace.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
-const cut=s=>s.slice(s.indexOf('let roomy = null, anchorDepth'),s.indexOf('// The New line, just below the oldest message'));
+const cut=s=>s.slice(s.indexOf('let roomy = null, anchorDepth'),s.indexOf('// The New line, just below the oldest message')) +
+  s.slice(s.indexOf('const feedAddresses ='),s.indexOf('function lightWaitingCard('));
 const sha=s=>createHash('sha256').update(s).digest('hex');
 function model(s=source) {
  const events=new Map(), listeners=new Set(),frames=new Map(),observers=[],nodes=[],scrolls=[];let serial=0;
@@ -26,9 +29,10 @@ function model(s=source) {
  const document={activeElement:null,documentElement:{scrollHeight:5000},body:{},querySelectorAll:()=>nodes.filter(e=>!e.hidden),addEventListener:(k,f)=>listen('document',k,f),removeEventListener:(k,f)=>unlisten('document',k,f),caretPositionFromPoint:()=>null};
  list.ownerDocument=document;document.defaultView=win;
  const Observer=class {constructor(cb){this.cb=cb;this.observed=new Set();this.disconnected=false;observers.push(this)}observe(n){this.observed.add(n)}unobserve(n){this.observed.delete(n)}disconnect(){this.observed.clear();this.disconnected=true}takeRecords(){return []}};
- const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
+ const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,singleDossier:null,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
  context.revisionOf=item=>item.revision??1;
- Object.assign(context,{topicAgents:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
+ Object.assign(context,{trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{}});
+ Object.assign(context,{preparedDossierOf,captureInteraction,interactionTarget,queueMicrotask,menu:null,topicAgents:null,messageWindows:null,stackFeed:null,clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
  vm.runInContext(cut(s)+`;globalThis.api785={captureListAnchor,recordListArrivals,restoreListAnchor,keepListAnchor,watchListAnchor,rememberListAnchor,paintNewAbove,offers:newAbove,pill:()=>newAboveButton,stop:()=>anchorWatch.stop(),settle:(records=[])=>anchorWatch.mutations.cb(records),act:()=>[...[]],state:()=>({anchorActing,anchorDepth,anchorHold})};`,context);
  // Real model arrivals populate the same accepted-record and entry maps used
  // by the product repaint producer. A test-only ownership token grants nothing.
@@ -36,11 +40,14 @@ function model(s=source) {
  return {context,api:context.api785,win,nodes,list,main,document,scrolls,observers,listeners,frames,node,
   record:(saved,height)=>{const e=insertArrival(height);context.api785.recordListArrivals(saved);return e;},
   arrive:height=>{let entry;context.api785.keepListAnchor(()=>{entry=insertArrival(height)});return entry;},
-  dispatch:(target,kind,event)=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{const pending=[...frames.values()];frames.clear();for(const f of pending)f();}};
+  dispatch:(target,kind,event={})=>{
+    const input=kind==='wheel'?{type:kind,deltaX:0,deltaY:120,...event}:{type:kind,...event};
+    for(const f of events.get(target+':'+kind)??[])f(input);
+  },flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
- holdControl(source);const m=model(),saved=m.api.captureListAnchor(),before=saved.tops.get(saved.anchor);const successor=m.nodes[1];m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1245: first surviving successor top replaces the vanished anchor viewport position');
+ holdControl(source);const m=model(),saved=m.api.captureListAnchor(),successor=m.nodes[1],before=successor.getBoundingClientRect().top;m.nodes[0].hidden=true;m.record(saved,70);m.api.restoreListAnchor(saved);assert.equal(successor.getBoundingClientRect().top,before,'1335: first surviving successor retains its own viewport position');
 });
 function moreControl(s) {
  const m=model(s),more=m.node('older-new',350,40);more.dataset={line:'older'};m.document.querySelectorAll=()=>[more,...m.nodes];
@@ -70,12 +77,44 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  const standing=model().listeners.size,m=unrelatedLayoutControl785();assert.equal(m.observers.length,2);assert.ok(m.observers[1].observed.size);
  m.dispatch('document','wheel');m.flush();m.win.scrollY+=120;const wanted=m.win.scrollY;m.api.settle();assert.equal(m.win.scrollY,wanted,'own deliberate scroll supersedes old anchor');
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
- for(const callback of m.listeners)callback();assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
+ for(const callback of m.listeners)callback({});assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
+});
+test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
+  const model907 = model();
+  model907.context.topicAgents = {};
+  let placements = 0;
+  model907.context.settleWritingPlace = () => { placements++; };
+  model907.api.watchListAnchor();
+  model907.api.settle();
+  model907.api.settle();
+  model907.observers[0].cb();
+  assert.equal(placements, 0);
+  assert.equal(model907.frames.size, 1);
+  model907.flush();
+  assert.equal(placements, 1);
+
+  model907.dispatch('document', 'pointerdown');
+  model907.api.settle();
+  model907.flush();
+  assert.equal(placements, 2, 'a deliberate action consumes its pending observer pass');
+
+  model907.api.settle();
+  model907.context.topicAgents = null;
+  model907.api.settle();
+  assert.equal(placements, 3, 'visible Feed still settles its reading position promptly');
+  model907.flush();
+  assert.equal(placements, 3, 'returning to Feed consumes the pending observer pass');
+
+  model907.context.topicAgents = {};
+  model907.api.settle();
+  model907.api.stop();
+  model907.flush();
+  assert.equal(placements, 3, 'retirement cancels the pending placement');
 });
 test('1247 full capture eviction arrival restore retires every detached hold reference while keeping the surviving anchor',()=>{
  const m=model(),gone=m.nodes.slice(1),anchor=m.nodes[0],before=anchor.getBoundingClientRect().top;
  for(const entry of m.nodes){m.context.views.messages.set(entry.dataset.id,{id:entry.dataset.id,seq:Number(entry.dataset.seq),topic_id:'isolated-topic',author_id:'outside'});m.context.messageEntries.set(entry.dataset.id,entry);}
- Object.assign(m.context,{windowEvictions:new Set(),coldArrivals:null,dropCardDocuments(){},dropCardImages(){},cardScroll:null,cardObserver:null,middleObserver:null,
+ Object.assign(m.context,{windowEvictions:new Set(),arrivalsForFeed:null,coldReplyIds:new Set(),coldArrivals:null,dropCardDocuments(){},dropCardImages(){},cardScroll:null,cardObserver:null,middleObserver:null,
   halfShown:new Set(),atMiddle:new Set(),seenEntries:new Map(),openedIds:new Set(),cardReplies:null,messageChanges:null,questionStates:null,visitNew:null,reader:null,messageEdit:null,forgetStackMessages(){},stackFeed:null});
  Object.assign(m.context.views,{windowRoots:new Set(),windowHints:new Map()});
  Object.assign(m.context.registry,{cards:new Map(),current:null,sessions:new Map()});
@@ -246,7 +285,11 @@ function retirementControl785(s=source, fault=null) {
  m.context.views.messages.set(e.dataset.id,message);m.context.views.messages.set(other.dataset.id,{id:other.dataset.id,topic_id:'isolated-topic'});m.context.messageEntries.set(e.dataset.id,e);m.context.messageEntries.set(other.dataset.id,other);
  m.api.offers.add(e.dataset.id);m.api.offers.add(other.dataset.id);
  m.api.paintNewAbove();
- e.scrollIntoView=()=>{e.y=m.win.scrollY-0.015625;if(fault==='out-of-sight')e.y=m.win.scrollY-8;};
+ m.context.feedViewportTop=()=>0;
+ m.context.readingFeedTop=()=>0;
+ m.win.scrollTo=({top})=>{assert.equal(top,0,'the arrival fits when the feed is at the top');m.win.scrollY=top;e.y=top-0.015625;
+  other.y=top-200;
+  if(fault==='out-of-sight')e.y=top-8;};
  e.focus=()=>{m.document.activeElement=e;
   if(fault==='focus')m.document.activeElement=null;
   if(fault==='disconnected')e.isConnected=false;
@@ -279,7 +322,7 @@ test('item 785 fallback translation is scoped to supported anchor layout',()=>cs
 
 test('item 785 applied retirement and fallback product regressions fail and byte restore',()=>{
  const css=readFileSync(new URL('../web/aim.css',import.meta.url),'utf8'),dir=mkdtempSync(join(tmpdir(),'reading785-product-')),path=join(dir,'source');
- const variants=[['retirement',source,'rect.top >= -1','rect.top >= 0',retirementControl785],['all-offers',source,'newAbove.delete(id);\n  rememberListAnchor();','newAbove.clear();\n  rememberListAnchor();',retirementControl785],['focus-guard',source,'entry.isConnected && drawn(list, id) && card.contains(document.activeElement)','entry.isConnected && drawn(list, id) && true',s=>retirementControl785(s,'focus')],['fallback',css,'@supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}','.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}',cssControl785]];
+ const variants=[['retirement',source,'rect.top >= -1','rect.top >= 0',retirementControl785],['all-offers',source,'newAbove.delete(id);\n    moveReleasedArrivalsBelow(list);','newAbove.clear();\n    moveReleasedArrivalsBelow(list);',retirementControl785],['focus-guard',source,'entry.isConnected && drawn(list, id) && card.contains(document.activeElement)','entry.isConnected && drawn(list, id) && true',s=>retirementControl785(s,'focus')],['fallback',css,'@supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}','.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}',cssControl785]];
  try{for(const [name,original,target,replacement,control] of variants){assert.equal(original.split(target).length,2);const changed=original.replace(target,replacement);writeFileSync(path,changed);assert.notEqual(sha(readFileSync(path)),sha(original));assert.throws(()=>control(readFileSync(path,'utf8')),{name:'AssertionError'});writeFileSync(path,original);assert.equal(sha(readFileSync(path)),sha(original));control(readFileSync(path,'utf8'));console.log(JSON.stringify({edgeProduct785:{name,applied:sha(changed),caught:true,restored:sha(original),control:true}}));}}finally{rmSync(dir,{recursive:true,force:true});}
 });
 async function wheelControl785(expression, mode) {
@@ -387,4 +430,36 @@ test('item 785 composed acted identity resolves its replacement instead of holdi
  const m=model();m.api.watchListAnchor();const old=m.nodes[1],top=old.getBoundingClientRect().top;
  m.api.keepListAnchor(()=>{old.isConnected=false;m.nodes[1]=m.node(old.dataset.id,old.y+100);},{id:old.dataset.id,anchor:old});
  assert.equal(m.nodes[1].getBoundingClientRect().top,top,'replacement keeps actual acted identity top');m.api.stop();
+});
+
+
+test('1210 keeps room after compensation and clears it before a paint that overtakes a reader scroll', () => {
+  const m = model();
+  let releases = 0;
+  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY });
+  vm.runInContext('roomy = testRoom; clearScrolledRoom();', m.context);
+  assert.equal(releases, 0, 'the compensating scroll still owns the room');
+  m.win.scrollY += 100;
+  m.api.keepListAnchor(() => assert.equal(releases, 1, 'the following paint starts with the stale room gone'));
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 1, 'the queued scroll cannot release the old room again');
+});
+
+test('1210 caret scroll keeps writing room and the first wheel movement gives it back', () => {
+  const m = model(), field = m.node('writing', 400);
+  m.document.activeElement = field;
+  m.context.typingField = node => node === field;
+  let releases = 0;
+  m.context.testRoom = Object.assign(() => { releases++; }, { scrollY: m.win.scrollY, field });
+  vm.runInContext('roomy = testRoom;', m.context);
+  m.api.watchListAnchor();
+  m.dispatch('document', 'input', { type: 'input', target: field });
+  m.win.scrollY += 6;
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 0, 'a viewport shift to expose the caret keeps the writing room');
+  m.dispatch('document', 'wheel', { type: 'wheel', target: field });
+  m.win.scrollY += 1;
+  m.dispatch('document', 'keydown', { type: 'keydown', target: field, key: ' ' });
+  vm.runInContext('clearScrolledRoom();', m.context);
+  assert.equal(releases, 1, 'the first pixel of a wheel scroll clears the writing room even with focus in the editor');
 });

@@ -52,6 +52,7 @@ FILE_AVAILABLE = (
     "i.state='ready' AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.media_id=i.id)"
 )
 FILE_MARK_PREVIEW = 2
+TOPIC_FILE_WINDOW = 1000
 
 
 def add_image_file_marks(items, marks_by_topic, remaining):
@@ -82,13 +83,14 @@ def add_image_file_marks(items, marks_by_topic, remaining):
 
 
 def visible_file_carrier(db, actor, topic, media):
+    scope = "AND s.topic_id=:topic " if topic is not None else ""
     return db.execute(
-        "SELECT m.seq FROM message_file_carriers s "
-        "CROSS JOIN messages m ON m.id=s.message_id "
+        "SELECT m.seq,m.id FROM message_file_carriers s "
+        "CROSS JOIN messages m ON m.id=s.message_id AND m.topic_id=s.topic_id "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "JOIN media_intents i ON i.id=s.media_id "
-        "WHERE s.media_id=:media AND s.topic_id=:topic AND m.topic_id=:topic AND "
-        + READABLE + " AND " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
+        "WHERE s.media_id=:media " + scope + "AND " + READABLE + " AND "
+        + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
         dict(media=media, topic=topic, actor=actor),
     ).fetchone()
 
@@ -123,16 +125,76 @@ def file_marks(db, actor, topic, media_ids):
     return marks
 
 
-def file_cursor(value):
+def file_cursor(value, *, message_boundary=False):
     if value is None:
         return None, None
     if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
             or not 0 < value[0] < 2**63):
         raise Refusal("INVALID_ARGUMENT", "Invalid Files cursor")
+    if message_boundary and value[1] is None:
+        return value[0], None
     return value[0], _identifier(value[1], "media_id")
 
 
+def file_item(topic_id, row, attachment, tags):
+    return {"attachment": attachment, "tags": tags,
+            "download": not attachment.get("inline") and attachment.get("content_type") != "application/pdf",
+            "source_ref": {"kind": "message", "id": row["id"]},
+            "topic_id": topic_id, "author_id": row["author_id"], "sent_ms": row["sent_ms"]}
+
+
 class FileTags:
+    def _view_topic_files(self, db, actor, args):
+        topic_id = self._topic(db, actor, args.get("topic_id"))["id"]
+        before_seq, before_media = file_cursor(args.get("cursor"), message_boundary=True)
+        limit = min(50, _page_size(dict(args, limit=args.get("limit", 24))))
+
+        # Only visible messages can affect the first-page total and the
+        # continuation. The window ends even if none of them carries a file.
+        upper_seq = (1 << 63) - 1 if before_seq is None else before_seq - (before_media is None)
+        params = dict(actor=actor, topic=topic_id, upper=upper_seq, window=TOPIC_FILE_WINDOW)
+        messages = db.execute(
+            "SELECT m.id,m.seq,m.author_id,m.sent_ms,m.attachments FROM messages m INDEXED BY topic_messages"
+            " WHERE m.topic_id=:topic AND m.seq<=:upper AND " + FILE_CARRIER_VISIBLE
+            + " ORDER BY m.seq DESC LIMIT :window",
+            params,
+        ).fetchall()
+        has_older = len(messages) == TOPIC_FILE_WINDOW and db.execute(
+            "SELECT 1 FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND m.seq<:oldest AND "
+            + FILE_CARRIER_VISIBLE + " LIMIT 1",
+            dict(params, oldest=messages[-1]["seq"]),
+        ).fetchone() is not None
+        carriers = [(message, attachment) for message in messages if message["attachments"] != "[]"
+                    for attachment in sorted(json.loads(message["attachments"]), key=lambda a: a["id"], reverse=True)]
+        visible = file_carrier_pairs(db, actor, [(message["id"], a["id"]) for message, a in carriers])
+        seen = set()
+        rows = []
+        for message, attachment in carriers:
+            media = attachment["id"]
+            if media in seen or (message["id"], media) not in visible:
+                continue
+            seen.add(media)
+            if before_media is None or (message["seq"], media) < (before_seq, before_media):
+                rows.append((message, attachment))
+                if before_seq is not None and len(rows) > limit:
+                    break
+
+        marks = file_marks(db, actor, topic_id, [attachment["id"] for _, attachment in rows[:limit]])
+        answer = dict(instance_id=self.instance_id, topic_id=topic_id)
+        if before_seq is None:
+            answer["total_at_least" if has_older else "total"] = len(rows)
+
+        def project(row):
+            message, attachment = row
+            media = attachment["id"]
+            return dict(file_item(topic_id, message, attachment, marks.get(media, [])),
+                        cursor=[message["seq"], media])
+
+        result = _bounded_page(answer, rows, limit, project, "cursor")
+        if result["next_cursor"] is None and has_older:
+            result["next_cursor"] = [messages[-1]["seq"], None]
+        return result
+
     def _view_topic_files_by_tag(self, db, actor, args):
         self._tag_reader(db, actor)
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -163,11 +225,8 @@ class FileTags:
 
         def project(row):
             attachment = json.loads(row["attachment"])
-            return {"attachment": attachment, "tags": marks.get(row["media_id"], []),
-                    "download": not attachment.get("inline") and attachment.get("content_type") != "application/pdf",
-                    "source_ref": {"kind": "message", "id": row["id"]},
-                    "topic_id": topic["id"], "author_id": row["author_id"], "sent_ms": row["sent_ms"],
-                    "cursor": [row["seq"], row["media_id"]]}
+            item = file_item(topic["id"], row, attachment, marks.get(row["media_id"], []))
+            return dict(item, cursor=[row["seq"], row["media_id"]])
 
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "key": tag}
         if before_seq is None:

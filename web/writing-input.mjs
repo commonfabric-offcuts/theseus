@@ -20,13 +20,22 @@ export const copyKey = (event, mac) => commandLetter(event, 'c', mac);
 const TYPED_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week']);
 export const typingField = node => Boolean(node && (node.tagName === 'TEXTAREA' || node.isContentEditable || node.tagName === 'INPUT' && TYPED_INPUTS.has(node.type)));
 
-// Textarea interaction only. Editor and EditorSession own writing and its acts;
+// A textarea normalizes CRLF to LF. A Markdown-backed field keeps both
+// characters, so an edit of the line itself stops before the pair.
+function lineEndAt(value, at) {
+  const lf = value.indexOf('\n', at);
+  return lf < 0 ? value.length : lf - Number(value[lf - 1] === '\r');
+}
+
+// Text field interaction only. Editor and EditorSession own writing and its acts;
 // the surface keeps context-level send, quote, note and focus routing. A
 // surface without an Editor, as the cards page's box is, gives none, and its
 // field alone holds what is written.
 export class WritingInput {
-  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,mac=onMac()}) {
+  constructor({field,editor=null,admits=()=>true,readOnly=()=>false,beforeEdit=()=>{},changed=()=>{},members=null,mentions=()=>true,broadcast=null,mac=onMac(),
+    fieldWords=current=>current.draft.body, draftBody=(_current,words)=>words}) {
     Object.assign(this,{field,currentEditor:editor??(()=>null),editorless:!editor,admits,surfaceReadOnly:readOnly,beforeEdit,changed,mac});
+    field.setReadOnlyCheck?.(() => this.readOnly());
     // Each line move as the field's Undo has it: Undo of a move puts the
     // cursor back where it was (the browser would select both blocks), Redo
     // where the move left it. Any other edit ends what Redo could bring back.
@@ -40,23 +49,34 @@ export class WritingInput {
     if(!editor)return;
     field.addEventListener('input',event=>{
       const current=this.currentEditor();
-      if(this.readOnly()) { if(current)field.value=current.draft.body;this.mentions?.close();return; }
-      this.beforeEdit();current.edit({body:field.value,caret:this.caret()});this.changed(current);
+      if(this.readOnly()) { if(current)field.value=fieldWords(current);this.mentions?.close();return; }
+      this.beforeEdit();current.edit({body:draftBody(current,field.value),caret:this.caret()});
       if(!event?.isComposing)this.mentions?.update();
+      this.changed(current);
     });
     field.addEventListener('select',()=>{
       const current=this.currentEditor();
       if(current&&this.admits())current.draft.caret=this.caret();
       if(this.mentions?.open)this.mentions.update();
     });
-    if(members)this.mentions=new MentionPick({field,members,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
+    if (members) this.mentions = new MentionPick({ field, members, broadcast,
+      admits: () => !this.readOnly() && mentions(), insert: text => this.insertText(text),
+      onQueryChange: () => {
+        if (this.mentionProblem?.kind === 'unmatched') this.mentionStatus.hidden = this.editingMention();
+      } });
   }
-  paintMentionProblem(problem, openChoices) {
+  // Use the picker's actual results, including late roster changes and dismissal.
+  editingMention() {
+    return this.mentions?.open && this.mentions.query.start === this.mentionStart;
+  }
+  paintMentionProblem(problem, openChoices, start) {
     this.mentionProblem = problem;
+    this.mentionStart = start;
     const editor = this.currentEditor(), choice = this.mentionChoice;
     if (problem?.kind === 'ambiguous' && !problem.leading && editor && choice?.editor === editor &&
         choice.token === problem.token.toLowerCase() && problem.matches.includes(choice.name)) {
-      const named = editor.draft.addressees.filter(name => problem.matches.includes(name));
+      const named = editor.draft.addressees.filter(name => problem.matches.includes(name) &&
+        (name !== choice.kept || name === choice.name));
       if (named.length === 1 && named[0] === choice.name) problem = null;
     }
     let status = this.mentionStatus;
@@ -76,21 +96,20 @@ export class WritingInput {
     const words = !problem ? '' : problem.kind === 'ambiguous'
       ? `More than one person matches ${problem.token}.${problem.leading ? ' Remove the earlier leading names to choose a recipient.' : ''}`
       : `${problem.token} isn’t anyone in this topic.`;
+    status.hidden = !words || (problem.kind === 'unmatched' && this.editingMention());
     if (this.mentionWords.textContent !== words) this.mentionWords.textContent = words;
     this.mentionButton.hidden = !(problem?.kind === 'ambiguous' && !problem.leading && openChoices);
     this.mentionButton.onclick = () => {
       if (!this.readOnly() && !this.mentionButton.hidden) openChoices(problem.matches);
     };
-    status.hidden = !words;
   }
-  chooseMention(name) {
+  chooseMention(name, kept) {
     const problem = this.mentionProblem;
     if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name) || this.readOnly()) return false;
     const editor = this.currentEditor();
-    // A leading mention names the whole audience, including in a reply.
     editor.offerAddressees([]);
-    editor.edit({ addressees: [name] });
-    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name };
+    editor.edit({ addressees: kept && kept !== name ? [kept, name] : [name] });
+    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name, kept };
     return true;
   }
   caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
@@ -102,7 +121,9 @@ export class WritingInput {
   insertText(text) {
     if(this.readOnly())return;
     // Native insertion keeps the browser's Undo history, including deletions.
-    if(!this.field.ownerDocument.execCommand('insertText',false,text)) {
+    // A rendered field owns its Markdown range. execCommand could mutate
+    // its DOM without a cancelable beforeinput, bypassing the source map.
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('insertText',false,text)) {
       this.field.setRangeText(text,this.field.selectionStart,this.field.selectionEnd,'end');
       this.field.dispatchEvent(new Event('input',{bubbles:true}));
     }
@@ -113,15 +134,17 @@ export class WritingInput {
     // Off a Mac, Ctrl-A is Select All, which the field does natively: its own text, nothing else.
     if(event.key==='a'&&!this.mac)return false;
     const value=this.field.value,start=this.field.selectionStart,end=this.field.selectionEnd;
-    const lineStart=value.lastIndexOf('\n',start-1)+1;
-    const at=value.indexOf('\n',end),lineEnd=at<0?value.length:at;
+    const lineStart=value.slice(0,start).lastIndexOf('\n')+1;
+    const lineEnd=lineEndAt(value,end);
     event.preventDefault();
     if(event.key==='a'||event.key==='e') {
       const point=event.key==='a'?lineStart:lineEnd;this.field.setSelectionRange(point,point);return true;
     }
     const from=event.key==='u'?lineStart:event.key==='w'?start-(value.slice(lineStart,start).match(/\S+\s*$|\s+$/)?.[0].length??0):start;
     const to=event.key==='k'?lineEnd:end;
-    this.field.setSelectionRange(from,to);this.deleteSelection();return true;
+    if(this.field.applyRangeEdit)this.field.applyRangeEdit('',from,to);
+    else {this.field.setSelectionRange(from,to);this.deleteSelection();}
+    return true;
   }
   // ⌥↑ and ⌥↓ (Alt elsewhere): the line, list item or paragraph the cursor is
   // on, or those selected, moved past its neighbour (line-move.mjs), as one
@@ -144,7 +167,7 @@ export class WritingInput {
     if(event.key!=='Tab'||event.metaKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229||event.defaultPrevented||this.readOnly())return false;
     event.preventDefault();
     const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
-    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, newline=value.indexOf('\n',last), to=newline<0?value.length:newline;
+    const from=value.slice(0,start).lastIndexOf('\n')+1, last=end>start?end-1:end, to=lineEndAt(value,last);
     let offset=from, movedStart=start, movedEnd=end;
     const text=value.slice(from,to).split('\n').map(line=>{
       const remove=event.shiftKey?(line.match(/^(?:\t| {1,2})/)?.[0].length??0):0, add=event.shiftKey?0:2;
@@ -159,6 +182,11 @@ export class WritingInput {
   // A line edit uses one insertion, the normal input/save path, and the field's existing Undo/Redo caret record.
   lineEdit(move) {
     const field=this.field,value=field.value,start=field.selectionStart,end=field.selectionEnd;
+    if(field.applySourceEdit) {
+      field.applySourceEdit({body:value.slice(0,move.from)+move.text+value.slice(move.to),
+        caret:{start:move.start,end:move.end}});
+      return true;
+    }
     field.setSelectionRange(move.from,move.to);
     this.moving=true;
     try{this.insertText(move.text);}finally{this.moving=false;}
@@ -176,6 +204,6 @@ export class WritingInput {
     // Chrome's delete command keeps native Undo without the stray line-break
     // placeholder that insertText('') leaves when the text then ends in a
     // newline; after Undo that placeholder shifts every later selection by one.
-    if(!this.field.ownerDocument.execCommand('delete'))this.insertText('');
+    if(this.field.isContentEditable||!this.field.ownerDocument.execCommand('delete'))this.insertText('');
   }
 }

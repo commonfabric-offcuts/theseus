@@ -10,6 +10,7 @@ import { Marks } from '../web/marks.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { revisionOf } from '../web/message-edit-writing.mjs';
+import { replyPill } from '../web/reply-pill.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const file = new URL('../web/reply-stacks.mjs', import.meta.url);
@@ -100,6 +101,7 @@ test('526 one dossier count follows confirmed sighting while the card keeps its 
 test('526 only a recorded thumbs-up settlement clears the matching header revision', async () => {
   const viewer = 'fixture-reader';
   const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  views.dossierPaging = {};
   const painted = [], item = { ...middle, revision: 2 };
   views.messages.set(item.id, item);
   let receipt = { status: 'committed', recorded: true, result: {
@@ -108,6 +110,7 @@ test('526 only a recorded thumbs-up settlement clears the matching header revisi
   let duringThumb = () => {};
   const bindings = { views, stackFeed: { say() {}, updateReading: ids => painted.push(...ids) },
     topic: { kind: 'topic' }, listAccessEpoch: 1, revisionOf, clearVisitNew() {},
+    placeLineAfresh: () => views.placeAfresh(),
     beginTiming() {}, commitReload: null, reactions: { thumb: async () => { duringThumb(); return receipt; } },
   };
   const source = app.slice(app.indexOf('async function thumbMessage('), app.indexOf('function paintReaderThumb$()'));
@@ -158,7 +161,7 @@ test('526 a cover receipt clears its exact delivery even when the Record opens d
   assert.equal(views.unreadForDossier({ ...middle, revision: 2 }, false), true);
 });
 
-function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {
+function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false, floating = null } = {}) {
   const s = stack(); s.head.unread = headNew; if (short) s.replies = [{ ...oldest, unread: false }];
   const messages = new Map([s.head, ...s.replies].map(each => [each.id, each]));
   const entries = new Map();
@@ -194,7 +197,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const registry = { disposed: false, runtime: { current: { authority_id: 'a', authority_epoch: 'e' } } };
   const writing = { body: 'Unsent exact\nwords', destination: 'elsewhere', images: ['kept'], guard: 'retained' }, beforeWriting = structuredClone(writing);
   const pending = waiting ? s.replies.splice(s.replies.findIndex(each => each.id === newest.id), 1) : [];
-  const bindings = { messageEntries: entries, messageWindows: null,
+  const messageWindows = floating && { hasWindows: true, isMoved: id => id === floating,
+    land: id => id === floating ? entries.get(id) : null };
+  const bindings = { messageEntries: entries, messageWindows, lightWaitingCard: card => lights.push(card.dataset.id),
     releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
     entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
@@ -357,8 +362,8 @@ test('781 actual phone capture listener permits first New tap, ordinary cards st
   const header = doc.createElement('span'); header.className = 'stack-head'; header.append(mark); entry.append(header);
   let stopped = false, lights = 0; const acted = [];
   const menu = { acted: id => acted.push(id), touch: true, before: null, entryOf: () => entry, light: () => { lights++; } };
-  const listener = new Function('onEarlierRow', 'cardIn', menuSource.slice(begin, end) + 'return cardClick;')
-    .call(menu, () => false, each => each);
+  const listener = new Function('onEarlierRow', 'cardIn', 'replyPill', menuSource.slice(begin, end) + 'return cardClick;')
+    .call(menu, () => false, each => each, replyPill);
   const event = target => ({ target, preventDefault() {}, stopPropagation() { stopped = true; } });
   listener(event(mark)); assert.equal(stopped, false, 'first native tap must reach the header action');
   assert.deepEqual(acted, [], 'New keeps its receipt-confirmed clearing path');
@@ -397,4 +402,15 @@ test('785 dossier New admits waiting replies before choosing the newest message'
   assert.equal(f.focuses.at(-1), newest.id);
   assert.equal(f.sent[0].args.seq, newest.seq);
   assert.deepEqual(f.writing, f.beforeWriting);
+});
+
+test('866 dossier New follows the displayed reply order while a new reply belongs to a window', async () => {
+  const f = appFixture({ waiting: true, floating: middle.id });
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id]);
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), middle.id, 'the earlier display position wins over the older send sequence');
+  assert.deepEqual(f.reveals, []);
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id], 'the window landing leaves the feed held');
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), newest.id, 'an ordinary landing admits the held arrival');
 });

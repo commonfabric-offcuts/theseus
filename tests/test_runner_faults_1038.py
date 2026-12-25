@@ -475,11 +475,11 @@ class FaultCase(effects.EffectsRunnerCase):
                 writer.close()
             elapsed = time.monotonic() - started
             self.assertEqual(caught.exception.code, 'DATABASE_BUSY')
-            # One five-second writer wait now exhausts the four-second
-            # storage retry budget; it must not start another five-second act.
-            self.assertEqual(len(calls), 1)
-            self.assertGreaterEqual(elapsed, 5)
-            self.assertLess(elapsed, 8)
+            # The budget permits a retry after one five-second busy timeout.
+            # The in-flight second attempt can finish after the retry deadline.
+            self.assertEqual(len(calls), 2)
+            self.assertGreaterEqual(elapsed, 10)
+            self.assertLess(elapsed, 14)
             self.assertLessEqual(sum(delays), 2.5)
             self.assertEqual(self.sql('SELECT version,runner_token,lease_until_ms FROM runner_state'), before)
             print(json.dumps({'actual_sqlite_exhaustion_attempts': len(calls), 'backoffs': delays,

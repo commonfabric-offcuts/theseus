@@ -32,6 +32,12 @@ window returns a new checkpoint and covered versions. Changes committed after
 that window's upper boundary belong to the next window. An empty completed
 window means no newer keys for this scope and still returns a checkpoint.
 
+An actor page consumes its bounded raw range even when some queued dispute
+keys have become private to the reader. These keys are excluded from
+`items`. An actor continuation may therefore have an empty page or advance
+past the last visible item. Its `after_seq` still advances and stays within
+the captured window.
+
 Cursors are JSON objects owned by the backend contract; pass them back unchanged.
 Both kinds carry `v: 1`, `kind`, `instance_id`, `authority_id`, `authority_epoch`,
 `actor_id`, exact `scope`, and `after_seq`. A `continuation` additionally carries

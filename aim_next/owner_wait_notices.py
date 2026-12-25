@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .contract import LIMITS
 from .query_links import query_link
+from .unfollow import Routes
 
 DAY_MS = 24 * 60 * 60_000
 DUE_KEY = "health_owner_waits_due_ms"
@@ -40,16 +41,16 @@ def _cover_since(db, root, wait, payload):
     return since
 
 
-def _old_waits(store, db, owner, workspace_id, cutoff):
-    for row, authors, _ in store._waiting_dossiers(db, owner, workspace_id=workspace_id):
+def _old_waits(store, db, owner, workspace_id, cutoff, routes=None):
+    routes = routes or Routes(db, owner)
+    for row, authors, _ in store._counted_waiting_dossiers(db, owner, workspace_id=workspace_id):
         root = row["message_id"]
         older = []
-        for sources in authors.values():
-            for source, wait, payload in sources.values():
-                since = source["sent_ms"] if wait.get("ask_id") else _cover_since(db, root, wait, payload)
-                if since is not None and since < cutoff:
-                    kind = "to_accept" if payload is not None else "questions"
-                    older.append((since, source["id"], kind))
+        for source, wait, payload in routes.entries(workspace_id, authors):
+            since = source["sent_ms"] if wait.get("ask_id") else _cover_since(db, root, wait, payload)
+            if since is not None and since < cutoff:
+                kind = "to_accept" if payload is not None else "questions"
+                older.append((since, source["id"], kind))
         if older:
             since, message_id, kind = min(older)
             yield since, row["topic_id"], message_id, kind
@@ -60,7 +61,7 @@ def draft(store, db, now):
     due = deadline(db)
     if due is None or due > now:
         return None
-    drafts = {}
+    drafts, readers = {}, {}
     for owner, outcome in db.execute(
             "SELECT w.owner_id,w.id FROM workspaces w JOIN actors a ON a.id=w.owner_id "
             "WHERE a.kind='human' AND a.enabled=1 ORDER BY w.owner_id,w.id"):
@@ -69,7 +70,9 @@ def draft(store, db, now):
         conversation = store._conversation_of(db, outcome)
         if conversation is None:
             continue
-        waits = list(_old_waits(store, db, owner, outcome, now - DAY_MS))
+        if owner not in readers:
+            readers[owner] = Routes(db, owner)
+        waits = list(_old_waits(store, db, owner, outcome, now - DAY_MS, readers[owner]))
         if waits:
             drafts.setdefault(owner, (conversation, []))[1].extend(waits)
     return due, [(owner, conversation, _body(waits, now)) for owner, (conversation, waits) in drafts.items()]

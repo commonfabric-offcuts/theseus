@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { editChangeMark } from '../web/message-changes.mjs';
-import { barMoreMenuItems } from '../web/message-menu.mjs';
+import { MessageMenu } from '../web/message-menu.mjs';
+import { cardPaletteParts } from '../web/message-palette.mjs';
 import { paintVisitNew } from '../web/visit-new.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { doc, byClass } from './message_changes_fixture_1169.mjs';
@@ -25,36 +26,37 @@ test('816 editChangeMark keeps revised words and timestamp inside one inline spa
   assert.equal(byClass(mark, 'message-changes-toggle').length, 1);
 });
 
-test('816 barMoreMenuItems omits keep-dossier when Keep is visible on the hover bar and leads with folded items at 320', () => {
-  const choices = [
-    { key: 'star', label: 'Star for me' },
-    { key: 'keep-dossier', label: 'Keep in Open dossiers', glyph: 'dossier' },
-    { key: 'Copy Link', label: 'Copy Link', glyph: 'link' },
-    { key: 'Ask for update', label: 'Ask for update', glyph: 'refresh' },
-    { key: 'fold', label: 'Fold', glyph: 'fold' },
-  ];
-
-  // 1280 / 390 hover bar with both ↻ and 📁 visible on the bar: neither duplicates in ⋯.
-  const wideBar = barMoreMenuItems(choices, { fromBar: true, overflow: [], keepShown: true });
-  assert.deepEqual(wideBar.map(c => c.key), ['star', 'Copy Link', 'fold']);
-
-  // 320 narrow hover bar where both ↻ and 📁 folded into ⋯: ⋯ starts with Ask for update, then Keep in Open dossiers, once each.
-  const narrowBar = barMoreMenuItems(choices, { fromBar: true, overflow: ['update', 'keep'], keepShown: false });
-  assert.deepEqual(narrowBar.map(c => c.key), ['Ask for update', 'keep-dossier', 'star', 'Copy Link', 'fold']);
-  assert.equal(narrowBar[0].toolbarOverflow, true);
-  assert.equal(narrowBar[1].toolbarOverflow, true);
-
-  // 320 narrow hover bar on a human/own card where only 📁 was offered and folded: Keep in Open dossiers leads once.
-  const narrowOwn = barMoreMenuItems(choices.filter(c => c.key !== 'Ask for update'), {
-    fromBar: true, overflow: ['keep'], keepShown: false,
-  });
-  assert.deepEqual(narrowOwn.map(c => c.key), ['keep-dossier', 'star', 'Copy Link', 'fold']);
-
-  // Card inside a floating window (📁 not shown on hover bar) or floating window header (fromBar: false): Keep remains in ⋯.
-  const floatingBar = barMoreMenuItems(choices, { fromBar: true, overflow: [], keepShown: false });
-  assert.deepEqual(floatingBar.map(c => c.key), ['star', 'keep-dossier', 'Copy Link', 'fold']);
-  const windowHeader = barMoreMenuItems(choices, { fromBar: false, overflow: ['update', 'keep'], keepShown: true });
-  assert.deepEqual(windowHeader.map(c => c.key), ['star', 'keep-dossier', 'Copy Link', 'fold']);
+test('816 card menu keeps Close at both widths when offered, with Ask for update on the icon row', () => {
+  const choices = ['keep-dossier','fold','Copy text','Ask for update','Copy Link','star','Mark unread',
+    'reply','open-reader','mark-done','aside','trash','Tags…','move-up','split-sources','cover-refresh',
+    'Start a topic from this','Start a new dossier','File to wiki…'].map(key => ({ key, label: key }));
+  const wide = cardPaletteParts(choices);
+  const { leading, marks, keys } = wide;
+  const narrow = choices.map(choice => ['keep-dossier', 'Ask for update'].includes(choice.key) ?
+    { ...choice, toolbarOverflow: true } : choice);
+  const folded = cardPaletteParts(narrow);
+  assert.deepEqual(folded.leading.map(x => x.key), ['reply']);
+  assert.deepEqual(folded.marks.map(x => x.key), marks.map(x => x.key));
+  // The two layouts must retain the actual offered Close action, including
+  // the narrow layout's overflow metadata. Reader has its own controls.
+  const rows = parts => parts.sections.flat().flatMap(x => x.entries ?? [x]);
+  for (const [parts, close] of [[wide, choices[0]], [folded, narrow[0]]]) {
+    const items = rows(parts);
+    assert.deepEqual(items.map(x => x.key),
+      ['open-reader','keep-dossier','mark-done','File to wiki…','Start a new dossier','Start a topic from this']);
+    assert.equal(items[1], close);
+    assert.equal(items[2], choices.find(choice => choice.key === 'mark-done'));
+  }
+  assert.ok(!rows(cardPaletteParts(choices.slice(1))).some(x => x.key === 'keep-dossier'));
+  assert.ok(!rows(cardPaletteParts(choices, { reader: true })).some(x => x.key === 'keep-dossier'));
+  assert.deepEqual(leading.map(x => x.key), ['reply']);
+  assert.deepEqual(marks.map(x => x.key), ['star','Mark unread','Ask for update','Copy Link','Copy text']);
+  assert.deepEqual(keys, []);
+  const split = { key: 'split' }, retract = { key: 'retract-message' };
+  const mine = cardPaletteParts([split, retract, { key: 'Edit' }, { key: 'star' }]);
+  assert.equal(mine.retract, retract);
+  assert.deepEqual(mine.marks.map(x => x.key), ['star','Edit']);
+  assert.equal(mine.sections.flat().at(-1), split);
 });
 
 test('816 aim.css gives non-window message-author and reader-origin a full-row flex message-update with inline waiting dots', () => {
@@ -83,4 +85,16 @@ test('816 paintVisitNew keeps visit-new badge on row 1 ahead of a full-row .mess
 
   paintVisitNew(card, author, true);
   assert.deepEqual(author.children.map(c => c.className), ['author-name', 'message-visit-new', 'message-update']);
+});
+
+test('1279 a pending thumb announces its state without leaving a tooltip on the shared bar', () => {
+  const button = miniDocument().createElement('button');
+  Object.defineProperty(button, 'title', {
+    get() { return this.getAttribute('title'); }, set(value) { this.setAttribute('title', value); },
+  });
+  for (const [pending, id, name] of [[true, 'one', 'Saving thumbs-up…'], [null, 'one', 'Thumbs up'], [null, 'two', 'Thumbs up']]) {
+    MessageMenu.prototype.paintThumbAction.call({ viewer: 'me', pending: () => pending }, button, { id, author_id: 'them' });
+    assert.equal(button.getAttribute('title'), null);
+    assert.equal(button.getAttribute('aria-label'), name);
+  }
 });

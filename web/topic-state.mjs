@@ -11,20 +11,26 @@ export const STATES = ['active', 'waiting', 'review', 'done'];
 // owner, and its coordinator while it has one. Organising is everything the owner
 // may do but hand the outcome on (docs/openings.md); Core decides the same way.
 export const organises = (record, actor) => actor != null && [record?.owner_id, record?.coordinator_id].includes(actor);
-// Who renames, archives and changes who takes part in a topic: whoever organises
-// its outcome, and its creator.
-export const managesTopic = (topic, actor) => organises(topic, actor) || (actor != null && topic?.creator_id === actor);
+// Older rows can lack both the reader flag and the outcome fields.
+export const managesTopic = (topic, actor, outcome) => {
+  if (typeof topic?.reader_manages === 'boolean') return topic.reader_manages;
+  return organises(topic, actor) || (actor != null && topic?.creator_id === actor) ||
+    (topic?.owner_id === undefined && organises(outcome, actor));
+};
 const LABELS = { active: 'Active', waiting: 'Waiting', review: 'Ready for review', done: 'Done' };
 
 const named = (id, reader, nameOf = nameForId) => id === reader ? 'you' : nameOf(id);
 
-// The open asks a topic carries: each waits on the person asked until they write in it.
-const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string') : [];
-// A Conversation's wait can be inspected by anyone who reads it. Prefer the
-// reader's own question; ordinary topics retain their personal destination.
+// Checking asks are still open, but the reader is waiting for the asker.
+const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string' && !ask.checking) : [];
+export const activeAskFor = (ask, reader) => ask?.actor_id === reader && !ask.checking &&
+  !ask.withheld && typeof ask.message_id === 'string';
+// A reader with no personal wait can inspect another person's Conversation question.
 export const waitingQuestion = (item, reader) => {
   const asks = asksOf(item).filter(ask => typeof ask.message_id === 'string');
-  return (asks.find(ask => ask.actor_id === reader) ?? (item?.kind === 'conversation' ? asks[0] : null))?.message_id ?? null;
+  const own = asks.find(ask => ask.actor_id === reader);
+  const inspect = item?.kind === 'conversation' && !waitTotal(item.wait_counts);
+  return (own ?? (inspect ? asks[0] : null))?.message_id ?? null;
 };
 
 // Who a topic waits on: those its waiting state names, then those asked and not yet answered.
@@ -49,7 +55,7 @@ const askParts = (item, reader, nameOf) => asksOf(item).map(ask => ({ words: `${
   since: Number.isSafeInteger(ask.since_ms) ? ask.since_ms : null }));
 
 // "fable asked you, since 7:41 AM Thu Nov 5": how long each open ask has
-// waited, dated, for a title.
+// waited, with dates.
 export function askLines(item, reader, nameOf) {
   const asks = asksOf(item);
   return askParts(item, reader, nameOf).map(({ words, since }, index) => words +
@@ -82,15 +88,12 @@ export function workNote(work, reader, waiting = '', nameOf) {
   return when ? `Quiet since ${when}` : 'Quiet';
 }
 
-// A row with observed work carries a small dot; every row's title and
-// screen-reader text say what was seen and when. A waiting row's title begins
-// with its pill's words; its screen-reader words follow the pill, which the
-// row already says, so they do not say it twice.
+// A row with observed work carries a small dot. Its screen-reader text
+// says what was seen and when without repeating the waiting pill.
 export function paintWork(host, item, reader, nameOf) {
   const pill = pillMarked(item) && waitsOn(item).length ? stateLabel(item, reader, nameOf) : '';
   const note = workNote(item?.work, reader, pill, nameOf);
-  if (!note) { host.removeAttribute('title'); return; }
-  host.setAttribute('title', note);
+  if (!note) return;
   if (item.work.observed) {
     const dot = document.createElement('span');
     dot.className = 'topic-work'; dot.setAttribute('aria-hidden', 'true');
@@ -124,8 +127,7 @@ export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
     mark.setAttribute('aria-label', count ? `${label} · ${waitWords(item.wait_counts)}` : label);
     if (count) mark.textContent = String(count);
   } else mark.textContent = label;
-  // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
-  mark.title = stateTitle(item, reader, nameOf);
+  if (item.state_note || asksOf(item).length) mark.setAttribute('aria-description', stateTitle(item, reader, nameOf));
   host.append(mark);
 }
 
@@ -199,7 +201,7 @@ function lineField(props, { touch, save, cancel, escape = save, empty = 'save', 
 
 // Where the topic stands, in Topic settings, set in place: four chips, the
 // topic's people as chips while it waits, the note and the reader's part as
-// one line each, and for whoever organises the outcome or created the topic,
+// one line each, and for topic managers,
 // a quiet Rename and Archive. The controls are built once per topic and kept
 // across repaints, so focus and typed words survive fresh data.
 //
@@ -272,8 +274,7 @@ export class TopicStatePanel {
   reset() { this.restoreTitleSurface(); this.managedTitle = null; this.controls = null; this.fields = {}; this.kept = null; this.show(null); }
 
   // Whether the reader may say where the topic stands, by Core's rule: its
-  // participants, its creator, whoever organises the outcome and whoever has
-  // written in it (reader_may_say). Their chips are buttons.
+  // managers, participants and writers (reader_may_say). Their chips are buttons.
   get says() { return this.controls?.says === true; }
 
   // ✅ Done at the top of a topic: the Done chip's tap, from the topic as it
@@ -344,8 +345,7 @@ export class TopicStatePanel {
     return Object.fromEntries(keys.map(key => [key, { ...this.held(key), version: key === 'duty' ? this.at.duty : this.at.said }]));
   }
 
-  // Renaming and archiving, for whoever organises the outcome and the
-  // topic's creator: two quiet actions. Rename puts a one-line title in their place.
+  // Topic managers get Rename and Archive. Rename puts a one-line title in their place.
   manage(manager) {
     const controls = this.controls;
     if (manager && !this.managedTitle) {

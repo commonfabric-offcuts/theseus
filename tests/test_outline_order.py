@@ -3,9 +3,18 @@ from __future__ import annotations
 """The order a person keeps their outcomes and topics in: theirs alone, fenced on its revision,
 naming only what they can place, and read back on every outcome list and topic list."""
 
+import sqlite3
 import unittest
 
 import test_store as fixtures
+
+
+def topic_entry(topic_id):
+    return {"kind": "topic", "id": topic_id}
+
+
+def folder_entry(folder_id):
+    return {"kind": "folder", "id": folder_id}
 
 
 class OutlineOrderCase(fixtures.StoreCase):
@@ -155,6 +164,294 @@ class OutlineOrderCase(fixtures.StoreCase):
                  self.sql("SELECT id,version FROM workspaces ORDER BY id"))
         self.assertEqual(after, before)
         self.assertEqual(self.sql("SELECT count(*) FROM changes WHERE scope_kind IN ('topic','workspace','outcome') AND seq>(SELECT max(seq)-2 FROM changes)"), [(0,)])
+
+    def folder(self, name, workspace="w1", **args):
+        return self.committed(self.command("folder.create", dict(args, name=name),
+                                           {"workspace_id": workspace}))["folder"]
+
+    def place_level(self, entries, revision, *, folder=None, workspace="w1", actor="owner", op=None):
+        target = {"workspace_id": workspace}
+        target.update({"folder_id": folder} if folder is not None else {"scope": "root"})
+        return self.command("outline.order_set", {"entries": entries}, target,
+                            {"order_revision": revision}, actor=actor, op=op)
+
+    def test_positioned_placement_and_undo_keep_membership_and_personal_ranks_together(self):
+        self.world()
+        parent = self.folder("Destination", topic_ids=["t1", "t2"])["id"]
+        source = self.folder("Source", topic_ids=["t3"])["id"]
+        child = self.folder("Child", parent_id=source)["id"]
+        scope = {"folder_id": parent, "order_scope": "level"}
+        original = [topic_entry("t1"), topic_entry("t2")]
+        source_order = [topic_entry("t3"), folder_entry(child)]
+        self.committed(self.place_level(original, 0, folder=parent))
+        self.committed(self.place_level(source_order, 0, folder=source))
+        target = {"workspace_id": "w1"}
+        for cycle, (position, wanted) in enumerate((
+                ({"before": "topic:t1"}, [folder_entry(child), topic_entry("t3")] + original),
+                ({"after": "topic:t1"}, [original[0], folder_entry(child), topic_entry("t3"), original[1]]),
+                ({"after": "topic:t2"}, original + [folder_entry(child), topic_entry("t3")]))):
+            with self.subTest(position=position):
+                command = dict(position, dest=parent, mode="move", topic_ids=["t3"], folder_ids=[child])
+                expected = {"order_revision": 1 + cycle * 2}
+                operation = f"positioned-{cycle}"
+                moved = self.command("folder.place", command, target, expected, op=operation)
+                receipt = self.committed(moved)
+                self.assertEqual(self.command("folder.place", command, target, expected, op=operation), moved)
+                self.assertEqual(receipt["order"]["entries"], wanted)
+                self.assertEqual(self.topics(**scope)["order"], receipt["order"])
+                self.assertEqual(self.topics(actor="agent-a", **scope)["order"], {"entries": [], "revision": 0})
+                self.assertEqual({row["id"] for row in self.topics(**scope)["items"]}, {"t1", "t2", "t3"})
+                undo_target = dict(target, operation_id=receipt["undo"]["operation_id"])
+                undone = self.committed(self.command("folder.place_undo", {}, undo_target))
+                self.assertEqual(undone["order"], {"entries": original, "revision": 3 + cycle * 2})
+                self.assertEqual([row["id"] for row in self.topics(folder_id=source)["items"]], ["t3"])
+                self.assertEqual(self.topics(folder_id=source, order_scope="level")["order"],
+                                 {"entries": source_order, "revision": 1})
+                self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (child,)), [(source,)])
+
+    def test_positioned_alias_and_move_to_root_preserve_the_home_and_legacy_order(self):
+        self.world()
+        home = self.folder("Home", topic_ids=["t3"])["id"]
+        dest = self.folder("Destination", topic_ids=["t2"])["id"]
+        target = {"workspace_id": "w1"}
+        alias = self.committed(self.command("folder.place", {
+            "topic_ids": ["t3"], "mode": "alias", "dest": dest, "before": "topic:t2"}, target))
+        self.assertEqual(alias["order"]["entries"], [topic_entry("t3"), topic_entry("t2")])
+        self.assertEqual([row["id"] for row in self.topics(folder_id=home)["items"]], ["t3"])
+        alias_undo = dict(target, operation_id=alias["undo"]["operation_id"])
+        unaliased = self.committed(self.command("folder.place_undo", {}, alias_undo))
+        self.assertEqual(unaliased["order"]["entries"], [])
+        self.assertEqual([row["id"] for row in self.topics(folder_id=dest)["items"]], ["t2"])
+
+        self.committed(self.place(["t1", "t2", "t3"], 0, workspace="w1"))
+        root_args = {"scope": "root", "order_scope": "level"}
+        root_before = self.topics(**root_args)["order"]
+        root = self.committed(self.command("folder.place", {
+            "topic_ids": ["t3"], "mode": "move", "dest": None, "before": f"folder:{home}"},
+            target, {"order_revision": root_before["revision"]}))
+        entries = root["order"]["entries"]
+        self.assertEqual(entries[entries.index(folder_entry(home)) - 1], topic_entry("t3"))
+        undone = self.committed(self.command("folder.place_undo", {}, dict(target, operation_id=root["undo"]["operation_id"])))
+        self.assertEqual(undone["order"]["entries"], root_before["entries"])
+        self.assertEqual(self.topics()["order"], {"ids": ["t1", "t2", "t3"], "revision": 1})
+
+    def test_positioned_placement_ranks_only_open_topics(self):
+        self.world()
+        self.topic("hidden-archived")
+        self.topic("hidden-done")
+        self.topic("archive-source")
+        target = {"workspace_id": "w1"}
+        folder = self.folder("Destination", topic_ids=["t1", "hidden-archived"])["id"]
+        for id_, args in (("hidden-archived", {"archived": True}), ("hidden-done", {"state": "done"}),
+                          ("archive-source", {"archived": True})):
+            topic = {"topic_id": id_}
+            version = self.store.view("owner", "topic", topic)["topic"]["version"]
+            self.committed(self.command("topic.update", args, topic, {"topic_revision": version}))
+        initial = [topic_entry("hidden-archived"), topic_entry("t1")]
+        self.committed(self.place_level(initial, 0, folder=folder))
+        dest = {"folder_id": folder, "order_scope": "level"}
+        for mode in ("move", "alias"):
+            for id_, view in (("hidden-done", {"done": True}), ("archive-source", {"archived": True})):
+                with self.subTest(mode=mode, topic=id_):
+                    moved = self.committed(self.command("folder.place", {
+                        "dest": folder, "mode": mode, "topic_ids": [id_], "before": "topic:t1"}, target))
+                    self.assertNotIn("order", moved)
+                    self.assertEqual(self.topics(**dest)["order"], {"entries": initial, "revision": 1})
+                    self.assertEqual(self.sql("SELECT alias FROM folder_entries WHERE folder_id=? AND topic_id=?",
+                                              (folder, id_)), [(int(mode == "alias"),)])
+                    projected = [t["id"] for t in self.topics(folder_id=folder, **view)["items"]]
+                    self.assertEqual(id_ in projected, mode == "move")
+                    self.committed(self.command("folder.place_undo", {}, dict(target, operation_id=moved["undo"]["operation_id"])))
+                    self.assertEqual(self.sql("SELECT alias FROM folder_entries WHERE folder_id=? AND topic_id=?",
+                                              (folder, id_)), [])
+        moved = self.committed(self.command("folder.place", {
+            "dest": folder, "mode": "move", "topic_ids": ["t2", "hidden-done"], "before": "topic:t1"}, target))
+        self.assertEqual(moved["order"]["entries"], [initial[0], topic_entry("t2"), initial[1]])
+        self.committed(self.command("folder.place_undo", {}, dict(target, operation_id=moved["undo"]["operation_id"])))
+        self.assertEqual(self.topics(**dest)["order"]["entries"], initial)
+
+    def test_positioned_placement_refuses_stale_anchor_and_newer_order_atomically(self):
+        self.world()
+        dest = self.folder("Destination", topic_ids=["t2"])["id"]
+        home = self.folder("Source", topic_ids=["t3"])["id"]
+        target = {"workspace_id": "w1"}
+        request = {"topic_ids": ["t3"], "mode": "move", "dest": dest}
+        scope = {"folder_id": dest, "order_scope": "level"}
+        self.refused(self.command("folder.place", dict(request, before="topic:t1"), target), "INVALID_ARGUMENT")
+        self.refused(self.command("folder.place", dict(request, after="topic:t2"), target, {"order_revision": 1}),
+                     "REVISION_CONFLICT")
+        self.assertEqual(self.topics(**scope)["order"], {"entries": [], "revision": 0})
+        self.assertEqual([row["id"] for row in self.topics(folder_id=home)["items"]], ["t3"])
+        moved = self.committed(self.command("folder.place", dict(request, after="topic:t2"), target))
+        entries = moved["order"]["entries"][::-1]
+        self.committed(self.place_level(entries, moved["order"]["revision"], folder=dest))
+        undo_target = dict(target, operation_id=moved["undo"]["operation_id"])
+        self.refused(self.command("folder.place_undo", {}, undo_target), "REVISION_CONFLICT")
+        self.assertEqual({row["id"] for row in self.topics(**scope)["items"]}, {"t2", "t3"})
+        self.assertEqual(self.topics(**scope)["order"]["entries"], entries)
+
+    def test_stale_positioned_folder_drag_preserves_the_new_parent_and_destination_order(self):
+        self.world()
+        moving = self.folder("Moving folder", topic_ids=["t3"])
+        child = self.folder("Subfolder", parent_id=moving["id"])["id"]
+        dest = self.folder("Destination", topic_ids=["t1", "t2"])["id"]
+        other = self.folder("New parent")["id"]
+        initial = [topic_entry("t1"), topic_entry("t2")]
+        self.committed(self.place_level(initial, 0, folder=dest))
+        target = {"workspace_id": "w1"}
+        scope = {"folder_id": dest, "order_scope": "level"}
+        stale = {"folder_revision": moving["revision"], "order_revision": 1}
+        drop = {"folder_ids": [moving["id"]], "dest": dest, "mode": "move", "before": "topic:t1"}
+        self.committed(self.command("folder.move", {"parent_id": other},
+                                    dict(target, folder_id=moving["id"]),
+                                    {"folder_revision": moving["revision"]}, actor="agent-a"))
+
+        self.refused(self.command("folder.place", drop, target, stale), "REVISION_CONFLICT")
+        self.assertEqual(self.topics(**scope)["order"], {"entries": initial, "revision": 1})
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (moving["id"],)), [(other,)])
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (child,)), [(moving["id"],)])
+        self.assertEqual([row["id"] for row in self.topics(folder_id=moving["id"])["items"]], ["t3"])
+
+        fresh = dict(stale, folder_revision=moving["revision"] + 1)
+        moved = self.committed(self.command("folder.place", drop, target, fresh))
+        self.assertEqual(moved["order"]["entries"], [folder_entry(moving["id"])] + initial)
+        undo = dict(target, operation_id=moved["undo"]["operation_id"])
+        restored = self.committed(self.command("folder.place_undo", {}, undo))
+        self.assertEqual(restored["order"]["entries"], initial)
+        self.assertEqual(self.sql("SELECT parent_id FROM topic_folders WHERE id=?", (moving["id"],)), [(other,)])
+
+    def test_mixed_levels_have_personal_orders_and_independent_revisions(self):
+        self.world()
+        home = self.folder("Home", topic_ids=["t2"])["id"]
+        child = self.folder("Child", parent_id=home)["id"]
+        self.committed(self.command("folder.place", {"topic_ids": ["t3"], "dest": home, "mode": "alias"},
+                                    {"workspace_id": "w1"}))
+        root = [folder_entry(home), topic_entry("t3"), topic_entry("t1")]
+        inside = [topic_entry("t2"), folder_entry(child), topic_entry("t3")]
+        target = {"scope": "root", "order_scope": "level"}
+        self.committed(self.place_level(root, 0))
+        first = self.place_level(inside, 0, folder=home, op="folder-order")
+        self.assertEqual(self.committed(first), {"workspace_id": "w1", "folder_id": home, "entries": inside,
+                                                "order_revision": 1, "changed": True})
+        self.assertEqual(self.place_level(inside, 0, folder=home, op="folder-order"), first)
+        self.refused(self.place_level(inside[::-1], 0, folder=home), "REVISION_CONFLICT")
+
+        root_page = self.topics(**target)
+        self.assertEqual(root_page["order"], {"entries": root, "revision": 1})
+        page_args = {"workspace_id": "w1", "folder_id": home, "order_scope": "level", "limit": 1}
+        folder_page = self.store.view("owner", "workspace_topics", page_args)
+        self.assertEqual(folder_page["order"], {"entries": inside, "revision": 1})
+        second = self.store.view("owner", "workspace_topics", dict(page_args, cursor=folder_page["next_cursor"]))
+        self.assertEqual(second["order"], folder_page["order"])
+        other = self.topics(actor="agent-a", **target)
+        self.assertEqual(other["order"], {"entries": [], "revision": 0})
+        self.assertEqual(other["folders"], root_page["folders"], "personal ordering leaves shared positions alone")
+        self.assertEqual(self.topics(actor="agent-a", folder_id=home, order_scope="level")["order"],
+                         {"entries": [], "revision": 0})
+
+    def test_legacy_and_mixed_root_writes_keep_each_others_order(self):
+        self.world()
+        home = self.folder("Home", topic_ids=["t1", "t3"])["id"]
+        saved = ["t1", "t3", "t2"]
+        self.committed(self.place(saved, 0, workspace="w1"))
+        root = {"scope": "root", "order_scope": "level"}
+        self.assertEqual(self.topics(**root)["order"], {"entries": [topic_entry("t2")], "revision": 1})
+
+        # The mixed root derives its revision from the old order until first saved.
+        unchanged = self.committed(self.place_level([topic_entry("t2")], 1))
+        self.assertEqual((unchanged["changed"], unchanged["order_revision"]), (False, 1))
+        self.committed(self.place(saved[::-1], 1, workspace="w1"))
+        self.refused(self.place_level([folder_entry(home), topic_entry("t2")], 1), "REVISION_CONFLICT")
+        self.committed(self.place_level([folder_entry(home), topic_entry("t2")], 2))
+        self.assertEqual(self.topics(folder_id=home)["order"], {"ids": saved[::-1], "revision": 2})
+
+        self.committed(self.place(saved, 2, workspace="w1"))
+        self.assertEqual(self.topics(folder_id=home)["order"], {"ids": saved, "revision": 3})
+        self.assertEqual(self.topics(**root)["order"], {"entries": [folder_entry(home), topic_entry("t2")], "revision": 3})
+        self.committed(self.place_level([topic_entry("t2"), folder_entry(home)], 3))
+        self.assertEqual(self.topics(**root)["order"], {"entries": [topic_entry("t2"), folder_entry(home)], "revision": 4})
+        self.assertEqual(self.topics(folder_id=home)["order"], {"ids": saved, "revision": 3})
+
+    def test_legacy_outcome_order_does_not_seed_its_folders(self):
+        self.world()
+        saved = ["t1", "t2", "t3"]
+        self.committed(self.place(saved, 0, workspace="w1"))
+        home = self.folder("Home", topic_ids=["t1", "t3"])["id"]
+        self.assertEqual(self.topics(scope="root", order_scope="level")["order"], {"entries": [topic_entry("t2")], "revision": 1})
+        inside = self.topics(folder_id=home, order_scope="level")
+        self.assertEqual(inside["order"], {"entries": [], "revision": 0})
+        self.assertEqual([row["id"] for row in inside["items"]], ["t3", "t1"])
+        self.assertEqual(self.topics()["order"], {"ids": saved, "revision": 1})
+
+    def test_order_validates_its_level_and_read_drops_deleted_folders(self):
+        self.world()
+        home = self.folder("Home", topic_ids=["t2"])
+        child = self.folder("Child", parent_id=home["id"])
+        sibling = self.folder("Other outcome", workspace="w2")["id"]
+        for malformed in ("t1", {}, {"kind": "workspace", "id": "w1"}, topic_entry(23)):
+            with self.subTest(malformed=malformed):
+                self.refused(self.place_level([malformed], 0), "INVALID_ARGUMENT")
+        self.refused(self.place_level([topic_entry("t2")], 0), "INVALID_ARGUMENT")
+        self.refused(self.place_level([folder_entry(child["id"])], 0), "INVALID_ARGUMENT")
+        self.refused(self.place_level([topic_entry("t1")], 0, folder=home["id"]), "INVALID_ARGUMENT")
+        self.refused(self.place_level([folder_entry(sibling)], 0, folder=home["id"]), "INVALID_ARGUMENT")
+        self.refused(self.place_level([], 0, folder=sibling), "FOLDER_NOT_FOUND")
+        self.refused(self.place_level([], 0, workspace="w3", folder=sibling, actor="agent-a"), "FORBIDDEN")
+        self.committed(self.place_level([folder_entry(child["id"]), topic_entry("t2")], 0, folder=home["id"]))
+        self.committed(self.command("folder.delete", {}, {"workspace_id": "w1", "folder_id": child["id"]},
+                                    {"folder_revision": child["revision"]}))
+        checked = self.topics(folder_id=home["id"], order_scope="level")["order"]
+        self.assertEqual(checked, {"entries": [topic_entry("t2")], "revision": 1})
+        self.assertEqual(self.committed(self.place_level(checked["entries"], checked["revision"], folder=home["id"]))["entries"],
+                         [topic_entry("t2")])
+
+    def test_legacy_rank_drops_a_filed_topic_even_if_a_root_folder_has_its_id(self):
+        self.world()
+        shared = self.folder("Same ID")["id"]
+        self.topic(shared)
+        self.committed(self.place([shared, "t1"], 0, workspace="w1"))
+        self.folder("Topic home", topic_ids=[shared])
+
+        root = self.topics(scope="root", order_scope="level")
+        self.assertIn(shared, [folder["id"] for folder in root["folders"]])
+        self.assertEqual(root["order"], {"entries": [topic_entry("t1")], "revision": 1})
+        self.assertEqual(self.topics()["order"], {"ids": [shared, "t1"], "revision": 1})
+
+    def test_mixed_order_keeps_same_id_topic_and_folder_as_distinct_rows(self):
+        self.world()
+        shared = self.folder("Same ID")["id"]
+        self.topic(shared)
+        first = [topic_entry(shared), folder_entry(shared), topic_entry("t1")]
+        second = [folder_entry(shared), topic_entry(shared), topic_entry("t1")]
+        root = {"scope": "root", "order_scope": "level"}
+        self.refused(self.place_level([topic_entry(shared), topic_entry(shared)], 0), "INVALID_ARGUMENT")
+        self.assertEqual(self.committed(self.place_level(first, 0))["entries"], first)
+        self.assertEqual(self.topics(**root)["order"], {"entries": first, "revision": 1})
+        self.assertEqual(self.committed(self.place_level(second, 1))["entries"], second)
+        self.assertEqual(self.topics(**root)["order"], {"entries": second, "revision": 2})
+
+        self.folder("Topic home", topic_ids=[shared])
+        self.assertEqual(self.topics(**root)["order"],
+                         {"entries": [folder_entry(shared), topic_entry("t1")], "revision": 2})
+        self.refused(self.place_level([topic_entry(shared)], 2), "INVALID_ARGUMENT")
+
+    def test_a_full_legacy_order_can_be_saved_as_mixed_entries(self):
+        self.world()
+        saved = [f"t-{number:03d}-" + "x" * 52 for number in range(500)]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,'w1','Topic','owner',1)",
+                           [(topic_id,) for topic_id in saved])
+        self.committed(self.place(saved, 0, workspace="w1"))
+        root = {"scope": "root", "order_scope": "level"}
+        order = self.topics(**root)["order"]
+        self.assertEqual(order, {"entries": [topic_entry(topic_id) for topic_id in saved], "revision": 1})
+        reversed_entries = order["entries"][::-1]
+        self.assertEqual(self.committed(self.place_level(reversed_entries, 1))["entries"], reversed_entries)
+        self.assertEqual(self.topics(**root)["order"], {"entries": reversed_entries, "revision": 2})
+        self.refused(self.place_level(reversed_entries + [topic_entry("t1")], 2), "INVALID_ARGUMENT")
+        long_ids = [topic_entry(f"{number:03d}" + "é" * 196) for number in range(100)]
+        too_large = self.refused(self.place_level(long_ids, 2), "INVALID_ARGUMENT")
+        self.assertIn("32768 bytes", too_large["message"])
 
     def test_the_command_is_recorded_once_in_the_ledger(self):
         self.world()

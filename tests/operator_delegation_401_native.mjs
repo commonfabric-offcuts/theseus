@@ -40,7 +40,7 @@ try {
       const start = tony.getByRole('button', {name: 'Post for the outcome owner'});
       await start.click();
       const composer = tony.getByRole('dialog', {name: 'Post for Cynthia'});
-      await composer.getByText('Posts you send here show as “Tony for Cynthia”. Cynthia sees this in the account menu and can stop it.').waitFor();
+      await composer.getByText('Posts you send here show as “Tony for Cynthia”. Cynthia sees this in Settings under You and can stop it.').waitFor();
       await capture(tony, width, 'start-posting');
       await composer.getByRole('button', {name: 'Start posting for Cynthia'}).click();
       const body = `A new post written by Tony for Cynthia at ${width} pixels.`;
@@ -92,6 +92,19 @@ try {
         assert.deepEqual(attempts[0], attempts[2]);
       }
       await composer.waitFor({state: 'hidden'});
+      if (width === 390) {
+        await tony.reload();
+        await tony.locator('body[data-ready=true] #open-dossiers-count').waitFor();
+        const rows = await start.evaluate(button => {
+          const title = document.getElementById('topic-title').getBoundingClientRect();
+          const count = document.getElementById('open-dossiers-count');
+          const chip = count.getBoundingClientRect();
+          const hitHeight = parseFloat(getComputedStyle(count, '::after').height);
+          const hitBottom = chip.y + (chip.height + hitHeight) / 2;
+          return { top: button.getBoundingClientRect().top, titleBottom: Math.max(title.bottom, hitBottom) };
+        });
+        assert.ok(rows.top >= rows.titleBottom, 'the operator trigger stays below the count hit area');
+      }
 
       await cynthia.reload();
       await cynthia.locator('body[data-ready=true]').waitFor();
@@ -123,7 +136,8 @@ try {
       await start.click();
       await composer.getByRole('textbox', {name: 'Message'}).fill('This will be refused after the grant ends.');
       if (width === 390) await cynthia.locator('#rail-open').click();
-      await cynthia.locator('.person-account summary').click();
+      await cynthia.locator('.person-account.rail-tile').click();
+      if (width === 390) await cynthia.locator('[data-section="You"]').tap();
       await cynthia.getByText('Tony can post for you in Cynthia’s outcome', {exact: true}).waitFor();
       await capture(cynthia, width, 'account');
       const end = cynthia.getByRole('button', {name: 'Stop Tony posting for you in Cynthia’s outcome'});

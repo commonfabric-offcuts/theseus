@@ -21,7 +21,7 @@ export class TeamInlineSetup {
     this.current = () => host.isConnected && !host.hidden && page.current() && !this.closed;
     const header = this.el('header', undefined, 'agent-setup-header');
     if (showName) {
-      const pill = this.el('h2', this.name, 'person-pill');
+      const pill = this.pill = this.el('h2', this.name, 'person-pill');
       pill.dataset.teamIdentity = this.actor;
       header.append(pill);
     }
@@ -83,6 +83,14 @@ export class TeamInlineSetup {
         await this.editor.load();
         if (this.current() && this.editor.advanced) this.editor.advanced.append(this.connections());
       } else this.editorHost.append(this.readOnlyEditor(setup));
+      if (this.current() && this.page.changeAgentTopic) {
+        const topics = this.button('Topics…', event => {
+          if (this.current() && !this.writing && !this.editor?.saving)
+            void this.page.cards.openTopics(this.actor, this.name, event.currentTarget, this.page);
+        }, 'quiet agent-setup-topics-button');
+        topics.setAttribute('aria-haspopup', 'dialog');
+        this.body.append(topics);
+      }
       if (this.current()) this.paintRetire();
     } catch (error) {
       if (this.current()) this.notice.textContent = error.message;
@@ -332,7 +340,9 @@ export class TeamInlineSetup {
   updateRow(row) {
     const seatChanged = this.row.seat_state !== row.seat_state;
     this.row = row;
-    this.editor?.showApplied(row.prompt?.applied_version);
+    this.name = row.name || this.actor;
+    if (this.pill && this.pill.textContent !== this.name) this.pill.textContent = this.name;
+    this.editor?.showUpdates(row);
     if (seatChanged && this.harnessHost) {
       this.harnessHost.replaceChildren(this.harness());
       void this.readSettings();
