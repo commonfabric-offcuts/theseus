@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
+import socket
 import json
 import os
 from pathlib import Path
@@ -72,6 +74,81 @@ def approved_group(state, alias):
     return approved(state, pair)
 
 
+class ConfirmationRequired(Exception):
+    """The automatic request stopped before any external effect."""
+
+
+def _destination(state, group, recipients):
+    # The private salt prevents a projected ID from disclosing a phone number
+    # by enumeration. A group alias alone cannot identify its participants.
+    path = state / 'standing-salt'
+    if not path.exists():
+        publish(path, os.urandom(32).hex(), private=True)
+    salt = read_json(path, 128, private=True)
+    require(isinstance(salt, str) and re.fullmatch('[a-f0-9]{64}', salt))
+    names = sorted(handle.lower() for handle in recipients)
+    target = json.dumps([salt, group, names], separators=(',', ':')).encode()
+    return {'channel': 'imessage', 'to': hashlib.sha256(target).hexdigest()}
+
+
+def routes(state):
+    choices = read_json(state / 'standing-destinations.json', 65536, private=True)
+    require(isinstance(choices, list) and len(choices) <= 100)
+    result = []
+    for row in choices:
+        require(isinstance(row, dict) and row.keys() in ({'recipient', 'label'}, {'group', 'label'}))
+        group = row.get('group')
+        if 'group' in row:
+            require(isinstance(group, str) and wire.GROUP.fullmatch(group))
+            selected = approved_group(state, group)
+        else:
+            wire.check_handles([row['recipient']])
+            selected = approved(state, [row['recipient']])
+        require(isinstance(row['label'], str) and len(row['label']) <= 80)
+        result.append(dict(_destination(state, group, selected), label=row['label']))
+    return result
+
+
+def _decision(spool, data):
+    folder = spool / 'authority'
+    info = folder.lstat()
+    require(stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o022)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3)
+        client.connect(str(folder / 'core.sock'))
+        require(wire.peer_uid(client) == info.st_uid)
+        client.sendall(json.dumps(data, ensure_ascii=False).encode() + b'\n')
+        return client.recv(1) == b'Y'
+
+
+_announced = None
+
+
+def announce(spool, state):
+    global _announced
+    try:
+        info = (spool / 'authority' / 'core.sock').lstat()
+    except FileNotFoundError:
+        _announced = None
+        return
+    try:
+        choices = routes(state)
+    except INVALID:
+        choices = []
+    signature = (info.st_dev, info.st_ino, info.st_ctime_ns, choices)
+    if signature != _announced:
+        require(_decision(spool, {'routes': choices}))
+        _announced = signature
+
+
+def _authorize(spool, state, request, run, recipients):
+    # Resolve again after staging. The app gets exactly the checked recipients.
+    group = request.get('group')
+    destination = _destination(state, group, recipients)
+    require(any(row['to'] == destination['to'] for row in routes(state)))
+    require(_decision(spool, {'run_id': run, 'destination': destination}))
+
+
 def check_outbox(outbox):
     info = outbox.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -91,7 +168,7 @@ def prune_outbox(outbox):
                 shutil.rmtree(folder)
 
 
-def deliver(state, request, images, recipients, runner, *, outbox=None):
+def deliver(state, request, images, recipients, runner, *, outbox=None, authorize=None):
     # Only generated private paths reach Messages, never any paths from the queue.
     paths = []
     if images:
@@ -107,6 +184,8 @@ def deliver(state, request, images, recipients, runner, *, outbox=None):
                 stream.write(data)
             paths.append(str(path))
     try:
+        if authorize is not None:
+            authorize()
         if 'group' in request:
             # Only the dedicated app understands group frames. Never use the direct runner.
             runner.send_group(recipients, request['text'], paths)
@@ -130,8 +209,20 @@ def process(path, state, runner, *, outbox=None):
 
     try:
         envelope = read_json(path, REQUEST_LIMIT)
-        require(isinstance(envelope, dict) and envelope.keys() == {'expires', 'request'})
+        require(isinstance(envelope, dict) and envelope.keys() in
+                ({'expires', 'request'}, {'expires', 'request', 'run_id'}))
         request = envelope['request']
+        authorize = None
+        if 'run_id' in envelope:
+            run = envelope['run_id']
+            require(wire.scheduled_request(run, request))
+
+            def authorize():
+                try:
+                    _authorize(path.parent.parent, state, request, run, recipients)
+                    require(time.time() < envelope['expires'])
+                except INVALID:
+                    raise ConfirmationRequired() from None
         if isinstance(request, dict) and 'group' in request:
             require(getattr(wire, 'GROUP', None) is not None
                     and callable(getattr(runner, 'send_group', None)))
@@ -154,7 +245,11 @@ def process(path, state, runner, *, outbox=None):
     if not now < envelope['expires'] <= now + RECEIPT_TIMEOUT + CLOCK_SKEW:
         return result
     try:
-        deliver(state, request, images, recipients, runner, outbox=outbox)
+        deliver(state, request, images, recipients, runner, outbox=outbox, authorize=authorize)
+    except ConfirmationRequired:
+        result = {'key': key, 'status': 'refused'}
+        publish(saved, result, replace=True, private=True)
+        return result
     except (Refused, OSError, ValueError, subprocess.SubprocessError):
         return result
     result = {'key': key, 'status': 'sent'}
@@ -169,6 +264,10 @@ def drain(spool, state, *, runner=subprocess.run, outbox=None):
     lock = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            announce(spool, state)
+        except INVALID:
+            print('Scheduled destinations unavailable.', file=sys.stderr)
         # After an upgrade, still expire old copies without moving or replaying them.
         prune_outbox(state / 'outbox')
         if outbox is not None:

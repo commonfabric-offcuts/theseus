@@ -114,7 +114,7 @@ def definitions_changed(store, db, root, previous, definitions):
             # Clear the old choice in the edit transaction, even if the
             # author later restores the old words or reuses a removed ID.
             state = dict(prior)
-            schedules.reset_confirmation(state)
+            schedules.reset_confirmation(state, delivery._now_ms())
             if "confirmation" in state:
                 discard(store, db, state, delivery._now_ms())
             schedules._save(db, root, key, prior, state)

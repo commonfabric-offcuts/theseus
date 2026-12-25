@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import action_notices, action_schedules, delegation
+from . import action_notices, action_schedules, action_standing, delegation
 from .contract import Refusal, _identifier
 from .cover_values import stored_value
 from .delivery import _now_ms
@@ -64,6 +64,11 @@ class CoverRuns:
     def _command_action_notice_seen(self, db, actor, envelope):
         return action_notices.seen(self, db, actor, envelope)
 
+    def _view_action_run_authority(self, db, actor, args):
+        if set(args) != {"run_id", "destination"}:
+            raise Refusal("INVALID_ARGUMENT", "Name a run and one destination")
+        return dict(authorized=action_standing.authorized(self, db, actor, args["run_id"], args["destination"]))
+
     def _command_action_schedule(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"action_id", "schedule"}:
@@ -107,7 +112,9 @@ class CoverRuns:
             action["superseded_runs"] = {key: details[key] for key in action["superseded"] if key in details}
         private = root["private_to"] is not None
         if schedule is not None:
-            name = "Scheduled" if credit == "scheduled" else self._actor(db, credit["confirmed_by"])["name"] + " confirmed"
+            name = "Scheduled"
+            if isinstance(credit, dict) and "confirmed_by" in credit:
+                name = self._actor(db, credit["confirmed_by"])["name"] + " confirmed"
         else:
             name = self._actor(db, actor)["name"] + " ran"
         snapshot = self._writing({"reply_to": root["id"], "addressees": [action["owner"]],
