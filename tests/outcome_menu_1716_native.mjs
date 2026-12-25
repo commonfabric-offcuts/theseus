@@ -7,7 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine] = process.argv.slice(2), before = process.argv.includes('--before');
-const build = pencilBuild(['outline-rail.mjs', 'outline-menus.mjs', 'outcomes.mjs', 'soft-monograms.mjs', 'in-place-navigation.mjs', 'rails.css']);
+const build = pencilBuild(['menu-door.mjs', 'outline-rail.mjs', 'outline-menus.mjs', 'outcomes.mjs', 'soft-monograms.mjs', 'in-place-navigation.mjs', 'rails.css']);
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 await mkdir(out, { recursive: true });
@@ -77,6 +77,36 @@ async function check(width) {
     assert.ok(box.x >= -1 && box.y >= -1 && box.x + box.width <= width + 1);
     if (!phone) assert.ok(Math.abs(box.x - x) < 12 && Math.abs(box.y - y) < 12);
   };
+  const paddingHold = async finish => {
+    const name = row('school-yard'), padding = name.locator('..');
+    assert.ok(await padding.evaluate(el => el.matches('.ol-row')));
+    // Address the padding directly so touch hit testing cannot snap to the
+    // adjacent link. Tab and Return still use the browser's keyboard path.
+    const touch = { pointerType: 'touch', isPrimary: true, pointerId: 10 };
+    await padding.dispatchEvent('pointerdown', touch);
+    await menu.waitFor();
+    await padding.dispatchEvent(finish === 'touchend' ? 'pointerup' : 'pointercancel', touch);
+    const prevented = await padding.evaluate((node, type) =>
+      !node.dispatchEvent(new Event(type, { bubbles: true, cancelable: type === 'touchend' })), finish);
+    assert.equal(prevented, finish === 'touchend');
+    await page.keyboard.press('Tab');
+    await menu.waitFor({ state: 'detached' });
+    await name.evaluate(el => {
+      if (document.activeElement !== el) throw Error('Tab did not restore the name');
+      el.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        el.dataset.activated = 'yes';
+      }, { once: true, capture: true });
+    });
+    await page.keyboard.press('Enter');
+    assert.equal(await name.evaluate(el => {
+      const activated = el.dataset.activated;
+      delete el.dataset.activated;
+      return activated;
+    }), 'yes', 'first Return reaches the name after ' + finish);
+    log.steps.push('padding-' + finish + '-return');
+  };
   const openTab = async expected => {
     const here = page.url();
     const [tab] = await Promise.all([page.context().waitForEvent('page'), press(menu.locator('[data-menu-key=open-link-tab]'))]);
@@ -125,6 +155,10 @@ async function check(width) {
       await gesture(tile('school-yard'));
       assert.ok(await action('Hide from rail').isDisabled());
       await page.keyboard.press('Escape');
+      if (phone) {
+        await paddingHold('touchcancel');
+        await paddingHold('touchend');
+      }
     }
     await page.goto(origin + '/');
     await home('harbor').waitFor();

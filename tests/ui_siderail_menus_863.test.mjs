@@ -1199,6 +1199,32 @@ test('1510 only the held touch is cancelled when a sheet covers the finger on re
   assert.equal(opens, 2);
 });
 
+for (const finish of ['touchend', 'touchcancel']) {
+  test('1716 holding outcome row padding leaves the first Return alone after ' + finish, () => {
+    const { list, doc, menus } = railFixture();
+    const padding = doc.createElement('div'), name = doc.createElement('a');
+    padding.className = 'ol-row'; name.className = 'ol-name';
+    padding.matches = selector => padding.closest(selector) === padding;
+    padding.append(name); list.append(padding);
+    let tick, opened;
+    menuDoor(list, target => menus.row(target), anchor => { opened = anchor; }, {
+      guardSheetRelease: true, clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; } },
+    });
+    const press = (type, target) => {
+      const event = { type, target, pointerType: 'touch', preventDefault() { this.prevented = true; }, stopPropagation() {} };
+      list.listeners[type](event);
+      return Boolean(event.prevented);
+    };
+    press('pointerdown', padding);
+    tick();
+    assert.equal(opened, name);
+    press(finish === 'touchend' ? 'pointerup' : 'pointercancel', padding);
+    assert.equal(press(finish, list), false, 'unrelated release');
+    assert.equal(press(finish, padding), finish === 'touchend', 'only a completed hold can trigger a compatibility click');
+    assert.equal(press('click', name), false, 'Return on the name must work on the first try');
+  });
+}
+
 test('1716 a changed selection, removed row or switched page cannot reverse an old rail choice', async () => {
   for (const stale of ['disabled', 'opposite', 'detached', 'departed', 'current']) {
     const f = railFixture(), workspace = { id: 'w', title: 'Garden' };
