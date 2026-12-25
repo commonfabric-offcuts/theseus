@@ -613,7 +613,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     #inline-composer:has(#inline-save-state[data-save=device]) {
       grid-template-areas:
         "kinds kinds who to to act close"
-        "status status status status status status status"
+        var(--pencil-save-row,)
         "review review review review review review review"
         "notice notice notice notice notice notice notice"
         "panel panel panel panel panel panel panel"
