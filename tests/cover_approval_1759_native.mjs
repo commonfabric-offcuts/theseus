@@ -79,11 +79,12 @@ async function run(context, key, topic, phone, origin, { message_id, view, cover
       await shot('before', dialog);
       return;
     }
-    assert.ok(await save.isDisabled());
+    assert.ok(await save.isEnabled());
+    assert.match(await dialog.innerText(), /Each send still needs approval/);
     assert.deepEqual(await add.locator('option').allTextContents(), ['+ Add', 'Sailing crew · iMessage', 'Marina · iMessage']);
     await add.selectOption({label:'Marina · iMessage'});
     await press(dialog.getByRole('button', {name:'Remove Marina · iMessage'}));
-    assert.ok(await save.isDisabled());
+    assert.ok(await save.isEnabled());
     await add.selectOption({label:'Sailing crew · iMessage'});
     if (capture) await shot('chosen', dialog);
     await press(save);

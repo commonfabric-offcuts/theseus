@@ -64,6 +64,8 @@ export function runHistory(doc, row, make, showReply, openRun) {
       why.onclick = event => { event.stopPropagation(); expand(!entry.contains(detail)); };
       failures.set(run.reply_message_id, () => { expand(true); return why; });
       result.append(make('span', 'cover-action-failed', '✗ Failed'), ' · ', why);
+    } else if (run.outcome === 'approval_revoked') {
+      result.textContent = 'Standing approval revoked';
     } else if (run.outcome === 'approval_cleared') {
       result.textContent = 'Approval cleared · the action changed';
     } else if (run.outcome === 'skipped') {

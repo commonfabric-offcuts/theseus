@@ -36,7 +36,7 @@ export function approvalNote({ action, state, note, destinations, node, button, 
     note.append(same ? 'Runs without asking · sends to ' + selected.map(r => r.label).join(', ') +
       ' · you approved ' + date(approved.at_ms) + ' · ' : 'Saving a different list restores asking · ',
       button('Ask again', askAgain));
-  } else note.append(action.risky);
+  } else note.append(selected.length ? action.risky : 'Runs without asking. Each send still needs approval.');
   destinations.append(node('span', 'cover-send-label', 'Sends to'));
   for (const row of selected) {
     const chip = button(row.label + ' · iMessage ×', () => {
@@ -93,7 +93,8 @@ export function approvalLine(doc, row) {
     status.textContent = '';
     revoke.textContent = 'Revoke';
     revoke.setAttribute('aria-label', 'Revoke approval for ' + action.text);
-    line.replaceChildren('Runs without asking · approved by ' + ctx.nameOf(approval.by) + ' ' + date(approval.at_ms));
+    const name = ctx.nameOf(approval.by);
+    line.replaceChildren('Runs without asking · approved by ' + (name === 'You' ? 'you' : name) + ' ' + date(approval.at_ms));
     if (enabled) line.append(' ', revoke, status);
     if (!row.contains(line)) row.append(line);
     revoke.onclick = async event => {

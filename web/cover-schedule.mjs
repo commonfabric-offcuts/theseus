@@ -108,7 +108,8 @@ export function scheduleDraft(action) {
     aim: plan.aim === 'ready' ? 'ready' : 'start', days: plan.days?.slice() ?? [1, 2, 3, 4, 5],
     date: once.date, original: plan.once_at, onceZone: once.zone,
     savedOnceTime: plan.kind === 'once' ? once.at : undefined, hours: plan.every_hours ?? 4, gap: plan.min_gap_hours ?? 2,
-    routes: selectedRoutes(action), approvalRevision: plan.approval_revision,
+    routes: selectedRoutes(action), hasApproval: !!plan.standing,
+    approvalRevision: plan.approval_revision ?? action.approval_revision,
     tell: plan.tell_when_done ?? true, confirm: plan.confirm_first ?? !!risky };
 }
 
@@ -116,8 +117,8 @@ export function scheduleArgs(state) {
   const kind = state.preset;
   const args = { kind, tz: state.timezone, aim: state.aim === 'ready' ? 'ready' : 'starts',
     tell_when_done: state.tell, confirm_first: state.confirm };
-  if (needsRoutes(state)) {
-    if (!state.routes.length) throw new RangeError('Choose an approved destination.');
+  if (needsRoutes(state) && (state.hasApproval || state.routes.length)) {
+    if (!state.routes.length) throw new RangeError('Choose an approved destination or select Ask again.');
     args.scope = state.routes.map(({ channel, to }) => ({ channel, to }));
     if (state.approvalRevision) args.approval_revision = state.approvalRevision;
   }
@@ -182,7 +183,7 @@ function showPicker(doc, anchor, action, current, submit) {
   const destinations = node('div', 'cover-send-list');
   const owner = submit.owner;
   const save = node('button', 'cover-schedule-save', plan ? 'Save' : 'Schedule');
-  const incomplete = () => needsRoutes(state) && !state.routes.length;
+  const incomplete = () => state.hasApproval && needsRoutes(state) && !state.routes.length;
   function askAgain() {
     confirm.checked = state.confirm = true;
     updateNote();
@@ -251,6 +252,10 @@ function showPicker(doc, anchor, action, current, submit) {
         pending = null;
         if (receipt.status === 'committed') { close(); return; }
         busy = false;
+        if (plan?.standing && state.confirm) {
+          confirm.checked = state.confirm = false;
+          updateNote();
+        }
         lock(false);
         error.textContent = receipt.error?.message ?? 'Couldn’t change the schedule.';
       });
@@ -327,7 +332,7 @@ export function scheduleControl(doc, row) {
     const plan = action.schedule;
     const owner = plan?.set_by && plan.set_by !== ctx.viewer && (action.risky || plan.standing || plan.owner_only)
       ? ctx.nameOf(plan.set_by) : null;
-    const next = writable() && JSON.stringify([owner, action.send_destinations, action.last_destinations, ctx.viewer, ctx.rootId, ctx.topicId, revision, action.id,
+    const next = writable() && JSON.stringify([owner, action.approval_revision, action.send_destinations, action.last_destinations, ctx.viewer, ctx.rootId, ctx.topicId, revision, action.id,
       action.text, action.risky, action.owner, pickerPlan(action.schedule), action.waiting_on, action.ask_id, action.confirmation_slot_ms]);
     if (key !== next) {
       close?.();
