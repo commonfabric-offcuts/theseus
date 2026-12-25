@@ -90,7 +90,7 @@ export async function notebookImages653({check,page,until,control,view,facts,sho
           }
         }
         await shot(p,`item-653-${width}-${scheme}-${surface}-${state}`);
-        assert.equal(await p.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),true,'no horizontal page loss');
+        const bounds=await p.evaluate('({width:document.documentElement.scrollWidth,viewport:innerWidth})');
         if(['busy','refused','save-error'].includes(state)){
           const written=await p.evaluate(`document.querySelector(${JSON.stringify(field)}).value`);
           await p.evaluate(releaseNotebook653);
@@ -99,6 +99,7 @@ export async function notebookImages653({check,page,until,control,view,facts,sho
           assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(field)}).value`),written,'same writing after recovery');
           await geometry(host+' .deck-writing .image-thumb');await shot(p,`item-653-${width}-${scheme}-${surface}-${state}-recovered`);
         }
+        assert.ok(bounds.width<=bounds.viewport+2,'no horizontal page loss: '+JSON.stringify(bounds));
         assert.deepEqual(p.errors,[]);
       });
     });

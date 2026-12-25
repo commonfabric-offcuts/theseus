@@ -178,7 +178,22 @@ export async function notebookChecks({ check, page, until, control, view, facts,
   const ADD = '#topic-knowledge .knowledge-materials-head .knowledge-add', TITLE = '.notebook-window .notebook-window-heading input[aria-label="Page title"]';
   const id = 'notebook-release-plan', row = workspaceRow(id), pageRow = row;
   const light = p => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(row + ' .unread-count')});return b?{text:b.textContent,className:b.className,said:document.querySelector(${JSON.stringify(row + ' .sr-only')})?.textContent}:null})()`);
-  const listed = async () => (await view('memory_items', { owner_scope: { kind: 'workspace', id: 'w1' } })).items.find(item => item.id === id);
+  // A full run can leave more than a hundred fixture pages in one scope.
+  const notebookItems = async scope => {
+    const items = [];
+    for (let cursor = 0; ; ) {
+      const batch = await view('memory_items', { owner_scope: scope, cursor, limit: 100 });
+      items.push(...batch.items);
+      if (batch.next_cursor === null) return items;
+      assert.ok(batch.next_cursor > cursor, 'Notebook listing advances');
+      cursor = batch.next_cursor;
+    }
+  };
+  const listed = async () => (await notebookItems({kind:'workspace',id:'w1'})).find(item => item.id === id);
+  const readCurrent = async () => {
+    const item = await listed();
+    return Boolean(item && item.read_revision === item.revision);
+  };
   let revision = 0;
   const revise = async body => {
     const answer = revision === 0
@@ -245,6 +260,15 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       if(entry)entry.dataset.testPage='new';return Boolean(entry)})()`),'Knowledge offers New page');
     await hit('[data-test-page=new]');
   };
+  // The draft opens on First card (b303fa0a72). Use the actual title
+  // field to name an otherwise empty page, and verify both focus stops.
+  const focusNewTitle = async (p, hit) => {
+    const first = '.notebook-window .notebook-window-first textarea[aria-label="First card"]';
+    await until(() => p.evaluate(`document.activeElement===document.querySelector('${first}')`), 'First card opens focused');
+    assert.deepEqual(await p.evaluate(`['${first}','${TITLE}'].map(s=>document.querySelector(s).value)`), ['', '']);
+    await hit(TITLE);
+    await until(() => p.evaluate(`document.activeElement===document.querySelector('${TITLE}')`), 'the title takes focus');
+  };
   const newlyCreated = async (p,name) => {
     const field = SHEET_PAGE + ' .notebook-text';
     await until(() => p.evaluate(`document.querySelector('#notebook-sheet-dialog[open] .notebook-title-edit')?.textContent===${JSON.stringify(name)}
@@ -295,14 +319,14 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       const start = async keyed => {
         if (keyed) await p.key('Enter'); else await press(button);
         if (topic) await newFromMenu(p,press);
-        await until(() => p.evaluate(`document.activeElement===document.querySelector('${input}')`), 'one title line, focused');
+        await focusNewTitle(p,press);
       };
       await start(false);
       await shot(p, 'notebook-create-' + label + '-line');
-      const before = await view('memory_items', {owner_scope:scope});
+      const before = await notebookItems(scope);
       await p.key('Escape');
-      assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(input)}))`), false, 'Escape closes the line');
-      assert.deepEqual((await view('memory_items', {owner_scope:scope})).items, before.items, 'empty Escape creates nothing');
+      await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(input)})`), 'Escape closes the line');
+      assert.deepEqual(await notebookItems(scope), before, 'empty Escape creates nothing');
       if (!phone) await until(() => p.evaluate(`document.activeElement===document.querySelector('${button}')`),'closing the empty title restores the opener');
       await start(!phone);
       await p.key('a', 4);
@@ -310,7 +334,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await p.key('Enter');
       const first = await newlyCreated(p,name);
       assert.equal(await p.evaluate(`new URL(location.href).searchParams.has('cards')`), false, 'over the page it was started from');
-      const id = (await view('memory_items', {owner_scope:scope, limit:100})).items.find(item => item.title === name)?.id;
+      const id = (await notebookItems(scope)).find(item => item.title === name)?.id;
       const made = await view('memory_current', {item_id:id});
       assert.deepEqual(made.owner_scope, scope); assert.equal(made.title, name); assert.equal(made.body, '');
       assert.equal(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(first)})`), true, 'the cursor is in the new page');
@@ -409,8 +433,10 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await until(async () => (await section(p)).more === null, 'More goes once nothing is left');
       assert.deepEqual(await section(p), { rows: all, short: 0, sum: String(all), more: null, quiet: null, pencil: ['+ New page', ''], overlaps: 0, small: 0, inside: true, sideways: false, side: 0 },
         `${label}: every page, and no More`);
-      await control({ method: 'outcome_reference', operation_id: `nb-rail-late-${label}`, item_id: `nb-rail-late-${label}`, workspace_id: many, title: `Late page ${label}`, body: 'Late.' });
-      await until(() => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(ROWS)})].some(a=>a.textContent.startsWith('Late page ${label}'))`), 'a page added since shows, and the rest stay');
+      const late = await control({ method: 'outcome_reference', operation_id: `nb-rail-late-${label}`, item_id: `nb-rail-late-${label}`, workspace_id: many, title: `Late page ${label}`, body: 'Late.' });
+      assert.equal(late.status, 'committed', JSON.stringify(late));
+      const lateTitle = workspaceRow(`nb-rail-late-${label}`) + ' .notebook-document-title';
+      await until(() => p.evaluate(`document.querySelector('${lateTitle}')?.textContent==='Late page ${label}'`), 'a page added since shows, and the rest stay');
       assert.equal((await section(p)).rows, all + 1, 'the pages More brought stay listed');
       await shot(p, 'notebook-rail-all-' + label);
       assert.deepEqual(p.errors, []); await p.close();
@@ -421,7 +447,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await shot(p, 'notebook-rail-empty-' + label);
       await aim(p,NEW_PAGE);
       const line=TITLE;
-      await until(() => p.evaluate(`document.activeElement===document.querySelector('${line}')`),'the title opens focused');
+      await focusNewTitle(p,selector=>aim(p,selector));
       const fits = await p.evaluate(`(()=>{const i=document.querySelector('${line}').getBoundingClientRect(),t=document.querySelector('.notebook-window').getBoundingClientRect();
         return {inside:i.left>=t.left-0.5&&i.right<=t.right+0.5,sideways:document.documentElement.scrollWidth>innerWidth,label:document.querySelector('${line}').getAttribute('aria-label')}})()`);
       assert.deepEqual(fits,{inside:true,sideways:false,label:'Page title'},label+': title fits the new page window');
@@ -542,7 +568,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await press(p,ADD,phone);
       await newFromMenu(p,selector=>press(p,selector,phone));
       const name = "Owner's notes " + label;
-      await until(() => p.evaluate(`document.activeElement===document.querySelector('${TITLE}')`), 'the title line, focused');
+      await focusNewTitle(p,selector=>press(p,selector,phone));
       await p.send('Input.insertText', { text: name });
       await p.key('Enter');
       await newlyCreated(p,name);
@@ -761,7 +787,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     const seeded = await control({ method: 'seed', memory_items: 1 }), topicPage = seeded.item_ids[0];
     const card = tileFor(topicPage);
     const cardLight = p => p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(card + ' .unread-count')});return b?{text:b.textContent,className:b.className,said:document.querySelector(${JSON.stringify(card + ' .sr-only')})?.textContent}:null})()`);
-    const read = async () => (await view('memory_items', { owner_scope: { kind: 'topic', id: 't1' } })).items.find(item => item.id === topicPage)?.read_revision;
+    const read = async () => (await notebookItems({kind:'topic',id:'t1'})).find(item => item.id === topicPage)?.read_revision;
     const p = await page('notebook-topic-light', null, true);
     await revealTile(p,until,topicPage);
     assert.equal(await p.evaluate(`document.querySelectorAll('${tileFor(id)}').length`),0,'a topic excludes workspace pages');
@@ -791,7 +817,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await p.send('Page.navigate',{url:facts.origin+'/?workspace=w1'});
     await listWorkspacePage(p,id);
     await openRow(p);
-    await until(async () => (await listed())?.read_revision === (await listed())?.revision, 'it is read as it stands');
+    await until(readCurrent, 'it is read as it stands');
     assert.equal(await changesShown(p), false, 'the next page shows none of the first page\'s changes');
     await closeSheet(p);
     assert.deepEqual(p.errors, []);
@@ -1014,13 +1040,27 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await p.point(toggle);
         await until(() => evaluate("document.querySelector('#deck-page .deck-card .deck-words')?.classList.contains('deck-expanded')"), 'the entire long card is shown');
       }
-      await evaluate(`(async()=>{
+      // Finish the opening layout and disclosure before the native gesture.
+      // Start the sampler only after the requested position holds. There are
+      // no corrective scrolls between the press and the last sampled frame.
+      const position = `(()=>{
         const c=document.querySelector('#deck-page .deck-card'), port=${surface==='page'?'document.scrollingElement':"document.querySelector('#deck-page')"};
         const top=port===document.scrollingElement?0:port.getBoundingClientRect().top;
-        port.scrollTo({top:port.scrollTop+c.getBoundingClientRect().top-top+${state === 'empty' ? -60 : 40},behavior:'instant'});
-        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-        return true;
-      })()`);
+        const offset=c.getBoundingClientRect().top-top;
+        const target=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+offset+${state==='empty'?-60:40}));
+        if(Math.abs(port.scrollTop-target)>1) {
+          port.scrollTo({top:target,behavior:'instant'});
+          return null;
+        }
+        return [port.scrollTop,offset,c.getBoundingClientRect().height];
+      })()`;
+      let previousPosition, stableFrames = 0;
+      await until(async () => {
+        const current = await evaluate(position);
+        stableFrames = current && JSON.stringify(previousPosition) === JSON.stringify(current) ? stableFrames+1 : 0;
+        previousPosition = current;
+        return stableFrames >= 3;
+      }, 'the expanded card settles at the requested starting position');
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
       await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true,capture:true}),true)");
@@ -1031,7 +1071,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         return {x,y,offset:r.top-top,onCard:document.elementFromPoint(x,y)?.closest('.deck-card')===c};
       })()`);
       assert.equal(at.onCard,true,'the native pointer is over the measured card');
-      if (state!=='empty') assert.ok(at.offset<0,'the long card starts above the scroll port');
+      if (state!=='empty') assert.ok(at.offset<0,'the long card starts above the scroll port: '+JSON.stringify(at));
       const point = {x:at.x,y:at.y};
       if (width < 760) {
         await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
