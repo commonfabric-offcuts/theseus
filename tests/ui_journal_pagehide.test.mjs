@@ -501,13 +501,21 @@ test('1753 a return after intervening topics reopens only the original account, 
     assert.notEqual(other.writerId, writer);
     other.close();
   }
+  // A brief visit never mounts the reply, so there is no new handoff on departure.
+  const brief = await tab('original');
+  assert.equal(brief.writerId, writer);
+  brief.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const next = await tab('other');
+  next.close();
+  await new Promise(resolve => setImmediate(resolve));
   const back = await tab('original');
-  assert.equal(back.writerId, writer);
+  assert.equal(back.writerId, writer, 'a later visit can still open the untouched reply');
   const copy = (await back.own(key)).snapshot;
   assert.deepEqual(copy.context, context);
   assert.deepEqual(copy.draft, { body: 'Keep these words', attachments: [{ id: 'photo' }] });
   assert.equal(await (await back.readBytes(key, copy.uploadState.entries[0].bytes_ref)).blob.text(), 'abc');
   back.close();
   await new Promise(resolve => setImmediate(resolve));
-  assert.notEqual((await tab('original')).writerId, writer, 'the handoff is consumed');
+  assert.equal((await tab('original')).writerId, writer, 'the same tab can return again');
 });

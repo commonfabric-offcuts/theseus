@@ -19,10 +19,11 @@ backs off between checks. A confirmed send appears once, and any newer
 writing stays in the box.
 
 When you switch topics, the tab keeps the writer ID for the original
-instance, account and topic in session storage. The text and image bytes
-stay in the device journal. Returning to that topic, even after reloading
-another topic, requires the original writer lock. The original editor can
-then check its operation. A late answer from a retired page cannot update
+instance, account and topic in session storage. The ID stays in the tab
+across visits, even if you leave again without opening a pending card reply.
+The text and image bytes stay in the device journal. On each return, even
+after reloading another topic, the tab must acquire the original writer lock
+before that editor can check its operation. A late answer cannot update
 the new editor. If local storage fails, the page keeps the writing visible
 and tells you how to retry.
 

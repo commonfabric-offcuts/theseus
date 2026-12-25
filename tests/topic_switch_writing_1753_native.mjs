@@ -18,9 +18,9 @@ try {
   const read = (name, args) => control({ method: 'agent_view', actor: facts.actor, name, args });
   const browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });
   try {
-    for (const mode of only.length ? only : ['save', 'receipt', 'lost', 'refused', 'early', 'prepare', 'storage']) {
+    for (const mode of only.length ? only : ['save', 'receipt', 'lost', 'refused', 'early', 'prepare', 'storage', 'card']) {
       const a = 'original-' + mode, b = 'other-' + mode;
-      await control({ method: 'navigation_topics', topics: [a, b].map(id => ({ id, title: 'Writing ' + id })) });
+      const [opening] = await control({ method: 'navigation_topics', topics: [a, b].map(id => ({ id, title: 'Writing ' + id })) });
       const context = await browser.newContext({ viewport: { width: 1360, height: 880 } });
       const page = await context.newPage();
       const result = { engine, mode, errors: [], sends: [], checks: [] };
@@ -55,7 +55,14 @@ try {
       };
       const words = 'Writing for ' + a, other = 'A separate draft for ' + b;
       const draft = ['save', 'early', 'storage'].includes(mode);
-      const expected = draft ? 'draft.save' : mode === 'prepare' ? 'submission.prepare' : 'message.send';
+      const card = mode === 'card', preparing = mode === 'prepare' || card;
+      const sourceId = opening.result.message_id;
+      const openReply = async () => {
+        const source = page.locator('#messages .message-card[data-id="' + sourceId + '"]');
+        await source.locator(':scope > .message-preview').hover();
+        await page.locator('#messages .reply-stack:has(.message-card[data-id="' + sourceId + '"]) > .stack-tools [data-tool=reply]').click();
+      };
+      const expected = draft ? 'draft.save' : preparing ? 'submission.prepare' : 'message.send';
       const delay = draft ? 900 : 1500;
       let resolve, reject, delayed, started;
       const captured = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -63,6 +70,19 @@ try {
         const command = route.request().postDataJSON();
         if (command.kind !== expected || delayed) return route.continue();
         assert.equal(command.args.topic_id ?? command.target.topic_id, a);
+        // A preparation that reached Core would reopen the card on its own.
+        // Interrupt this one before delivery so the reply stays local until
+        // the reader opens it. Let the retry go through to Core unchanged.
+        if (card) {
+          result.operation = command.operation_id;
+          result.sendId = command.args.send_operation_id;
+          delayed = sleep(delay).then(() => {
+            result.releaseMs = Date.now() - started;
+            return route.abort('connectionreset');
+          });
+          resolve();
+          return delayed;
+        }
         if (mode === 'refused') {
           const seal = { ...command, kind: 'submission.resolve', operation_id: 'resolve-' + a,
             args: { ...command.args, send_operation_id: command.operation_id } };
@@ -75,7 +95,7 @@ try {
         assert.equal(body.operation_id, command.operation_id);
         assert.equal(body.status, mode === 'refused' ? 'rejected' : 'committed');
         result.operation = body.operation_id;
-        if (!draft) result.sendId = mode === 'prepare' ? command.args.send_operation_id : body.operation_id;
+        if (!draft) result.sendId = preparing ? command.args.send_operation_id : body.operation_id;
         result.status = body.status;
         if (mode === 'refused') assert.equal(body.error.code, 'SEND_NOT_RECEIVED');
         delayed = sleep(delay).then(() => {
@@ -136,8 +156,10 @@ try {
           }
           result.keptOnFailure = true;
         }
-        await field.fill(words);
-        if (!draft) await page.locator('#inline-send').click();
+        if (card) await openReply();
+        const prefix = card ? '#reply-' + sourceId + '-' : '#inline-';
+        await page.locator(prefix + 'writing-body').fill(words);
+        if (!draft) await page.locator(prefix + 'send').click();
         const waitForCapture = () => Promise.race([captured, sleep(6000, null, { ref: false }).then(() => { throw Error('Missing ' + expected); })]);
         if (mode !== 'early') await waitForCapture();
         started = Date.now();
@@ -151,18 +173,36 @@ try {
         assert.equal(await field.inputValue(), other);
         assert.ok(result.readMs < result.releaseMs, JSON.stringify(result));
         assert.ok(result.editMs < result.releaseMs, JSON.stringify(result));
-        if (mode === 'lost') {
+        if (mode === 'lost' || card) {
           await reload(b, true);
           assert.equal(await field.inputValue(), other);
         }
         await link(a).click();
         await ready(a);
+        if (card) {
+          // Leave again without mounting the card editor. Only the second
+          // visit should look up the preparation and finish the reply.
+          assert.equal(await page.locator('.card-reply-composer:visible').count(), 0);
+          await link(b).click();
+          await ready(b);
+          assert.equal(await field.inputValue(), other);
+          await link(a).click();
+          await ready(a);
+          assert.ok(!result.checks.includes(result.operation));
+          assert.deepEqual(result.sends, []);
+          await openReply();
+        }
         const original = draft || mode === 'refused' ? words : '';
         await page.waitForFunction(value => document.getElementById('inline-writing-body')?.value === value, original);
         if (!draft) {
           for (let i = 0; i < 100 && (!result.checks.includes(result.operation) || !result.sends.length); i++) await sleep(40);
           await page.locator('[data-pending-send]').first().waitFor({ state: 'detached' });
-          assert.ok(result.checks.includes(result.operation), 'return checked the original send');
+          assert.ok(result.checks.includes(result.operation), 'return checked the original operation');
+          if (card) {
+            const reply = (await read('topic_messages', { topic_id: a })).items.find(item => item.body === words);
+            assert.equal(reply?.reply_to, sourceId);
+            result.replyTo = sourceId;
+          }
         }
         await reload(a);
         assert.equal(await field.inputValue(), original);

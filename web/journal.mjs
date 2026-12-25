@@ -708,9 +708,8 @@ export async function openJournal({ instanceId, actor, topicId = null, person = 
     close: () => { database.close(); release(); },
   }, writerId);
   if (switchKey) {
-    if (switched === writerId) {
-      try { win.sessionStorage.removeItem(switchKey); } catch { /* still gated by this writer's lock */ }
-    }
+    // Opening a topic need not open all its card replies. Leave the ID in
+    // this tab so a later visit can still acquire the writer for those cards.
     journal.keepForTopicSwitch = () => {
       if (closed || !held.has(writerId)) throw Error('Writing recovery is no longer open.');
       win.sessionStorage.setItem(switchKey, writerId);
