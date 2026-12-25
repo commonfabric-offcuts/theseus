@@ -125,7 +125,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   };
   const prepareLink = async (p, selector) => {
     await until(() => p.evaluate("document.body.dataset.ready==='true'"), 'topic ready');
-    if (await p.evaluate("document.querySelector('#messages').hidden")) await p.point('[role=tab][aria-controls=messages]');
+    if (await p.evaluate("document.querySelector('[role=tab][aria-controls=messages]')?.getAttribute('aria-selected')==='false'")) await p.point('[role=tab][aria-controls=messages]');
     await until(() => p.evaluate(`document.querySelector('${selector}')?.getClientRects().length`), 'the feed shows the workspace page link');
     await p.evaluate(`document.querySelector('${selector}').scrollIntoView({block:'center',behavior:'instant'})`);
     return rested(p);
@@ -407,8 +407,9 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     });
   }
   await check('notebook item 642 typing: every painted save status keeps all three button boxes and exact card writing, at 320 375 390 and laptop in light and dark',async()=>{
-    const id=await topicPage('Typing with steady buttons',cardsBody);
     for(const width of [320,375,390,1440])for(const theme of ['light','dark']) {
+      // An independent Core page makes a stale save from a previous cell impossible.
+      const id=await topicPage('Typing with steady buttons',cardsBody);
       const p=await page(`item-642-typing-${width}-${theme}`,null,true,{beforeNavigate:async q=>{
         await q.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<760});
         if(width<760)await q.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
@@ -552,7 +553,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await until(() => p.evaluate(`location.search==='?cards=${plan}' && document.querySelector('#deck-page .deck-card')?.getClientRects().length`), 'Open page brings up the same page in Cards');
     await p.evaluate('history.back()');
     await until(() => p.evaluate("location.search==='?topic=t1' && document.body.dataset.ready==='true'"), 'back to the same topic');
-    await closed(p);
+    assert.equal(await p.evaluate("Boolean(document.querySelector('#notebook-sheet-dialog[open]'))"),false,'Back leaves the sheet closed');
     // The topic's own Notebook.
     await listed(p, card(notes), 'the topic\'s Notebook lists its page');
     await openTile(p, card(notes));
@@ -743,13 +744,16 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const outsideWords = 'Notes\nDan reviews. Kept by ✕. And outside.', end = [outsideWords.length, outsideWords.length];
     await waitFor(p, s => s.box?.focused && s.box.words === outsideWords && s.box.at.join() === end.join(), { box: { words: outsideWords, at: end, focused: true } },
       'after a press outside the card is open again to write, the cursor where it was');
-    // Escape: the first finishes the card, the second closes.
-    await p.send('Input.insertText', { text: ' Done by Escape.' });
-    await step(p, 'written, before the first Escape');
+    await p.send('Input.insertText', { text: ' Done.' });
+    await p.key('Enter', 4);
+    await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Done finishes the card and leaves the sheet open');
+    await saved(id, 'And outside. Done.', 'the finished card is saved');
+    const committed = (await view('memory_current',{item_id:id})).body;
+    await writeIn(p, 'Notes', ' Cancel this.');
+    await saved(id, 'Cancel this.', 'cancellation is tested after the interim autosave');
     await p.key('Escape');
-    await step(p, 'after the first Escape');
-    await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'the first Escape finishes the card and leaves the sheet open');
-    await saved(id, 'And outside. Done by Escape.', 'the finished card is saved');
+    await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Escape cancels the next edit and leaves the sheet open');
+    await until(async () => (await view('memory_current',{item_id:id})).body === committed,'Escape restores the entire saved page');
     await p.key('Escape');
     await back('the second Escape');
     await step(p, 'after the second Escape');
@@ -980,6 +984,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       const probe=await p.evaluate(`({where:location.search,reader:document.querySelector('#reader').open,back:document.querySelector('#reader .notebook-back')?.textContent,article:document.querySelector('#source-body').textContent.slice(0,220),dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.id),matching:[...document.querySelectorAll('[data-id="${here}"]')].map(n=>[n.tagName,n.className])})`);
       error.message+=JSON.stringify(probe);throw error;
     });
+    await until(() => p.evaluate("document.querySelector('#reader .notebook-back')?.getClientRects().length"),'the Reader finishes opening with a way back');
     assert.deepEqual(await p.evaluate(`(()=>{const b=document.querySelector('#reader .notebook-back');return {back:b&&!b.hidden?[b.textContent,b.getAttribute('aria-label'),b.title]:null,sheet:document.querySelector(${JSON.stringify(SHEET)}).open,topic:document.querySelector('#reader-parent').hidden}})()`),
       { back: ['← Sheet stacks', 'Back to the Notebook page Sheet stacks', ''], sheet: false, topic: true }, 'the Reader\'s header has the way back to the page, in place of its way to the topic');
     await shot(p, 'notebook-sheet-stack-reader');
@@ -1059,12 +1064,16 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // Reopen the leaf, then retain the independent Command-Return protection below.
     await p.key('Enter', 4);
     await until(async () => (await box())?.words === 'Notes\nDan reviews.', '⌘Return reopens Notes to write');
-    // ⌘Return finishes the card and opens a new one below it.
+    // With no selection, ⌘Return finishes and Return opens the next card.
     await p.key('Enter', 4);
-    await until(async () => JSON.stringify(await box()) === JSON.stringify({ words: '', at: [0, 0], focused: true, above: 'Notes' }), '⌘Return opens a new card below to write')
-      .catch(async error => { assert.deepEqual(await box(), { words: '', at: [0, 0], focused: true, above: 'Notes' }, '⌘Return opens a new card below to write'); throw error; });
+    assert.equal(await box(),null,'Done finishes Notes');
+    await p.key('Enter');
+    await until(async () => JSON.stringify(await box()) === JSON.stringify({ words: '', at: [0, 0], focused: true, above: 'Notes' }), 'Return opens a new card below to write')
+      .catch(async error => { assert.deepEqual(await box(), { words: '', at: [0, 0], focused: true, above: 'Notes' }, 'Return opens a new card below to write'); throw error; });
     await p.send('Input.insertText', { text: 'Next\nWritten after.' });
     await p.key('Enter', 4);
+    assert.equal(await box(),null,'Done finishes the new card');
+    await p.key('Enter');
     await until(async () => JSON.stringify(await box()) === JSON.stringify({ words: '', at: [0, 0], focused: true, above: 'Next' }), 'and again below the card just written');
     await until(async () => (await view('memory_current', { item_id: id })).body === cardsBody + '\n## Next\n\nWritten after.\n', 'the new card is saved after Notes')
       .catch(async error => { assert.equal((await view('memory_current', { item_id: id })).body, cardsBody + '\n## Next\n\nWritten after.\n'); throw error; });
@@ -1096,12 +1105,14 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.key('Enter', 4);
     await sheetWaitFor(s => s.box?.words === 'Only\nOne card.', { box: { words: 'Only\nOne card.' } }, '⌘Return opens the card to write');
     const shortHint = await p.evaluate(`({short:document.querySelector('${PAGE} .deck-keys').children[1].textContent, title:document.querySelector('${PAGE} .deck-keys').children[1].title})`);
-    assert.equal(shortHint.short, 'Escape done · ⌘Return next card', 'the sheet keeps its compact writing line');
+    assert.equal(shortHint.short, '⌘Return done · selection: new card', 'the sheet keeps its compact writing line');
     assert.equal(shortHint.title, '', 'the sheet uses its visible compact writing help');
     await p.key('Enter', 4);
-    await sheetWaitFor(s => s.box?.focused && s.box.words === '', { box: { words: '', focused: true } }, '⌘Return opens a new card below');
+    assert.equal((await sheetState()).box,null,'Done ends writing in the sheet');
+    await p.key('Enter');
+    await sheetWaitFor(s => s.box?.focused && s.box.words === '', { box: { words: '', focused: true } }, 'Return opens a new card below');
     await p.send('Input.insertText', { text: 'Over the feed\nNo message.' });
-    await p.key('Enter', 4); await p.key('Enter', 4);
+    await p.key('Enter', 4); await p.key('Enter'); await p.key('Enter', 4);
     await sheetWaitFor(s => s.open && !s.box && JSON.stringify(s.cards) === JSON.stringify(['Only', 'Over the feed']), { open: true, box: null, cards: ['Only', 'Over the feed'] }, 'the cards are written and the sheet stays open');
     await saved(topicId, '## Over the feed\n\nNo message.', 'the card is saved');
     assert.equal(await messages(), sent, '⌘Return sends no message in the topic');
@@ -1196,7 +1207,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const marked = () => p.calls.filter(call => call.payload?.kind === 'memory.read' && call.payload.target?.item_id === id).length, readBefore = marked();
     assert.ok(readBefore > 0, 'the reads so far are counted');
     await writeIn(p, 'Two', ' Mine.');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await saved(id, 'An agent added this. Mine.', 'the person\'s card is saved');
     revision = (await view('memory_current', { item_id: id })).source_ref.revision;
     const mine = (await control({ method: 'agent_message', operation_id: 'notebook-sheet-live-mine', topic_id: 't1', reply_without_quote: 'This is a timeline marker after the author’s revision.', body: 'A message after the person\'s own revision.' })).result.message_id;
@@ -1281,10 +1292,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       assert.deepEqual((await state(p)).box, { words, at: [words.length, words.length], focused: true }, 'the card is still being written, with every word typed');
       await saved(id, '## Notes\n\nDan reviews. Kept. And.\n', 'the words typed as the page was read again save as the card is written');
       await p.send('Input.insertText', { text: ' Done.' });
-      await p.key('Escape');
-      await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Escape finishes the card');
-      await step(p, 'after Escape');
-      await saved(id, '## Notes\n\nDan reviews. Kept. And. Done.\n', 'the words typed before Escape are in Core after it');
+      await p.key('Enter',4);
+      await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Done finishes the card');
+      await step(p, 'after Done');
+      await saved(id, '## Notes\n\nDan reviews. Kept. And. Done.\n', 'the words typed before Done are in Core after it');
       // Written once: one Notes card, saved once, and nothing said of a card changed elsewhere.
       assert.deepEqual((await state(p)).cards, ['Plan', 'Steps', 'Notes'], 'the card written is one card');
       assert.equal(((await view('memory_current', { item_id: id })).body.match(/^## Notes$/gm) ?? []).length, 1, 'Core holds the card once');
@@ -1386,7 +1397,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         await p.key('Escape');
         await waitFor(p, s => s.open && !s.box, { open: true, box: null }, 'Escape finishes the card');
         await step(p, 'after Escape');
-        await saved(id, '## Notes\n\nDan reviews. Kept. And outside. Done by Escape.\n', 'the words typed before Escape are in Core after it, where the cursor was');
+        await saved(id, '## Notes\n\nDan reviews. Kept. And outside. Done by Escape.\n', 'the words typed before Done are in Core after it, where the cursor was');
         // Written once: one Notes card, saved once.
         assert.deepEqual((await state(p)).cards, ['Plan', 'Steps', 'Notes'], 'the card written is one card');
         assert.equal(((await view('memory_current', { item_id: id })).body.match(/^## Notes$/gm) ?? []).length, 1, 'Core holds the card once');

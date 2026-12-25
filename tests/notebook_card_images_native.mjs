@@ -1,4 +1,4 @@
-import { chooseSheetAction, showSheetCards } from './notebook_view_native.mjs';
+import { chooseSheetAction, showSheetCards, pageAction } from './notebook_view_native.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { sheetHead } from './notebook_sheet_native.mjs';
@@ -95,7 +95,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     assert.equal(lines(parsePlan(both.body)).length, 2, 'both in the card written, none in the other');
     assert.equal(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(BOX)})`), true, 'the box keeps the focus');
     await until(async () => { const shown = await figures(p, WRITING); return shown.length === 2 && shown.every(f => f.shown && !f.name.includes('·')); }, 'both show, uploaded');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     const card = `${ROOT} .deck-card[data-index="0"]`;
     await until(async () => (await figures(p, card)).filter(f => f.shown).length === 2, 'the card shows both images under its words').catch(async error=>{
       error.message += await p.evaluate(`JSON.stringify([...document.querySelectorAll('#deck-page .deck-card')].map(c=>[c.className,c.dataset.index,c.querySelectorAll('.deck-image').length,[...c.querySelectorAll('img')].map(i=>[i.parentElement.className,i.className,i.hidden,i.naturalWidth])]))`);
@@ -118,13 +118,13 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(BOX)}).value`), 'Plan\nShip it.', 'the image lines stay out of the box');
     const writing = await figures(p, WRITING);
     assert.deepEqual(writing.map(f => [f.shown, f.remove?.label, f.remove?.title]), [
-      [true, 'Remove the image chart.png from this card', 'Remove the image chart.png from this card'],
-      [true, 'Remove the image photo.jpg from this card', 'Remove the image photo.jpg from this card']]);
+      [true, 'Remove the image chart.png from this card', ''],
+      [true, 'Remove the image photo.jpg from this card', '']]);
     await p.key('Escape');
     // The next act on the page writes the next revision: the card opened and closed with nothing done wrote none.
     await p.point(`${ROOT} .deck-card[data-index="1"] .deck-words`);
     await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(BOX)})`), 'the other card opens to write');
-    await p.key('e', 2); await p.send('Input.insertText', { text: ' More.' }); await p.key('Escape');
+    await p.key('e', 2); await p.send('Input.insertText', { text: ' More.' }); await p.key('Enter', 4);
     const next = await holds(id, page => page.body.includes('Keep these. More.'), 'the other card\'s words are saved');
     assert.equal(next.source_ref.revision, revision + 1, 'a card opened and closed with nothing done writes no revision');
     // × takes the first out of the card and off the page; the other stays.
@@ -133,7 +133,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     const left = await holds(id, page => page.attachments.length === 1 && lines(page.body).length === 1, '× takes the image out of the card and off the page');
     assert.deepEqual([left.attachments[0].name, lines(left.body)[0].name], ['photo.jpg', 'photo.jpg']);
     assert.equal(await p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(BOX)})`), true, 'the box keeps the focus after ×');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -161,12 +161,12 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     await open();
     assert.equal(await paste(p, BOX, [{ name: 'chart.png', type: 'image/png', base64: png }]), true);
     const chart = (await holds(id, page => page.attachments.length === 1 && lines(page.body).length === 1, 'the image goes to the page and the card names it')).attachments[0].id;
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await until(async () => (await figures(p, card)).some(f => f.shown), 'the card shows its image');
     await open();
     await p.point(`${WRITING} .deck-image-remove`);
     await holds(id, page => page.attachments.length === 0 && lines(page.body).length === 0, '× takes the image out of the card and off the page');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await undo(p, ROOT);
     const back = await holds(id, page => lines(page.body).length === 1 && page.attachments.length === 1, 'Undo puts the line back and the image back on the page');
     assert.deepEqual([lines(back.body)[0].id, back.attachments[0].id, back.attachments[0].name], [chart, chart, 'chart.png']);
@@ -176,12 +176,12 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     await open();
     assert.equal(await paste(p, BOX, [{ name: 'held.png', type: 'image/png', base64: png }]), true);
     await until(() => p.evaluate('Boolean(globalThis.releaseCardUpload)'), 'its upload is held at the transport');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await holds(id, page => named(page).join() === 'chart.png,held.png', 'the card names the image still uploading');
     await open();
     assert.deepEqual((await figures(p, WRITING)).map(f => f.name), ['chart.png', 'held.png · Uploading…']);
     await p.point(`${WRITING} .deck-image:nth-of-type(2) .deck-image-remove`);
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await holds(id, page => named(page).join() === 'chart.png', '× takes the image still uploading out of the card');
     await undo(p, ROOT);
     await holds(id, page => named(page).join() === 'chart.png,held.png', 'Undo puts its line back');
@@ -204,7 +204,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     await q.point(`${theirCard} .deck-words`);
     await until(() => q.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(SBOX)})`), 'the card opens to write');
     await q.point(`${SHEET} .deck-writing .deck-image-remove`);
-    await q.key('Escape');
+    await q.key('Enter', 4);
     await holds(theirs, page => page.attachments.length === 0 && lines(page.body).length === 0, '× takes their image out of the card and off the page');
     await undo(q, SHEET);
     const again = await holds(theirs, page => lines(page.body).length === 1 && page.attachments.length === 1, 'Undo puts their image back on the page');
@@ -229,19 +229,19 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     };
     await open(0);
     await p.point(`${SHEET} .deck-writing .deck-image-remove`);
-    await p.key('Escape');
+    await p.key('Enter', 4);
     // The revision × writes keeps the image card B shows, and so does the next act.
     const written = await holds(id, page => lines(page.body).length === 1, 'card A no longer names it');
     assert.deepEqual(written.attachments.map(a => a.id), [media], 'the revision × writes keeps the image card B shows');
     await open(1);
-    await p.key('e', 2); await p.send('Input.insertText', { text: ' More.' }); await p.key('Escape');
+    await p.key('e', 2); await p.send('Input.insertText', { text: ' More.' }); await p.key('Enter', 4);
     const kept = await holds(id, page => page.body.includes('Two. More.'), 'the next card\'s words are saved');
     assert.deepEqual([lines(kept.body).length, kept.attachments.map(a => a.id)], [1, [media]], 'card A no longer names it, and the page keeps the image card B shows');
     await until(async () => { const shown = await figures(p, `${SHEET} .deck-card[data-index="1"]`); return shown.length === 1 && shown[0].shown && shown[0].name === 'screen.png'; }, 'card B still shows it, from the page');
     // × in the last card that shows it takes it off the page.
     await open(1);
     await p.point(`${SHEET} .deck-writing .deck-image-remove`);
-    await p.key('Escape');
+    await p.key('Enter', 4);
     await holds(id, page => lines(page.body).length === 0 && page.attachments.length === 0, '× in the last card that shows it takes it off the page');
     // And it stays off when the page draws what Core confirmed: the Text view, opened, takes the words as they now
     // stand, and the words it showed before, which still named the image, bring nothing back.
@@ -271,7 +271,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     await fresh();
     assert.equal(await paste(p, BOX, [{ name: 'diagram.png', type: 'image/png', base64: png }]), true);
     await until(async () => (await figures(p, WRITING)).some(f => f.shown), 'the image shows under the new box');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     const made = await holds(id, page => page.attachments.length === 1 && /\n## diagram\n/.test(page.body), 'the new card is made with its image, named for it');
     assert.equal(made.body, `## Plan\n\nShip it.\n\n## diagram\n\n![diagram.png](attachment:${made.attachments[0].id})\n`);
     await until(async () => (await figures(p, `${ROOT} .deck-card[data-index="1"]`)).some(f => f.shown), 'the new card shows its image');
@@ -307,7 +307,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       ['large.png', size, true, [large.attachments[0].id]]);
     await until(async () => (await figures(p, WRITING)).every(f => f.shown && f.inside) && (await figures(p, WRITING)).length === 1, 'the large image shows within the card');
     await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(SIGN)}).textContent.includes('was not added')`), 'the refusal line goes once an image is taken');
-    await p.key('Escape');
+    await p.key('Enter', 4);
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -414,8 +414,11 @@ export async function cardImageChecks({ check, page, until, control, view, facts
     assert.equal((await control({ method: 'agent_page', operation_id: id, item_id: id, topic_id: 't1', title: 'Ask images',
       body: `## Shown\n\nAn image from the page.\n![wide.png](attachment:${id}-media-0)\n\`![code.png](attachment:${id}-media-0)\`\n`, attachments: WIDE })).status, 'committed');
     const p = await page(id, null, true, { url: `${facts.origin}/?cards=${id}&view=cards` });
-    await until(() => p.evaluate(`document.body.dataset.ready==='true' && document.querySelectorAll('${ROOT} .deck-card .deck-ask').length===1`), 'the card offers its speech bubble');
-    await p.point(`${ROOT} .deck-card[data-index="0"] .deck-ask`);
+    await until(() => p.evaluate(`document.body.dataset.ready==='true' && document.querySelectorAll('${ROOT} .deck-card .deck-menu').length===1`), 'the card offers its menu');
+    await p.point(`${ROOT} .deck-card[data-index="0"] .deck-menu`);
+    const chat = pageAction('chat');
+    await until(() => p.evaluate(`document.querySelector('${chat}:enabled')?.checkVisibility()`), 'Chat about this is available for this card');
+    await p.point(chat);
     await until(() => p.evaluate(`document.activeElement===document.querySelector('${ROOT} .deck-ask-field')`), 'the ask opens to write');
     await p.send('Input.insertText', { text: 'What does the chart show?' });
     assert.equal(await p.evaluate(`(()=>{const b=[...document.querySelectorAll('${ROOT} .deck-ask-line button')].find(b=>b.textContent==='Ask');if(b)b.dataset.askPress='';return Boolean(b);})()`), true, 'Ask shows');
@@ -492,7 +495,7 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       // A person scrolls to it, as they would to press ×.
       await p.evaluate(`document.querySelector(${JSON.stringify(WRITING + ' .deck-image-remove')}).scrollIntoView({block:'nearest',behavior:'instant'})`);
       const [written] = await figures(p, WRITING);
-      assert.deepEqual([written.inside, written.remove.label, written.remove.title, written.remove.reached], [true, 'Remove the image screen.png from this card', 'Remove the image screen.png from this card', true], `${label}: being written`);
+      assert.deepEqual([written.inside, written.remove.label, written.remove.title, written.remove.reached], [true, 'Remove the image screen.png from this card', '', true], `${label}: being written`);
       if (phone) assert.ok(written.remove.width >= 44 && written.remove.height >= 44, `${label}: × is 44 points to touch: ${JSON.stringify(written.remove)}`);
       assert.equal(await sideways(p), false);
       await head(p, 'being written');
