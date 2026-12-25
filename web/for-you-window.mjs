@@ -290,7 +290,8 @@ export class ForYouWindow {
       id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
-      else if (refreshesContent(event) || ((this.answerCount || this.hasActionNotices) && refreshesReading(event))) this.refresh();
+      else if ((refreshesContent(event) && (event.forYouChanged !== false || this.readFailed || !this.loaded)) ||
+          ((this.answerCount || this.hasActionNotices) && refreshesReading(event))) this.refresh();
     });
   }
 

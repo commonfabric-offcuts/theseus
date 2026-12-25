@@ -100,15 +100,25 @@ def _review_role_warnings(db, workspace_id, auditors):
 
 def committed_health_light(text, seq):
     """Validate the kept light and optional browser content stamp for this commit."""
+    light, content, _ = committed_browser_light(text, seq)
+    return light, content
+
+
+def committed_browser_light(text, seq):
+    """Read the optional stamps from the same validated commit as the light."""
     try:
         value = json.loads(text) if isinstance(text, str) else None
     except ValueError:
-        return None, None
+        return None, None, None
     if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
             or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
-        return None, None
+        return None, None, None
     content = value.get("browser_content")
-    return {"red": value["red"], "seq": seq}, content if type(content) is int and 0 <= content <= seq else None
+    light = {"red": value["red"], "seq": seq}
+    if type(content) is not int or not 0 <= content <= seq:
+        return light, None, None
+    stamp = value.get("browser_for_you")
+    return light, content, stamp if type(stamp) is int and 0 <= stamp <= content else None
 
 
 # How long a runner may be absent with no recorded fault before the team is
@@ -772,7 +782,8 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False,
+                       for_you_unchanged=False):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -836,8 +847,18 @@ class Health:
             if acknowledged:
                 db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            ("browser_read_seq:" + actor, str(seq)))
+        # A coalesced frame must retain an earlier arrival across a later
+        # unrelated write. An unclassified predecessor forces a fresh read.
+        for_you = content
+        if not posted and (for_you_unchanged or content < seq):
+            prior = previous.get("browser_content")
+            stamp = previous.get("browser_for_you")
+            if (type(previous.get("seq")) is int and previous["seq"] == seq - 1
+                    and type(prior) is int and type(stamp) is int and 0 <= stamp <= prior < seq):
+                for_you = stamp
+        light = {"red": red, "seq": seq, "browser_content": content, "browser_for_you": for_you}
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq, "browser_content": content}, separators=(",", ":"))))
+                   (LIGHT_KEY, json.dumps(light, separators=(",", ":"))))
         if due is None:
             db.execute("DELETE FROM metadata WHERE key=?", (DUE_KEY,))
         else:

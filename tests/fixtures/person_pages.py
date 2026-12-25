@@ -183,6 +183,15 @@ def main():
                     answer = dict(ask=ask, intent=source["intent"], waiting=original["question"]["waiting_on"],
                                   person=any(item["message_id"] == ask for item in waiting["items"]),
                                   feed=any(item["wait"].get("ask_id") == ask for item in feed["items"]))
+                elif request["method"] == "elsewhere":
+                    answer = case.committed(case.command("message.post", {
+                        "body": request["body"], "intent": "tell", "addressees": ["third"],
+                    }, {"topic_id": "t1"}, actor="other-reader"))
+                elif request["method"] == "arrival":
+                    answer = post(dm if request.get("private") else "t1", request["body"], request["intent"])
+                elif request["method"] == "edit_arrival":
+                    answer = case.committed(case.command("message.edit", {"body": request["body"]},
+                        {"message_id": request["message"]}, {"message_revision": 1}, actor="other-reader"))
                 elif request["method"] == "people":
                     answer = case.people()
                 else:
