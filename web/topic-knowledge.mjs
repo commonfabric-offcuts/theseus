@@ -237,7 +237,7 @@ export class TopicKnowledge {
     return button;
   }
 
-  active() { return !this.abort.signal.aborted && this.current(); }
+  active() { return !this.abort.signal.aborted && !this.wikiWriting?.api?.signedOut && this.current(); }
 
   async view(name, args, current = () => this.active()) {
     return this.read(name, args, this.abort.signal, current);
@@ -1319,10 +1319,11 @@ export class TopicKnowledge {
     let receipt, error;
     try {
       receipt = await this.send(operation);
-      if (receipt.status === 'committed' && receipt.operation_id === operation.operation_id &&
+      const exact = receipt?.instance_id === operation.instance_id && receipt?.kind === operation.kind &&
+        receipt?.operation_id === operation.operation_id;
+      if (exact && receipt.status === 'committed' && receipt.recorded === true &&
           receipt.result?.fact_id) return { ok: true };
-      if (receipt.status === 'committed' || receipt.error?.code === 'REQUEST_UNCONFIRMED' ||
-          receipt.operation_id !== operation.operation_id) receipt = null;
+      if (!exact || receipt.status === 'committed' || receipt.error?.code === 'REQUEST_UNCONFIRMED') receipt = null;
     } catch (failure) { error = failure; }
     const { kind, why } = notTaken({ error, receipt });
     const retry = ['unconfirmed', 'unreached', 'busy', 'restarted'].includes(kind);

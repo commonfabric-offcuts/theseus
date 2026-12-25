@@ -10,7 +10,7 @@ test('1754 dismissing a page as its journal clears cannot navigate or close the 
   const clearing = Promise.withResolvers(), started = Promise.withResolvers();
   const callbacks = [];
   const sheet = Object.assign(Object.create(WikiNewPage.prototype), {
-    api: {}, current: () => true, abort: new AbortController(),
+    api: {}, bootstrap: {}, current: () => true, abort: new AbortController(),
     name: { value: 'Bay' }, instructions: { value: '' }, wiki: { id: 'wiki' }, images: [],
     pending: { operation_id: 'create', instance_id: 'instance', kind: 'knowledge.wiki_page_create' },
     create: {}, status: {}, paintCreate() {}, save: async () => {},
@@ -115,4 +115,32 @@ test('1754 People can leave a delayed operation read and never send another setu
   assert.equal(second.link, null);
   assert.equal(second.list.childElementCount, 0);
   assert.doesNotMatch(JSON.stringify([...pending]), /secret/u);
+});
+
+test('1754 fact editors retain the original command on inexact or unconfirmed answers', async () => {
+  const operation = { instance_id: 'here', kind: 'knowledge.add', operation_id: 'once' };
+  const result = { fact_id: 'fact' };
+  for (const change of [{ instance_id: 'away' }, { kind: 'knowledge.link' }, { operation_id: 'other' },
+    { recorded: false }, { status: 'rejected', error: { code: 'REQUEST_UNCONFIRMED' } }]) {
+    const card = Object.assign(Object.create(TopicKnowledge.prototype), {
+      pendingActions: new Map(),
+      send: async () => ({ ...operation, recorded: true, status: 'committed', result, ...change }),
+    });
+    const answer = await card.editorWrite('add', operation, () => true);
+    assert.equal(answer.retry, true);
+    assert.equal(card.pendingActions.get('add').command, operation);
+    assert.equal(card.pendingActions.get('add').completion, null);
+  }
+});
+
+test('1754 a signed-out session cannot finish an open knowledge dialog', () => {
+  const api = { signedOut: false };
+  const card = Object.assign(Object.create(TopicKnowledge.prototype), {
+    abort: new AbortController(), current: () => true, wikiWriting: { api },
+    dialog: { open: true, addEventListener() {} },
+  });
+  const current = card.watchEditor(card.dialog);
+  assert.ok(current());
+  api.signedOut = true;
+  assert.equal(current(), false);
 });

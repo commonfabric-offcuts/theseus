@@ -11393,6 +11393,7 @@ async function pausePeopleSession(reason) {
   if (reader?.pendingSource) reader.finishClose();
   closeSettingsPeople();
   pendingPeopleActions.clear();
+  pendingKnowledgeActions?.clear();
   deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,

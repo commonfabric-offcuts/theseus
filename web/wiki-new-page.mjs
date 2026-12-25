@@ -495,9 +495,11 @@ export class WikiNewPage {
     const { file, id } = image;
     if (!image.begin) {
       const target = { media_id: id }, publishId = crypto.randomUUID();
+      const sha256 = await fileDigest(file);
+      if (!this.active()) return;
       image.begin = this.request('media.begin', target, {
         name: file.name, content_type: file.type, size_bytes: file.size,
-        sha256: await fileDigest(file), publish_operation_id: publishId,
+        sha256, publish_operation_id: publishId,
       }, { media_revision: 0 });
       image.publish = this.request('media.publish', target, {}, { media_revision: 1 }, publishId);
       await this.save();

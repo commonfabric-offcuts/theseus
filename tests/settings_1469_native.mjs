@@ -144,6 +144,7 @@ async function exercise(page, origin, run) {
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
       await press(page.locator('#settings-open'));
+      await press(dialog.locator('#settings-people'));
       await press(add);
       await dialog.locator('.people-add input').fill('Next draft');
     } finally { release.resolve(); }
