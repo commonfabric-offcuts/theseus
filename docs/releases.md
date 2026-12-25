@@ -179,6 +179,13 @@ listed it at the deploy. The Health page's latest release says such a record
 ran no release check here and says its judgment, never that checks passed
 ([health.md](health.md)).
 
+An ordinary group with a manual conflict resolution also records
+`measurements.train.carry_audits`. Each row binds `item`, `carry`, `base`,
+`tree`, `message_id`, and `revision`. The source approval stays in
+`items[].review`. Publication matches each separate verdict to the sealed
+group comparison and requires the public message to still be at its recorded
+revision.
+
 When an ordinary train's hosted judgment lands, or the push run on a release
 deployed on another commit's run with its tree (`judged_tree`, above), or a
 scoped release's full run, it is attached to the record: a separate fact,

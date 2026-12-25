@@ -144,6 +144,16 @@ the release record. Update the landing kit and installed release guard
 together before the next group. Group preflight checks that the installed
 guard supports approved group ordering before it admits a merge.
 
+When carrying a source requires manual conflict resolution, keep the public
+Audit verdict for the frozen source and ask Audit for a second ship verdict
+on the full carry commit in the same Build topic and Review round. That commit
+binds the reviewed resolution tree and its two parents, the frozen source
+and the live predecessor. The combined comparison records the second
+verdict's message and revision together with those Git objects in
+`carry_audits`. Selection and merge admission recheck the current source
+and carry verdicts. The release train preserves their separate references.
+The generated startup-archive path keeps using its existing archive receipt.
+
 Restart the same detached command if the worker was interrupted. When
 GitHub already merged it, the worker checks that merge's parents and tree
 against the admitted offer. If GitHub confirms the PR is unmerged and the
@@ -153,6 +163,46 @@ still holds both source approvals. When the bound release already records
 the verified deploy, the worker checks the live and remote tips and resumes
 publication from the original attempt. A deploy that started with no matching
 verified record stops there for receipt inspection.
+
+#### Recovery of an already serving ordinary group
+
+For a verified deploy whose older group packet lacks the exact carry verdict,
+retain `GROUP-PREMERGE.json`, `TRAIN.json`, and the existing deployment
+receipts. Give an independent Audit-role agent the release number, deployed merge,
+exact carry, original evidence, and the SHA-256 of both retained JSON files.
+Their public ship verdict on the carry in the original Build topic and
+Review round includes the following additional line, with the
+full hashes in the displayed order.
+
+```text
+Publication recovery RELEASE MERGE PREMERGE_SHA256 TRAIN_SHA256
+```
+
+Save `CARRY-AUDIT-RECOVERY.json` beside the two original receipts. Its fields
+are `release`, `commit`, `premerge_sha256`, `train_sha256`, and
+`carry_audits`. Give each manually resolved item one row in group order with
+`item`, `carry`, `base`, `tree`, `message_id`, and `revision`. Use the
+reviewed publication verifier to resume publication from the original attempt.
+Verification rechecks the original record, exact Git objects, both public
+verdicts, and the retained file digests. The new verification receipt carries
+the recovery evidence beside the original deployment record.
+
+Keep the original group landing folder and attempt receipts available through
+later publication cleanup. If cleanup moved the successful attempt, restore
+the retained attempt as a directory at the absolute `attempt` path in
+`DEPLOY-START.json`, including its original passing `node-suite.exit`.
+When the attempt is still present, use it in place. Publication verification
+does not read `realdata`. Run the retry from the bound landing seat using the
+reviewed checkout and the original group folder.
+
+```sh
+/usr/bin/python3 -I /path/to/reviewed-checkout/tools/landing/release_group.py publish-recorded /absolute/path/to/original-group-folder
+```
+
+The older group needs its existing publication marker, matching original
+service and migration receipts, and a merge contained in the latest verified
+deployment. The retry verifies the earlier deployment from its retained
+receipts and the current release from the bound record and Git.
 
 If a merged group stopped before Combine and Build Master preserved the merge
 on a remote archive branch and restored the release branch to the verified
