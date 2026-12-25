@@ -121,7 +121,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         with authority.shared() as fence, blob_lock(authority):
-            with io.connection(path, code='ORIGINAL_UNAVAILABLE', policy='live') as source:
+            with io.connection(path, code='ORIGINAL_UNAVAILABLE', require_delete=False, policy='live') as source:
                 snapshot = sqlite3.connect(str(target), isolation_level=None)
                 try:
                     started = time.perf_counter()
@@ -134,10 +134,18 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                                 or (status in (5, 6) and elapsed >= .25)):
                             raise RecoveryError('DATABASE_BUSY', retryable=True)
                     with timings.phase('copy'):
+                        # The target is private. Exclusive locking keeps SQLite
+                        # from leaving shared-memory sidecars during conversion.
+                        snapshot.execute('PRAGMA main.locking_mode=EXCLUSIVE')
                         source.backup(snapshot, pages=64, progress=progress, sleep=.01)
-                    snapshot_at_ms = time.time_ns() // 1_000_000
+                        snapshot_at_ms = time.time_ns() // 1_000_000
+                        if snapshot.execute('PRAGMA main.journal_mode=DELETE').fetchone() != ('delete',):
+                            raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot could not switch to DELETE journaling')
                 finally:
                     snapshot.close()
+                for suffix in ('-journal', '-wal', '-shm'):
+                    if os.path.lexists(str(target) + suffix):
+                        raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot has a SQLite sidecar')
                 fence.verify()
             with io.connection(target, code='BUNDLE_INVALID') as snapshot:
                 snapshot.execute('BEGIN')
