@@ -8,6 +8,7 @@ from reader_fixture import ReaderCase
 import test_for_you_721 as fixtures
 import test_needs_you_1567 as needs
 import test_outcome_light as light
+import test_target_ask_waits_93 as targets
 import test_workspace_topic_folders_916 as folders
 
 
@@ -125,19 +126,42 @@ class WorkspaceQueriesCase(ReaderCase):
         other = self.conversation("third", owner="other-reader")
         self.ask("A different owner?", topic=other, recipient="other-reader")
 
+    def assert_reference(self, reader):
+        # Detailed reads still use the individual dossier and blocker rules.
+        with patch("aim_next.rail_counts.WorkspaceWaits", return_value=None, create=True):
+            reference, _ = self.pair(reader)
+        actual, _ = self.pair(reader)
+        self.assertEqual(actual, reference)
+        self.assertTrue(all(not row["light"]["unreadable"] for row in actual[0]["items"]))
+        return actual[0]["items"]
+
     def test_complete_results_match_single_dossier_reads_for_each_viewer(self):
         self.mixed()
         for reader in ("owner", "other-reader", "agent-a", "agent-b"):
             with self.subTest(reader=reader):
-                # Retain the individual reads for detailed views as a reference
-                # for the complete list and refresh, including all nested fields.
-                with patch("aim_next.rail_counts.WorkspaceWaits", return_value=None, create=True):
-                    reference, _ = self.pair(reader)
-                actual, _ = self.pair(reader)
-                self.assertEqual(actual, reference)
+                rows = self.assert_reference(reader)
                 if reader == "owner":
-                    self.assertEqual({row["id"] for row in actual[0]["items"]}, {"w1", "second"})
-                self.assertTrue(all(not row["light"]["unreadable"] for row in actual[0]["items"]))
+                    self.assertEqual({row["id"] for row in rows}, {"w1", "second"})
+
+    def test_held_target_survives_reply_then_only_the_other_question_remains(self):
+        targets.TargetAskWaitsCase.propose(self, "Initial target.")
+        ask = self.ask("Approve this target?")
+        proposal = targets.TargetAskWaitsCase.propose(self, "Proposed target.", ask_message_id=ask)
+        self.ask("Another question?")
+        self.post("I am reading it.", actor="owner", reply_to=ask)
+        self.assertEqual(self.assert_reference("owner")[0]["light"]["short"]["count"], 2)
+        targets.TargetAskWaitsCase.settle(self, proposal)
+        self.assertEqual(self.assert_reference("owner")[0]["light"]["short"]["count"], 1)
+
+    def test_topic_only_agent_cannot_read_an_outcome_even_with_a_decision(self):
+        revision = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        invited = self.committed(self.command("outside_agent.invite", {"name": "Guest", "owner_label": "Guest team"},
+                                              {"topic_id": "t1"}, {"topic_revision": revision}))
+        agent = invited["agent"]["id"]
+        self.post("Proceed?", actor="owner", intent="ask", go_ahead=True, addressees=[agent])
+        self.assertEqual(self.store.view(agent, "workspaces", {})["items"], [])
+        response = self.store.view(agent, "workspace_counts", {"workspace_ids": ["w1"]})
+        self.assertEqual(response["error"]["code"], "FORBIDDEN")
 
     def test_pipeline_items_and_their_work_topics_use_one_batch(self):
         self.committed(self.on())
@@ -148,13 +172,16 @@ class WorkspaceQueriesCase(ReaderCase):
             self.committed(self.move(number, section="now"))
             topic = "build-%d" % count
             self.build_topic(topic)
-            self.committed(self.command("pipeline.piece_start",
-                                         {"numbers": [number], "topic_id": topic, "stage_id": "build"},
-                                         {"workspace_id": "w1"}))
+            piece = self.committed(self.command("pipeline.piece_start",
+                                                {"numbers": [number], "topic_id": topic, "stage_id": "build"},
+                                                {"workspace_id": "w1"}))["piece_id"]
             if count in (1, 5, 10):
                 (page, _), samples[count] = self.pair()
                 self.assertFalse(page["items"][0]["light"]["unreadable"])
         self.assertEqual(len(set(samples.values())), 1, samples)
+
+        self.ask("May we ship?", topic=topic, blocks={"kind": "piece", "ref": piece})
+        self.assertEqual(self.assert_reference("owner")[0]["light"]["short"]["blocking"], "piece")
 
     def test_preview_and_linked_wait_counts_do_not_walk_each_cover(self):
         samples = {}
