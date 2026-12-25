@@ -313,6 +313,23 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.deepEqual(refused.context.sourceRef,{kind:'message',id:seed.roots[0]},'refusal keeps the original reply source');
             assert.equal(refused.context.topicId,seed.topic,'refusal keeps the exact reply destination');
             assert.equal(p.calls.some(c=>c.payload?.kind==='message.send'),false,'pressing a title sends no writing');
+            // On a phone, the refusal notice can cover the dossier when the
+            // outline reopens. Dismiss this attempt's notice before retrying.
+            if (width !== 1280) {
+              const dismiss = await p.evaluate(`(expected => {
+                const tray = document.querySelector('body > .toast-tray');
+                const index = [...(tray?.children ?? [])].findIndex(toast =>
+                  toast.matches('.page-toast[data-tone="trouble"]') &&
+                  toast.querySelector(':scope > span')?.textContent === expected);
+                return index < 0 ? null : 'body > .toast-tray > .page-toast:nth-child(' + (index + 1) +
+                  ') > button[aria-label="Dismiss notice"]';
+              })(${JSON.stringify(departure.error)})`);
+              if (dismiss) {
+                await press(p, dismiss, width);
+                await until(() => p.evaluate(`!(${departureNotices}).includes(${JSON.stringify(departure.error)})`),
+                  'the native dismissal closes the recorded departure notice');
+              }
+            }
             const restored=await control({method:'item715_save_fault',enabled:false});
             assert.ok(restored.refused>fault.refused,'the guard encountered an actual failed save');
             const afterRestoration = await p.evaluate(originalRowState);
