@@ -73,6 +73,30 @@ final class Database {
     }
 }
 
+struct GroupPolicy: Codable {
+    let alias: String
+    let chat: String
+    let identifier: String
+    let members: [String: String]
+
+    func valid(direct: Policy) -> Bool {
+        guard validAlias(alias), alias != direct.alias, members[alias] == nil,
+              !identifier.isEmpty, identifier.utf8.count <= 254,
+              identifier.utf8.allSatisfy({ $0 >= 33 && $0 <= 126 }),
+              chat.utf8.elementsEqual(("iMessage;+;" + identifier).utf8) ||
+              chat.utf8.elementsEqual(("any;+;" + identifier).utf8),
+              members.count == 2, members.keys.allSatisfy(validAlias),
+              Set(members.values.map { $0.lowercased() }).count == 2 else { return false }
+        // One alias cannot name different people in the two chats.
+        if let common = members[direct.alias], common != direct.handle { return false }
+        // The group sender approves individual iMessage handles in these formats.
+        let handle = #"\A(?:\+[1-9][0-9]{1,14}|[A-Za-z0-9_+.'%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\z"#
+        return members.values.allSatisfy {
+            $0.utf8.count <= 254 && $0.range(of: handle, options: .regularExpression) != nil
+        }
+    }
+}
+
 struct Policy: Codable {
     let enabled: Bool
     let generation: Int64
@@ -81,13 +105,14 @@ struct Policy: Codable {
     let chat: String
     let handle: String
     let host_uid: uid_t
+    let group: GroupPolicy?
 
     static func load(_ dir: Directory, _ host: uid_t) throws -> (Policy, Data) {
         guard var data = try dir.read("policy.json", limit: 4096) else { throw Fault.invalidPolicy }
         if data.last == 10 { data.removeLast() }
         guard let p = try? JSONDecoder().decode(Policy.self, from: data),
               p.generation > 0, p.generation <= 9_007_199_254_740_991, p.host_uid == host,
-              validAlias(p.alias),
+              validAlias(p.alias), p.group?.valid(direct: p) ?? true,
               // Match the same bytes as the binary chat GUID comparison in Messages.
               p.chat.utf8.elementsEqual(("iMessage;-;" + p.handle).utf8) ||
               p.chat.utf8.elementsEqual(("any;-;" + p.handle).utf8),
