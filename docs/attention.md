@@ -117,6 +117,20 @@ wait someone explicitly set still belongs to the whole topic. The dossier's
 cover and the Ask's answer state keep their recorded waits, and other readers
 keep their own views of them.
 
+The optional `browser_versions.for_you` on Live is the last content commit
+that might have changed For you. Core keeps it across private drafts, stars,
+unread marks, simple Tells that start a new thread and routine agent
+acknowledgments. A concurrent notice or timer settlement always invalidates
+it. Replies, edits, changes of authority and unclassified work invalidate it
+even if the total stayed the same. The reader's own `reading` stamp remains
+independent. Reading a linked Tell on another device can settle a manual
+wait. The window checks reading changes even when a later star shares the
+frame and the For you stamp stays fixed. A missing stamp or a new connection
+restores broad refresh.
+The drawer preview and private question total can reuse a successful read
+within the same live version and reader. The directory still reads its own
+badges, and only the open drawer reads previews.
+
 For you shows a yellow drop when a new wait enters the existing list after
 the first read. Already counted dossiers, the reader's own acts, and release
 notices do not create drops. The drop lands on the counter or the folded

@@ -1,3 +1,4 @@
+import { seedIncoming, seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -193,19 +194,19 @@ export async function renderChecks({ check, page, until, control, origin, eviden
     // Unread in the topic being read (more than its first screen holds), in
     // the outcome around it, and sent by name, so every count shape is drawn.
     await control({ method: 'navigation_topics', topics: [{ id: 'render-other', title: 'A neighbouring topic with a title long enough to wrap in the rail' }] });
-    const { message_ids: seeded } = await control({ method: 'seed', messages: 40 });
+    const { message_ids: seeded } = await seedIncoming(control, { method: 'seed', messages: 40 });
     // A third message, unmarked, opens the Reader with its Mark unread
     // button, pressed and not; two marked unread follow, below.
     const unmarked = seeded.at(-2);
-    await control({ method: 'agent_message', operation_id: 'render-named', body: 'For you by name', topic_id: 'render-other', addressees: ['fixture-person'], join: true });
-    await control({ method: 'agent_message', operation_id: 'render-plain', body: 'For anyone', topic_id: 'render-other', addressees: [] });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'render-named', body: 'For you by name', topic_id: 'render-other', addressees: ['fixture-person'], join: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'render-plain', body: 'For anyone', topic_id: 'render-other', addressees: [] });
     // Titles that end without a place to break, a rail with more counted rows
     // than a phone shows, and each state a row can carry.
     const crowd = [{ id: 'render-url', title: 'Plan at https://example.com/a-very-long-path-without-any-spaces-at-all-in-it' },
       { id: 'render-cjk', title: '共有された目標と評価についての長い題名がここに続きます' },
       ...Array.from({ length: 4 }, (_, n) => ({ id: `render-crowd-${n}`, title: `Crowded rail topic ${n}` }))];
     await control({ method: 'navigation_topics', topics: crowd });
-    for (const { id } of crowd) await control({ method: 'agent_message', operation_id: `render-${id}`, body: 'Unread here', topic_id: id, addressees: [], join: true });
+    for (const { id } of crowd) await seedMessage(control, { method: 'agent_message', operation_id: `render-${id}`, body: 'Unread here', topic_id: id, addressees: [], join: true });
     await control({ method: 'topic_state', operation_id: 'render-state-mine', topic_id: 'render-other', args: { state: 'waiting', waiting_on: ['fixture-person'] } });
     await control({ method: 'topic_state', operation_id: 'render-state-review', topic_id: 'render-crowd-0', args: { state: 'review' } });
     await control({ method: 'topic_state', operation_id: 'render-state-waiting', topic_id: 'render-crowd-1', args: { state: 'waiting', waiting_on: ['fixture-notebook-agent'] } });
@@ -218,7 +219,7 @@ export async function renderChecks({ check, page, until, control, origin, eviden
     // Two messages the person marked unread: an agent's card, and a message
     // between two agents (a mark on the person's own counts nowhere), so the
     // Unread pill is drawn on a card and on a folded line.
-    const between = await control({ method: 'agent_message', operation_id: 'render-between', body: 'Between agents, marked to come back to', topic_id: 't1', source: 'topic', addressees: [waiters[0]] });
+    const between = await seedMessage(control, { method: 'agent_message', operation_id: 'render-between', body: 'Between agents, marked to come back to', topic_id: 't1', source: 'topic', addressees: [waiters[0]] });
     const markedIds = [seeded.at(-1), between.result.message_id];
     await control({ method: 'mark', operation_id: 'render-marks', message_ids: markedIds, marked: true });
     const counted = ['t1', 'render-other', ...crowd.map(topic => topic.id)];

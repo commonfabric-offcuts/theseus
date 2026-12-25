@@ -89,6 +89,8 @@ class PeopleLiveCase(unittest.TestCase):
     def test_read_through_changes_only_that_readers_stamp(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
         topic, _ = open_passkey_topic(self.store, self.pin)
+        # This Tell changes the inbox but leaves the earlier For You version intact.
+        for_you = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
         posted = self.command('message.post', {'body': 'Only Alice', 'addressees': ['alice'], 'intent': 'tell'},
                               {'topic_id': topic})
         self.assertEqual(posted['status'], 'committed', posted)
@@ -96,6 +98,8 @@ class PeopleLiveCase(unittest.TestCase):
         opening = self.line(first)
         second_opening = self.line(second)
         self.assertEqual(opening['browser_versions'], second_opening['browser_versions'])
+        self.assertEqual(opening['browser_versions']['for_you'], for_you)
+        self.assertGreater(opening['browser_versions']['content'], for_you)
         self.assertEqual(opening['attention']['addressed'], 1)
         self.assertGreater(opening['attention']['after'], 0)
         self.assertEqual(second_opening['attention']['after'], 0)
@@ -108,8 +112,8 @@ class PeopleLiveCase(unittest.TestCase):
         self.assertEqual(read['attention']['unread'], 0)
         self.assertEqual(other['attention'], second_opening['attention'])
         content = opening['browser_versions']['content']
-        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq']})
-        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0})
+        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq'], 'for_you': for_you})
+        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0, 'for_you': for_you})
 
     def test_sign_out_revocation_and_switch_off_close_only_the_affected_session(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)

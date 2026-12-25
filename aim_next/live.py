@@ -7,7 +7,7 @@ import threading
 
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
-from .health import committed_health_light
+from .health import committed_browser_light
 from .live_attention import LiveAttention
 from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
@@ -387,9 +387,11 @@ class LiveFeed:
 
 def _light(text, seq, reading):
     """The commit's red lights and optional browser refresh stamps from Core's kept value."""
-    light, content = committed_health_light(text, seq)
+    light, content, for_you = committed_browser_light(text, seq)
     versions = None
     if (content is not None and isinstance(reading, str)
             and len(reading) <= 19 and reading.isascii() and reading.isdigit() and int(reading) <= seq):
         versions = {"content": content, "reading": int(reading)}
+        if for_you is not None:
+            versions["for_you"] = for_you
     return light, versions
