@@ -10,6 +10,7 @@ fixture's owner is the one person, and agent-a and agent-b are agents.
 
 import unittest
 
+from test_posting_fixtures import choices, permission
 import test_agent_verbs
 
 
@@ -39,18 +40,19 @@ class ReactionVerbCase(test_agent_verbs.AgentVerbCase):
         code, out, _ = self.run_cli("thumb", message, "--off")
         self.assertEqual((code, out), (0, "took back the thumbs-up on %s (already so)\n" % message))
         # An agent's own message is not one it thumbs up.
-        own = self.post("agent-a", "My own words.")
+        own = self.post("agent-a", "My own words.", divergence_reason="Own reaction check")
         code, out, err = self.run_cli("thumb", own)
         self.assertNotEqual(code, 0)
         self.assertIn("INVALID_ARGUMENT", err)
         self.assertEqual(self.thumbs(own), [])
 
     def test_post_asks_for_a_go_ahead_only_with_go_ahead_and_only_as_an_ask(self):
-        code, out, err = self.run_cli("post", "t1", "--asks", "owner", "--go-ahead", "May I ship the copy?")
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Request publication", "--asks", "owner", "--go-ahead", "May I ship the copy?")
         self.assertEqual((code, err), (0, ""))
         ask = self.latest()
         self.assertEqual(self.sql("SELECT body,intent,go_ahead FROM messages WHERE id=?", (ask[0],)), [("May I ship the copy?", "ask", 1)])
-        self.run_cli("post", "t1", "--asks", "owner", "Which colour?")
+        self.run_cli("post", "t1", "--divergence-reason", "Pick the colour", "--asks", "owner",
+                     "--option", "Blue", "--option", "Green", "--default", "Blue", "Which colour?")
         plain = self.latest()
         self.assertEqual(self.sql("SELECT intent,go_ahead FROM messages WHERE id=?", (plain[0],)), [("ask", 0)])
         code, out, err = self.run_cli("post", "t1", "--tells", "owner", "--go-ahead", "Shipping now.")
@@ -59,18 +61,21 @@ class ReactionVerbCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.latest()[0], plain[0], "a tell that asks for a go-ahead is refused and nothing is posted")
 
     def test_read_names_who_thumbed_a_message_up_and_what_each_person_answered(self):
-        plain = self.post("agent-a", "The copy is drafted.", addressees=["owner"])
+        plain = self.post("agent-a", "The copy is drafted.", addressees=["owner"], divergence_reason="Draft status")
         self.committed(self.store.command("owner", self.envelope("message.thumb", {"message_id": plain}, {"thumbed": True},
                                                                   {"thumb_revision": 0})))
         self.committed(self.store.command("agent-b", self.envelope("message.thumb", {"message_id": plain}, {"thumbed": True},
                                                                     {"thumb_revision": 0})))
-        answered = self.post("agent-a", "May I ship the copy?", addressees=["owner"], intent="ask", go_ahead=True)
+        answered = self.post("agent-a", "May I ship the copy?", addressees=["owner"], intent="ask", go_ahead=True,
+                             divergence_reason="Publishing permission", ask_wait=permission("May I ship the copy?"))
         self.committed(self.store.command("owner", self.envelope("message.answer", {"message_id": answered}, {"answer": "yes"},
                                                                   {"answer_revision": 0})))
-        waiting = self.post("agent-a", "May I deploy it too?", addressees=["owner"], intent="ask", go_ahead=True)
-        quiet = self.post("agent-a", "Nothing to say about this one.")
+        waiting = self.post("agent-a", "May I deploy it too?", addressees=["owner"], intent="ask", go_ahead=True,
+                             divergence_reason="Deployment permission", ask_wait=permission("May I deploy it too?"))
+        quiet = self.post("agent-a", "Nothing to say about this one.", divergence_reason="Independent note")
         # A person's 👍 on a plain ask to them answers it yes, and read says so (item 239).
-        asked = self.post("agent-a", "Shall I take the copy?", addressees=["owner"], intent="ask")
+        asked = self.post("agent-a", "Shall I take the copy?", addressees=["owner"], intent="ask",
+                          divergence_reason="Assign the copy", ask_wait=choices("Shall I take the copy?"))
         self.committed(self.store.command("owner", self.envelope("message.thumb", {"message_id": asked}, {"thumbed": True},
                                                                   {"thumb_revision": 0})))
         code, out, _ = self.run_cli("read", "t1")

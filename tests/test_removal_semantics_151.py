@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest import mock
 
 from aim_next.reactions import ANSWERS
+from test_posting_fixtures import create_piece_topic
 import reader_fixture as fixtures
 import test_message_edit as edit_fixture
 import test_message_removal_151 as removal_fixture
@@ -157,6 +158,7 @@ class RemovalSemanticsCase(fixtures.ReaderCase):
 
 
 class RemovedPipelineAuthorityCase(fixtures.ReaderCase):
+    create_topic = create_piece_topic
     on = pipeline_fixture.PipelineCase.on
     add = pipeline_fixture.PipelineCase.add
     item = pipeline_fixture.PipelineCase.item
