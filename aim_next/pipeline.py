@@ -30,7 +30,7 @@ from itertools import islice
 from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
+from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_similar, pipeline_slices, pipeline_state
 from .work import work_by_topic
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -2491,6 +2491,30 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                         authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
         return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"],
                                     self._pipeline_snapshot_versions(db, pipeline))
+
+    def _view_pipeline_similar(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        pipeline = self._pipeline_on(db, workspace["id"])
+        text = _text(args.get("text"), "Search text")
+        cutoff = _now_ms() - pipeline_similar.RECENT_MS
+        items = []
+        completions = None
+        for row, score in pipeline_similar.matches(db, workspace["id"], text):
+            if completions is None:
+                completions = self._item_completions(db, pipeline)
+            shipped = self._shipped(db, pipeline, row, completions)
+            if shipped:
+                finished = shipped.get("deployed_ms", shipped.get("done_ms"))
+                if "settled_by_release" in shipped:
+                    finished = db.execute("SELECT deployed_ms FROM releases WHERE number=?",
+                                          (shipped["settled_by_release"],)).fetchone()[0]
+                if finished is None or finished < cutoff:
+                    continue
+            items.append({"number": row["number"], "title": row["title"], "score": score,
+                          "section": "shipped" if shipped else row["section"]})
+            if len(items) == 5:
+                break
+        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "items": items}
 
     def _view_pipeline_item(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
