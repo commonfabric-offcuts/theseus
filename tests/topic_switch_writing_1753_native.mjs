@@ -190,7 +190,14 @@ try {
           await ready(a);
           assert.ok(!result.checks.includes(result.operation));
           assert.deepEqual(result.sends, []);
-          await openReply();
+          // The new reply also marks its stack as dealt with. Reloading
+          // while that write is still in flight would cancel a second command.
+          const [dealt] = await Promise.all([
+            page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+              response.request().postDataJSON().kind === 'message.deal'),
+            openReply(),
+          ]);
+          assert.equal((await dealt.json()).status, 'committed');
         }
         const original = draft || mode === 'refused' ? words : '';
         await page.waitForFunction(value => document.getElementById('inline-writing-body')?.value === value, original);
