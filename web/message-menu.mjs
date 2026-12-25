@@ -294,10 +294,10 @@ export class MessageMenu {
       // A focused row can have lost its light to the pointer. Restore it on
       // touch so the bar appears when the row opens, even without a focusin.
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
-      // Space clicks the focused card even if the last pointer press was a tap elsewhere.
-      if (event.detail === 0 && event.target === card) return;
-      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, [data-designed-words], .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
-          && !event.target.closest?.('.inline-code-click, .inline-code-editable')
+      // Keyboard activation belongs to the focused card or control after a tap elsewhere.
+      if (event.detail === 0) return;
+      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
+          && !event.target.closest?.('.message-preview-cue, [data-designed-words], .inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
           && !event.target.closest?.('[data-open-agent]')

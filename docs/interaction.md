@@ -110,7 +110,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   focus never draws a second ring while the pointer selects a message;
   using the rail keys gives the light back to that rail. Press another sender’s
   message text to open an inline reply. Press the text again to open the Reader.
-  Links and controls keep their own actions. Card padding and gaps between Ask
+  The excerpt link opens the full message in the Reader. Links and controls
+  keep their own actions. Card padding and gaps between Ask
   buttons or reactions leave the reply closed.
   In the message foot, Reply sits between the reaction chips and the tools.
   Press the pill, the Reply tool, or R with focus in the card to open the

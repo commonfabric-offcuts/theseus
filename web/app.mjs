@@ -3894,6 +3894,9 @@ const messageCards = {
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        // The excerpt cue explicitly opens the full source. Direct messages own their button.
+        if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
+          return run(() => openMessageReader(item.id, card));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
           const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&

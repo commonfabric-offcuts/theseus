@@ -80,16 +80,18 @@ try {
       await cover.getByRole('button', { name: 'Sunday', exact: true }).waitFor();
       return { section, cover };
     };
-    const openCard = async () => {
+    const openCard = async (id = plain) => {
       await ready({ topic, message: multi, land: 'dossier' });
       const section = page.locator('#messages > [data-center-dossier][data-stack="' + multi + '"]:visible');
-      const card = section.locator('.message-card[data-id="' + plain + '"]:visible');
+      const card = section.locator('.message-card[data-id="' + id + '"]:visible');
       const toggle = section.locator(':scope > .stack-toggle');
       await toggle.waitFor();
       if (await toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
+      if (id !== plain && !await card.isVisible()) await press(section.locator(':scope > .stack-replies > .stack-earlier:visible').first());
       await card.waitFor();
+      if (await card.getAttribute('data-earlier') === 'true') await press(card);
       if (await card.getAttribute('data-folded') === 'true') await press(card.locator(':scope > .message-folded'));
-      await card.locator('.ask-choice-chip:visible').first().waitFor();
+      await card.locator(id === plain ? '.ask-choice-chip:visible' : ':scope > .message-preview:visible').first().waitFor();
       await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       if (!phone) await card.hover();
       return card;
@@ -224,6 +226,29 @@ try {
       await press(row.locator(explicit));
       await page.locator('#messages > [data-center-dossier][data-stack="' + single + '"] .cover-wait:focus').waitFor();
       record('For you Reply', 'target Ask focused');
+      if (!before) {
+        card = await openCard();
+        await card.locator(explicit).press('Space');
+        await page.locator('#writing-body:focus').waitFor();
+        record('keyboard Reply after opening dossier', 'focused');
+
+        // Leave another reply below the excerpt so it is not auto-expanded at the end.
+        const note = async body => (await commit({ method: 'agent_message', sender: agent, topic_id: topic,
+          whole_topic: true, read: true, body, post_args: { addressees: [actor], intent: 'tell',
+            reply_to: multi, reply_without_quote: 'Rehearsal notes.',
+            ...(body.length > 600 ? { long_reason: 'Exercise a truncated message in the browser fixture.' } : {}) } })).message_id;
+        const excerpt = await note('**The rehearsal starts at noon.**\n\n' + 'Bring a copy of the schedule. '.repeat(70) + 'Meet at the west door.');
+        await note('The room is booked.');
+        card = await openCard(excerpt);
+        const cue = card.locator(':scope > .message-preview-cue');
+        await cue.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await press(cue);
+        assert.equal(await page.evaluate(() => window.gapClick), 'message-preview-cue');
+        await page.locator('#reader[open] .message-source').filter({ hasText: 'Meet at the west door.' }).waitFor();
+        assert.equal(await card.locator('.card-reply-composer').count(), 0);
+        record('excerpt cue', 'Reader shows the end of the source without an inline reply');
+        await snap('excerpt');
+      }
       assert.deepEqual(errors, []);
       await writeFile(join(out, width + '-results.json'), JSON.stringify({ results, errors, leaving }, null, 2));
     } catch (error) {

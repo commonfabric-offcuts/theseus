@@ -6453,6 +6453,7 @@ async function editClick890(options = {}) {
   options.beforeInitialize?.(f);
   await f.initialize(); await settle();
   const item = { id: 'm890', seq: 1, topic_id: 't1', author_id: options.author ?? 'fixture-person', author_kind: 'human', body: 'My exact words', revision: 1 };
+  if (options.excerpt) item.preview = true;
   f.views.messages.set(item.id, item); f.paintViews('messages');
   const entry = entryIn(f, item.id), card = f.runObservation('cardIn')(entry), words = card.children.find(child => child.classList?.contains('message-preview'));
   assert.ok(words, 'actual painted message body: ' + card.children.map(child => child.className).join(', '));
@@ -6518,6 +6519,19 @@ test('1731 pointer replies start inside this card’s plain or designed text and
     x.click(x.card, { timeStamp: 1500 });
     await settle();
     assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 the excerpt cue on a truncated card opens the Reader directly', async () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const x = await editClick890({ author: 'another-person', excerpt: true });
+    const cue = x.card.children.find(child => child.classList?.contains('message-preview-cue'));
+    assert.ok(cue);
+    cue.closest = x.words.closest;
+    x.click(cue, { pointerType });
+    await settle();
+    assert.equal(x.opened(), 1);
+    assert.equal(x.inlineOpens(), 0);
   }
 });
 
