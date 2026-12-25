@@ -22,7 +22,8 @@ export function seedMessage(control, request) {
   // Explicit fields (including invalid ones) always win.
   if (whole_topic) return control({ ...request, post_args: { ...basis, ...longFields, ...fields } });
   if (long && !request.attachments && !request.whisper && !request.design && !request.legacy_reason_1025 &&
-      !('reply_passage' in request) && (!reply || request.reply_to)) {
+      !['reply_passage', 'exchange', 'no_exchange', 'continues', 'ask_wait', 'go_ahead', 'blocks', 'subjects']
+        .some(key => key in request) && (!reply || request.reply_to)) {
     const { addressees, intent = 'tell', reply_to, reply_without_quote, divergence_reason, ...rest } = { ...basis, ...request };
     return control({ ...rest, whole_topic: true, post_args: { ...longFields, addressees, intent,
       reply_to, reply_without_quote, divergence_reason } });

@@ -60,6 +60,10 @@ test('long samples keep their text and explicit reply, media stays on the draft 
   const media = seedMessage(capture, { ...sample, attachments: [{ name: 'sample.txt', text: 'Example' }] });
   assert.equal(media.whole_topic, undefined);
   assert.equal(media.attachments[0].name, 'sample.txt');
+  for (const field of ['exchange', 'no_exchange', 'continues', 'ask_wait', 'go_ahead', 'blocks', 'subjects']) {
+    const draft = { ...sample, [field]: 'explicit' };
+    assert.deepEqual(seedMessage(capture, draft), { ...draft, reply_without_quote: sent.post_args.reply_without_quote });
+  }
 });
 
 test('a choice Ask names the recipient, root, options and default', () => {

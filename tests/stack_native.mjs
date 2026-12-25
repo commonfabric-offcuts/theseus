@@ -6,7 +6,7 @@
 // that only repaints the page fails. Run from topic_reading_native.mjs, in
 // Chrome for Testing (reader_persistence_native.mjs --reading) and in Safari's
 // engine (webkit_native.mjs --reading). Screenshots are kept as stack-*.png.
-import { fixtureCommand, question, seedMessage } from './posting_seed.mjs';
+import { fixtureCommand, seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -51,7 +51,9 @@ async function deepDossier(control, facts, topic_id, words) {
   const post = async (sender, body, to, reply_to) => {
     const receipt = await seedMessage(control, { method: 'agent_message', topic_id, sender, body,
       operation_id: `deep-${topic_id}-${serial++}`, whole_topic: true,
-      post_args: { ...(reply_to ? { reply_to } : {}), ...(to ? { addressees: [to], intent: 'tell' } : {}) } });
+      post_args: { ...(reply_to ? { reply_to } : {}), ...(to ? { addressees: [to], intent: 'tell' } : {}),
+        ...(reply_to && sender !== 'person' ? { no_exchange: 'Keep the deep reply chain unlabelled.' } : {}) } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt.error));
     return receipt.result;
   };
   const rota = body => post('aim-ux', body, 'aim-core');
@@ -1617,8 +1619,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // counts of new messages as they were: a wider count on the phone header's Outcomes button can wrap its row at 320.
   const readAll = topic => seedMessage(control, { method: 'agent_message', operation_id: `${topic}-read`, topic_id: topic, whole_topic: true, sender: other, body: 'That is all for now.', read: true });
   const starSeed = topic => seed(topic, [['lone', { sender: other, join: true, addressees: [facts.actor], body: 'A note on the gate hinges.' }],
-    ['root', { sender: other, body: 'Which paint for the porch?',
-        whole_topic: true, post_args: question(facts.actor, 'Which paint for the porch?', ['Grey', 'Blue']) }],
+    ['root', { sender: other, addressees: [facts.actor], body: 'The porch needs fresh paint.' }],
     ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The grey from last spring.' }],
     ['two', { sender: other, reply_to: 'one', addressees: [facts.actor], body: 'Two coats, then the trim.' }]]);
 
@@ -1627,8 +1628,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const topic = `stack-title-star-${device}-${width}`;
       const ids = await seed(topic, [['other', { sender: other, join: true, addressees: [facts.actor], body: 'The shed list.' }],
         ['otherReply', { sender: other, reply_to: 'other', addressees: [facts.actor], body: 'Nails and a level.' }],
-        ['root', { sender: other, body: 'Which paint for the porch?',
-        whole_topic: true, post_args: question(facts.actor, 'Which paint for the porch?', ['Grey', 'Blue']) }],
+        ['root', { sender: other, addressees: [facts.actor], body: 'The porch needs fresh paint.' }],
         ['one', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The grey from last spring.' }],
         ['two', { sender: other, reply_to: 'one', addressees: [facts.actor], body: 'Two coats, then the trim.' }]]);
       const p = await open(topic, device, topic, ids.root);
@@ -2468,8 +2468,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['r1', say(other, 'On the hooks by the boat shed door.', { reply_to: 'readRoot', read: true })],
       ['r2', say(minter, 'Two of them are cracked.', { reply_to: 'readRoot', read: true })],
       ['r3', say(other, 'I will glue them on Friday.', { reply_to: 'readRoot', read: true })],
-      ['lone', { sender: other, body: 'Is the tide table pinned up?', read: true, whole_topic: true,
-        post_args: question(facts.actor, 'Is the tide table pinned up?', ['Yes', 'No']) }],
+      ['lone', say(other, 'The tide table is pinned up.', { read: true })],
       ['lone1', say(minter, 'Pinned by the bell.', { reply_to: 'lone', read: true })]);
     const ids = await seed(topic, said);
     const minted = await control({ method: 'stack_act', sender: minter, kind: 'stack.name', message_id: ids.unreadRoot, operation_id: `${topic}-mint`, args: { name: words, minted: true } });
@@ -2481,7 +2480,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       return {unread:{...stack('u4'),words:['u1','u2','u3','u4'].map(height).map(h=>h>0)},read:{...stack('r3'),words:['r1','r2','r3'].map(height).map(h=>h>0)},
         loaded:{...stack('lone1'),words:['lone','lone1'].map(height).map(h=>h>0)},roots:['unreadRoot','readRoot'].filter(k=>document.querySelector('#messages [data-id="'+ids[k]+'"]')),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
     const want = fold => ({ unread: { head: 'u1', fold, name: words, words: [true, true, true, true] }, read: { head: 'r1', fold, name: 'On the hooks by the boat shed door.', words: [true, true, true] },
-      loaded: { head: 'lone', fold: 'folded', name: 'Is the tide table pinned up?', words: [false, true] }, roots: [], sideways: false });
+      loaded: { head: 'lone', fold: 'folded', name: 'The tide table is pinned up.', words: [false, true] }, roots: [], sideways: false });
     for (const [name, device] of [['laptop', 'laptop'], ['phone', 'phone'], ['phone-375', 'phone'], ['phone-320', 'phone']]) {
       const p = await open(`${topic}-${name}`, name, topic, ids.lone1);
       const width = await p.evaluate('innerWidth');
@@ -3581,12 +3580,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading stacks rename in place: Return saves it once for everyone with who typed it, Escape keeps the name, ⌘Z puts it back, an empty Return gives back the first line, and another\'s rename shows at once', async () => {
     const topic = 'stack-rename';
-    const ids = await seed(topic, [['root', { sender: other, join: true, body: 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?',
-        whole_topic: true, post_args: question(facts.actor, 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?', ['Book it', 'Wait']) }],
+    const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'The owner decides on Friday about our cabin booking for the week of July 12.' }],
       ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A reply.', read: true }]]);
     const p = await open('stack-rename', 'laptop', topic, ids.root);
     const name = async () => (await look(p, ids, 'root')).name;
-    await until(async () => (await name()) === 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?', 'the name is the first line');
+    await until(async () => (await name()) === 'The owner decides on Friday about our cabin booking for the week of July 12.', 'the name is the first line');
     const input = `#messages .reply-stack .stack-rename-input`;
     const names = () => p.evaluate(`window.sent.filter(kind=>kind==='stack.name').length`);
     await p.point(`${card(ids.root)} .stack-pen`);
@@ -7569,13 +7567,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         sideways:document.documentElement.scrollWidth>innerWidth}})()`);
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-minted-' + device;
-      const ids = await seed(topic, [['root', { sender: other, join: true, body: 'Can we lock the cabin for the week of July 12 before Friday?',
-        whole_topic: true, post_args: question(facts.actor, 'Can we lock the cabin for the week of July 12 before Friday?', ['Book it', 'Wait']), read: true }],
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'We can book the cabin for the week of July 12 by Friday.', read: true }],
         ['reply', { sender: minter, join: true, reply_to: 'root', addressees: [facts.actor], body: 'Friday works; I will book it.', read: true }],
         ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'Booked for the twelfth.', read: true }]]);
       const p = await open(topic, device, topic, ids.root);
       // Unnamed, the tab shows the first line and no mark.
-      await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named]; }, ['Can we lock the cabin for the week of July 12 before Friday?', null], `${device}: unnamed, the first line and no mark`);
+      await becomes(async () => { const t = await tab(p, ids.root); return t && [t.name, t.named]; }, ['We can book the cabin for the week of July 12 by Friday.', null], `${device}: unnamed, the first line and no mark`);
       // Core says who names it, and refuses anyone else's mint: here the first agent to reply, as w1 has no coordinator.
       const namer = await control({ method: 'agent_view', actor: minter, name: 'stack_namer', args: { message_id: ids.last } });
       assert.deepEqual([namer.root_id, namer.namer, namer.name_revision], [ids.root, minter, 0], `${device}: the first agent to reply names it`);
