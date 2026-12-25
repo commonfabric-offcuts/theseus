@@ -1408,20 +1408,28 @@ test('malformed late historical confirmation stays unconfirmed without altering 
 for (const stage of ['bootstrap', 'editor_state']) {
   test(`a stalled recovery ${stage} ends visibly and a late answer cannot replace a newer review`, async t => {
     const f = await fixture(t), release = deferred();
+    const { bootstrap, view } = f.transport;
     const readTimeoutMs = f.runtime.readTimeoutMs;
+    const capabilities = await f.advance({ epoch: 'epoch-two' });
+    const oldAnswer = stage === 'bootstrap' ? capabilities : await f.state();
+    let stalled = false;
+    const stall = () => { stalled = true; return release.promise; };
+    if (stage === 'bootstrap') f.transport.bootstrap = stall;
+    else {
+      // A slow bootstrap must not supply the timeout meant for editor_state.
+      f.transport.bootstrap = async () => capabilities;
+      f.transport.view = (name, args) => name === 'editor_state' ? stall() : view(name, args);
+    }
     f.runtime.readTimeoutMs = 20;
-    await f.advance({ epoch: 'epoch-two' });
-    const oldAnswer = stage === 'bootstrap' ? await f.api.view('capabilities', {}) : await f.state();
-    let held = true;
-    if (stage === 'bootstrap') f.transport.bootstrap = async () => held ? release.promise : f.api.view('capabilities', {});
-    else f.transport.view = async (name, args) => name === 'editor_state' && held ? release.promise : f.api.view(name, args);
     f.editor.edit({ body: 'Kept through stalled recovery' });
     const saving = f.session.save();
     try {
       await Promise.race([saving, new Promise(resolve => setTimeout(resolve, 150))]);
       assert.equal(f.session.recovery.phase, 'error');
       assert.equal(f.session.recovery.error, 'RECOVERY_READ_TIMEOUT');
-      await f.advance({ epoch: 'epoch-three' }); held = false;
+      assert.equal(stalled, true, `Expected to stall ${stage}`);
+      await f.advance({ epoch: 'epoch-three' });
+      Object.assign(f.transport, { bootstrap, view });
       f.runtime.readTimeoutMs = readTimeoutMs;
       await f.session.retryAuthority();
       const latest = copy(f.session.recovery);
