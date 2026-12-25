@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import uuid
 
 from . import action_schedules, delivery, imessage_intake as intake
@@ -180,6 +181,14 @@ def _offer(store, db, route, matches, parent=None):
         return _publish(store, db, route, "An active reminder is already set for that time. Nothing moved.")
     if not matches:
         return _publish(store, db, route, "I couldn’t match a clear future time to an active reminder. Nothing moved.")
+    if parent is None and len(matches) > 1:
+        # Compare the full list before pagination. Option numbers alone
+        # cannot tell the person which reminder they would be moving.
+        labels = {" ".join(unicodedata.normalize("NFKC", _label(item)).casefold().split()) for item in matches}
+        if len(labels) != len(matches):
+            body = ("Two or more reminders have the same name and time. "
+                    "Nothing moved. Open the original reminder to change it.")
+            return _publish(store, db, route, body)
     if len(matches) == 1:
         item = matches[0]
         body = f'Move {_label(item)} to {display_time(item["target"], item["tz"])}?'

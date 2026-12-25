@@ -395,15 +395,67 @@ class ReviewCase(IntakeFixture):
         self.committed(self.choose(ask, op="lost-result"))
         self.assertEqual(len(self.moves()), 1)
 
-    def test_multi_page_selection_is_a_choice_of_reminder_only(self):
-        for i in range(4):
-            root = self.committed(self.command("message.post", {"body": f"Reminder {i}"}, {"topic_id": "t1"}))
-            target = {"message_id": root["message_id"]}
+    def add_reminders(self, entries):
+        # For equal times the queue orders by root. Assign labels in that
+        # order to exercise a collision across the first and last pages.
+        roots = []
+        for i in range(len(entries)):
+            message = self.committed(self.command("message.post", {"body": f"Reminder {i}"}, {"topic_id": "t1"}))
+            roots.append(message["message_id"])
+        roots.sort()
+        for root, (title, when) in zip(roots, entries):
+            target = {"message_id": root}
             self.committed(self.command("stack.cover", {"nature": "Tracking", "actions": [
-                dict(id="extra", text=f"Extra {i}", owner=ASSISTANT)]}, target, {"cover_revision": 0}, ASSISTANT))
-            settings = dict(kind="once", once_at=OLD + (i + 1) * HOUR, tz=TZ)
+                dict(id="extra", text=title, owner=ASSISTANT)]}, target, {"cover_revision": 0}, ASSISTANT))
+            settings = dict(kind="once", once_at=when, tz=TZ)
             self.committed(self.command("action.schedule", dict(action_id="extra", schedule=settings),
                                         target, {"cover_revision": 1}))
+        return roots
+
+    def test_identical_reminders_in_two_dossiers_only_produce_a_private_note(self):
+        self.config(remove=True)
+        self.add_reminders([("Call back", OLD), ("Call back", OLD)])
+        schedules = "SELECT key,value FROM metadata WHERE key LIKE 'action-schedule:%' ORDER BY key"
+        before = self.sql(schedules)
+        self.assertEqual(len(before), 2)
+        note = self.offer()
+        self.assertEqual(proposals.review(self.assistant, GUID)["proposal_id"], note)
+        self.assertEqual(len(self.messages()), 1)
+        self.assertIn("same name and time", self.messages()[0][1])
+        self.assertEqual(self.sql("SELECT recipient_id FROM deliveries WHERE message_id=?", (note,)), [("owner",)])
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE ask_id=?", (note,)))
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key=?", (proposals.ASK + note,)))
+        self.rejected(self.choose(note), "QUESTION_NOT_WAITING")
+        self.assertEqual(self.sql(schedules), before)
+        self.assertFalse(self.moves())
+
+    def test_duplicate_labels_on_different_pages_do_not_leave_a_partial_choice(self):
+        self.config(remove=True)
+        self.add_reminders([("Call back", OLD), ("Dentist", OLD), ("Lunch", OLD), ("Call  back", OLD)])
+        note = self.offer()
+        self.assertIn("same name and time", self.messages()[0][1])
+        self.assertFalse(self.sql("SELECT 1 FROM ask_cover_links WHERE ask_id=?", (note,)))
+        self.assertFalse(self.moves())
+
+    def test_same_name_at_distinct_times_remains_selectable(self):
+        self.config(remove=True)
+        roots = self.add_reminders([("Call back", OLD), ("Call back", OLD + HOUR)])
+        ask = self.offer()
+        options = self.question(ask)["options"]
+        self.assertIn("13:15", options[0])
+        self.assertIn("14:15", options[1])
+        self.committed(self.choose(ask, 1))
+        confirm = self.messages()[-1][0]
+        self.assertIn("14:15", self.question(confirm)["text"])
+        self.assertFalse(self.moves())
+        self.committed(self.choose(confirm))
+        for root, when in zip(roots, (OLD, MOVE)):
+            key = "action-schedule:" + root + ":extra"
+            state = json.loads(self.sql("SELECT value FROM metadata WHERE key=?", (key,))[0][0])
+            self.assertEqual(state["once_at"], when)
+
+    def test_multi_page_selection_is_a_choice_of_reminder_only(self):
+        self.add_reminders([(f"Extra {i}", OLD + (i + 1) * HOUR) for i in range(4)])
         ask = self.offer()
         self.assertEqual(self.question(ask)["options"][2:], ["More reminders", LEAVE])
         self.committed(self.choose(ask, 2))

@@ -480,9 +480,11 @@ are elapsed from the original send time. Undated clock times, invalid
 dates, daylight-saving gaps or overlaps, past times and unmatched text
 leave the schedule unchanged.
 
-Typed replies and copies follow the same path. If several reminders match,
-choose a reminder first. Only the subsequent exact date and time choice
-can move it. **Leave unchanged** is always the default. A text reply,
+Typed replies and copies follow the same path. If two matches show the
+same name and scheduled time, review stops with a private note before
+showing any choices. Otherwise, if several reminders match, choose one
+first. Only the subsequent exact date and time choice can move it.
+**Leave unchanged** is always the default. A text reply,
 reaction or reopened choice cannot authorize a change. Core checks the
 cover revision and the saved schedule again, then commits the human's
 choice, the one-time schedule update and a private result together.
