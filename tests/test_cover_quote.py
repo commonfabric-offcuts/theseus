@@ -85,8 +85,8 @@ class CoverQuoteCase(CoverCase):
         def ask(author, text):
             cover = self.store.view(author, "dossier_cover", {"message_id": root})
             wait = {"root_id": root, "cover_revision": cover["cover_revision"],
-                    "questions": [{"actor_id": "owner", "text": text, "options": [], "default": None,
-                                   "reason": "This fixture asks an open question."}]}
+                    "questions": [{"actor_id": "owner", "text": text, "options": ["Proceed", "Wait"], "default": "Wait",
+                                   "reason": None}]}
             return self.post(text, actor=author, reply_to=root, intent="ask", addressees=["owner"], ask_wait=wait)
 
         ask_a = ask("agent-a", "First question")

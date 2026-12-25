@@ -1241,7 +1241,12 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   #outline .rail-pip,.ol-tile[data-dot]::after{forced-color-adjust:none;background:CanvasText}
 }
 
-/* New topic keeps the source paint until the destination has its first view. */
+/* Keep an opening notice above the feed without shifting the source page. */
+#topic-switch-status{position:absolute;z-index:3;inline-size:max-content;max-inline-size:min(32rem,calc(100vw - 3rem));margin:0;pointer-events:none}
+dialog #topic-switch-status{position:static;grid-area:notice;max-inline-size:100%;inline-size:auto}
+html[data-topic-switch-pending] .compose-send{opacity:.6}
+#outline a.nav-item[data-topic-opening]{background:var(--row-current);color:var(--ink);border-color:var(--focus)}
+
 html[data-topic-creation-paint]::view-transition-group(root),
 html[data-topic-creation-paint]::view-transition-old(root),
 html[data-topic-creation-paint]::view-transition-new(root){animation:none}

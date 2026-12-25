@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from . import dossier_order
-from .ask_guidance import open_answer_reason
+from .ask_guidance import missing_choices
 from .delegation import writer_for
 from .contract import Refusal, _body, _identifier, _json, _revision
 from .cover_values import stored_value
@@ -156,8 +156,10 @@ class AskCover:
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
         else:
             option = question["options"][ordinal]
-        from . import action_confirmations
+        from . import action_confirmations, reminder_proposals
         confirmation = action_confirmations.receipt(db, ask_id)
+        proposal = reminder_proposals.receipt(db, ask_id)
+        generated = confirmation or proposal
         # Publishing a reply can itself grant writer status.
         if confirmation and ordinal == 0 and not self._may_say(db, topic, actor):
             raise Refusal("FORBIDDEN", "You can no longer run this scheduled action")
@@ -165,13 +167,13 @@ class AskCover:
         batch, changes = None, []
         if not stale and self._record_option(option):
             batch, changes = self._record_choice(db, actor, envelope, topic, question, ordinal)
-        # The public choice records consent. Only a Run should wake its
-        # owner, and Skip must still work if that owner has since left.
+        # Generated choices record consent inside Core. Do not send the
+        # label or an optional note to an agent as a new instruction.
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            **writing, "quotes": [], "addressees": [] if confirmation else [ask["author_id"]],
-            "reply_to": ask_id, "intent": None if confirmation else "tell",
+            **writing, "quotes": [], "addressees": [] if generated else [ask["author_id"]],
+            "reply_to": ask_id, "intent": None if generated else "tell",
         }, decision_reply=stale, fold_answered=not stale, own_attachments_only=True,
-            settled_for=(ask["author_id"],) if confirmation else ())
+            settled_for=(ask["author_id"],) if generated else ())
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
         question.pop("record_undone", None)
         if stale:
@@ -187,6 +189,8 @@ class AskCover:
             affected.extend(changes)
         if confirmation and not stale:
             affected.extend(action_confirmations.choose(self, db, actor, ask, ordinal, confirmation))
+        if proposal:
+            affected.extend(reminder_proposals.choose(self, db, actor, ask, question, choice, proposal))
         if not stale and ordinal == question.get("closes"):
             roots = StackRoots(db, actor)
             root = roots.root(reply["message_id"])
@@ -300,6 +304,8 @@ class AskCover:
                 raise Refusal('INVALID_ARGUMENT', 'ask_wait belongs to an agent Ask to people; nothing was sent')
             return None
         data = snapshot.get('ask_wait')
+        if data is None and not snapshot.get('go_ahead'):
+            raise missing_choices()
         if not isinstance(data, dict) or set(data) != {'root_id', 'cover_revision', 'questions'}:
             raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
         questions = data['questions']
@@ -321,11 +327,10 @@ class AskCover:
                     raise Refusal('ASK_WAIT_REQUIRED', 'The option that closes the dossier says Mark done', recorded=False)
             if default is not None:
                 literal(default, 200, 'The default')
+            if not options and not snapshot.get('go_ahead'):
+                raise missing_choices()
             if not options or default is None or reason is not None:
                 literal(reason, 300, 'The reason')
-            if not options and not snapshot.get('go_ahead') and not open_answer_reason(reason):
-                raise Refusal('CHOICES_NEEDED', 'Give the person choices or a reason they need to write their own answer. '
-                              'Nothing was sent.', recorded=False)
             literal(question['text'], LINKED_WAIT_TEXT_CHARS, 'The question')
             if not isinstance(question['actor_id'], str):
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
