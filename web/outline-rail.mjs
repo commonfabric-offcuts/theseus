@@ -955,11 +955,11 @@ export class OutlineRail {
     // A changed count already requested a fresh preview during paint.
     if (this.forYou && this.forYou.version === previewVersion &&
         (wants('counts') || wants('outcomes') || wants('topics'))) this.forYou.refresh();
-    // Reuse the invalidation window. An ordinary in-place navigation can
-    // keep the already drawn folder projection and does not start these reads.
+    // A new run starts with a full read. Its baseline can already include
+    // a read-through or archive that the retained folder rows haven't seen.
     for (const outcome of this.outcomes.values()) {
-      const changed = (dirty?.has('topics') || dirty?.has('counts')) &&
-        (!dirty.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
+      const changed = (wants('topics') || wants('counts')) &&
+        (!dirty?.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
       if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
     }
     // Share a sync read begun during this pass, but follow any older read
@@ -2063,6 +2063,14 @@ export class OutlineRail {
       };
       if (countable.length) this.peopleRail?.refresh(handles);
       try {
+        // Closed-folder totals and open topic lists have independent answers.
+        // Let the active outcome enter the shared background queue first.
+        const active = visible.findIndex(each => each.id === this.here);
+        if (active > 0) visible.unshift(...visible.splice(active, 1));
+        const lists = visible.map(async each => {
+          try { return await each.folders.load(null, () => owns(each), pending.get(each)); }
+          catch (error) { if (owns(each)) reportScriptFault(error); return false; }
+        });
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
           try {
@@ -2080,12 +2088,10 @@ export class OutlineRail {
             }
           } catch (error) { if (current()) reportScriptFault(error); }
         }
-        for (const each of visible) {
-          if (!current()) return;
-          if (!owns(each)) continue;
-          const loaded = await each.folders.load(null, () => owns(each), pending.get(each));
-          if (owns(each)) each.folders.projected = loaded && counted.has(each);
-        }
+        const loaded = await Promise.all(lists);
+        visible.forEach((each, index) => {
+          if (owns(each)) each.folders.projected = loaded[index] && counted.has(each);
+        });
       } finally {
         if (current()) {
           reading.delete(pending);
