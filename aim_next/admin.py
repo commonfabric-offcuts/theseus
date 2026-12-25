@@ -105,26 +105,30 @@ def _record(path):
         raise Refusal("INVALID_ARGUMENT", "No readable release record at %s: %s" % (path, error))
 
 
-def _record_release(profile, record):
+def _record_release(profile, record, stats):
     """Retry a fixed release record against the same binding within one time budget."""
     release_row(record)  # Refuse malformed input before waiting for the database.
     deadline = monotonic() + 60
     while True:
+        stats["record_attempts"] += 1
         try:
             # Recheck access on every attempt, without reopening either input file.
             return validated_store(profile).record_release(record)
         except (ProfileError, StoreOpenError) as error:
             if error.code != "DATABASE_BUSY" or not error.retryable:
                 raise
+            stats["busy_results"] += 1
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise
-            sleep(min(0.25, remaining))
+            wait = min(0.25, remaining)
+            stats["retry_waits_ms"].append(round(wait * 1000))
+            sleep(wait)
             if monotonic() >= deadline:
                 raise
 
 
-def _run(options):
+def _run(options, release_stats):
     if options.verb == "bootstrap":
         from .bootstrap import bootstrap
 
@@ -142,7 +146,8 @@ def _run(options):
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
         return migrate(profile.db_path, options.instance, profile.binding, options.to)
     if options.verb == "record-release":
-        return _record_release(read_binding(options.profile), _record(options.record))
+        release_stats.update(record_attempts=0, busy_results=0, retry_waits_ms=[])
+        return _record_release(read_binding(options.profile), _record(options.record), release_stats)
     profile = load_profile(options.profile)
     if options.verb == "passkey-setup-link":
         return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
@@ -204,8 +209,9 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin record-checks --profile /abs/profile.json --run /abs/run.json --as ACTOR\n"
                      "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n")
         return 2
+    release_stats = {}
     try:
-        result, code = dict(_run(options), ok=True), 0
+        result, code = dict(_run(options, release_stats), ok=True), 0
     except Refusal as error:
         result, code = {"ok": False, "error": {"code": error.code, "message": error.message, "retryable": False}}, 2
     except (AuthorityError, ProfileError, StoreOpenError) as error:
@@ -216,6 +222,7 @@ def main(argv=None, *, stdout=None, stderr=None):
     except (StoreError, OSError) as error:
         result, code = {"ok": False, "error": {"code": "UNCONFIRMED", "message": str(error) or "The outcome could not be confirmed",
                                                "retryable": False}}, 1
+    result.update(release_stats)
     stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
     stdout.flush()
     return code
