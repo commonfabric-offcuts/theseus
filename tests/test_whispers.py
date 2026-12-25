@@ -1130,6 +1130,7 @@ VIEW_PATHS = {
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
     "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",
     "pipeline": "items, stages and asks about items, and a whisper is never an ask or an item's source",
+    "pipeline_similar": "readable outcome item titles and description matches only, no message or source words",
     "pipeline_item": "each source and what it is still gathering through _message_access; a whisper is refused as either",
     "pipeline_row": "asks about items and work in Now pieces' topics, which a whisper never writes",
     "outcome_checks": "held asks, which a whisper never is; each problem's message through _message_access, and a whisper is refused as "
