@@ -1199,6 +1199,7 @@ class DeployAgainstStoreCases:
 
     def owner_question(self):
         return {"body": "@owner would you look?", "addressees": ["owner"], "intent": "ask",
+                "divergence_reason": "The owner decides whether this stage can finish.",
                 "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
                     {"actor_id": "owner", "text": "Would you look?", "options": ["Yes", "No"], "default": "Yes", "reason": None}]}}
 
@@ -1222,7 +1223,8 @@ class DeployAgainstStoreCases:
         def message(topic, ask):
             """agent-a writes in topic (an ask to the owner when ask); a done topic is reopened by it, said by agent-a."""
             before = self.sql("SELECT state,state_note,state_by,state_message_id FROM topics WHERE id=?", (topic,))[0]
-            args = self.owner_question() if ask else {"body": "Still on it"}
+            args = self.owner_question() if ask else {
+                "body": "Still on it", "divergence_reason": "Separate work has started in this topic."}
             receipt = self.command("message.post", args, {"topic_id": topic}, actor="agent-a")
             if not taken(receipt):
                 return None
