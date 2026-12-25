@@ -7,7 +7,6 @@ import io
 import json
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import tarfile
 import threading
@@ -19,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from item_674_runtime import runtime as item674_runtime
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
+import sqlite3  # Core must select the managed binding first.
 from aim_next.host_work import owned_scratch_directory
 from aim_next import server as server_module
 from aim_next.server import create_server, RequestError

@@ -189,6 +189,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   ]);
   // The Reader's ⋯, and Edit in it.
   const readerMenu = async p => {
+    await until(() => p.evaluate(`Boolean(document.querySelector('#reader[open]:not([data-editor-pending])'))`),
+      'the Reader has finished opening its editor before More');
     await p.point('#reader-menu');
     await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list'))`), 'the Reader\'s ⋯ opens');
     return p.evaluate(`[...document.querySelectorAll('.message-menu-list button')].map(b=>b.firstChild.textContent)`);
@@ -1471,6 +1473,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         assert.equal(await moveNotice(p), '', `${width}: and nothing is said`);
         // Writing in the composer, saved, before the deploy.
         const words = `Written before the deploy (${width}).`;
+        // The jump to the unread card can scroll the draft out of view after centering.
+        await until(() => p.evaluate(`document.activeElement?.matches(${JSON.stringify(card(ids.theirs))})`),
+          `${width}: the unread card has focus before centering the draft`);
         await into(p, device, '#inline-writing-body'); await p.send('Input.insertText', { text: words });
         await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved to Theseus')`), `${width}: the writing is saved`, 15000);
         if (await p.evaluate(`document.querySelector('#new-message-sheet').open`)) await press(p, device, '#new-message-close');
