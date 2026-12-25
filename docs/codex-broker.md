@@ -70,7 +70,7 @@ the root captured from the pin as `CODEX_HOME`.
 
 Initialization enables the experimental API. Before queue operations, the
 first ASCII-space-delimited `userAgent` token must be exactly
-`theseus_wake_broker/0.167.0-alpha.3.2`, followed by a nonempty tail. The effective
+`theseus_wake_broker/0.177.4`, followed by a nonempty tail. The effective
 `codexHome` must resolve to the compared root. This is a compatibility guard,
 not evidence that a malicious executable is authentic. The version is one
 constant, `VERSION` in `aim_next/codex_broker.py`; the Codex host applies the
@@ -134,6 +134,30 @@ the app is now and which one was reviewed, rather than asking whether the app
 is open.
 
 ## Reviewed version
+
+`0.177.4` uses the macOS arm64 npm runtime from
+`@openai/codex@0.177.4-darwin-arm64`. Preserve the vendor directory whole and
+select its `bin/codex`. It includes the code-mode host, resources and tool path.
+Its executable layout differs from the desktop bundle, which contains a
+`CodexCLI.app` and a standalone `codex-exec-server`. A disposable App Server
+probe verified initialize, explicit Sol and effort, thread startup and resume,
+local command execution, queue add/list, and turn listing.
+
+The generated schemas for the two runtimes retain the consumed handshake,
+settings echo and queue fields. The newer server removed the
+`currentTime/read` request. The host can still answer that method when
+presented with it. The newer turn-list response names a separate list item
+type that retains the `id`, `status`, `items` and `error` the host reads.
+
+Apply the pin when switching the hosted runner and broker to the prepared
+runtime. Keep `0.167.0-alpha.3.2` installed, preserve the pre-upgrade Codex
+home snapshot, and pair a binary rollback with the broker and host code
+reviewed for that version. Confirm every active hosted route specifies
+`gpt-6.2-sol` and its saved effort before switching. Build Master's pin and
+model also live in its hosted runner route. Reconcile the copied routes
+with the runner's `thread_replaced` events before testing saved threads.
+
+### Previous runtime
 
 `0.167.0-alpha.3.2` (the ChatGPT app's bundled Codex,
 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`,

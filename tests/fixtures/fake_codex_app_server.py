@@ -83,7 +83,7 @@ from urllib.parse import urlsplit
 
 
 HOME = os.environ["CODEX_HOME"]
-VERSION = "0.167.0-alpha.3.2"
+VERSION = "0.177.4"
 DELIVERY = re.compile(r"^\d+\. topic (\S+), from \S+, message (\S+) \(seq (\d+)\), delivery (\S+)$")
 
 

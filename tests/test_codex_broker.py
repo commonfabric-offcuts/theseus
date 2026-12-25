@@ -22,9 +22,10 @@ INSTRUCTION = ('Read current durable work through the bound Theseus CLI profile.
                'Correct only a demonstrable raw-read wrapper mistake with the original actor and binding values unchanged; '
                'this does not authorize replaying a write. Otherwise stop the affected operation and ask your coordinator '
                'through a working bound channel. Do not silently ignore later deliveries or bypass refused access.')
-VERSION = '0.167.0-alpha.3.2'
-# The version reviewed before this one (pipeline item 328): an app still on it is now refused by name.
-PREVIOUS = '0.163.0-alpha.10.2'
+VERSION = '0.177.4'
+# The rollback runtime remains installed. The candidate gate refuses it by name
+# until the matching rollback build is restored.
+PREVIOUS = '0.167.0-alpha.3.2'
 CLIENT = 'theseus_wake_broker'
 
 # Executed only in isolated fixtures. It records requests actually received over

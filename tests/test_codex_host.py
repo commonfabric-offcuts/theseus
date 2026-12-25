@@ -718,15 +718,15 @@ class RefusedChildCase(HostCase):
 
     def test_another_codex_version_is_refused_naming_the_version_found_and_the_one_reviewed(self):
         (self.home / "fake-script.json").write_text(json.dumps({"version": "0.170.0"}))
-        reason = "codex_version:0.170.0:0.167.0-alpha.3.2"
+        reason = "codex_version:0.170.0:0.177.4"
         self.check(reason)
         # Health keeps why, so it can say the app updated rather than ask whether it is open.
         self.assertEqual(self.sql("SELECT failed_reason FROM wake_facts"), [(reason,)])
         self.assertIn("0.170.0", why_words(reason))
-        self.assertIn("0.167.0-alpha.3.2", why_words(reason))
+        self.assertIn("0.177.4", why_words(reason))
 
     def test_a_malformed_user_agent_is_refused_as_a_protocol_refusal(self):
-        (self.home / "fake-script.json").write_text(json.dumps({"version": "0.167.0-alpha.3.2\tfake"}))
+        (self.home / "fake-script.json").write_text(json.dumps({"version": "0.177.4\tfake"}))
         self.check("codex_protocol")
 
     def test_a_home_that_is_not_signed_in_is_refused(self):
