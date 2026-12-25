@@ -189,11 +189,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       cursor = batch.next_cursor;
     }
   };
-  const listed = async () => (await notebookItems({kind:'workspace',id:'w1'})).find(item => item.id === id);
-  const readCurrent = async () => {
-    const item = await listed();
-    return Boolean(item && item.read_revision === item.revision);
-  };
+  const listed = async (pageId = id) => (await notebookItems({kind:'workspace',id:'w1'})).find(item => item.id === pageId);
   let revision = 0;
   const revise = async body => {
     const answer = revision === 0
@@ -201,14 +197,14 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       : await control({ method: 'memory_revise', operation_id: `${id}-revise-${revision}`, item_id: id, expected_revision: revision, title: 'Release plan', body });
     assert.equal(answer.status, 'committed', JSON.stringify(answer)); revision += 1;
   };
-  const openRow = async (p, at = row) => {
+  const openRow = async (p, at = row, title = 'Release plan') => {
     await p.evaluate(`document.querySelector(${JSON.stringify(at)}).scrollIntoView({block:'center',inline:'center',behavior:'instant'})`);
     await until(()=>p.evaluate(`new Promise(resolve=>{
       const e=document.querySelector(${JSON.stringify(at)});e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
       const a=e.getBoundingClientRect();requestAnimationFrame(()=>{const b=e.getBoundingClientRect();resolve(a.top===b.top&&a.bottom===b.bottom&&b.top>=0&&b.bottom<=innerHeight);});
     })`),'Notebook row stays in view across an animation frame');
     await p.point(at);
-    await sheetShows(p, 'Release plan');
+    await sheetShows(p, title);
   };
   // A finger waits for its target to hold its place.
   const steady = async (p, selector) => {
@@ -759,6 +755,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
   });
 
   await check('notebook a page read and revised since wears its new revisions on the right rail until opened, and opening it shows what changed', async () => {
+    const other = 'notebook-unchanged-page', title = 'Packing list', body = 'Pack the blue folder.';
+    assert.equal((await control({ method: 'outcome_reference', operation_id: other, item_id: other, title, body })).status, 'committed');
     await revise('Ship on Friday.\nDan reviews the notes.\n');
     const p = await page('notebook-light', null, true,{url:facts.origin+'/?workspace=w1'});
     await listWorkspacePage(p,id);
@@ -788,6 +786,23 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     assert.deepEqual(changes, { title: 'What changed since you read revision 1', open: true, added: ['Monday'], removed: ['Friday'], struck: 'line-through', above: true });
     await shot(p, 'notebook-sheet-changes');
     await until(async () => (await light(p)) === null, 'the light goes out once the page is read');
+
+    // Keep the dialog that displayed the diff. A reload would hide stale changes.
+    await p.evaluate("void (globalThis.changedSheet = document.querySelector('#notebook-sheet-dialog[open]'))");
+    await closeSheet(p);
+    const next = await listWorkspacePage(p, other);
+    await openRow(p, next, title);
+    await until(async () => {
+      const item = await listed(other);
+      return item?.revision === 1 && item.read_revision === item.revision;
+    }, 'Core records the first read of the unchanged page');
+    assert.equal(await p.evaluate("globalThis.changedSheet === document.querySelector('#notebook-sheet-dialog[open]')"),
+      true, 'the same document and sheet show both pages');
+    assert.equal(await p.evaluate(`document.querySelector('${SHEET_PAGE} .notebook-text').value`), body);
+    assert.equal(await changesShown(p), false, 'the next page shows none of the first page\'s changes');
+    assert.equal(await p.evaluate("[...document.querySelectorAll('#notebook-sheet-dialog .source-changes')].some(e => e.checkVisibility())"),
+      false, 'no changes from another page remain visible in the sheet');
+    await shot(p, 'notebook-sheet-unchanged');
     await closeSheet(p);
     assert.deepEqual(p.errors, []);
   });
@@ -821,13 +836,6 @@ export async function notebookChecks({ check, page, until, control, view, facts,
     await openCard();
     await until(() => changesShown(p), 'what changed shows above the page');
     await until(async () => (await cardLight(p)) === null, 'the light goes out once the page is read');
-    // A page with nothing to compare, opened next, carries none of the changes just shown.
-    await closeSheet(p);
-    await p.send('Page.navigate',{url:facts.origin+'/?workspace=w1'});
-    await listWorkspacePage(p,id);
-    await openRow(p);
-    await until(readCurrent, 'it is read as it stands');
-    assert.equal(await changesShown(p), false, 'the next page shows none of the first page\'s changes');
     await closeSheet(p);
     assert.deepEqual(p.errors, []);
   });
