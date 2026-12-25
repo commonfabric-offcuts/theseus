@@ -98,6 +98,8 @@
   #outcome-page[data-outcome-wide] #outcome-tools .finder-open{min-height:0;height:1.7rem;padding:0 .45rem;font-size:.78rem;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] #outcome-references{display:block;align-self:stretch;margin:-.4rem 0 0;padding:.75rem .8rem 1rem;border-radius:.9rem;background:var(--op-notes);color:var(--op-notes-ink);--ink:var(--op-notes-ink);--op-quiet:color-mix(in srgb,var(--op-notes-ink) 58%,transparent);--op-hair:var(--op-notes-hair);--soft:var(--op-notes-soft)}
   #outcome-page[data-outcome-wide] #outcome-references>.rail-heading::before{content:"Notebook";font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
+  /* Pair More pages with the Notebook palette and keep the button's hover state. */
+  #outcome-page[data-outcome-wide] #outcome-references>#more-references{--panel:var(--op-notes);--focus:var(--ink)}
   #outcome-page[data-outcome-wide] #outcome-references-list{display:flex;flex-direction:column;gap:.55rem;overflow:visible;padding:0}
   #outcome-page[data-outcome-wide] #outcome-references-list .nav-item.reference{display:block;flex:none;width:auto;max-width:none;min-height:0;margin:0;padding:.65rem .75rem .7rem;border:1px solid var(--op-hair);border-radius:.55rem;background:transparent;text-align:left;color:var(--ink)}
   #outcome-page[data-outcome-wide] #outcome-references-list .nav-item.reference:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--op-hair));background:var(--soft)}
