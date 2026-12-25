@@ -166,7 +166,8 @@ any in archived topics of outcomes the reader owns or belongs to.
 Topic rows, folder rollups and outcome counts include `rail_badges`. Its
 `asks` is the sum of the row's current `wait_counts`. Its `replies` counts
 pending direct replies to the reader's own messages, excluding Asks already
-counted and replies at or before the reader's dossier archive boundary.
+counted, individually snoozed cards and replies at or before a current
+archive or snooze boundary for that reader.
 `oldest_reply_id` and `oldest_reply_topic_id` name the first eligible reply
 in message order, or are both null. The original topic `asks` records,
 `unread`, `addressed` and `needs_you` keep their meanings.

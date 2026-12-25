@@ -9,7 +9,8 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const [output, engine = 'chromium', filter] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 const { [engine]: launcher } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['rails.css', 'outline-rail.mjs', 'outline-folders.mjs', 'topic-navigation.mjs']);
+const build = pencilBuild(['rails.css', 'rail-dense.css', 'outline-rail.mjs', 'outline-folders.mjs',
+  'topic-navigation.mjs', 'soft-monograms.mjs', 'rail-hotkeys.mjs']);
 const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -50,9 +51,15 @@ async function check(width, look) {
   report.cases.push(result);
   try {
     const { instance_id: instance, actor, agent, origin } = await control({ method: 'ready' });
-    const topics = ['ask', 'gray', 'dot', 'combined', 'first', 'second'];
+    const foldedKinds = ['ask', 'gray', 'dot'];
+    const workspace = id => 'badges-outcome-' + id;
+    const foldedWorkspaces = await control({ method: 'navigation_workspaces',
+      workspaces: foldedKinds.map(id => ({ id: workspace(id), title: 'Folded ' + id })) });
+    for (const receipt of foldedWorkspaces) assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    const topics = ['ask', 'gray', 'dot', 'combined', 'first', 'second', ...foldedKinds.map(id => 'folded-' + id)];
     const created = await control({ method: 'navigation_topics',
-      topics: topics.map(id => ({ id: 'badges-' + id, title: 'Badges ' + id })) });
+      topics: topics.map(id => ({ id: 'badges-' + id, title: 'Badges ' + id,
+        workspace_id: id.startsWith('folded-') ? workspace(id.slice(7)) : 'w1' })) });
     for (const receipt of created) assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     const sources = Object.fromEntries(topics.map((id, index) => [id, created[index].result.message_id]));
     let serial = 0;
@@ -76,16 +83,20 @@ async function check(width, look) {
     await post('combined', 'A separate question', ask, false);
     const first = await post('first', 'Oldest reply in the folder', reply('first'));
     const second = await post('second', 'Next reply in the folder', reply('second'));
+    await post('folded-ask', 'One question in a folded outcome', ask);
+    const outcomeReply = await post('folded-gray', 'Direct reply in a folded outcome', reply('folded-gray'));
+    await post('folded-dot', 'A named update in a folded outcome', { intent: 'tell', addressees: [actor] });
     const { folder } = await commit({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
       args: { name: 'Folded replies', topic_ids: ['badges-first', 'badges-second'] } });
 
     context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
       colorScheme: look === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
-    await context.addInitScript(({ instance, actor, look }) => {
+    await context.addInitScript(({ instance, actor, look, folded }) => {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('theseus-highlight', '2');
-      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), '{"w1":true}');
-    }, { instance, actor, look });
+      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
+        JSON.stringify(Object.fromEntries([['w1', true], ...folded.map(id => [id, false])])));
+    }, { instance, actor, look, folded: foldedKinds.map(workspace) });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const pageErrors = [];
@@ -115,6 +126,13 @@ async function check(width, look) {
     for (const row of [topic('ask'), topic('gray'), topic('dot'), topic('combined'), folded]) await row.locator('.rail-pip').waitFor();
     assert.equal(await folderBadge.textContent(), '2');
     assert.equal(await folded.getAttribute('aria-expanded'), 'false');
+    const collapsedRow = kind => page.locator(`#outline .ol-outcome[data-workspace-id="${workspace(kind)}"] > .ol-row`);
+    const collapsedAsk = collapsedRow('ask'), collapsedGray = collapsedRow('gray'), collapsedDot = collapsedRow('dot');
+    for (const row of [collapsedAsk, collapsedGray, collapsedDot]) await row.locator('.rail-pip').waitFor();
+    assert.equal(await collapsedAsk.locator('.rail-need:visible').count(), 1);
+    assert.equal(await collapsedAsk.locator('.ol-conversation-waiting:visible').count(), 0);
+    assert.equal(await collapsedGray.locator('.rail-reply:visible').count(), 1);
+    assert.equal(await collapsedDot.locator('.rail-need:visible,.rail-reply:visible,.ol-conversation-waiting:visible').count(), 0);
     result.geometry = { yellow: await yellow.evaluate(badgeGeometry), gray: await direct.evaluate(badgeGeometry) };
     for (const style of Object.values(result.geometry)) {
       assert.ok(Math.abs(style.height - 22) <= 0.5 && style.width >= 22, JSON.stringify(style));
@@ -142,8 +160,13 @@ async function check(width, look) {
     await land(folderBadge, 'first', first.message_id, 'Oldest reply in the folder');
     await page.waitForFunction(id => document.querySelector(`.ol-folder[data-folder-id="${id}"] .rail-reply`)?.textContent === '1', folder.id);
     assert.equal(await folded.getAttribute('aria-expanded'), 'false');
+    await page.waitForFunction(id => document.querySelector(
+      `.ol-folder[data-folder-id="${id}"] > .ol-folder-name[data-current-topic]`), folder.id);
+    result.geometry.selectedGray = await folderBadge.evaluate(badgeGeometry);
+    assert.ok(result.geometry.selectedGray.contrast >= 4.5, JSON.stringify(result.geometry.selectedGray));
     await land(folderBadge, 'second', second.message_id, 'Next reply in the folder');
     await folderBadge.waitFor({ state: 'hidden' });
+    await land(collapsedGray.locator('.rail-reply'), 'folded-gray', outcomeReply.message_id, 'Direct reply in a folded outcome');
     assert.deepEqual(pageErrors, []);
     console.log(engine, label, 'PASS', result.clicks.map(entry => entry.topic).join(', '));
   } catch (error) {

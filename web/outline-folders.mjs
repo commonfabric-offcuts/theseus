@@ -1,6 +1,6 @@
 import { validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
-import { arrange, hasPlacement, paintRailMarks, railBadges, validRailBadges } from './topic-navigation.mjs';
+import { arrange, hasPlacement, landsOnReply, paintRailMarks, railBadges, validRailBadges } from './topic-navigation.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const id = value => typeof value === 'string' && value.length > 0;
@@ -34,8 +34,8 @@ export function folderCounts(answer, workspaceId, instanceId) {
 }
 
 export class OutlineFolders {
-  constructor({ host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder }) {
-    Object.assign(this, { host, opened, makeRail, changed, activate, outcomeTitle, dragEnabled, selectFolder });
+  constructor({ host, opened, makeRail, changed, activate, openReply, outcomeTitle, dragEnabled, selectFolder }) {
+    Object.assign(this, { host, opened, makeRail, changed, activate, openReply, outcomeTitle, dragEnabled, selectFolder });
     this.rows = new Map();
     this.levels = new Map();
     this.counts = null;
@@ -69,6 +69,7 @@ export class OutlineFolders {
         if (!selected) toggle();
         return;
       }
+      if (!selected && landsOnReply(event.target) && this.openReply?.(this.counts?.get(folder.id), row.folder.name)) return;
       // A plain click can clear selection without toggling disclosure. It
       // still counts as the first click if the person double-clicks the name.
       this.activate(row, event, selected ? () => {} : toggle);

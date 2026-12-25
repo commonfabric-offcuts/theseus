@@ -1121,7 +1121,7 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
 }
 /* The 14px badge extends 10px into the 28px face. Keep the letters
    below those 10px and the 2px ring, including three-letter initials. */
-.ol-tile>span[data-needs]{padding-top:12px;font-size:min(.68rem,11px);letter-spacing:0}
+.ol-tile>span:is([data-needs],[data-reply-count]){padding-top:12px;font-size:min(.68rem,11px);letter-spacing:0}
 .ol-tile>span[data-needs]::after{
   content:attr(data-needs);position:absolute;top:-4px;right:-4px;box-sizing:border-box;
   min-width:14px;height:14px;padding:0 3px;border-radius:99px;text-align:center;
@@ -1226,7 +1226,12 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   font-variant-numeric:tabular-nums
 }
 #outline .rail-need{background:var(--highlight);color:var(--highlight-ink)}
-#outline .rail-reply{background:color-mix(in srgb,var(--ink) 18%,transparent);color:var(--ink)}
+#outline .rail-reply{background:color-mix(in srgb,var(--ink) 18%,var(--paper));color:var(--ink)}
+#outline .ol-tile>.rail-reply[data-lands]{
+  position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;padding:0 3px;
+  font-size:9px;box-shadow:0 0 0 2px var(--paper)
+}
+#outline .ol-tile>.rail-reply[data-lands]::after{inset:-4px}
 .ol-outcome-unread>:is(.rail-need,.rail-reply){margin-inline-start:.35rem}
 /* Keep selected and dimmed rows in their existing colors. */
 #outline :is(.ol-row,.ol-folder-name,a.nav-item){

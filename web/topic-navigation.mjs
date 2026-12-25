@@ -1324,9 +1324,10 @@ export function paintRailMarks(host, item, badges = railBadges(item), waiting = 
   badge.className = asks ? 'rail-need' : 'rail-reply';
   badge.textContent = String(asks || replies);
   badge.setAttribute('role', 'img');
-  const questions = asks && (waitWords(item.wait_counts) || `${asks} question${asks === 1 ? '' : 's'}`);
-  const answers = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
-  badge.setAttribute('aria-label', [questions, answers].filter(Boolean).join(' · '));
+  const questions = asks && (waitTotal(item.wait_counts) === asks ? waitWords(item.wait_counts)
+    : `${asks} question${asks === 1 ? '' : 's'}`);
+  const replyWords = replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`;
+  badge.setAttribute('aria-label', [questions, replyWords].filter(Boolean).join(' · '));
   if (asks && waiting) badge.dataset.lands = 'waiting';
   else if (!asks && badges.oldest_reply_id) {
     badge.dataset.lands = 'reply';

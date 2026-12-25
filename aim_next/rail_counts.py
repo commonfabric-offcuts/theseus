@@ -41,7 +41,8 @@ class RailCounts:
         self.overlap = {}
         self.unread = store._unread(db, actor, topics=topics, workspaces=workspaces,
                                     counted_asks=asks, overlap=self.overlap, timers=self.timers)
-        self.replies = _pending_replies(db, actor, self.timers.human, topics, workspaces, asks)
+        excluded = asks | self.timers.active.keys()
+        self.replies = _pending_replies(db, actor, self.timers.human, topics, workspaces, excluded) if self.unread else {}
         if workspaces is not None:
             for topic, (_, _, workspace) in self.unread.items():
                 self.by_workspace[workspace].add(topic)
@@ -95,7 +96,7 @@ def _badges(asks, replies, oldest):
             "oldest_reply_topic_id": oldest[1] if oldest else None}
 
 
-def _pending_replies(db, actor, human, topics, workspaces, counted_asks):
+def _pending_replies(db, actor, human, topics, workspaces, excluded):
     """Read pending rows from active unread groups. Only direct replies need a dossier root."""
     if topics == [] or workspaces == []:
         return {}
@@ -129,7 +130,7 @@ def _pending_replies(db, actor, human, topics, workspaces, counted_asks):
             + delivery_scope + " CROSS JOIN messages m ON m.id=d.message_id"
             " CROSS JOIN messages parent ON parent.id=m.reply_to" + topics_join +
             " WHERE parent.author_id=:actor AND m.author_id<>:actor" + topic_scope, params)
-        if row["id"] not in counted_asks
+        if row["id"] not in excluded and not message_edit.withheld(row["id"])
     }
     if not candidates:
         return {}
@@ -142,16 +143,16 @@ def _pending_replies(db, actor, human, topics, workspaces, counted_asks):
         except Refusal:
             # An unresolvable dossier cannot give the badge a reliable destination.
             continue
-    archived = dict(db.execute(
-        "SELECT roots.value,(SELECT CASE WHEN json_extract(a.value,'$.until_ms') IS NULL"
-        " THEN json_extract(a.value,'$.through') END FROM message_acts a"
+    # A timed aside also hides earlier replies until the dossier returns.
+    hidden_through = dict(db.execute(
+        "SELECT roots.value,(SELECT json_extract(a.value,'$.through') FROM message_acts a"
         " WHERE a.message_id=roots.value AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1)"
         " FROM json_each(:roots) roots",
         {"actor": actor, "roots": _json(sorted(set(resolved.values())))}))
     result = {}
     for message, root in resolved.items():
         row = candidates[message]
-        through = archived[root]
+        through = hidden_through[root]
         if through is not None and through >= row["seq"]:
             continue
         topic = row["topic_id"]

@@ -3,7 +3,7 @@ import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -1090,8 +1090,8 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
+      openReply: (row, title) => this.openRailReply(row, title),
       activate: (row, event, toggle) => {
-        if (landsOnReply(event.target) && this.openRailReply(outcome.folders.counts?.get(row.folder.id), row.folder.name)) return;
         const open = !row.body.hidden;
         const name = !event.target.closest('.ol-folder-marks,.glyph');
         return this.renameClick.choose(row.button, event, {
@@ -1139,8 +1139,8 @@ export class OutlineRail {
     name.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (landsOnReply(event.target) && this.openRailReply(outcome.item, outcome.item.title)) return;
+      const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
         if (!this.handles) return event.stopPropagation();
         if (!this.onOutcomePage(outcome)) {
@@ -2565,14 +2565,15 @@ export class OutlineRail {
       this.paintConversation(outcome);
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
-      const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
+      const facts = railBadges(item, waitingIn(item));
+      const number = quiet ? 0 : Math.max(0, facts.asks +
         (item.id === topic?.workspace_id ? outcomeWaiting - sum.waiting : 0));
       const fresh = quiet ? 0 : count(item.unread);
-      this.single?.counts(item, fresh, number);
+      this.single?.counts(item, fresh, number, quiet ? 0 : facts.replies);
       // An expanded outcome still signals activity, but only a folded
       // outcome's pip takes a press to its oldest unread message.
       const open = this.isOpen(item.id);
-      const badges = open || quiet ? null : railBadges(item, waitingIn(item));
+      const badges = open || quiet ? null : { ...facts, asks: number };
       const marked = Boolean(fresh || number || badges?.asks || badges?.replies);
       const counted = rowCount(item, { open: open || quiet });
       const mark = JSON.stringify([marked, counted, badges]);
@@ -2587,7 +2588,8 @@ export class OutlineRail {
       }
       const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
+      const hideBadge = !number || !open;
+      if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
       const badge = number ? String(number) : '';
       if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
     }

@@ -4,6 +4,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from aim_next import store as storage
+from aim_next.delivery import _now_ms
 from reader_fixture import ReaderCase
 import test_for_you_721 as fixtures
 import test_workspace_topic_folders_916 as folders
@@ -79,6 +80,28 @@ class NeedsYouCase(ReaderCase):
         self.assert_rail_badges(0, 1, second)
         self.committed(self.command("stack.aside", {"through": None}, {"message_id": own}, {"aside_revision": 1}))
         self.assert_rail_badges(0, 2, first)
+
+    def test_snoozed_ask_in_a_dossier_with_newer_unread_does_not_turn_gray(self):
+        own = self.post("My opening", actor="owner")
+        ask = self.ask("Can you check this?", root=own)
+        self.post("Newer context without a question", reply_to=ask)
+        self.assert_rail_badges(1, 0)
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 60_000}, {"message_id": ask}))
+        pending = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='owner' AND state='pending'", (ask,))
+        self.assertTrue(pending)
+        self.assertGreater(self.assert_rail_badges(0, 0)["unread"], 0)
+
+    def test_snoozed_dossier_hides_earlier_replies_until_it_returns(self):
+        own = self.post("My opening", actor="owner")
+        reply = self.post("A separate reply before the Ask", reply_to=own)
+        ask = self.ask("Can you check this?", root=own)
+        self.assert_rail_badges(1, 1, reply)
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 60_000}, {"message_id": ask}))
+        pending = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='owner' AND state='pending'", (reply,))
+        self.assertTrue(pending)
+        self.assertGreater(self.assert_rail_badges(0, 0)["unread"], 0)
+        self.committed(self.command("ask.unsnooze", target={"message_id": ask}))
+        self.assert_rail_badges(1, 1, reply)
 
     def test_reply_scan_reads_pending_groups_and_resolves_only_candidate_roots(self):
         own = self.post("My question", actor="owner")
