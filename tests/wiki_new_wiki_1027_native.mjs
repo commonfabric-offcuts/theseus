@@ -285,12 +285,12 @@ try {
   const createFailure = dialog.getByRole('status').filter({ hasText: 'The confirmation was interrupted.' });
   await createFailure.waitFor();
   const failureBounds = await createFailure.boundingBox();
-  const retryActionBounds = await dialog.getByRole('button', { name: 'Try Create again' }).boundingBox();
+  const retryActionBounds = await dialog.getByRole('button', { name: 'Check wiki' }).boundingBox();
   assert.ok(failureBounds.y + failureBounds.height <= retryActionBounds.y);
   assert.ok(failureBounds.y >= (await dialog.locator('footer').boundingBox()).y - 48);
   await site();
   await open.click();
-  await dialog.getByRole('button', { name: 'Try Create again' }).click();
+  await dialog.getByRole('button', { name: 'Check wiki' }).click();
   await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
