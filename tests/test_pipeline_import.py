@@ -169,7 +169,8 @@ class ImportCase(ReaderCase):
         # The whole outcome reads the pipeline, so the import refuses an agent's whisper by its number as item_add does.
         whisper = self.committed(self.command("message.post", {"body": "Between us", "addressees": ["agent-a"], "whisper": True},
                                               {"topic_id": "t1"}))["message_id"]
-        answer = self.committed(self.command("message.post", {"body": "Agreed", "addressees": ["owner"], "whisper": True, "reply_to": whisper},
+        answer = self.committed(self.command("message.post", {"body": "Agreed", "addressees": ["owner"], "whisper": True, "reply_to": whisper,
+                                                               "reply_without_quote": "Agreeing with the whole proposal."},
                                              {"topic_id": "t1"}, actor="agent-a"))["message_id"]
         seq = lambda message: self.sql("SELECT seq FROM messages WHERE id=?", (message,))[0][0]
         seed = self.seed()

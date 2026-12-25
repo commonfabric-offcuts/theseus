@@ -14,11 +14,23 @@ The dedicated login owns `~/.theseus-replies` (0700), including `policy.json`, `
 {"account":"synthetic-account","alias":"sailor","chat":"iMessage;-;sailor@example.invalid","enabled":false,"generation":1,"handle":"sailor@example.invalid","host_uid":502}
 ```
 
-The account is the exact Messages account GUID. The chat GUID, direct chat identifier, sole handle and sender must match. Alias is a local lowercase identifier. Each new consent uses a larger positive generation. Pause, revocation, an identity change or a safety failure invalidates previous authority. A new generation starts above the current highest message ROWID and after the activation time. A missed lease discards old authority. The reader can miss messages during an outage. It never backfills them. Keep the protected policy updated by atomic replacement.
+Set `chat` to the exact direct chat GUID stored by Messages, either `iMessage;-;<handle>` or `any;-;<handle>` with the configured `handle`. The prefixes are literal. Selecting one never matches a row with the other. Both require iMessage for the message, chat and sender. Changing the prefix requires a new consent generation.
+
+To enroll one group alongside the direct chat, add this optional `group` object to the same policy. Use a fresh generation. Keep the group disabled by omitting the object until the hosted receiver accepts v2 and the operator has verified both mappings.
+
+```json
+{"alias":"crew","chat":"iMessage;+;chat123","identifier":"chat123","members":{"mate":"other@example.invalid","sailor":"sailor@example.invalid"}}
+```
+
+The group must be an iMessage chat (style 43). Copy its exact GUID (prefix `iMessage;+;` or `any;+;`) and identifier separately. Both must match the stored values. The two distinct member aliases map to two distinct iMessage handles. The group alias must differ from the direct and member aliases. The reader checks the complete membership and the sending handle in the same read-only snapshot before reading text. Another thread with the same pair is ineligible. No handle, account or chat GUID goes into the shared event.
+
+Verify the same group alias and pair in the sender's approved groups at enrollment. The existing sender resolves the unique chat for that pair at send time. If a thread disappears and is replaced by one with the same pair, a delayed reply can reach the replacement. Pause and re-enroll when a thread changes. A missing or ambiguous group must never fall back to individual sends.
+
+The account is the exact Messages account GUID. For direct messages the chat GUID, direct chat identifier, sole handle and sender must match. Alias is a local lowercase identifier. Each new consent uses a larger positive generation. Pause, revocation, an identity change or a safety failure invalidates previous authority. A new generation starts above the current highest message ROWID and after the activation time. A missed lease discards old authority. The reader can miss messages during an outage. It never backfills them. Keep the protected policy updated by atomic replacement.
 
 Under the root-owned 0750 `/Users/Shared/TheseusMessages`, the dedicated login owns `replies` and the hosted login owns `reply-acks`, both 2750 with files 0640. The sharing group `theseusmessages` is limited to these two logins. Neither login may change the other's files. Extended access grants are unsupported.
 
-* Published `replies/<GUID>.json` contains only `v` (1), `guid` (uppercase canonical UUID), `alias`, `generation`, `sent_ms` (Unix milliseconds) and `text`. The limit is 16,384 bytes including JSON escaping. Treat all text as untrusted. The reader cannot authorize an action.
+* Direct `replies/<GUID>.json` records keep exactly `v` (1), `guid` (uppercase canonical UUID), `alias`, `generation`, `sent_ms` (Unix milliseconds) and `text`. Group records set `v` to 2, use the group alias for `alias` and add `from` for the member alias. The limit is 16,384 bytes including JSON escaping. Treat all text as untrusted. The reader cannot authorize an action.
 * The hosted receiver must verify a fresh matching `replies/status.json` with only `enabled`, `generation` and `expires_ms`, and validate ownership, file size and event schema before delivery. It writes `reply-acks/<GUID>` containing exactly the ASCII GUID only after a processing commit or durable skip. It owns cleanup of receipts.
 * Only the reader removes reply files. Its private ledger records pending IDs and hashes, retains duplicate tombstones and quarantines conflicts by ID without storing a second copy of the text. At most 128 records (2 MiB) can queue. A full queue pauses cursor advancement. Unacknowledged text expires after 24 hours. Private status contains only health codes and times.
 

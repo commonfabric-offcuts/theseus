@@ -1,7 +1,9 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { wikiSchedulePicker } from './wiki-schedule.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
 import { notebookStore } from './notebook-writing.mjs';
+import { openWikiDraft, closeWikiDraft, sendWikiDraft } from './wiki-draft-requests.mjs';
 import { offerMove } from './draft-move.mjs';
 import { offerWikiDraftUndo } from './wiki-draft-undo.mjs';
 
@@ -81,7 +83,7 @@ export class NewWikiSheet {
       throw Error('Only a topic manager can create a Wiki here.');
     }
     this.setup = setup;
-    const store = await notebookStore(this.binding, this.doc.defaultView);
+    const store = await openWikiDraft(this.binding, this.doc.defaultView);
     if (!this.active()) { await store.close(); return; }
     this.store = store;
     const saved = await store.get();
@@ -163,13 +165,13 @@ export class NewWikiSheet {
     this.modeFields = this.node('div', 'new-wiki-mode-fields');
     this.dialogStatus = this.node('p', 'new-wiki-status');
     this.dialogStatus.setAttribute('role', 'status');
-    this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' : '');
+    this.dialogStatus.textContent = this.row.create && !this.row.tellRejected ? checkPendingChange : this.row.error ?? '';
     content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields);
     const footer = this.node('footer', 'new-wiki-actions');
     this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.closeDialog());
     this.setAsideCreate = this.button(this.row.tell ? 'Open the wiki anyway' : 'Set aside saved Create',
       () => this.run(() => this.setAside()));
-    this.createButton = this.node('button', 'new-wiki-primary', this.row.create ? 'Try Create again' : 'Create wiki');
+    this.createButton = this.node('button', 'new-wiki-primary');
     this.createButton.type = 'submit';
     footer.append(this.closeButton, this.setAsideCreate, this.createButton);
     sheet.append(content, this.dialogStatus, footer);
@@ -276,15 +278,13 @@ export class NewWikiSheet {
       for (const control of this.dialogContent.querySelectorAll('input, select, textarea, button')) {
         control.disabled = Boolean(frozen) || control.textContent === '＋ Add' && this.row.form.questions.length >= maxQuestions;
       }
-      this.closeButton.disabled = Boolean(this.busy);
-      this.closeButton.textContent = this.row.create ? 'Close' : 'Cancel';
+      this.closeButton.textContent = this.row.create || this.busy ? 'Close' : 'Cancel';
       this.setAsideCreate.textContent = this.row.tell ? 'Open the wiki anyway' : 'Set aside saved Create';
       this.setAsideCreate.hidden = !this.unresolved;
       this.setAsideCreate.disabled = Boolean(this.busy);
       this.createButton.disabled = Boolean(this.busy);
       this.createButton.textContent = this.row.tellRejected ? 'Open the wiki anyway' :
-        this.row.tell ? 'Tell ' + this.tellKeeperName() + ' again' :
-          this.row.create ? 'Try Create again' : 'Create wiki';
+        this.row.create ? 'Check wiki' : 'Create wiki';
     }
     if (this.retryPanel) {
       this.retryFields.disabled = Boolean(this.busy || this.row.questions);
@@ -299,7 +299,7 @@ export class NewWikiSheet {
     this.dismissMove?.();
     this.busy = true;
     this.paintBusy();
-    this.running = Promise.resolve().then(action).catch(error => {
+    this.running = Promise.resolve().then(() => this.active() && action()).catch(error => {
       if (this.active()) this.showStatus(error.message);
     }).finally(() => {
       this.busy = false;
@@ -377,8 +377,9 @@ export class NewWikiSheet {
     clearTimeout(this.editTimer);
     this.editTimer = null;
     await this.writes.catch(() => {});
+    if (!this.active()) return;
     await this.store.delete();
-    this.clearEdit();
+    if (this.active()) this.clearEdit();
   }
 
   async receipt(request) {
@@ -390,7 +391,9 @@ export class NewWikiSheet {
     const sameAuthority = from.authority_id === now.authority_id && from.authority_epoch === now.authority_epoch;
     let answer;
     try {
-      answer = sameAuthority ? await this.send(request) : await this.read('operation', { operation_id: request.operation_id });
+      answer = sameAuthority
+        ? await sendWikiDraft(this.bootstrap, request, command => this.send(command), () => this.active())
+        : await this.read('operation', { operation_id: request.operation_id });
     } catch (error) {
       if (error.details?.recorded !== true) throw error;
       answer = error.details;
@@ -426,6 +429,7 @@ export class NewWikiSheet {
       });
     }
     const answer = await this.receipt(this.row.create);
+    if (!this.active()) return;
     if (answer.status === 'rejected') {
       this.row.create = null;
       this.row.error = answer.error?.message ?? 'Theseus refused to create the Wiki.';
@@ -451,6 +455,7 @@ export class NewWikiSheet {
         this.row.questions = this.command('knowledge.wiki_questions', { wiki_id: wiki.id }, { questions });
       }
       const answer = await this.receipt(this.row.questions);
+      if (!this.active()) return;
       if (answer.status === 'rejected') {
         this.row.questions = null;
         throw Error(answer.error?.message ?? 'Theseus refused the starting questions.');
@@ -461,6 +466,7 @@ export class NewWikiSheet {
       }
       this.row.home = answer.result.home_page_id;
     } catch (error) {
+      if (!this.active()) return;
       this.row.error = error.message;
       await this.save();
       if (this.active()) await this.showQuestionRetry();
@@ -487,6 +493,7 @@ export class NewWikiSheet {
     }
     try {
       const answer = await this.receipt(this.row.tell);
+      if (!this.active()) return;
       if (answer.status === 'rejected') {
         this.row.tellRejected = true;
         throw Error(answer.error?.message ?? 'Theseus refused to tell the keeper.');
@@ -497,6 +504,7 @@ export class NewWikiSheet {
         throw Error('Theseus did not confirm the keeper Tell.');
       }
     } catch (error) {
+      if (!this.active()) return;
       const name = this.tellKeeperName();
       this.row.error = this.row.tellRejected ?
         "Your wiki is made, but " + name + " couldn't be told. " + error.message :
@@ -520,7 +528,7 @@ export class NewWikiSheet {
   }
 
   async showQuestionRetry() {
-    const frame = await this.openWiki(this.row.wiki);
+    const frame = await this.openWiki(this.row.wiki, null, null, () => this.active());
     if (!this.active()) return;
     if (!frame?.active()) { this.dispose(); return; }
     this.frame = frame;
@@ -552,7 +560,9 @@ export class NewWikiSheet {
     if (!request || this.unresolved?.operation_id !== request.operation_id) return;
     const archive = await notebookStore({ ...this.binding, parked_operation_id: request.operation_id }, this.doc.defaultView);
     try {
+      if (!this.active()) return;
       await archive.put({ ...this.row, readback: this.unresolved });
+      if (!this.active()) return;
       if (this.row.tell) {
         await this.finishWiki(this.row.wiki, this.row.home);
       } else if (this.row.questions) {
@@ -563,6 +573,7 @@ export class NewWikiSheet {
         if (this.active()) this.showStatus(this.row.error);
       } else {
         await this.clear();
+        if (!this.active()) return;
         const returnFocus = this.dialog?.open;
         this.dispose();
         if (returnFocus) this.restoreFocus();
@@ -573,16 +584,18 @@ export class NewWikiSheet {
   }
 
   closeDialog() {
+    if (!this.active()) return this.dispose();
+    if (this.busy || this.row.create) {
+      this.dispose();
+      this.restoreFocus();
+      return;
+    }
     this.run(async () => {
       const { form, images } = this.row;
       const written = images.length || [form.name, form.keeps, form.instructions, ...form.questions].some(words => words.trim());
       const draft = !this.row.create && this.row.editRevision && written ? structuredClone(this.row) : null;
-      if (!this.row.create) {
-        await this.clear();
-        const store = this.store;
-        this.store = null;
-        await store.close();
-      }
+      await this.clear();
+      if (!this.active()) return;
       this.dispose();
       this.restoreFocus();
       if (draft) offerWikiDraftUndo(this.doc, this.binding, draft, this.reopen, undefined, 'Wiki draft discarded');
@@ -598,7 +611,7 @@ export class NewWikiSheet {
     this.dialog?.close();
     this.dialog?.remove();
     this.retryPanel?.remove();
+    closeWikiDraft(this.binding, this.writes, this.store)?.catch(() => {});
     this.closed();
-    void Promise.allSettled([this.running, this.writes]).then(() => this.store?.close()).catch(() => {});
   }
 }
