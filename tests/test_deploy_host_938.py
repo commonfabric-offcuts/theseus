@@ -146,7 +146,7 @@ class DeployHost938Case(HostCase):
         print(json.dumps({'fixture_cleanup': 'deploy938', 'groups': sorted(groups), 'observations': observations}))
         self.assertEqual(remaining, [], 'owned deploy fixture group did not drain before directory cleanup')
 
-    def perform(self, target, hook=None):
+    def perform(self, target, hook=None, number=1):
         summary = self.root / 'check.json'
         # As in test_tools_deploy, this is an input fixture for the deploy's
         # release-check contract, not a claim that broad suites ran here.
@@ -154,7 +154,7 @@ class DeployHost938Case(HostCase):
             'tree_unchanged': True, 'passed': True, 'required': list(release_check.REQUIRED),
             'steps': [{'name': name, 'exit': 0, 'passed': True} for name in release_check.REQUIRED]}))
         real_start, real_run = deploy.start, deploy.run
-        self.evidence = self.root / 'deploy-evidence'
+        self.evidence = self.root / ('deploy-evidence-%d' % number)
 
         def start(*args, **kwargs):
             process = real_start(*args, **kwargs)
@@ -167,7 +167,7 @@ class DeployHost938Case(HostCase):
         with mock.patch.object(deploy, 'start', start), mock.patch.object(deploy, 'run', run), \
                 redirect_stdout(io.StringIO()):
             try:
-                deploy.deploy(self.deploy_config, target, self.evidence, summary, False, number=1, no_items=True)
+                deploy.deploy(self.deploy_config, target, self.evidence, summary, False, number=number, no_items=True)
             except deploy.Refused:
                 for stage in ('04-backup', '06-migrate', '07-server', '09-runner'):
                     path = self.evidence / (stage + '.json')
@@ -177,6 +177,45 @@ class DeployHost938Case(HostCase):
 
     def read_record(self, name):
         return json.loads((self.evidence / (name + '.json')).read_text())
+
+    def test_bound_cli_hits_checked_cache_on_deploy_and_revert(self):
+        package = self.repo / 'aim_next'
+        cli = package / 'cli.py'
+        cli.write_text(cli.read_text().replace('"inbox empty"', '"inbox fresh"'))
+        (package / 'only_in_candidate.py').write_text('value = 1\n')
+        target = self.commit('scratch CLI update')
+        self.git('revert', '--no-edit', target)
+        rollback = self.git('rev-parse', 'HEAD')
+        self.git('reset', '--hard', self.base)
+        prefix = self.repo.parent / 'pycache'
+        mirror = prefix / package.relative_to(package.anchor)
+        cached = mirror / 'cli.cpython-39.pyc'
+        temporary = mirror / 'only_in_candidate.cpython-39.pyc'
+        for number, revision, expected in ((1, target, 'inbox fresh'), (2, rollback, 'inbox empty')):
+            with self.subTest(number=number):
+                self.perform(revision, number=number)
+                self.assertEqual(self.git('rev-parse', 'HEAD'), revision)
+                self.assertTrue(cached.is_file(), 'missing CLI cache at the absolute live path')
+                evidence = self.read_record('05-cli-bytecode')
+                self.assertTrue(evidence['warmed'], evidence)
+                self.assertEqual(evidence['pruned'], number - 1)
+                self.assertEqual(prefix.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(temporary.exists(), number == 1)
+                read = subprocess.run(['/usr/bin/python3', '-I', '-B', '-v', '-X', 'pycache_prefix=' + str(prefix),
+                                       str(self.repo / 'bin/aim-next'), '--profile', str(self.agent_profile), 'inbox'],
+                                      text=True, capture_output=True)
+                self.assertEqual(read.returncode, 0, read.stderr)
+                self.assertEqual(read.stdout.strip(), expected)
+                stdlib = list(prefix.rglob('json/__init__.cpython-39.pyc'))
+                self.assertEqual(len(stdlib), 1)
+                for path in (cached, stdlib[0]):
+                    self.assertEqual(path.read_bytes()[4:8], b'\x03\0\0\0')
+                    self.assertIn('code object from ' + repr(str(path)), read.stderr)
+                self.assertFalse(list(prefix.rglob('site-packages')))
+                # Finder can add .DS_Store during the cutover. Include even
+                # Git-ignored bytecode and all other files in the check.
+                self.assertEqual(self.git('status', '--porcelain', '--ignored', '--untracked-files=all',
+                                          '--', '.', ':(exclude).DS_Store'), '')
 
     def test_held_turn_delivery_retry_and_stop_continue_across_real_compatible_cutover(self):
         self.open_topic('Keep this work through the web release')

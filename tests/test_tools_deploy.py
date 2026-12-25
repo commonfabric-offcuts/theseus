@@ -7,6 +7,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import py_compile
 import signal
 import socket
 import sqlite3
@@ -190,6 +191,65 @@ class Config(DeployCase):
             deploy.load_config(self.config_path.with_name("absent.json"))
 
 
+class CliBytecode(unittest.TestCase):
+    def test_same_size_edit_at_the_same_timestamp_is_fresh_even_if_warming_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            live = root / "live"
+            package = live / "aim_next"
+            package.mkdir(parents=True)
+            alias = root / "alias"
+            alias.symlink_to(live)
+            prefix = root / "pycache"
+            prefix.mkdir(mode=0o700)
+            source = package / "sample.py"
+            source.write_text("value = 1\n")
+            cache = prefix / package.relative_to(package.anchor) / "sample.cpython-39.pyc"
+            py_compile.compile(str(source), cfile=str(cache), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+            before = source.stat()
+
+            def edit(value):
+                source.write_text(f"value = {value}\n")
+                os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual((source.stat().st_mtime_ns, source.stat().st_size),
+                                 (before.st_mtime_ns, before.st_size))
+
+            def read():
+                return subprocess.check_output(["/usr/bin/python3", "-I", "-B", "-X", "pycache_prefix=" + str(prefix),
+                                                "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+                                                "from aim_next import sample; print(sample.value)", str(live)], text=True).strip()
+
+            edit(2)
+            self.assertEqual(read(), "1", "the old timestamp entry must reproduce the stale read")
+            with mock.patch.object(deploy, "run", side_effect=subprocess.TimeoutExpired("python", 10)):
+                self.assertFalse(deploy.warm_cli_bytecode(alias)["warmed"])
+            self.assertEqual(read(), "2")
+            warmed = deploy.warm_cli_bytecode(alias)
+            self.assertTrue(warmed["warmed"], warmed)
+            self.assertEqual(cache.read_bytes()[4:8], b"\x03\0\0\0")
+            edit(3)
+            self.assertEqual(read(), "3")
+            self.assertFalse(list(live.rglob("*.pyc")))
+
+    def test_a_link_or_shared_directory_cannot_redirect_the_cache(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(deploy, "run") as run:
+            root = Path(tmp).resolve()
+            live, prefix = root / "live", root / "pycache"
+            (live / "aim_next").mkdir(parents=True)
+            prefix.symlink_to(live)
+            self.assertFalse(deploy.warm_cli_bytecode(live)["warmed"])
+            prefix.unlink()
+            prefix.mkdir()
+            prefix.chmod(0o755)
+            self.assertFalse(deploy.warm_cli_bytecode(live)["warmed"])
+            self.assertEqual(prefix.stat().st_mode & 0o777, 0o755)
+            prefix.chmod(0o700)
+            (prefix / "linked").symlink_to(live)
+            self.assertFalse(deploy.warm_cli_bytecode(live)["warmed"])
+            run.assert_not_called()
+
+
 class Refusals(DeployCase):
     def test_a_dry_run_reads_and_records_the_plan_and_changes_nothing(self):
         host = FakeHost(self.config)
@@ -282,6 +342,7 @@ class Refusals(DeployCase):
         host = FakeHost(self.config, merge=1)
         self.assertIn("fast-forward failed", self.refused(host))
         self.assertEqual(host.ran("migrate"), [])
+        self.assertNotIn("05-cli-bytecode", self.records())
         host = FakeHost(self.config, migrate=1)
         self.assertIn("migration failed", self.refused(host))
         migrate = host.ran("migrate")[0]
@@ -798,6 +859,26 @@ class Restarting(DeployCase):
 
 
 class FullDeploy(Restarting):
+    def test_cache_failure_after_checkout_is_recorded_and_does_not_block_restart(self):
+        (self.config.live / "aim_next").mkdir()
+        host = FakeHost(self.config)
+
+        def fail_compile(argv, **kwargs):
+            if "-c" in argv and "sysconfig" in argv[-1]:
+                return subprocess.CompletedProcess(argv, 0, stdout=str(self.instance))
+            if "compileall" in argv:
+                self.assertTrue(host.ran("--ff-only"))
+                self.assertFalse(host.ran("migrate"))
+                self.assertEqual(self.started, [])
+                raise subprocess.TimeoutExpired(argv, 30)
+            return host(argv, **kwargs)
+
+        self.completed(fail_compile)
+        evidence = json.loads((self.evidence / "05-cli-bytecode.json").read_text())
+        self.assertFalse(evidence["warmed"])
+        self.assertIn("timed out", evidence["reason"])
+        self.assertEqual(len(self.started), 2)
+
     def test_predeploy_uses_the_configured_directory_and_records_the_actual_path(self):
         root = self.instance.parent.resolve() / 'ssd-backups'
         self.config = self.config._replace(backup_root=str(root))
@@ -859,7 +940,8 @@ class FullDeploy(Restarting):
         except Exception as error:  # a refusal here is the failure under test, not an error
             self.fail("the deploy did not complete: %r" % error)
         self.assertEqual(self.records(), ["00-plan", "00-release-check", "01-live", "02-checkout", "02-release", "03-stopped",
-                                          "04-backup", "04-backup-admission", "05-fast-forward", "06-migrate", "07-server", "09-runner",
+                                          "04-backup", "04-backup-admission", "05-cli-bytecode", "05-fast-forward",
+                                          "06-migrate", "07-server", "09-runner",
                                           "10-verify", "11-release", "12-release-branch", "release-20", "release-20-measurements"])
         self.assertEqual(self.kills, [(222, 15), (111, 15)])
         # The backup reads the server's profile, the one bound to the database.
