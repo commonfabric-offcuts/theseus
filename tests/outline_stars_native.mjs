@@ -14,6 +14,9 @@ const outcomeRow = id => `#outline .ol-outcome[data-workspace-id="${id}"]`;
 const parentRow = id => `#outline a[data-topic-id="${id}"]`;
 const dossierGroup = id => `#outline .ol-dossiers[data-parent-topic-id="${id}"]:not(.ol-pages, .ol-pictures)`;
 const CONTRAST_MINIMUM = 4.5;
+// Pipeline 1702 (d713d6fa) moved departure refusals to page toasts.
+const departureNotices = `[...document.querySelectorAll('.toast-tray .page-toast[data-tone="trouble"] > span')]
+  .map(node => node.textContent)`;
 const PHONE_TOUCH_HEIGHT = 44;
 const REGULAR_DESKTOP_ROW_HEIGHT = 30;
 
@@ -59,7 +62,8 @@ function luminance(pixel) {
 
 export async function item715Checks({check, page, until, control, view, facts, shot, observations, evidencePath}) {
   const press = async (p, selector, width) => {
-    await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'nearest'})`);
+    const target = JSON.stringify(selector);
+    await p.evaluate(`document.querySelector(${target}).scrollIntoView({block:'center'})`);
     if (width === 1280) return p.point(selector);
     const b = await p.box(selector), x = b.x+b.width/2, y=b.y+b.height/2;
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${x},${y}))`), true, 'native touch reaches the intended row');
@@ -89,6 +93,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
   };
   const capture = async (p, label, error = null) => {
     const actual=await p.evaluate(readerSnapshot);
+    actual.departureNotices = await p.evaluate(departureNotices);
     await writeFile(path.join(evidencePath,label+'-state.json'),JSON.stringify({actual,error:error?.stack??null,
       calls:p.calls.map(c=>c.payload),errors:p.errors},null,2));
     await shot(p,label);
@@ -105,24 +110,25 @@ export async function item715Checks({check, page, until, control, view, facts, s
   };
   // Item 780 moved plain rail activation to the canonical feed card.
   // An ordinary message link can still open the Reader to work on a reply.
-  const landed = async (p, root, topic, label) => {
+  const landed = async (p, root, topic, label, alternate) => {
     const state = () => p.evaluate(`(() => {
       const selected = document.activeElement?.closest('#messages [data-id]');
       return { root: selected?.dataset.id, visible: Boolean(selected?.getClientRects().length),
         topic: new URL(location.href).searchParams.get('topic'), url: location.href,
         reader: Boolean(document.querySelector('#reader')?.open),
         writing: Boolean(document.querySelector('#new-message-sheet')?.open),
-        navigation: document.querySelector('#topic-navigation-status')?.textContent ?? '' };
+        notices: ${departureNotices} };
     })()`);
     await until(async () => {
       const actual = await state();
-      return actual.root === root && actual.topic === topic && actual.visible;
-    }, 'the native press selects its canonical root in the feed');
+      return (actual.root === root || alternate && actual.root === alternate) && actual.topic === topic && actual.visible;
+    }, 'the native press selects a dossier card in the feed');
     const actual = await state();
-    assert.equal(actual.reader, false, 'rail landing leaves the Reader closed');
-    assert.equal(actual.writing, false, 'rail landing leaves the writing sheet closed');
     await writeFile(path.join(evidencePath, label + '-landing.json'), JSON.stringify({actual, expected:{root,topic}}, null, 2));
     await shot(p, label);
+    assert.equal(actual.root, root, 'rail landing selects its canonical root');
+    assert.equal(actual.reader, false, 'rail landing leaves the Reader closed');
+    assert.equal(actual.writing, false, 'rail landing leaves the writing sheet closed');
     return actual;
   };
   const loaded = (p, seed) => until(() => p.evaluate(`(box => box?.dataset.loaded === 'true' &&
@@ -151,12 +157,15 @@ export async function item715Checks({check, page, until, control, view, facts, s
         try {
           await loaded(p,seed);
           if(state==='guarded') await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))}))`),'the cross-topic fixture title has loaded');
-          if(state==='empty') {
-            assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),0,'an empty parent adds no dossier or duplicate group');
-            await shot(p,label); return;
-          }
           const group = dossierGroup(seed.topic);
           const children = JSON.stringify(`${group} .ol-dossier`);
+          if(state==='empty') {
+            assert.equal(await p.evaluate(`document.querySelectorAll(${JSON.stringify(group)}).length`),1,
+              'there is one scoped group for the empty parent');
+            assert.equal(await p.evaluate(`document.querySelectorAll(${children}).length`),0,
+              'the empty parent adds no dossier');
+            await shot(p,label); return;
+          }
           const ids = await p.evaluate(`[...document.querySelectorAll(${children})].map(e=>e.dataset.dossierId)`);
           assert.deepEqual(ids,[...seed.roots].reverse(),'newest stars first, equal titles retain separate real identities');
           assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))}).textContent.trim()`),'★ Fallback words 3','empty name uses the feed preview');
@@ -194,9 +203,14 @@ export async function item715Checks({check, page, until, control, view, facts, s
             const before=p.calls.filter(c=>c.payload?.name==='stars'&&c.payload.args?.topic_id===seed.topic).length;
             p.recordResponses();
             await act(seed,seed.roots[3],'stack.name',{name:'Changed while folded'},prefix);
-            await until(()=>p.responses.some(r=>r.payload?.name==='workspaces'),'the commit has refreshed the folded outline');
+            await until(() => p.responses.some(response =>
+              ['stack_positions', 'topic_open_dossiers'].includes(response.payload?.name) &&
+              response.payload.args?.topic_id === seed.topic &&
+              JSON.stringify(response.body).includes('Changed while folded')),
+            'the topic has read back the renamed title while the outline is folded');
             assert.equal(p.calls.filter(c=>c.payload?.name==='stars'&&c.payload.args?.topic_id===seed.topic).length,before,'a folded parent starts no scoped star reads');
-            assert.equal(await p.evaluate(`document.querySelectorAll('#outline .ol-dossier').length`),0,'folding removes every child title');
+            assert.equal(await p.evaluate(`[...document.querySelectorAll(${children})].some(row => row.getClientRects().length)`),
+              false, 'folding hides every child title under that parent');
             await p.key('ArrowRight',4); await loaded(p,seed);
             await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))})?.textContent==='★ Changed while folded'`),'unfolding refreshes the title');
           }
@@ -204,8 +218,17 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(await p.evaluate(`Boolean(document.querySelector('#outline a[data-topic-id="${seed.unloaded.topic}"]'))`),false,'the old parent is outside the loaded range');
             assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))}))`),false,'an unloaded parent has no orphan title');
             assert.equal(p.calls.some(c=>c.payload?.name==='stars'&&c.payload.args?.topic_id===seed.unloaded.topic),false,'an unloaded parent starts no star read');
-            await press(p,`${outcomeRow(seed.workspace)} .ol-core-more`,width);
-            await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))}))`),'native More topics brings the old parent and its own starred dossier');
+            const outcome = outcomeRow(seed.workspace);
+            const expand = `${outcome} .ol-topic-more[aria-expanded="false"]:not([hidden])`;
+            if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(expand)})?.getClientRects().length)`)) await press(p,expand,width);
+            await press(p,`${outcome} .ol-core-more`,width);
+            const olderParent = JSON.stringify(parentRow(seed.unloaded.topic));
+            await until(() => p.evaluate(`Boolean(document.querySelector(${olderParent})?.getClientRects().length)`),
+              'native More topics brings the old parent');
+            await p.evaluate(`document.querySelector(${olderParent}).scrollIntoView({block:'center'})`);
+            await loaded(p,seed.unloaded);
+            assert.equal(await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(seed.unloaded.root))})?.getClientRects().length)`),
+              true, 'More topics brings the old parent’s own starred dossier');
             assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.unloaded.root))}).closest('.ol-dossiers').previousElementSibling.dataset.topicId`),seed.unloaded.topic,'the title belongs to that loaded parent');
           }
           if(state==='guarded') {
@@ -222,7 +245,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.roots[3]),width);
             const sameLanding=await landed(p,seed.roots[3],seed.topic,label+'-same-topic');
-            assert.equal(sameLanding.navigation.includes('not confirmed saved'),false,'same-topic landing does not invoke the leave-topic guard');
+            assert.equal(sameLanding.notices.some(words => words.includes('not confirmed saved')),false,
+              'same-topic landing does not invoke the leave-topic guard');
             await press(p,sourceLinks[1],width);
             const same=await opened(p,seed.roots[3],seed.topic,label+'-same-topic-reader');
             assert.equal(same.writing,'','another source does not inherit the original reply');
@@ -238,7 +262,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close before leaving the topic');
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.unloaded.root),width);
-            await until(()=>p.evaluate(`document.getElementById('topic-navigation-status').textContent.includes('not confirmed saved')`),'cross-topic navigation is refused by the real writing guard');
+            await until(() => p.evaluate(`(${departureNotices}).some(words => words.includes('not confirmed saved'))`),
+              'the real writing guard reports the refused cross-topic navigation');
             const originalRowState = `(()=>{
               const rail=document.getElementById('rail'), parent=document.querySelector('#outline a[data-topic-id="${seed.topic}"]'),
                 group=document.querySelector(${JSON.stringify(group)}),
@@ -414,7 +439,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
     await writeFile(path.join(evidence,'mutated-source.txt'),changed);
     const probe=async phase=>{
       // A fresh operation identity and a fresh native page for every mutant/control.
-      const label='item715-'+mutation.name+'-'+phase, seed=await control({method:'item715_seed',operation_id:label+'-'+randomUUID()});
+      const label='item715-'+mutation.name+'-'+phase, seed=await control({method:'item715_seed', operation_id:label+'-'+randomUUID(), read_only:mutation.name==='color'});
       const p=await up(seed,390,'dark',label);
       try {
         await loaded(p,seed);
@@ -429,7 +454,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
         }
         if(mutation.name==='route') {
           await press(p,row(seed.roots[3]),390);
-          await landed(p,seed.roots[3],seed.topic,label+'-canonical-root');
+          await landed(p,seed.roots[3],seed.topic,label+'-canonical-root',seed.roots[2]);
         }
         await shot(p,label);
         assert.deepEqual(p.errors,[]);

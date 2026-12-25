@@ -167,30 +167,58 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await finishTitlePress(p);
       await open(p);
       // Pipeline 1394 (8f768a99) moved New dossier into Dossiers.
+      let newDossier = '#things #new-message';
       if (width < 760) {
-        await press(p, '#things-open');
-        await until(() => p.evaluate(`document.documentElement.hasAttribute('data-things-open')`), 'the outside press opens the Dossiers drawer');
+        await press(p, '#open-dossiers-count');
+        await until(() => p.evaluate(`document.querySelector('#open-dossiers-popup')?.open`), 'the outside press opens Dossiers');
         assert.equal(await shown(p), false, 'opening Dossiers dismisses the team picker');
+        newDossier = '#open-dossiers-popup button[aria-label="New dossier"]';
       }
-      await press(p, '#things #new-message');
+      await press(p, newDossier);
       await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), 'New dossier opens writing');
       assert.equal(await shown(p), false);
       await p.close();
     });
     await check(`${prefix} item 643 agent choice stays open and adds once ${tag}`, async () => {
-      const p = await openPage('choice'); await open(p);
+      const p = await openPage('choice'), before = await membership(); await open(p);
+      const name = await p.evaluate(`document.querySelector(${JSON.stringify(choice)}).dataset.choiceName`);
+      assert.ok(name, 'the candidate has a displayed name');
+      const remove = `#participants .pill-remove[aria-label=${JSON.stringify(`Remove ${name}`)}]`;
+      await p.evaluate(`(selector => {
+        const host = document.getElementById('participants');
+        window.item643Arrival = false;
+        new MutationObserver((records, observer) => {
+          const button = document.querySelector(selector);
+          if (button?.closest('.pill-arrive')) {
+            window.item643Arrival = true;
+            observer.disconnect();
+          }
+        }).observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      })(${JSON.stringify(remove)})`);
       await press(p, choice);
       await until(async () => (await membership()).includes(candidate), 'the native pill press adds its actor');
       assert.equal(await shown(p), true); assert.equal(await word(p), 'Done');
       await until(() => p.evaluate(`!document.querySelector('#participants .people-chips button[data-id="${candidate}"]')`), 'the chosen agent leaves the choices');
       const calls = p.calls.filter(c => c.payload?.kind === 'participation.set' && c.payload.args.actor_id === candidate && c.payload.args.present);
       assert.equal(calls.length, 1, 'a pill adds once');
-      const arrival = `#participants .pill-arrive:has([data-topic-agent="${candidate}"])`;
-      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(arrival)}))`), 'the new participant gets the landing outline');
-      const remove = `#participants .person-pill:has([data-topic-agent="${candidate}"]) .pill-remove`;
-      await press(p, remove);
-      await until(async () => !(await membership()).includes(candidate), 'this case restores its added member');
-      await press(p, opener); await until(async () => !await shown(p), 'Done closes after removing');
+      // The header can fold the new participant into +N. The participation
+      // receipt introduced in item 730 (86c973ac) still names them and offers Undo.
+      const confirmation = '.topic-participation-undo';
+      await until(() => p.evaluate(`document.querySelector('${confirmation} [role="status"]')?.textContent ===
+        ${JSON.stringify('Added ' + name)}`), 'the participation receipt names the added person');
+      const display = await p.evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(remove)});
+        return { pill: Boolean(button?.getClientRects().length && !button.closest('[hidden]')),
+          overflow: Boolean(document.querySelector('#participants .topic-header-more')?.getClientRects().length),
+          outlined: window.item643Arrival };
+      })()`);
+      if (display.pill) assert.equal(display.outlined,true,'the visible arrival pill shows its outline');
+      else assert.equal(display.overflow,true,'the participant has a folded roster');
+      await shot(p, `item-643-${tag}-arrival`);
+      await press(p, opener); await until(async () => !await shown(p), 'Done closes after adding');
+      await press(p, `${confirmation} button`);
+      await until(async () => !(await membership()).includes(candidate), 'native Undo removes the added participant');
+      assert.deepEqual(await membership(), before, 'native Undo restores exactly the original membership');
       await p.close();
     });
     await check(`${prefix} item 643 B1 drag endpoints keep picker open ${tag}`, async () => {
