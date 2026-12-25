@@ -103,6 +103,15 @@ async function check(width, look) {
       await creation(shortcut('agent'), 'shortcut');
       await roster.locator('.topic-roster-summary').waitFor({ state: 'hidden' });
       await creation(tile, 'tile');
+      await roster.locator('.topic-roster-disclosure').evaluate(el => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
+      row.chips = await preview.locator('.topic-roster-chip').evaluateAll(buttons => buttons.map(button => {
+        const box = button.getBoundingClientRect(), center = box.y + box.height / 2;
+        const owns = offset => button.contains(document.elementFromPoint(box.x + box.width / 2, center + offset));
+        return { top: box.y, height: box.height, target: getComputedStyle(button, '::after').height,
+          above: owns(-21), below: owns(21) };
+      }));
+      assert.ok(row.chips.every(c => c.height === 26 && c.target === '44px' && c.above && c.below), JSON.stringify(row.chips));
+      await shot('open');
       await press(toggle);
       await settle();
       await press(shortcut('person'));
@@ -120,7 +129,6 @@ async function check(width, look) {
       await focus(picker.locator('input:visible'));
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'hidden' });
-      await preview.evaluate(el => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
       const chip = preview.locator('[data-quick-agent="tile-extra-00"]');
       await chip.waitFor();
       assert.equal(await preview.locator('.topic-roster-chip').count(), 4);
@@ -128,11 +136,10 @@ async function check(width, look) {
       assert.match(await chip.textContent(), /^\+Other agent 00$/);
       assert.equal(await preview.locator('.topic-roster-more').textContent(), 'and 17 more ›');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await shot('open');
       if (!phone) {
         await chip.hover();
         assert.equal(await chip.evaluate(el => getComputedStyle(el).borderTopStyle), 'solid');
-      } else assert.ok((await chip.boundingBox()).height >= 44);
+      }
       const joined = roster.locator('.topic-roster-here [data-roster-actor="tile-extra-00"]:not([data-departing])');
       for (let i = 0; i < 2; i++) {
         await press(chip);
@@ -147,7 +154,7 @@ async function check(width, look) {
       await press(preview.locator('.topic-roster-more'));
       await roster.locator('.topic-roster-outside [data-outside]').nth(20).waitFor();
       await focus(roster.locator('.topic-roster-other'));
-      assert.equal(await preview.isVisible(), false);
+      assert.equal(await preview.locator('.topic-roster-chip').count(), 0);
       assert.deepEqual(row.writes.filter(kind => kind === 'participation.set'), Array(4).fill('participation.set'));
     }
     assert.deepEqual(row.errors, []);
