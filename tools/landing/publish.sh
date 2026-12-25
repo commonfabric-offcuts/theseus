@@ -1,5 +1,5 @@
 #!/bin/bash
-# publish.sh ITEM ATTEMPT_DIR [--verified-group], or ITEM LANDING_FOLDER --judged.
+# publish.sh ITEM ATTEMPT_DIR [--verified-group|--recover-record], or ITEM LANDING_FOLDER --judged.
 # Publishes a live release from its landing's own receipts: the dossier's
 # Evidence paragraph (dossier_evidence.py), the dossier itself, posted once the release record shows the item, the card
 # on the seat's cards page, then the seat's on_live command. land_ordinary.sh runs it once the deploy succeeds; run it
@@ -21,6 +21,9 @@ EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$
 if [ "$MODE" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2
   EVIDENCE+=(--verified-group)
+elif [ "$MODE" = --recover-record ]; then
+  [ "$#" = 3 ] || { echo "STOP: expected ITEM ATTEMPT --recover-record"; exit 2; }
+  EVIDENCE+=(--recover-record)
 elif [ "$MODE" = --judged ]; then
   [ "$(spec "$F" kind)" = judged-first ] || { echo "STOP: the folder must hold a judged landing"; exit 2; }
   EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/dossier-$ITEM.txt")
@@ -64,9 +67,51 @@ for marker in "$F"/publish-*/published-release; do
     break
   fi
 done
-if [ "$PUBLISHED" = no ]; then
-  if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
+# Recovery rechecks the sealed attempt, Core and the serving release even on a
+# retry with a saved request or a completed publication. Neither is authority.
+if [ "$MODE" = --recover-record ]; then
+  if [ "$PUBLISHED" = yes ] && [ ! -f "$POSTS/release-$REL.post.txt" ]; then
+    finish "STOP: a publication marker has no saved request; see $P" 3
+  fi
+elif [ -f "$POSTS/release-$REL.post.txt" ]; then
+  EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt")
+fi
+if [ "$PUBLISHED" = no ] || [ "$MODE" = --recover-record ]; then
   step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
+fi
+# The callback has no operation id. Claim it before invoking it, even if a
+# second recovery is racing this one. Only a complete step receipt for that
+# claim can close the gap between the callback and the publication marker.
+callback_command() {
+  CALLBACK=(bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL")
+}
+callback_receipt() {
+  local prior="$1" file
+  [ -n "$ON_LIVE" ] && [ -f "$POSTS/release-$REL.post.txt" ] &&
+    [ -d "$CLAIM" ] && [ ! -L "$CLAIM" ] && [ ! -L "$prior" ] || return 1
+  for file in "$CLAIM/owner" "$prior"/on-live.{cmd,out,exit}; do
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || return 1
+  done
+  cmp -s "$CLAIM/owner" <(printf '%s\n' "$prior") &&
+    cmp -s "$prior/on-live.cmd" <(printf '%q ' "${CALLBACK[@]}"; printf '\n') &&
+    cmp -s "$prior/on-live.exit" <(printf '0\n')
+}
+RESUME=no
+if [ "$MODE" = --recover-record ] && [ "$PUBLISHED" = no ]; then
+  ON_LIVE=$(cfg on_live) || finish "STOP: cannot read on_live; see $P" 3
+  callback_command
+  CLAIM="$F/recovery-on-live-$REL"
+  for cmd in "$F"/publish-*/on-live.cmd; do
+    [ -e "$cmd" ] || [ -L "$cmd" ] || continue
+    callback_receipt "${cmd%/*}" || finish "STOP: reconcile on_live before retrying; see $cmd" 3
+    RESUME=yes
+    printf '%s\n' "${cmd%/*}" > "$P/on-live-reused" || finish "STOP: cannot record callback reuse; see $P" 3
+  done
+  if [ "$RESUME" = no ] && { [ -e "$CLAIM" ] || [ -L "$CLAIM" ]; }; then
+    finish "STOP: reconcile incomplete on_live claim before retrying; see $CLAIM" 3
+  fi
+fi
+if [ "$PUBLISHED" = no ] && [ "$RESUME" = no ]; then
   step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
   step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
   if [ -n "$EXTRA" ]; then
@@ -75,8 +120,18 @@ if [ "$PUBLISHED" = no ]; then
         finish "NOT PUBLISHED $other: card; see $P" 3
     done
   fi
-  ON_LIVE=$(cfg on_live)
-  if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+  if [ "$MODE" != --recover-record ]; then
+    ON_LIVE=$(cfg on_live)
+    callback_command
+  elif [ -n "$ON_LIVE" ]; then
+    mkdir "$CLAIM" && printf '%s\n' "$P" > "$CLAIM/owner" ||
+      finish "STOP: reconcile on_live claim before retrying; see $CLAIM" 3
+  fi
+  if [ -n "$ON_LIVE" ]; then
+    step "$P" on-live "" "${CALLBACK[@]}" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3
+  fi
+fi
+if [ "$PUBLISHED" = no ]; then
   printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
 fi
 step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||

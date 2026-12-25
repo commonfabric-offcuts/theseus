@@ -68,6 +68,44 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Recover publication after an ordinary record write failed
+
+For a **single ordinary item** whose original deploy verified service and
+then stopped on a retryable `DATABASE_BUSY` from `record-release`, keep the
+failed worker, `STOP.json`, deploy folder and sealed attempt intact. A
+successful replay of the original saved record must already be visible on
+the bound board. Retain the replay command's actual exit, stdout and stderr
+as JSON fields `exit`, `stdout` and `stderr` in
+`RECORD-RELEASE-<release>-RECOVERY.json` beside `SPEC.json`.
+
+After review and authorization, the landing coordinator can run this from
+the approved kit with the original absolute attempt directory.
+
+```sh
+bash tools/landing/publish.sh ITEM ATTEMPT --recover-record
+```
+
+The command verifies the live branch, checkout, served assets and runner
+before posting. It matches the recovered board record to the original
+deployment, train, Audit approval, Node comparison and viewport results.
+A different live release, database step, missing receipt or changed check
+stops publication. Keep the refusal in its new `publish-*` folder for review.
+The command never deploys or writes a release record.
+
+After an interruption, run the same command again. It rechecks the
+evidence before reusing the saved dossier request. To prevent a second
+callback, recovery creates `recovery-on-live-<release>/owner` before calling
+`on_live`. If publication stopped before writing `published-release`, a
+retry checks that owner's command, nonempty output and zero exit. It
+records the receipt's location in `on-live-reused` and resumes at the
+publication marker without repeating any of the three effects.
+
+If the callback result is uncertain, stop and reconcile the effect with
+the callback's destination. Keep the claim and receipts for review. Once
+`published-release` exists, recovery skips posting, card updates and the
+callback. Confirm `RELEASE-VERIFICATION.json` and
+`postpublication-complete` for that release before opening another landing.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool
