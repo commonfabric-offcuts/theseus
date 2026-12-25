@@ -44,7 +44,8 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.saved(), [])
 
     def test_post_attaches_an_image_inline_and_a_file_as_a_named_download(self):
-        code, out, err = self.run_cli("post", "t1", "--attach", self.png, "--attach", self.notes, "Screenshot and the log")
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "Separate visual evidence",
+                                      "--attach", self.png, "--attach", self.notes, "Screenshot and the log")
         self.assertEqual((code, err), (0, ""))
         message = self.latest()[0]
         image, log = self.stored(message)
@@ -57,14 +58,15 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.sql("SELECT actor_id,state FROM media_intents WHERE id IN (?,?) ORDER BY name", (image["id"], log["id"])),
                          [("agent-a", "ready"), ("agent-a", "ready")])
         self.assertEqual(out, "attached screen.png (image/png, %s, inline) as %s\nattached results.log (text/plain, %s) as %s\n"
-                              "posted %s in t1 (1 deliveries queued)\n" % (cli._size(len(PNG)), image["id"], cli._size(len(NOTES)), log["id"], message))
+                              "posted %s in t1 (1 deliveries queued)\n" % (cli._size(len(PNG)), image["id"], cli._size(len(NOTES)), log["id"], message)
+                         + self.root_post_guidance(out, message))
         # The outbox holds what `retry` can finish: the post. The uploads only prepare it, so
         # they are not there for an agent to retry in its place.
         kinds = sorted(json.loads((self.outbox() / name).read_text())["command"]["kind"] for name in self.saved() if name.endswith(".request.json"))
         self.assertEqual(kinds, ["message.post"])
 
     def test_a_post_of_attachments_alone_and_a_start_with_one(self):
-        code, out, err = self.run_cli("post", "t1", "--attach", self.png, "")
+        code, out, err = self.run_cli("post", "t1", "--divergence-reason", "New screenshot", "--attach", self.png, "")
         self.assertEqual((code, err), (0, ""))
         message, body = self.latest()[0], self.latest()[3]
         self.assertEqual((body, [item["name"] for item in self.stored(message)]), ("", ["screen.png"]))
@@ -94,7 +96,8 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         unnamed = self.file("screenshot", PNG)
         fake = self.file("not-really.png", b"plain words, not a picture")
         markdown = self.file("report.md", b"# Report\n")
-        self.assertEqual(self.run_cli("post", "t1", "--attach", unnamed, "--attach", fake, "--attach", markdown, "Three")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "Separate upload",
+                                      "--attach", unnamed, "--attach", fake, "--attach", markdown, "Three")[0], 0)
         found = [(item["name"], item["content_type"], item["inline"]) for item in self.stored(self.latest()[0])]
         self.assertEqual(found, [("screenshot", "image/png", True), ("not-really.png", "application/octet-stream", False),
                                  ("report.md", "text/markdown", False)])
@@ -160,8 +163,8 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
             self.assertIn("--operation", answer["error"]["message"])
             self.nothing_sent(before)
         # Each alone still sends.
-        self.assertEqual(self.run_cli("post", "t1", "--operation", "fix-units-abc", "Words")[0], 0)
-        self.assertEqual(self.run_cli("post", "t1", "--attach", self.png, "Screenshot")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "Separate upload", "--operation", "fix-units-abc", "Words")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "Separate upload", "--attach", self.png, "Screenshot")[0], 0)
 
     def test_a_revision_counts_what_the_page_already_carries(self):
         page = self.file("page.md", b"Results")
@@ -251,7 +254,7 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(written(), before)
         # Run again, the command does what it says, once.
         before = written()[0][0]
-        self.assertEqual(self.run_cli("post", "t1", "--attach", self.png, "Posted at last")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "Separate upload", "--attach", self.png, "Posted at last")[0], 0)
         self.assertEqual(written()[0][0], before + 1)
         self.assertEqual(self.latest()[3], "Posted at last")
 
