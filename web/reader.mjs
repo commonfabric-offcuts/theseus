@@ -1767,7 +1767,7 @@ export class Reader {
   }
 
   async send(stay) {
-    if (this.callbacks.sendPaused?.()) return;
+    if (this.callbacks.sendPaused?.(this.$('reader-notice'))) return;
     this.input?.mentions?.close();
     if (this.sessions?.reply?.peopleSignedOut || waitingImageSend(this)) return;
     if (!this.admits(this.sessions?.reply)) { if (this.writes(this.sessions?.reply)) this.notice(STEP_WAITS); return; }

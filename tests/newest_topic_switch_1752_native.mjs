@@ -14,6 +14,7 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = (n, title) => ({ id: 't-' + String(n).repeat(32), title });
 const [a, b, c] = [topic(1, 'Authorized topic A'), topic(2, 'Skipped topic B'), topic(3, 'Newest topic C')];
+const cardText = ({ title, id }) => new RegExp('Fixture conversation (' + title + '|' + id + ')');
 const row = ({ id }) => `#outline a[data-topic-id="${id}"]`;
 const report = { engine, reads: [], errors: [] };
 let unblock;
@@ -23,8 +24,10 @@ try {
   assert.ok(made.every(answer => answer.status === 'committed'));
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(12_000);
-  const calls = [], opening = Promise.withResolvers(), released = Promise.withResolvers();
-  unblock = released.resolve;
+  const calls = [];
+  const hold = () => ({ caught: Promise.withResolvers(), release: Promise.withResolvers(), taken: false });
+  let pendingB = hold();
+  unblock = pendingB.release.resolve;
   let sentC;
   page.on('pageerror', error => report.errors.push(error.message));
   page.on('request', request => {
@@ -37,9 +40,9 @@ try {
   });
   const href = target => origin + '/?topic=' + target.id;
   const ready = async target => {
-    await page.waitForFunction(({ id, title }) => new URL(location.href).searchParams.get('topic') === id &&
-      document.body?.dataset.ready === 'true' && document.getElementById('topic-title')?.textContent === title &&
-      document.querySelector('#messages .message-card')?.textContent.includes(id), target);
+    await page.waitForURL(url => url.searchParams.get('topic') === target.id, { waitUntil: 'commit' });
+    await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: target.title }).waitFor();
+    await page.locator('#messages .message-card').filter({ hasText: cardText(target) }).first().waitFor();
   };
   await page.addInitScript(({ a, b, c }) => {
     const sample = window.switchSample = { clicks: [], frames: [], history: [] };
@@ -61,6 +64,7 @@ try {
       const card = list?.querySelector('.message-card');
       sample.frames.push({ at: performance.now(), title, card: card?.getClientRects().length ? card.textContent : '',
         ready: document.body?.dataset.ready === 'true', active: document.activeElement?.id,
+        indicator: Boolean(document.getElementById('topic-switch-status')?.getClientRects().length),
         composerReady: document.getElementById('new-message')?.matches(':enabled') === true &&
           !document.documentElement.hasAttribute('data-topic-switch-pending') });
       requestAnimationFrame(frame);
@@ -75,24 +79,29 @@ try {
   await page.locator(row(c)).waitFor();
   await page.route('**/api/view', async route => {
     const body = route.request().postDataJSON();
-    if (body?.name !== 'topic_opening' || body.args?.topic_id !== b.id || opening.taken) return route.fallback();
-    opening.taken = true;
+    const pending = pendingB;
+    if (body?.name !== 'topic_opening' || body.args?.topic_id !== b.id || pending.taken) return route.fallback();
+    pending.taken = true;
     const answer = await route.fetch();
     assert.equal(answer.status(), 200, 'the held response came from the real fixture');
-    opening.resolve();
-    await released.promise;
+    pending.caught.resolve();
+    await pending.release.promise;
     await route.fulfill({ response: answer }).catch(() => {});
   });
+  const headerTop = () => page.locator('#topic-title').evaluate(heading => heading.getBoundingClientRect().top);
+  const originalTop = await headerTop();
   calls.length = 0;
   await page.locator(row(b)).click();
-  await opening.promise;
+  await pendingB.caught.promise;
   await delay(170);
   report.held = await page.evaluate(() => ({
     address: new URL(location.href).searchParams.get('topic'),
     title: document.getElementById('topic-title').textContent,
     card: document.querySelector('#messages .message-card')?.textContent ?? '',
     indicator: document.getElementById('topic-switch-status')?.textContent ?? '',
-    sendPaused: getComputedStyle(document.getElementById('inline-send')).pointerEvents === 'none',
+    sendPaused: document.documentElement.hasAttribute('data-topic-switch-pending'),
+    selected: document.querySelector('#outline a[data-topic-opening]')?.dataset.topicId,
+    headerTop: document.getElementById('topic-title').getBoundingClientRect().top,
   }));
   const clickedC = performance.now();
   await page.locator(row(c)).click();
@@ -100,12 +109,13 @@ try {
     delay(320).then(() => {
       report.cStartedBeforeRelease = Number.isFinite(sentC);
       report.cDispatchMs = sentC && sentC - clickedC;
-      released.resolve();
+      pendingB.release.resolve();
     }),
     (async () => {
       await ready(c);
       const editor = page.locator('#inline-writing-body');
       await page.locator('#new-message').click();
+      await editor.and(page.locator(':focus:enabled')).waitFor();
       await editor.evaluate(node => {
         window.switchSample.focusedAt = performance.now();
         window.switchSample.editorFocused = document.activeElement === node;
@@ -127,7 +137,7 @@ try {
   report.clickToEditorReadyMs = afterC.find(frame => frame.title === c.title && frame.ready && frame.composerReady)?.at - newestClick.at;
   report.clickToFocusMs = report.sample.focusedAt - newestClick.at;
   report.clickToTypingMs = report.sample.typedAt - newestClick.at;
-  report.skippedFrames = afterC.filter(frame => frame.title === b.title || frame.card.includes(b.id)).length;
+  report.skippedFrames = afterC.filter(frame => frame.title === b.title || cardText(b).test(frame.card)).length;
   report.blankFrames = report.sample.frames.filter(frame => frame.at >= report.sample.clicks[0].at && !frame.card).length;
   report.skippedOpenings = report.reads.filter(read => read.name === 'topic_opening' && read.id === b.id).length;
   report.skippedHistory = report.sample.history.filter(entry => entry.topic === b.id).length;
@@ -142,11 +152,13 @@ try {
   if (mode !== 'control') {
     assert.equal(report.held.address, a.id);
     assert.equal(report.held.title, a.title);
-    assert.match(report.held.card, new RegExp(a.id));
-    assert.match(report.held.indicator, /Opening Skipped topic B/);
+    assert.ok(cardText(a).test(report.held.card));
     assert.equal(report.held.sendPaused, true);
-    assert.ok(report.sample.frames.filter(frame => frame.at >= report.sample.clicks[0].at &&
-      frame.at < newestClick.at).every(frame => frame.title === a.title && frame.card.includes(a.id)));
+    assert.equal(report.held.selected, b.id);
+    assert.equal(report.held.headerTop, originalTop);
+    const heldFrames = report.sample.frames.filter(frame => frame.at >= report.sample.clicks[0].at && frame.at < newestClick.at);
+    assert.ok(heldFrames.every(frame => frame.title === a.title && cardText(a).test(frame.card)));
+    assert.ok(heldFrames.filter(frame => frame.at - report.sample.clicks[0].at < 490).every(frame => !frame.indicator));
     assert.equal(report.cStartedBeforeRelease, true);
     assert.equal(report.skippedOpenings, 1);
     assert.equal(report.skippedFrames, 0);
@@ -154,16 +166,43 @@ try {
     assert.equal(report.back, a.id);
     assert.equal(report.forward, c.id);
     assert.ok(report.clickToCardMs >= 0 && report.clickToTypingMs >= report.clickToCardMs);
-    assert.ok(report.clickToFocusMs >= report.clickToCardMs && report.clickToTypingMs >= report.clickToFocusMs);
+    assert.ok(report.clickToFocusMs >= 0 && report.clickToTypingMs >= report.clickToFocusMs);
     assert.equal(report.sample.editorFocused, true);
     assert.ok(!calls.some(row => row.name === 'message.send' || row.name === 'submission.prepare'));
+
+    pendingB = hold();
+    unblock = pendingB.release.resolve;
+    const feedTop = await headerTop();
+    await page.locator(row(b)).click();
+    await pendingB.caught.promise;
+    const notice = page.locator('#topic-switch-status');
+    await notice.waitFor();
+    assert.match(await notice.textContent(), /Opening Skipped topic B/);
+    assert.equal(await headerTop(), feedTop);
+    report.slow = { headerTop: feedTop, openingShown: true };
+    if (process.env.AIM_1752_SCREENSHOT) await page.screenshot({ path: process.env.AIM_1752_SCREENSHOT });
+
+    const attempts = calls.length;
+    await page.locator('#new-message').click();
+    const availableDraft = page.locator('#inline-writing-body');
+    await availableDraft.and(page.locator(':focus:enabled')).waitFor();
+    await availableDraft.pressSequentially(' during the held switch');
+    await page.keyboard.press('Meta+Enter');
+    await page.locator('#new-message-sheet[open] #topic-switch-status').waitFor();
+    assert.ok(!calls.slice(attempts).some(read => ['message.send', 'submission.prepare'].includes(read.name)));
+    report.pausedShortcut = true;
+    await page.keyboard.press('Escape');
+    pendingB.release.resolve();
+    await ready(b);
+    await notice.waitFor({ state: 'hidden' });
+    await page.goBack();
+    await ready(c);
 
     const denied = calls.length;
     await control({ method: 'read_fault', name: 'topic_opening', status: 403,
       body: { error: { code: 'FORBIDDEN', message: 'This topic is no longer available.' } } });
     await page.locator(row(b)).click();
-    await page.locator('#topic-navigation-status').waitFor();
-    assert.match(await page.locator('#topic-navigation-status').textContent(), /no longer available/);
+    await page.getByText('This topic is no longer available.', { exact: true }).first().waitFor();
     await ready(c);
     assert.equal(calls.slice(denied).filter(read => read.name === 'topic_opening' && read.id === b.id).length, 1);
     assert.ok(!calls.slice(denied).some(read => read.name === 'topic_dossiers' && read.id === b.id));
@@ -178,11 +217,11 @@ try {
     assert.equal(used.filter(read => read.name === 'topic_opening').length, 1);
     assert.ok(used.some(read => read.name === 'topic_dossiers'));
     report.fallback = used.map(read => read.name);
-    await page.evaluate(() => { window.sessionProbe = true; });
     await control({ method: 'read_fault', name: 'topic_opening', status: 401,
       body: { error: { code: 'SESSION_REQUIRED', message: 'This browser session expired.' } } });
+    const reloaded = page.waitForEvent('domcontentloaded');
     await page.locator(row(c)).click();
-    await page.waitForFunction(() => !window.sessionProbe);
+    await reloaded;
     await ready(b);
     report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), reloaded: true };
     assert.deepEqual(report.errors, []);

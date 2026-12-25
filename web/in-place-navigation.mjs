@@ -622,22 +622,42 @@ export class Shell {
   get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || this.deferredNavigation || (!this.handles && Boolean(this.page))); }
   showOpening(way) {
     const line = this.doc.getElementById('topic-switch-status');
-    if (!line) return () => {};
+    const host = line?.parentNode, after = line?.nextSibling;
+    const root = this.doc.documentElement;
     const title = way.title && way.title !== way.target.id && way.title !== way.target.kind ? way.title : null;
-    line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
-    line.hidden = false;
-    this.openingNotice = line;
-    // Typing can still change the departure guard's decision. Only suspend
-    // sending while the selected destination and displayed editor differ.
-    this.doc.documentElement.setAttribute('data-topic-switch-pending', '');
+    const rows = [...(this.doc.getElementById('outline')?.querySelectorAll('a[data-topic-id]') ?? [])]
+      .filter(row => row.dataset.topicId === way.target.id);
+    // The selected row responds right away. The page and its current-topic
+    // semantics keep belonging to the authorized source until admission.
+    for (const row of rows) row.setAttribute('data-topic-opening', '');
+    root.setAttribute('data-topic-switch-pending', '');
+    const opening = this.openingNotice = { line, shown: false, show: near => {
+      opening.shown = true;
+      if (!line) return;
+      const dialog = near?.closest('dialog[open]');
+      if (dialog) near.before(line);
+      line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
+      line.hidden = Boolean(this.waitingToOpen);
+    } };
+    const slow = setTimeout(opening.show, 500);
     return () => {
-      line.hidden = true;
-      line.textContent = '';
-      if (this.openingNotice === line) {
-        this.doc.documentElement.removeAttribute('data-topic-switch-pending');
+      clearTimeout(slow);
+      for (const row of rows) row.removeAttribute('data-topic-opening');
+      if (line) {
+        line.hidden = true;
+        line.textContent = '';
+        if (host && line.parentNode !== host) host.insertBefore(line, after?.parentNode === host ? after : null);
+      }
+      if (this.openingNotice === opening) {
+        root.removeAttribute('data-topic-switch-pending');
         this.openingNotice = null;
       }
     };
+  }
+  pausesSend(near) {
+    if (!this.openingNotice) return false;
+    this.openingNotice.show(near);
+    return true;
   }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
@@ -866,7 +886,8 @@ export class Shell {
     const status = this.doc?.getElementById?.('topic-reconnecting');
     if (!status) return;
     this.waitingToOpen = waiting;
-    if (this.openingNotice) this.openingNotice.hidden = waiting;
+    const opening = this.openingNotice;
+    if (opening?.line) opening.line.hidden = waiting || !opening.shown;
     const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
     // Keep the first-load line until the page can present its own warning.
     if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {

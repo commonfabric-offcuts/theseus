@@ -719,8 +719,10 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    before it is made. The shell's existing registered writing guards also hold
    this move, including Notebook device writes on pages without an editor registry.
 2. On a matching build, an ordinary topic switch checks its combined opening
-   before replacing the current page. The current page stays readable with an
-   Opening notice. Sending is paused until the selected topic owns its editor.
+   before replacing the current page. The rail highlights the selected topic
+   while the authorized page stays readable. After half a second, an Opening
+   notice appears over the feed without moving it. Sending stays paused until
+   the selected topic owns its editor. A send attempt reveals the notice at once.
    A newer choice cancels the older opening and takes its own guard. An
    unavailable combined view takes the separate-read path for the current
    choice. An access refusal stays on the authorized page.

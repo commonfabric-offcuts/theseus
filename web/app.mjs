@@ -12437,7 +12437,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
-    sendPaused: () => Boolean(shell.openingNotice),
+    sendPaused: near => shell.pausesSend(near),
     paintReceipt: (body, source) => paintDataSubjectLinks(body, source, { inReader: true }),
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
@@ -14374,7 +14374,7 @@ function addressPrivateWriting(editor) {
 }
 function topicWritingCallbacks() {
   return {
-    sendPaused: () => Boolean(shell.openingNotice),
+    sendPaused: near => shell.pausesSend(near),
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
