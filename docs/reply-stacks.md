@@ -857,10 +857,14 @@ their acts.
   closed Record sits below the whole replies and previews the newest entry
   still hidden. When all entries show, only the Record label is needed.
   A newer reply replaces the previous latest if that previous reply was
-  already read and not starred. The reader's starred replies remain visible
-  in their chronological places in latest plus unread, including after a
-  reload; once the star is off, an older read reply hides again at the next
-  change of the stack's state, on coming back, or after a reload.
+  already read and not starred. A closed dossier, including a quiet header,
+  shows the reader's starred replies whole after unread and waiting cards,
+  oldest first. A reply in both groups shows once with the active cards.
+  On opening, each star shows in its place and the earlier replies line
+  counts only hidden messages. For stars outside the loaded page, Web reads
+  the named messages without opening the rest of history or advancing that
+  page's cursor. Once the star is off, an older read reply hides again at
+  the next change of the stack's state, on coming back, or after a reload.
   This uses that reader's existing acts, never another reader's stars.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
