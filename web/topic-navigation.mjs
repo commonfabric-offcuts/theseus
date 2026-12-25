@@ -451,8 +451,19 @@ export async function reread(pages, read, pageMax = PAGE) {
   takePages(pages, fresh);
 }
 
-// The departure guard. A move waits for a send under way and for writing and
-// images not yet safe on this device or in Theseus. A reply in doubt holds
+// Back may restore the card along with its save receipts. Only a confirmed
+// save of this editor's draft can be treated as history when leaving again.
+function confirmedCardSave(editor, { ticket, envelope, receipt, detached, error, dispatched }) {
+  const result = receipt?.result, draft = editor.draft;
+  return !detached && !error && dispatched === true && ticket?.key === editor.key && ticket.operationId &&
+    envelope?.kind === 'draft.save' && envelope.operation_id === ticket.operationId &&
+    editor.matches(receipt, ticket.operationId, 'draft.save') && receipt.status === 'committed' &&
+    result?.draft_id === draft.id && result.generation === draft.generation &&
+    Number.isSafeInteger(result.draft_revision) && result.draft_revision > 0 && result.draft_revision <= draft.revision;
+}
+
+// A topic switch can take a locally durable editor and its send identities
+// back up on return. Other routes still require a confirmed private save. A reply in doubt holds
 // nothing (docs/replies-in-doubt.md, item 547): it is kept, in Core and on this
 // device, and its Review button is there when the reader comes back.
 // Back can restore a saved card reply while confirmation is pending. It
@@ -464,7 +475,7 @@ function recoveredCard({ editor, attempts }) {
     equalWritingValue(writingValue(saved), writingValue(draft));
   return editor.context.sourceRef?.kind === 'message' && editor.context.kind === 'reply' &&
     editor.localVersion === 0 && !editor.dirty && (matchesSaved || !holdsWriting(draft)) &&
-    !editor.submissions.length && !attempts?.length &&
+    !editor.submissions.length && (!attempts?.length || matchesSaved && attempts.every(entry => confirmedCardSave(editor, entry))) &&
     !editor.unavailable && !editor.conflict && !editor.authorityRecovery && !editor.journalError &&
     !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
 }
@@ -502,8 +513,11 @@ export class TopicNavigation {
       const moved = navigate(() => request === this.serial && !writing()?.hasUnprotectedWriting && !this.sending?.());
       return noteOpening?.confirm ? (await moved) !== false : true;
     }
+    const local = this.current.kind === 'topic' && destination.kind === 'topic' &&
+      typeof registry.journal?.keepForTopicSwitch === 'function';
     const inline = registry.inline, current = registry.current;
     const snapshots = [...registry.sessions.values()].map(owner => ({ owner, editor: owner.editor, version: owner.editor.localVersion,
+      savedCard: local && owner.attempts?.length && recoveredCard(owner),
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
     const originalOwners = new Set(snapshots.map(snapshot => snapshot.owner));
@@ -511,18 +525,28 @@ export class TopicNavigation {
       (registry.sessions.size === snapshots.length || noteOpening?.confirm &&
         [...registry.sessions.values()].every(owner => originalOwners.has(owner) || recoveredCard(owner))) &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
-        JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
+        (!s.savedCard || recoveredCard(s.owner)) && JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
+    // An act still validating a correction has no frozen submission yet.
+    // Only a send kept with its original topic and operation IDs can move.
+    const protectedSends = () => local && snapshots.every(({ owner, editor }) =>
+      [...owner.sends.keys()].every(id => editor.submissions.some(item =>
+        item.id === id && !item.detached && item.topicId === editor.context.topicId &&
+        item.prepareOperationId && item.sendOperationId)));
     const sendGuard = () => {
-      if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
+      if ((registry.hasInFlightSend && !protectedSends()) || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
     };
     const imagesAttached = () => writingImagesAttached(editors);
+    const localFailure = cause => Error('Keep this page open because some writing or image bytes could not be saved on this device. Free space and try again.', { cause });
     try {
       sendGuard();
       if (!imagesAttached()) throw Error('Stayed here: finish, retry, or remove the selected image before changing topics.');
-      const results = await Promise.allSettled(snapshots.map(s => s.needsSave ? registry.flush(s.editor) : null));
+      const saves = Promise.allSettled(snapshots.map(s => s.needsSave ? registry.flush(s.editor, { switching: local }) : null));
+      // A pending save or send already has its own journaled operation.
+      // Keep the current text and image bytes outside that network queue.
+      const results = local ? null : await saves;
       if (request !== this.serial) return false;
       if (!same()) throw Error('Writing changed while saving. Stayed here; choose the topic again when ready.');
-      for (let n = 0; n < snapshots.length; ++n) {
+      for (let n = 0; results && n < snapshots.length; ++n) {
         const { editor, needsSave, version } = snapshots[n], result = results[n];
         if (result.status === 'rejected' || needsSave && (editor.unavailable || editor.authorityRecovery || editor.conflict ||
             editor.dirty || editor.ackVersion < version || result.value && (result.value.recorded !== true || result.value.status !== 'committed'))) {
@@ -530,17 +554,29 @@ export class TopicNavigation {
           throw Error('Your writing is not confirmed saved to Theseus. Stayed here; check the saved-writing status and retry the topic when it is saved.', { cause: result.reason });
         }
       }
-      await registry.keepEditorsLocal(editors);
+      // Rewriting a restored save takes a storage transaction before the
+      // destination can start reading. Keep checking that card in same().
+      try { await registry.keepEditorsLocal(snapshots.filter(s => !s.savedCard).map(s => s.editor)); }
+      catch (cause) { throw localFailure(cause); }
+      if (request !== this.serial) return false;
+      if (local && snapshots.some(s => s.needsSave || s.editor.submissions.some(item =>
+          !item.detached && item.status !== 'confirmed'))) {
+        try { registry.journal.keepForTopicSwitch(); }
+        catch (cause) { throw Error('Keep this topic open. Allow storage for this site, then try switching again.', { cause }); }
+      }
       // The guard's last look: false once a newer choice has taken this one's place; it throws why the page stays
       // when what it cleared has changed. The move asks it again where it is made, since the person may write on
       // while a move waits (in-place-navigation.mjs reads the build the server serves first).
       const still = () => {
         if (request !== this.serial) return false;
         sendGuard();
-        if (!same() || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
+        const blocked = local ? registry.hasUnprotectedLocalWriting || editors.some(editor =>
+          editor.dirty && (editor.unavailable || editor.conflict || editor.authorityRecovery)) : registry.hasUnprotectedWriting;
+        if (!same() || !imagesAttached() || blocked) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
         return true;
       };
       if (!still()) return false;
+      if (local) registry.localDeparture = still;
       if (noteOpening?.confirm) return (await navigate(still)) !== false;
       navigate(still); return true;
     } catch (error) {
@@ -549,7 +585,7 @@ export class TopicNavigation {
       if (request !== this.serial) return false;
       // What failed is keeping them on this device, which reaching Theseus does not mend.
       const unkept = kept.find(r => r.status === 'rejected');
-      if (unkept) throw Error('Keep this page open: some writing or image bytes could not be saved on this device.', { cause: unkept.reason });
+      if (unkept) throw localFailure(unkept.reason);
       throw error;
     }
   }
