@@ -98,8 +98,8 @@ class PeopleLiveCase(unittest.TestCase):
         read, other = self.line(first), self.line(second)
         self.assertEqual(read['seq'], other['seq'])
         content = opening['browser_versions']['content']
-        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq']})
-        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0})
+        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq'], 'for_you': content})
+        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0, 'for_you': content})
 
     def test_sign_out_revocation_and_switch_off_close_only_the_affected_session(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)

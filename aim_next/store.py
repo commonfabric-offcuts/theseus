@@ -599,6 +599,35 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     self._publish_wiki_done_offer(offer)
         return receipt
 
+    @staticmethod
+    def _for_you_unchanged(db, envelope, actor_kind, affected, since):
+        # Keep the broader content stamp for the inbox, unread counts and
+        # badges. Only positively classified writes can reuse For you.
+        kind, args = envelope["kind"], envelope["args"]
+        if kind in ("draft.save", "submission.prepare", "opening.save", "opening.discard",
+                    "message.mark", "message.star", "image.star", "memory.star", "memory.read"):
+            return True
+        if kind == "delivery.ack" and actor_kind == "agent":
+            # Releasing held deliveries or settling a linked reply wait
+            # can affect another reader. Only skip a routine acknowledgment.
+            return (all(item["kind"] == "delivery" for item in affected)
+                    and db.execute("SELECT 1 FROM changes WHERE seq>? AND NOT "
+                                   "(resource_kind='delivery' AND resource_id=? AND version=2) LIMIT 1",
+                                   (since, envelope["target"]["delivery_id"])).fetchone() is None)
+        if (kind == "message.post" and args.get("intent") == "tell"
+                and not args.get("reply_to") and not args.get("whisper")
+                and not (set(args) - {"body", "intent", "addressees", "reply_to", "divergence_reason"})):
+            # A new Tell can be unread but cannot be an Answer. Its optional
+            # first cover only explains the new subject and has no waits.
+            # Any other change in this transaction requires a fresh read.
+            message = next((item["id"] for item in affected if item["kind"] == "message"), None)
+            return db.execute(
+                "SELECT 1 FROM changes c WHERE c.seq>? AND c.resource_kind NOT IN ('topic','delivery') "
+                "AND NOT (c.resource_kind='acts' AND EXISTS (SELECT 1 FROM message_acts a "
+                "WHERE a.id=c.version AND a.kind='cover' AND a.message_id=? AND a.revision=1)) LIMIT 1",
+                (since, message)).fetchone() is None
+        return False
+
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
         # Media streaming uses a short preflight and this same receipt path
         # for its final metadata write. Neither adapter owns another journal.
@@ -719,7 +748,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 opening_sample = kinds == {"topic_open"}
                 completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
             # Team follows even commits that leave the feed's content version alone.
-            self._health_commit(db, now, always=not completion_sample,
+            for_you_unchanged = (receipt["status"] == "committed" and writer is None and effect is None
+                                 and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
+            self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
                                 content_unchanged=opening_sample or completion_sample, read_through=reading)
             db.commit()
             hold.released()

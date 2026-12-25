@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // Item 548: a reply in doubt set aside (docs/replies-in-doubt.md). A reply
@@ -35,10 +36,10 @@ export async function setAsideChecks({ check, page, until, control, view, facts,
     let replyTo = null, source = { kind: 'topic', id: here };
     if (extra.addressees) {
       // The agent the reply names writes in the topic first, as one of it.
-      await control({ method: 'agent_message', operation_id: `${here}-agent`, topic_id: here, sender: extra.addressees[0], join: true, whole_topic: true, body: `The agent in ${shape} ${n}` });
+      await seedMessage(control, { method: 'agent_message', operation_id: `${here}-agent`, topic_id: here, sender: extra.addressees[0], join: true, whole_topic: true, body: `The agent in ${shape} ${n}` });
     }
     if (!shape.startsWith('composer')) {
-      const incoming = await control({ method: 'agent_message', operation_id: `${here}-incoming`, topic_id: here, member: true, body: `Incoming for ${shape} ${n}` });
+      const incoming = await seedMessage(control, { method: 'agent_message', operation_id: `${here}-incoming`, topic_id: here, member: true, body: `Incoming for ${shape} ${n}` });
       replyTo = incoming.result.message_id; source = { kind: 'message', id: replyTo };
     }
     const image = shape === 'attachment' || shape === 'composer-image';
