@@ -1262,8 +1262,7 @@ class ActedThenClosedCase(HostCase):
         runner.event("host_dispatch", outcome="handed", mode="start")
         self.serial += 1
         receipt = self.store.command(AGENT, {"v": 1, "instance_id": INSTANCE, "operation_id": "op-agent-%d" % self.serial,
-                                             "kind": "message.post", "target": {"topic_id": "t1"},
-                                             "args": {"body": "On it", "divergence_reason": "Independent work during outage"},
+                                             "kind": "message.post", "target": {"topic_id": "t1"}, "args": {"body": "On it"},
                                              "expected": {"authority": dict(self.pin)}})
         self.assertEqual(receipt["status"], "committed", receipt)
         for number in range(FAILING_AFTER):

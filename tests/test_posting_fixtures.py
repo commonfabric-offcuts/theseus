@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Public posting inputs shared by tests of pieces and waiting questions."""
 
 
