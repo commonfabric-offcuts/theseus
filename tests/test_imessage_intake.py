@@ -145,7 +145,7 @@ class IntakeCase(IntakeFixture):
         self.assertNotIn("imessage_sender", delivery["message"])
 
     def test_bound_agent_guidance_only_on_generated_wake(self):
-        self.sql("UPDATE actors SET name='Morgan' WHERE id='owner'")
+        self.sql("UPDATE actors SET name=? WHERE id='owner'", ("  Morgan-Jane   O'Neil Jr.  ",))
         self.ready()
         self.committed(self.command("message.post", {"body": GUID, "addressees": [ASSISTANT], "whisper": True},
                                     target={"topic_id": "t1"}))
@@ -157,13 +157,20 @@ class IntakeCase(IntakeFixture):
         self.assertEqual(cli.main(["--profile", str(self.profile(ASSISTANT)), "read", "t1"],
                                   stdout=out, stderr=err, stdin=io.BytesIO()), 0, err.getvalue())
         for output in (notice, out.getvalue()):
-            self.assertEqual(output.count("Morgan texted you (" + GUID + ")"), 1)
+            self.assertEqual(output.count("Morgan-Jane O'Neil Jr. texted you (" + GUID + ")"), 1)
             self.assertIn("reply " + GUID + " --status", output)
             self.assertIn("as many as the request needs", output)
-            self.assertIn("until Morgan asks in their own words", output)
+            self.assertIn("until Morgan-Jane O'Neil Jr. asks in their own words", output)
             self.assertIn("Never post the text anywhere or reply to the relay", output)
             for private in (TEXT, ADDRESS, "Never change a schedule", "320 characters", "review tool"):
                 self.assertNotIn(private, output)
+
+    def test_display_name_keeps_plain_names_and_excludes_unsafe_instructions(self):
+        self.assertEqual(imessage_reply._display("Alice Smith"), "Alice Smith")
+        self.assertEqual(imessage_reply._display("María O’Neill"), "María O’Neill")
+        for name in ("", "   ", "A" * 65, "Alice\nSmith", "Alice\tSmith", "Alice \"Smith\"", "Alice `reply`",
+                     ADDRESS, "+15550100101", "---", "Alice\u202eSmith"):
+            self.assertEqual(imessage_reply._display(name), "The enrolled person")
 
     def test_restart_reverse_guid_lost_receipt_and_distinct_replies(self):
         self.bind_replies()
@@ -280,6 +287,65 @@ class IntakeCase(IntakeFixture):
             with self.assertRaises(Refusal):
                 self.assistant.fetch(GUID)
             self.reply_tool("quarantined", error=refused)
+
+    def test_consent_loss_after_reservation_before_publication_releases_slot(self):
+        from tools import imessage_spool as wire
+        self.ready()
+        original = wire.unpack
+
+        def expire_during_preparation(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.put(self.status, dict(self.lease, expires_ms=_now_ms() - 1))
+            return result
+
+        with patch("tools.imessage_send_mcp.publish", side_effect=AssertionError):
+            with patch.object(Spool, "generation", side_effect=[5, 5, Refusal("FORBIDDEN", "paused")]):
+                self.reply_tool("Answer", error="Private reply unavailable")
+            self.assertEqual(self.reply_tool("", "--status"), {"messages": []})
+            with patch.object(wire, "unpack", side_effect=expire_during_preparation):
+                self.reply_tool("Answer", error="Private reply unavailable")
+            self.assertEqual(self.reply_tool("", "--status"), {"messages": []})
+        self.assertEqual(self.sql("SELECT key FROM metadata WHERE key LIKE 'imessage-send:%'"), [])
+        self.put(self.status, dict(self.lease, generation=6))
+        with patch("tools.imessage_send_mcp.send_imessage", return_value="sent") as send:
+            self.reply_tool("Answer")
+            self.assertEqual(send.call_args.args[0]["id"], "reply." + GUID + ".1")
+
+    def test_consent_cleanup_preserves_a_later_concurrent_reservation(self):
+        self.ready()
+
+        def overlap(request, *, before_publish, **kwargs):
+            imessage_reply.reply(self.intake(ASSISTANT), GUID, "Other", [], Mock(return_value="sent"))
+            self.put(self.status, dict(self.lease, enabled=False))
+            before_publish()
+            self.fail("Paused publication")
+
+        with self.assertRaises(Refusal):
+            imessage_reply.reply(self.assistant, GUID, "Answer", [], overlap)
+        self.put(self.status, self.lease)
+        result = self.reply_tool("", "--status")
+        self.assertEqual([(m["n"], m["status"]) for m in result["messages"]], [(2, "sent")])
+        self.assertNotIn("ask", result)
+        with patch("tools.imessage_send_mcp.send_imessage", return_value="sent"):
+            self.reply_tool("Other", error="REPLY_ALREADY_RECORDED")
+            self.assertEqual(self.reply_tool("Answer")["messages"][0]["n"], 3)
+
+    def test_consent_cleanup_never_releases_after_publish_is_entered(self):
+        self.ready()
+        with patch("tools.imessage_send_mcp.publish", side_effect=Refusal("FORBIDDEN", "after entry")) as publish:
+            self.reply_tool("Answer", error="Private reply unavailable")
+            self.reply_tool("Answer", error="REPLY_ALREADY_RECORDED")
+            self.assertTrue(self.reply_tool("", "--status", code=1)["messages"][0]["uncertain"])
+            publish.assert_called_once()
+
+    def test_refused_receipt_is_conclusive(self):
+        self.ready()
+        with patch("tools.imessage_send_mcp.send_imessage", return_value="refused"):
+            self.reply_tool("Answer", code=1)
+            result = self.reply_tool("", "--status", code=1)
+        self.assertNotIn("ask", result)
+        self.assertFalse(result["messages"][0]["uncertain"])
+        self.assertIn("refused", result["messages"][0]["after_check"])
 
     def test_send_reservation_survives_interruption_and_concurrent_retries(self):
         self.ready()

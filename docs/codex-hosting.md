@@ -469,8 +469,10 @@ answer in as many messages as needed. Use nonblank text up to 65,536 UTF-8
 bytes and up to three images under the sender's existing checks.
 
 Each call reserves the next `reply.GUID.n` and a digest of the text and
-ordered image contents before contacting the sender. An identical payload
-for the same GUID is refused, even after a crash. No text, image or path
+ordered image contents before contacting the sender. A failed consent check
+before publication releases that reservation. A concurrent later reply
+keeps its number. Once publication starts, an identical payload for the
+same GUID is refused, even after a crash. No text, image or path
 is stored in the reply ledger. A late reply can follow processing, file
 removal or consent renewal. A live enabled lease is still required to send.
 Reply records do not acknowledge the event or replace the intake decision.
