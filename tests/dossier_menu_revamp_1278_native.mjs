@@ -6,6 +6,30 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
+const menuOrder = [
+  'reply', 'star', 'Mark read', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
+  'mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question',
+  'Start a new dossier', 'Start a topic from this', 'floating-window', 'open-tab', 'open-window', 'open-reader',
+  'pin-dossier', 'pin-cover', 'pin-message', 'Tags…', 'File to wiki…',
+  'Move dossier to a new topic', 'Move to topic…', 'cover-refresh',
+];
+async function checkMenuOrder(menu, required, destructive) {
+  const keys = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey));
+  assert.deepEqual(keys.filter(key => menuOrder.includes(key)), menuOrder.filter(key => keys.includes(key)));
+  const lastOrdered = keys.findLastIndex(key => menuOrder.includes(key));
+  assert.ok(keys.slice(0, lastOrdered + 1).every(key => menuOrder.includes(key)), keys.join(' | '));
+  for (const key of required) assert.ok(keys.includes(key), key + ' is missing from ' + keys.join(' | '));
+  assert.deepEqual(keys.slice(keys.length - destructive.length), destructive);
+  assert.deepEqual(await menu.locator('.palette-danger').evaluateAll(nodes =>
+    nodes.map(node => node.dataset.menuKey)), destructive);
+  assert.equal(await menu.locator('.palette-icon.palette-danger').count(), 0);
+  assert.equal(await menu.locator('.palette-danger svg[data-glyph=trash]').count(), destructive.length);
+  if (destructive.length) {
+    await menu.page().keyboard.press('End');
+    assert.equal(await menu.locator('button:focus').getAttribute('data-menu-key'), destructive.at(-1));
+  }
+  return keys;
+}
 const { [engine]: browserType } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -50,9 +74,9 @@ try {
             { divergence_reason: 'A separate fixture dossier.' }),
         });
         const own = await post('person', 'My survey notes');
-        await post(agent, 'A reply to my survey notes', own);
+        const otherReply = await post(agent, 'A reply to my survey notes', own);
         const other = await post(agent, 'The field report');
-        await post('person', 'A reply to the field report', other);
+        const ownReply = await post('person', 'A reply to the field report', other);
         await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: other,
           args: { nature: 'Tracking', stands: 'Field work under way', waiting: [] } });
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
@@ -113,7 +137,7 @@ try {
           assert.deepEqual(await bar(id).locator('button:visible').evaluateAll(nodes =>
             nodes.map(node => [node.dataset.tool, node.getAttribute('aria-label'), node.hasAttribute('title')])), [
             ['reply', 'Reply', false], ['archive', 'Archive', false],
-            ['menu', 'More for this dossier', false], ['keep', single ? 'Put away' : 'Close · it stays in the Dock', false],
+            ['menu', 'More for this dossier', false], ['keep', single ? 'Put away' : 'Close · stays in Dossiers', false],
           ]);
           assert.deepEqual(await menu.locator('.palette-marks button').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey)),
             mine ? ['star', 'Edit', 'Copy Link', 'Copy text'] :
@@ -122,20 +146,16 @@ try {
           assert.equal(await choice(coverAction).count(), 1);
           assert.equal(await choice(coverAction).locator('svg').getAttribute('data-glyph'), mine ? 'coverplus' : 'refresh');
           assert.equal(await choice('Retract').count() + await choice('Unsend').count(), Number(mine));
-          assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('button[title]').count(), 0);
           const labels = await menu.locator('button').evaluateAll(nodes => nodes.map(node => node.dataset.menuLabel));
-          const ordered = ['Reply', 'Star for me', 'Copy Link', 'Copy text', ...(phone ? [] : ['Floating window']), 'Tab', 'Window',
-            single ? 'Put away · stays in the Dock' : 'Close · stays in the Dock', 'Mark done', 'Archive',
-            'Move to Trash', coverAction, 'File to wiki…', 'Tags…', 'Start a new dossier',
-            'Start a topic from this', 'Move dossier to a new topic', 'Move to topic…'];
           assert.ok(!labels.includes('Split back out…'), 'replies alone do not make a joined dossier');
-          let prior = -1;
-          for (const label of ordered) {
-            const next = labels.indexOf(label);
-            assert.ok(next > prior, label + ' order in ' + labels.join(' | '));
-            prior = next;
-          }
+          await checkMenuOrder(menu, ['reply', 'mark-done', 'aside', 'keep-dossier', 'Start a new dossier',
+            'Start a topic from this', 'open-tab', 'open-window', 'Tags…', 'File to wiki…',
+            'Move dossier to a new topic', 'Move to topic…', 'cover-refresh'],
+          mine ? ['trash', 'retract-opening'] : ['trash']);
+          const keep = menu.locator('[data-menu-key=keep-dossier]');
+          assert.equal(await keep.getAttribute('data-menu-label'), (single ? 'Put away' : 'Close') + ' · or swipe right');
+          assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
           assert.equal(await menu.locator('.palette-keys').count(), Number(!single));
           assert.equal(await menu.locator('[data-menu-key=aside]').getAttribute('data-menu-keys'), '⌃⌘→');
           assert.equal(await menu.locator('[data-menu-key="File to wiki…"] svg[data-glyph=knowledge]').count(), 1);
@@ -155,6 +175,27 @@ try {
             await open(id);
           }
         }
+        async function checkCard(dossier, id, mine) {
+          await load(dossier);
+          const preview = frame(dossier).locator('.message-card[data-id="' + id + '"] .message-preview');
+          await preview.focus();
+          if (phone) await preview.tap();
+          else await preview.hover();
+          await activate(page.locator('.message-bar:visible [data-act=more]'));
+          const cardMenu = page.getByRole('menu', { name: 'This message', exact: true });
+          await cardMenu.waitFor();
+          const keys = await checkMenuOrder(cardMenu, ['reply', 'star', 'Start a new dossier',
+            'Start a topic from this', 'open-reader', 'pin-message', 'File to wiki…'], mine ? ['retract-message'] : []);
+          const keep = cardMenu.locator('[data-menu-key=keep-dossier]');
+          if (keys.includes('keep-dossier')) {
+            assert.equal(await keep.getAttribute('data-menu-label'), (single ? 'Put away' : 'Close') + ' · or swipe right');
+            assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
+            assert.equal(await cardMenu.locator('[data-menu-key=mark-done]').getAttribute('data-menu-keys'), '⇧⌘→');
+          }
+          result.checks.push({ card: mine ? 'own message' : 'another message', keys });
+          await page.screenshot({ path: join(out, key + (mine ? '-own-card' : '-other-card') + '.png') });
+          await page.keyboard.press('Escape');
+        }
         async function expectReadOnly(id) {
           await bar(id).locator('[data-tool=reply]').waitFor({ state: 'hidden' });
           await open(id);
@@ -163,6 +204,8 @@ try {
           assert.ok(await menu.locator('[role=separator]').count() >= 2);
         }
         try {
+          await checkCard(other, ownReply, true);
+          await checkCard(own, otherReply, false);
           await check(own, true);
           await page.keyboard.press('Escape');
           await check(other, false);
@@ -247,7 +290,7 @@ try {
             } else {
               await open(own);
               const [kept] = await Promise.all([command('stack.aside', own),
-                activate(choice('Close · stays in the Dock'))]);
+                activate(choice('Close · or swipe right'))]);
               assert.equal((await kept.json()).status, 'committed');
               assert.equal(kept.request().postDataJSON().args.keep, true);
               await load(singleton);

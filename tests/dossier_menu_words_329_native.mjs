@@ -97,7 +97,7 @@ try {
     await menuFor(a);
     const keep = menu.locator('[data-menu-key=keep-dossier]');
     await keep.waitFor();
-    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in Dossiers');
+    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · or swipe right');
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');

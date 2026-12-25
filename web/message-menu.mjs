@@ -42,7 +42,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 import { noteAt } from './press-note.mjs';
 import { reach } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
-import {renderMessagePalette} from './message-palette.mjs';
+import {orderShelvedDossierItems, renderMessagePalette} from './message-palette.mjs';
 import { ARCHIVE_KEYS, CLOSE_IN_DOCK, FILE_TO_WIKI_KEYS, PUT_AWAY } from './stack-menu-items.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
@@ -1325,6 +1325,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
+  const shelvedDossier = label === 'Kept dossier' || label === 'Archived dossier';
+  if (shelvedDossier) items = orderShelvedDossierItems(items);
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
   const glyphs = items.map(item => item.swatches ? null : glyph(item.glyph, doc));
   open?.close(false);
@@ -1349,6 +1351,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', c
   const makeButton = (item, index) => {
     const button = element(doc, 'button', { type: 'button', textContent: item.label });
     if (item.key) button.dataset.menuKey = item.key;
+    if (shelvedDossier && item.glyph === 'trash') button.classList.add('palette-danger');
     button.disabled = Boolean(item.disabled);
     if (item.awaiting) button.setAttribute('aria-disabled', 'true');
     if (item.tooltip) button.setAttribute('aria-description', item.tooltip);

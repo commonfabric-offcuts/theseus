@@ -44,10 +44,10 @@ function opening(t,options={}) {
 test('1091 agent reply palette has marks, ordered rows, paired starts and grouped actionable keys',t=>{
   const {menu,doc}=opening(t),root=menu.root;
   assert.equal(root.classList.contains('menu-palette'),true);
-  assert.deepEqual(names(root.querySelector('.palette-marks')),['Star for me','Mark unread','Archive ⌘→','Copy link']);
-  assert.deepEqual(names(root.querySelector('.palette-rows')),['Ask for update','This topic','New topic','Another…']);
+  assert.deepEqual(names(root.querySelector('.palette-marks')),['Star for me','Mark unread','Copy link']);
+  assert.deepEqual(names(root.querySelector('.palette-rows')),['Archive','This topic','New topic','Another…','Ask for update']);
   assert.deepEqual(names(root.querySelector('.palette-keys')),['Fold','Move its stack up','Join the stack below']);
-  assert.equal(doc.activeElement.getAttribute('aria-label'),'Ask for update');
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Archive');
   assert.equal(names(root).some(name=>/Rename|Break out paragraphs/.test(name)),false);
 });
 test('1091 own question withdraw is ordinary, offered Unsend/Retract/Delete alone is destructive',t=>{
@@ -91,7 +91,7 @@ test('1167 quote and move groups keep separate exact actions, including a single
 test('1091 all arrows and Home/End cover rendered buttons; focusKey also targets a footer act',t=>{
   const calls=[],items=offered().map(i=>({...i,act:()=>calls.push(i.key)}));items.push(item('undo','Undo','undo',{keys:'⌘Z',disabled:true}));
   const {menu,doc}=opening(t,{items}),order=buttons(menu.root).filter(b=>!b.disabled);
-  assert.equal(doc.activeElement.getAttribute('aria-label'),'Ask for update');
+  assert.equal(doc.activeElement.getAttribute('aria-label'),'Archive');
   key(menu.root,'Home');assert.equal(doc.activeElement,order[0]);
   for(let n=1;n<order.length;n++){key(menu.root,n%2?'ArrowRight':'ArrowDown');assert.equal(doc.activeElement,order[n]);}
   key(menu.root,'End');assert.equal(doc.activeElement,order.at(-1));
@@ -170,8 +170,8 @@ test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier a
       item('pin-cover', 'Cover card', 'pin'),
       item('Start a new dossier', 'Start a new dossier', 'new-dossier'),
     ] });
-    assert.deepEqual(names(menu.root), ['Reader', label, 'This topic']);
-    press(buttons(menu.root)[1]);
+    assert.deepEqual(names(menu.root), ['This topic', 'Reader', label]);
+    press(buttons(menu.root)[2]);
   }
   assert.deepEqual(calls, ['Pin to top', 'Unpin']);
 });
@@ -179,10 +179,10 @@ test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier a
 // Keep the original case names for release comparisons (1347).
 // Reader includes only message and layout actions even when handed dossier descriptors.
 test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds the selected Layout pair', t => {
-  const order = ['reply', 'retract-message', 'star', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
-    'floating-window', 'open-tab', 'open-window', 'pin-message', 'Start a new dossier', 'Start a topic from this',
-    'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection', 'Withdraw question',
-    'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
+  const order = ['reply', 'star', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
+    'Withdraw question', 'Start a new dossier', 'Start a topic from this', 'floating-window', 'open-tab', 'open-window',
+    'pin-message', 'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection',
+    'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold', 'retract-message'];
   const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
     'Move dossier to a new topic', 'Move to topic…', 'Add to pipeline', 'Mark topic done', 'Archive topic', 'split', 'rename'];
   const labels = { 'pin-message': 'This message' };
@@ -197,8 +197,8 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     assert.ok(root.classList.contains('dossier-palette'));
     assert.deepEqual(buttons(root).map(b => b.dataset.menuKey), order);
     assert.deepEqual(root.querySelectorAll('.palette-pair').map(pair => pair.getAttribute('aria-label')),
-      ['Open in', 'Pin to top', 'Quote in', 'Layout']);
-    assert.deepEqual(buttons(root.querySelector('.palette-marks')).map(b => b.dataset.menuKey), order.slice(2, 8));
+      ['Quote in', 'Open in', 'Pin to top', 'Layout']);
+    assert.deepEqual(buttons(root.querySelector('.palette-marks')).map(b => b.dataset.menuKey), order.slice(1, 7));
     assert.deepEqual(root.querySelectorAll('kbd').map(cap => cap.textContent), Object.values(keys));
     const find = k => buttons(root).find(b => b.dataset.menuKey === k);
     assert.equal(find('layout-wide').getAttribute('aria-pressed'), 'true');
@@ -241,6 +241,7 @@ test('1495 the opening card and dossier palettes offer three ordered pin choices
   }
 });
 
+// Preserve release comparison identities for these amended order checks.
 for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', 'coverplus'], ['Open the cover request', 'link']]) {
   test('1650 dossier presents one labeled cover action before filing and tags: ' + label, t => {
     const calls = [];
@@ -250,9 +251,9 @@ for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', '
     ] });
     assert.deepEqual(names(menu.root.querySelector('.palette-marks')), ['Star for me']);
     const rows = menu.root.querySelector('.palette-rows');
-    assert.deepEqual(names(rows), [label, 'File to wiki…', 'Tags…']);
-    assert.equal(buttons(rows)[0].textContent, label);
-    press(buttons(rows)[0]);
+    assert.deepEqual(names(rows), ['Tags…', 'File to wiki…', label]);
+    assert.equal(buttons(rows)[2].textContent, label);
+    press(buttons(rows)[2]);
     assert.deepEqual(calls, [label]);
   });
 }
@@ -260,9 +261,50 @@ for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', '
 test('1650 a pending cover cannot be requested from the dossier menu again', t => {
   const { menu } = opening(t, { label: 'This dossier', items: [item('Tags…'),
     item('cover-refresh', 'Awaiting Sam’s new cover', 'refresh', { awaiting: true, act: assert.fail })] });
-  const row = buttons(menu.root.querySelector('.palette-rows'))[0];
+  const row = buttons(menu.root.querySelector('.palette-rows'))[1];
   assert.equal(row.textContent, 'Awaiting Sam’s new cover');
   assert.equal(row.getAttribute('aria-disabled'), 'true');
   press(row);
   assert.ok(menu.root.isConnected);
 });
+
+for (const [variant, expected] of [
+  [{ label: 'This dossier' }, ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Start a new dossier', 'open-tab',
+    'pin-message', 'Tags…', 'File to wiki…', 'cover-refresh', 'fold', 'trash', 'retract-opening']],
+  [{ card: true }, ['mark-done', 'keep-dossier', 'Snooze', 'Withdraw question', 'Start a new dossier', 'open-reader',
+    'pin-message', 'File to wiki…', 'Show full message', 'retract-message']],
+  [{ reader: true }, ['Snooze', 'Withdraw question', 'Start a new dossier', 'open-tab', 'pin-message',
+    'File to wiki…', 'fold', 'retract-message']],
+  [{}, ['mark-done', 'aside', 'keep-dossier', 'Snooze', 'Withdraw question', 'Start a new dossier', 'open-tab', 'open-reader', 'open-link-tab',
+    'pin-message', 'Tags…', 'File to wiki…', 'cover-refresh', 'Show full message',
+    'fold', 'trash', 'retract-message']],
+]) {
+  test('1755 commands share the menu order with only applicable rows (' + (variant.label ??
+      (variant.card ? 'card' : variant.reader ? 'Reader' : 'context')) + ')', t => {
+    const retract = variant.label === 'This dossier' ? 'retract-opening' : 'retract-message';
+    const items = [
+      item(retract, 'Unsend', 'trash'), item('trash', 'Move to Trash', 'trash'),
+      item('Show full message'), item('cover-refresh', 'Update cover'), item('Tags…'), item('File to wiki…'),
+      item('pin-message', 'This card', 'pin', { openingPin: true }), item('open-tab', 'Tab'),
+      item('open-reader', 'Open in Reader'), item('open-link-tab', 'Open in new tab'),
+      item('Start a new dossier'), item('Snooze', 'Snooze', 'clock'), item('Withdraw question', 'Withdraw question', 'waits'),
+      item('keep-dossier', 'Close · or swipe right', 'close', { keys: '⌘→' }),
+      item('aside', 'Archive', 'archive', { keys: '⌃⌘→' }), item('mark-done', 'Mark done', 'seat-done', { keys: '⇧⌘→' }),
+      item('fold', 'Fold', 'fold'), item('star', 'Star for me', 'star'), item('Copy Link'), item('reply', 'Reply', 'reply'),
+    ];
+    const { menu, doc } = opening(t, { items, ...variant });
+    const all = buttons(menu.root);
+    assert.deepEqual(all.map(button => button.dataset.menuKey), ['reply', 'star', 'Copy Link', ...expected]);
+    const danger = menu.root.querySelectorAll('.palette-danger');
+    assert.deepEqual(danger.map(button => button.dataset.menuKey), expected.filter(key => key === 'trash' || key === retract));
+    assert.equal(all.at(-1), danger.at(-1));
+    assert.ok(danger.every(button => !button.classList.contains('palette-icon')));
+    key(menu.root, 'End');
+    assert.equal(doc.activeElement, all.at(-1));
+    if (expected.includes('keep-dossier')) {
+      const close = all.find(button => button.dataset.menuKey === 'keep-dossier');
+      assert.equal(close.dataset.menuLabel, 'Close · or swipe right');
+      assert.equal(close.dataset.menuKeys, '⌘→');
+    }
+  });
+}

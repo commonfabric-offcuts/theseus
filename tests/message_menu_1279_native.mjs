@@ -6,6 +6,14 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', only] = process.argv.slice(2);
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+async function waitForClipboard(page, text) {
+  const end = Date.now() + 6000;
+  while (Date.now() < end) {
+    if ((await page.evaluate(() => navigator.clipboard.readText())).includes(text)) return;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.fail('Clipboard did not contain ' + text);
+}
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -127,11 +135,14 @@ try {
           await press(bar.locator('[data-act=more]'));
           await menu.waitFor();
           const order = await keys();
-          assert.deepEqual(order, ['reply', ...(mine ? ['retract-message'] : []), 'star',
+          assert.deepEqual(order, ['reply', 'star',
             ...(mine ? ['Edit'] : ['Mark unread', 'Ask for update']), 'Copy Link', 'Copy text',
-            'open-reader', 'File to wiki…', ...(id === root ? ['pin-dossier', 'pin-cover'] : []), 'pin-message',
-            'Start a new dossier', 'Start a topic from this', ...(split ? ['split'] : [])]);
-          assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
+            ...(order.includes('keep-dossier') ? ['mark-done', 'keep-dossier'] : []),
+            'Start a new dossier', 'Start a topic from this', 'open-reader',
+            ...(id === root ? ['pin-dossier', 'pin-cover'] : []), 'pin-message', 'File to wiki…',
+            ...(split ? ['split'] : []), ...(mine ? ['retract-message'] : [])]);
+          assert.equal(await menu.locator('.palette-danger svg[data-glyph=trash]').count(), Number(mine));
+          assert.equal(await menu.locator('.palette-icon.palette-danger').count(), 0);
           assert.equal(await menu.locator('[aria-label="Open in"] button').innerText(), 'Reader');
           assert.equal(await choice('File to wiki…').getAttribute('aria-label'), mine ? 'File to wiki…' : 'File its dossier to wiki…');
           assert.equal(await choice('File to wiki…').getAttribute('data-menu-keys'), '⌥K');
@@ -158,7 +169,7 @@ try {
             for (const [key, value] of [['Copy Link', origin + '/?topic=' + topic + '&message=' + reply], ['Copy text', 'The gate opens at nine.']]) {
               await cardMenu(reply);
               await press(choice(key));
-              await page.waitForFunction(async value => (await navigator.clipboard.readText()).includes(value), value);
+              await waitForClipboard(page, value);
             }
           }
           await cardMenu(reply);
@@ -204,7 +215,7 @@ try {
             await capture(action);
             if (engine === 'chromium' && id === joined) {
               await choice('Copy text').click();
-              await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes('Field work under way'));
+              await waitForClipboard(page, 'Field work under way');
               await windowMore.click();
             }
             const [opened] = await Promise.all([context.waitForEvent('page', { timeout: 6500 }), choice(action).click()]);

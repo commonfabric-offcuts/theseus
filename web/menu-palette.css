@@ -13,7 +13,7 @@
 .menu-palette .palette-pair-words .glyph{order:-1;width:18px;height:18px;margin-right:10px;opacity:.85}
 .menu-palette .palette-seg{display:inline-flex;gap:.3rem}
 .message-menu-list.menu-palette .palette-seg button{min-height:1.75rem;padding:.1rem .65rem;border:1px solid var(--line);border-radius:.4rem;font-size:.82rem}
-.message-menu-list.menu-palette button.palette-danger{color:var(--alert,#e0806f)}
+.message-menu-list button.palette-danger{color:var(--alert,#e0806f)}
 .menu-palette .palette-keys{display:flex;flex-wrap:wrap;align-items:center;gap:.15rem .9rem;padding:.15rem .6rem .2rem .85rem;font-size:.72rem;color:var(--muted)}
 .menu-palette .palette-key-group{display:inline-flex;align-items:center;gap:.1rem}
 .menu-palette .palette-key-word{margin-right:.15rem}
@@ -37,7 +37,7 @@
   display:flex;
   justify-content:space-between;
 }
-.message-menu-list.dossier-palette .palette-reply-row button:not(.palette-retract) {
+.message-menu-list.dossier-palette .palette-reply-row button {
   flex:1;
 }
 .dossier-palette .palette-marks button.palette-icon {
