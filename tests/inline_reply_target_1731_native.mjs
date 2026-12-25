@@ -71,8 +71,9 @@ try {
     page.setDefaultTimeout(8000);
     const press = loc => phone ? loc.tap() : loc.click();
     const cursors = [];
-    const checkCursor = async (name, expected) => {
-      const actual = await page.evaluate(() => window.hitCursor);
+    const checkCursor = async (name, expected, target) => {
+      const actual = target ? await target.evaluate(el => getComputedStyle(el).cursor)
+        : await page.evaluate(() => window.hitCursor);
       cursors.push({ name, expected, actual });
       record(name + ' cursor', actual);
     };
@@ -213,9 +214,9 @@ try {
       if (!before) {
         const docked = card.locator(':scope > .message-fold-header');
         assert.equal(await card.getAttribute('data-card-reply'), '');
-        assert.equal(await docked.evaluate(el => getComputedStyle(el).cursor), dragHeader ? 'grab' : 'pointer');
-        assert.equal(await docked.locator('.author-name').evaluate(el => getComputedStyle(el).cursor), 'pointer');
-        record('docked reply', 'fold and author controls retained');
+        await checkCursor('docked fold header', dragHeader ? 'grab' : 'pointer', docked);
+        await checkCursor('docked author', 'pointer', docked.locator('.author-name'));
+        record('docked reply role', await card.getAttribute('role'));
       }
 
       const design = await dossier(designed);
