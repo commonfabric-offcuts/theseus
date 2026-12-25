@@ -290,7 +290,6 @@ const run = action => { try { return Promise.resolve(action()).catch(failed); } 
 let healthLight = null, releaseToasts = null, offeredBuild = null;
 let personPage = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
-window.addEventListener('online', () => registry?.cleanup.reconnected());
 let updatesLagging = false;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
@@ -304,6 +303,11 @@ let topicSharedLinks = null;
 let desktopTopicBar = null, singleDossier = null, singleDossierStarted = false;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
+function reconnectCleanup() {
+  registry?.cleanup.reconnected();
+  outcomePencil?.registry?.cleanup.reconnected();
+}
+window.addEventListener('online', reconnectCleanup);
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
 let pipelineRow = null, pipelineAddFor = null;
 // An outcome page's Notebook page shown in place (page-here.mjs), and that outcome.
@@ -11403,6 +11407,7 @@ const unheard = heard(settleOwed);
 function reached() {
   if (api?.peopleChecking) return;
   registry?.resumeHeld();
+  reconnectCleanup();
   topicKnowledge?.activeDiscussions?.resume();
   for (const writer of retiringWikiWriters.keys()) void keepRetiringWikiWriter(writer);
 }
@@ -11727,7 +11732,6 @@ async function initialize() {
         connectionDown(event.stopped === true);
       } else if (event.state === 'live') {
         reached();
-        if (!event.initial) registry?.cleanup.reconnected();
         if (releaseToasts.gap) recoverToast();
       }
     });

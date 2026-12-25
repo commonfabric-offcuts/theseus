@@ -1023,7 +1023,7 @@ test('reaching Theseus again resumes held replies, and nothing does while the se
   assert.equal(resumed(), 2);
   live.emit({ kind: 'state', state: 'live' }); await drain();
   assert.equal(resumed(), 3, 'the live feed back up');
-  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 1, 'deferred cleanup also resumes when the live feed returns');
+  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 3, 'deferred cleanup resumes on renewal, reconnect and live recovery');
 });
 
 // Reconnect pressed while Theseus is not answering says so; the page then
