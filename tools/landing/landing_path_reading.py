@@ -11,13 +11,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 import uuid
 from tempfile import NamedTemporaryFile
 
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
-import config  # noqa: E402
+import board_reads, config  # noqa: E402
 
 EVIDENCE = {
     "ordinary": ["Whole Node suite comparison"],
@@ -98,27 +97,20 @@ def reading(report, base, candidate, observation):
 
 
 def _read_binding(cli):
-    # Exit 75 also covers other temporary failures. Retry only explicit database
-    # contention, and only on this read, before any pending write can be opened.
-    for delay in (0, 0.5, 1):
-        if delay:
-            time.sleep(delay)
-        result = _run([*cli, "binding"])
-        if result.returncode == 75 and not result.stdout.strip():
-            refusal = result.stderr.decode("utf-8", "replace").strip()
-            if refusal.partition(":")[0] == "DATABASE_BUSY":
-                continue
-        wrapper = _answer(result)
-        error = wrapper.get("error")
-        if not result.returncode and error is None:
-            return wrapper
-        if error is not None and (not isinstance(error, dict) or
-                                  any(not isinstance(error.get(key, ""), str) for key in ("code", "message"))):
-            raise Refused("The tool returned an invalid binding error")
-        refusal = _refusal(wrapper)
-        if result.returncode != 75 or (error or {}).get("code") != "DATABASE_BUSY":
+    argv = [*cli, "binding"]
+    result = board_reads.retry_read(lambda: _run(argv), delays=(0.5, 1))
+    if result.returncode == 75 and not result.stdout.strip():
+        refusal = result.stderr.decode("utf-8", "replace").strip()
+        if refusal.startswith("DATABASE_BUSY:"):
             raise Refused(refusal)
-    raise Refused(refusal)
+    wrapper = _answer(result)
+    error = wrapper.get("error")
+    if not result.returncode and error is None:
+        return wrapper
+    if error is not None and (not isinstance(error, dict) or
+                              any(not isinstance(error.get(key, ""), str) for key in ("code", "message"))):
+        raise Refused("The tool returned an invalid binding error")
+    raise Refused(_refusal(wrapper))
 
 
 class Recorder:
@@ -135,7 +127,13 @@ class Recorder:
 
     def view(self, name, args):
         request = {"v": 1, "binding": self.binding, "view": {"name": name, "args": args}}
-        result = _run([*self.cli, "view", "-"], _json_bytes(request))
+        argv, payload = [*self.cli, "view", "-"], _json_bytes(request)
+        result = board_reads.retry_read(lambda: _run(argv, payload), instance_id=self.binding["instance_id"])
+        if result.returncode and not result.stdout.strip() and result.stderr.strip():
+            reason = result.stderr.decode("utf-8", "replace").strip()
+            if reason.startswith("BINDING_MISMATCH:"):
+                raise BindingMismatch(reason)
+            raise Refused(reason)
         answer = _answer(result)
         if (answer.get("error") or {}).get("code") == "BINDING_MISMATCH":
             raise BindingMismatch(_refusal(answer))
@@ -223,10 +221,11 @@ class Recorder:
             if not result.returncode:
                 pending.replace(pending.with_suffix(".done"))
                 return
+            board_reads.report_failure(result)
             lines = result.stdout.splitlines()
             error = json.loads(lines[-1]).get("error", {}) if lines else {}
             if error.get("code") != "REVISION_CONFLICT":
-                detail = error.get("message") or result.stderr.decode("utf-8", errors="replace").strip()
+                detail = _refusal({"error": error}) if error else result.stderr.decode("utf-8", errors="replace").strip()
                 raise Refused(detail or f"Chart refresh exited {result.returncode}")
             _atomic_write(attempts / f"{attempt}.conflict", _json_bytes(error))
         raise Refused("The release chart changed during both refresh attempts")
@@ -297,6 +296,8 @@ class Recorder:
         for number in items:
             preflight.extend(("--item", str(number)))
         guard_result = _run(preflight)
+        if guard_result.stderr:
+            print(guard_result.stderr.decode("utf-8", "replace"), end="", file=sys.stderr)
         report = _answer(guard_result)
         if guard_result.returncode not in (0, 1) or guard_result.returncode == 1 and not report.get("refusal"):
             raise Refused("The guard did not return a completed reading")
