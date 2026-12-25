@@ -108,7 +108,7 @@ test('1588 the fold displays the authoritative total even if only one preview fi
     topic_title: 'Calendar', until_ms: at(22, 9) }] };
   const render = result => paintSnoozed(host, result, id => id, 'local', () => true);
   render(rows);
-  assert.equal(host.querySelector('.for-you-group button').textContent, 'Snoozed · 61');
+  assert.equal(host.querySelector('.for-you-group button').textContent, 'Coming up · 61');
   assert.equal(host.querySelectorAll('.snoozed-row').length, 1);
   assert.equal(host.querySelector('strong').textContent, 'Mia: Which day?');
   const fold = host.querySelector('button');

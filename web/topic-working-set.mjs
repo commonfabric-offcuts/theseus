@@ -91,7 +91,7 @@ export function boundMap(map, limit = TOPIC_HINT_BUDGET) {
   return map;
 }
 
-// Acts use the existing sequence-cursor view. Seek each complete retained
+// For older servers without named act reads, seek each complete retained
 // interval, and each supplemental/Reader original separately; never walk the
 // unloaded history between an old held source and today's cards.
 export function topicActRanges(messages, runs, alone = null) {

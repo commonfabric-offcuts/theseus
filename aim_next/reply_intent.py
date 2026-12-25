@@ -18,6 +18,7 @@ ACK_WORDS = re.compile(
     r"i think (?:this|that) is (?:already )?resolved(?: below)?|"
     r"got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*"
 )
+_BACKTICKS = re.compile(r"`+")
 MENTIONS = re.compile(r"^(?:@[a-z0-9_.-]+[ ,:;]+)+")
 # An escape or a code span owns its contents before emphasis can read them.
 INLINE_RUNS = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\`*_]|\*+|_+")
@@ -127,8 +128,8 @@ def _fence_open(line, following):
     return marker, False
 
 
-def _authored_parts(body):
-    """Yield prose paragraphs and unchanged literal fenced-code lines."""
+def _authored_parts(body, *, include_code=True):
+    """Yield authored paragraphs without Markdown quotes, and optionally literal code."""
     paragraph, fence = [], None
     lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     for line, following in zip(lines, lines[1:] + [""]):
@@ -141,15 +142,40 @@ def _authored_parts(body):
             yield _without_emphasis(WORD_SPACE.sub(" ", "\n".join(paragraph)).strip(" "))
             paragraph.clear()
         if fence is not None:
-            yield line
+            if include_code:
+                yield line
             if _fence_end(line, fence) is not None:
                 fence = None
         elif opening:
-            yield line
+            if include_code:
+                yield line
             if not compact:
                 fence = opening
     if paragraph:
         yield _without_emphasis(WORD_SPACE.sub(" ", "\n".join(paragraph)).strip(" "))
+
+
+def mask_code_spans(text):
+    """Hide paired backtick spans without changing character positions."""
+    next_end, paired = {}, {}
+    for run in reversed(list(_BACKTICKS.finditer(text))):
+        width = len(run[0])
+        if width in next_end:
+            paired[run.start()] = next_end[width]
+        next_end[width] = run.end()
+    parts, end = [], 0
+    for start, stop in reversed(paired.items()):
+        if start < end:
+            continue
+        before = start - 1
+        while before >= 0 and text[before] == "\\":
+            before -= 1
+        if (start - before - 1) % 2:
+            continue
+        parts.extend((text[end:start], "\0" * (stop - start)))
+        end = stop
+    parts.append(text[end:])
+    return "".join(parts)
 
 
 def reply_words(body):
