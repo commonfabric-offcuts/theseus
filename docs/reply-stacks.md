@@ -314,7 +314,14 @@ Reads:
   batch in smaller groups and keeps the same admission checks.
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
-  of. The page reads it when an `acts` change arrives.
+  of. An older server can still refresh loaded messages this way.
+  On an `acts` change the page asks for `message_acts {topic_id, message_ids}`
+  with one to 100 distinct loaded IDs per batch. It returns that same
+  `version` and one `{message_id, seq, acts}` row per visible message in the
+  topic, including empty acts and the reader’s dossier tags. Unknown,
+  hidden and other-topic IDs are omitted. No paging or version arguments
+  accompany the IDs. If a batch exceeds the response budget, Core refuses
+  the whole batch with `VIEW_TOO_LARGE` and the page retries smaller groups.
   `message_acts {topic_id, versions}` reads up to 50 exact recorded act versions
   from that topic. It returns the visible message ID, sequence and act kind
   for each version, using the reader's usual access and personal-act rules.
@@ -842,6 +849,10 @@ their acts.
   cover stays there, with no duplicate reply. This also applies under a cover,
   under a quiet agent header and in the center dossier. A personal fold
   stays saved and applies again when the reply no longer needs to show whole.
+  Explicitly folding a displayed new reply keeps it in place and closes its
+  body to one line. A saved fold closes the body without another write.
+  A waiting Ask, a starred reply, a private note or an editor with writing
+  keeps its card whole. An empty reply editor can close with the fold.
   A read Ask stops qualifying when this reader answers or the sender withdraws
   it, even if another reader still needs to answer.
 
@@ -857,10 +868,14 @@ their acts.
   closed Record sits below the whole replies and previews the newest entry
   still hidden. When all entries show, only the Record label is needed.
   A newer reply replaces the previous latest if that previous reply was
-  already read and not starred. The reader's starred replies remain visible
-  in their chronological places in latest plus unread, including after a
-  reload; once the star is off, an older read reply hides again at the next
-  change of the stack's state, on coming back, or after a reload.
+  already read and not starred. A closed dossier, including a quiet header,
+  shows the reader's starred replies whole after unread and waiting cards,
+  oldest first. A reply in both groups shows once with the active cards.
+  On opening, each star shows in its place and the earlier replies line
+  counts only hidden messages. For stars outside the loaded page, Web reads
+  the named messages without opening the rest of history or advancing that
+  page's cursor. Once the star is off, an older read reply hides again at
+  the next change of the stack's state, on coming back, or after a reload.
   This uses that reader's existing acts, never another reader's stars.
   Opening an agent-only dossier to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.

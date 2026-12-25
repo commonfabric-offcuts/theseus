@@ -1,5 +1,7 @@
-import { snoozeOwner } from './ask-choice-controls.mjs';
-import { snoozeTime, wakeAsk } from './ask-snooze.mjs';
+import { canRunUpcoming, upcomingTarget, upcomingTime } from './coming-up.mjs';
+import { followPlainLink, routeHref } from './topic-navigation.mjs';
+import { choiceControls, snoozeOwner } from './ask-choice-controls.mjs';
+import { wakeAsk } from './ask-snooze.mjs';
 import { glyph } from './glyphs.mjs';
 import { holdInteraction } from './interaction-anchor.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
@@ -61,7 +63,7 @@ function reconcile(view) {
   const focused = list.contains(focus);
   let held = false;
   for (const [id, entry] of rows) {
-    if (entry.button.disabled) held = true;
+    if (entry.busy || entry.button?.disabled) held = true;
     else if (!order.has(id)) {
       entry.row.remove();
       rows.delete(id);
@@ -80,18 +82,13 @@ function reconcile(view) {
   else if (focused && host.ownerDocument.activeElement !== focus) focus.focus({ preventScroll: true });
 }
 
-function makeRow(view, id) {
-  const doc = view.host.ownerDocument;
-  const row = doc.createElement('div'), copy = doc.createElement('div');
-  row.className = 'snoozed-row';
-  const title = doc.createElement('strong'), detail = doc.createElement('span');
-  copy.append(title, detail);
-  const button = doc.createElement('button');
+function addWake(view, entry, id) {
+  const { row } = entry, doc = row.ownerDocument;
+  const button = entry.button = doc.createElement('button');
   button.type = 'button';
   button.textContent = 'Wake now';
   button.dataset.wake = id;
-  row.append(glyph('clock', doc, 15), copy, button);
-  const entry = { row, title, detail, button };
+  row.append(button);
   let ignoreLateClick = false;
   button.onpointerdown = event => {
     if (event.button !== 0 || event.isPrimary === false || button.disabled) return;
@@ -148,14 +145,131 @@ function makeRow(view, id) {
     try { await wakeAsk(doc, owner, id, press?.until ?? entry.until); }
     finally { button.disabled = false; reconcile(view); }
   };
+}
+
+function addControls(view, entry) {
+  const { row } = entry, doc = row.ownerDocument, item = entry.item;
+  const current = () => entry.present() && view.current();
+  if (item.waiting) {
+    // Core retires this generated Ask on edit. Use the same choice owner,
+    // pending operation and feedback as its copies in For you and the cover.
+    const { reader, choices } = view.options;
+    const group = choiceControls(doc, { ask_id: item.ask_id, actor_id: reader, revision: 1,
+      can_choose: true, text: item.what, options: ['Run', 'Skip'], default: 'Skip' },
+    { viewer: reader, choices, current, optionsOnly: true });
+    row.append(group);
+    return;
+  }
+  const status = doc.createElement('div');
+  status.className = 'upcoming-status';
+  status.setAttribute('role', 'status');
+  function control(host, op, label) {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'upcoming-' + op;
+    button.textContent = label;
+    button.onclick = async event => {
+      if (entry.busy || !current() || event?.detail > 1) return;
+      status.textContent = '';
+      entry.busy = true;
+      for (const el of row.querySelectorAll('button')) el.disabled = true;
+      try {
+        const destination = await view.options.act(op, entry.item, current);
+        if (destination && current()) await view.options.open(destination, entry.item, button, entry.present);
+        else if (current()) {
+          entry.closeMenu?.();
+          status.textContent = op === 'run' ? 'Run requested' : op === 'pause' ? 'Paused' : 'Saved';
+        }
+      } catch (error) {
+        if (current()) status.textContent = error.message;
+      } finally {
+        entry.busy = false;
+        for (const el of row.querySelectorAll('button')) el.disabled = false;
+        reconcile(view);
+      }
+    };
+    host.append(button);
+    return button;
+  }
+  if (canRunUpcoming(item)) control(row, 'run', 'Run now');
+  if (item.can_skip || item.can_pause) {
+    const more = doc.createElement('button'), menu = doc.createElement('div');
+    more.type = 'button';
+    more.className = 'upcoming-more';
+    more.textContent = '⋯';
+    more.setAttribute('aria-label', 'Schedule options for ' + item.what);
+    menu.className = 'upcoming-menu';
+    const show = open => {
+      more.setAttribute('aria-expanded', String(open));
+      menu.hidden = !open;
+    };
+    entry.closeMenu = () => show(false);
+    more.onclick = () => {
+      if (!current() || entry.busy) return;
+      const open = menu.hidden;
+      for (const other of view.rows.values()) other.closeMenu?.();
+      show(open);
+      if (open) menu.scrollIntoView?.({ block: 'nearest' });
+    };
+    row.onkeydown = event => {
+      if (event.key !== 'Escape' || menu.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      show(false);
+      more.focus({ preventScroll: true });
+    };
+    show(false);
+    if (item.can_skip) entry.skip = control(menu, 'skip', '');
+    if (item.can_pause) control(menu, 'pause', 'Pause');
+    row.append(more, menu);
+  }
+  row.append(status);
+}
+
+function makeRow(view, id, item) {
+  const doc = view.host.ownerDocument;
+  const row = doc.createElement('div'), copy = doc.createElement('a');
+  row.className = 'snoozed-row';
+  copy.className = 'upcoming-place';
+  const title = doc.createElement('strong'), detail = doc.createElement('span'), time = doc.createElement('time');
+  const place = doc.createElement('span');
+  detail.append(time, place);
+  if (item.waiting) {
+    const waiting = doc.createElement('span');
+    waiting.className = 'upcoming-wait';
+    waiting.textContent = 'waiting on you';
+    detail.append(' · ', waiting);
+  }
+  copy.append(title, detail);
+  row.append(glyph('clock', doc, 15), copy);
+  const entry = { row, title, copy, time, place, item };
+  // followLink owns the viewport check across closing a phone sheet. Once
+  // the sheet releases the rail, only the identity of this row must survive.
+  entry.present = () => rendered.get(view.host) === view && view.rows.get(id) === entry && view.order.has(id);
+  copy.onclick = event => followPlainLink(event, () => {
+    if (entry.present() && view.current()) return view.options.open(upcomingTarget(entry.item), entry.item, copy, entry.present);
+  });
+  if (item.kind === 'snooze') addWake(view, entry, id);
+  else addControls(view, entry);
   view.rows.set(id, entry);
   view.list.append(row);
   return entry;
 }
 
-export function paintSnoozed(host, result, nameOf, key, current) {
+// Older For you responses still supply a bounded timer page. Use it if
+// the separate reader projection is temporarily unavailable.
+export function timerPage(result, nameOf) {
+  if (!result?.count) return null;
+  return { total: result.count, items: result.items.map(item => ({
+    ...item, kind: 'snooze', what: nameOf(item.asked_by) + ': ' + item.line, next_ms: item.until_ms,
+    target: { message_id: item.message_id, until_ms: item.until_ms, snooze_kind: item.kind ?? 'ask' },
+  })) };
+}
+
+export function paintSnoozed(host, result, nameOf, key, current, options = {}) {
   let view = rendered.get(host);
-  host.hidden = !result?.count;
+  if (result?.count != null) result = timerPage(result, nameOf);
+  host.hidden = !result?.total;
   if (host.hidden || !view || view.key !== key) {
     view?.press?.controller.abort();
     rendered.delete(host);
@@ -166,27 +280,38 @@ export function paintSnoozed(host, result, nameOf, key, current) {
     view = mount(host, key);
   }
   view.current = current;
-  const labels = result.items.map(item => nameOf(item.asked_by));
-  const signature = JSON.stringify([result, labels]);
+  view.options = options;
+  const now = options.now?.() ?? Date.now();
+  const signature = JSON.stringify([result, new Date(now).toDateString()]);
   if (signature === view.signature) return;
   view.signature = signature;
-  view.toggle.textContent = 'Snoozed · ' + result.count;
+  view.toggle.textContent = 'Coming up · ' + result.total;
   view.order = new Set();
-  result.items.forEach((item, index) => {
-    const id = item.message_id;
+  for (const item of result.items) {
+    const wake = item.kind === 'snooze';
+    // A choice belongs to one Ask. A schedule control belongs to one
+    // occurrence. Never retarget an in-progress gesture to a new slot.
+    const id = wake ? item.target.message_id : JSON.stringify([item.kind, item.target,
+      item.waiting, item.ask_id ?? item.next_ms, item.risky, item.can_run, item.can_ask_again,
+      item.can_skip, item.can_pause, item.what, item.topic_id]);
     view.order.add(id);
-    const entry = view.rows.get(id) ?? makeRow(view, id);
-    entry.until = item.until_ms;
-    const title = labels[index] + ': ' + withoutInlineEmphasis(item.line);
-    const detail = item.topic_title + ' · until ' + snoozeTime(item.until_ms);
+    const entry = view.rows.get(id) ?? makeRow(view, id, item);
+    entry.item = item;
+    entry.until = item.target.until_ms;
+    if (item.topic_id) entry.copy.href = routeHref(upcomingTarget(item));
+    const title = withoutInlineEmphasis(item.what);
+    const when = upcomingTime(item.next_ms, now);
+    const place = ' · ' + [item.topic_title, item.workspace_title].filter(Boolean).join(' · ');
     if (entry.title.textContent !== title) entry.title.textContent = title;
-    if (entry.detail.textContent !== detail) entry.detail.textContent = detail;
-  });
+    if (entry.place.textContent !== place) entry.place.textContent = place;
+    if (entry.time.textContent !== when) entry.time.textContent = when;
+    if (entry.skip) entry.skip.textContent = 'Skip ' + when;
+  }
   // A full list can confirm removal. A bounded preview may simply have
   // dropped the last row. Keep its original deadline for Core to verify.
   const { press } = view;
   if (press && (view.order.has(press.id)
     ? view.rows.get(press.id).until !== press.until
-    : result.items.length === result.count)) press.cancelled = true;
+    : result.items.length === result.total)) press.cancelled = true;
   reconcile(view);
 }

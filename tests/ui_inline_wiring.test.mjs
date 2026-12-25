@@ -1780,8 +1780,8 @@ test('the page begins its run of the shell as it starts, with its own way to ope
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
   assert.equal(begun[0].connectionNotice('Opening'), false, 'startup retains its own notice until the dot exists');
-  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'updated']);
-  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'updated'].every(name => typeof page[name] === 'function')));
+  assert.deepEqual(Object.keys(begun[0]).sort(), ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated']);
+  assert.ok(begun.every(page => ['connectionNotice', 'open', 'refused', 'retire', 'sessionRefused', 'updated'].every(name => typeof page[name] === 'function')));
 });
 
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
@@ -2966,7 +2966,8 @@ test('an outcome page does not list what waits on the reader, even as attention 
 });
 
 test('the Outcomes home lists what waits on the reader, and follows each new attention answer', async () => {
-  const f = fixture('https://fixture/');
+  let now = 0;
+  const f = fixture('https://fixture/', { performance: { now: () => now } });
   f.inject({ api: f.api, bootstrap: f.bootstrap });
   pickerApi(f);
   let waiting = [{ id: 't7', title: 'First', title_truncated: false, note: '', state_by: 'fable', state_ms: null }];
@@ -2985,6 +2986,7 @@ test('the Outcomes home lists what waits on the reader, and follows each new att
   await settle();
   assert.deepEqual(titles(), ['Second', 'First'], 'a commit brings the new list');
   assert.equal(f.get('waiting-on-you').hidden, false);
+  now += 1000;
   waiting = [];
   for (const listener of live.listeners) listener({ kind: 'commit', seq: 10 });
   await settle();
@@ -6451,6 +6453,7 @@ async function editClick890(options = {}) {
   options.beforeInitialize?.(f);
   await f.initialize(); await settle();
   const item = { id: 'm890', seq: 1, topic_id: 't1', author_id: options.author ?? 'fixture-person', author_kind: 'human', body: 'My exact words', revision: 1 };
+  if (options.excerpt) item.preview = true;
   f.views.messages.set(item.id, item); f.paintViews('messages');
   const entry = entryIn(f, item.id), card = f.runObservation('cardIn')(entry), words = card.children.find(child => child.classList?.contains('message-preview'));
   assert.ok(words, 'actual painted message body: ' + card.children.map(child => child.className).join(', '));
@@ -6497,6 +6500,63 @@ async function editClick890(options = {}) {
   return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens,
     cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
+
+test('1731 pointer replies start inside this card’s plain or designed text and skip controls', async () => {
+  for (const designed of [false, true]) {
+    const x = await editClick890({ author: 'another-person' });
+    const body = designed ? x.control('div', x.card) : x.words;
+    if (designed) body.setAttribute('data-designed-words', '');
+    for (const tag of ['a', 'button', 'select', 'input', 'textarea', 'img']) x.click(x.control(tag, body));
+    const editable = x.control('span', body), button = x.control('span', body);
+    editable.setAttribute('contenteditable', 'true');
+    button.setAttribute('role', 'button');
+    x.click(x.control('strong', editable));
+    x.click(x.control('em', button));
+    assert.equal(x.inlineOpens(), 0, 'interactive text remains independent');
+    x.click(x.control('strong', body));
+    await settle();
+    assert.equal(x.inlineOpens(), 1);
+    x.click(x.card, { timeStamp: 1500 });
+    await settle();
+    assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 the excerpt cue on a truncated card opens the Reader directly', async () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const x = await editClick890({ author: 'another-person', excerpt: true });
+    const cue = x.card.children.find(child => child.classList?.contains('message-preview-cue'));
+    assert.ok(cue);
+    cue.closest = x.words.closest;
+    x.click(cue, { pointerType });
+    await settle();
+    assert.equal(x.opened(), 1);
+    assert.equal(x.inlineOpens(), 0);
+  }
+});
+
+test('1731 Ask gaps, card padding and footer clicks do not start a reply', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  const area = (name, parent = x.card) => {
+    const node = x.control('div', parent);
+    node.classList.add(name);
+    return node;
+  };
+  const panel = area('ask-choice-panel'), group = area('ask-choice-group', panel);
+  const controls = area('ask-choice-controls', group), row = area('ask-choice-row', controls);
+  x.control('button', row);
+  const nested = area('message-card');
+  const foreignDesign = x.control('div', nested);
+  foreignDesign.setAttribute('data-designed-words', '');
+  for (const target of [x.card, panel, group, controls, row, area('message-reactions'), area('attachments'),
+    area('reply-wait'), area('message-preview', nested), foreignDesign]) {
+    x.click(target, { pointerType: 'mouse' });
+    assert.equal(x.inlineOpens(), 0, target.className);
+    assert.equal(x.opened(), 0, target.className);
+  }
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.inlineOpens(), 1);
+});
 
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
   const x=await editClick890({ author: 'another-person' });
@@ -10293,4 +10353,59 @@ test('1609 Conversation cover menus offer only the recipient timer and drop stal
   pressBoth();
   assert.equal(menus.length, 2);
   assert.deepEqual(writes, [['start', 'ask'], ['wake', 'ask', 9000]]);
+});
+
+test('1743 personal marks leave the change pass immediately, retry quietly and let visibility take the foreground', async () => {
+  let at = 0;
+  const jobs = new Map(), reads = [], first = defer();
+  const f = fixture('https://fixture/?topic=t1', {
+    performance: { now: () => at },
+    setTimeout(fn, delay) { jobs.set(fn, at + delay); return fn; }, clearTimeout(fn) { jobs.delete(fn); },
+  });
+  const page = { instance_id: 'fixture', topic_id: f.topic.id, items: [], next_cursor: null };
+  f.api.view = async (name, args, options) => {
+    reads.push([name, at, options.readClass]);
+    if (reads.length === 2) return first.promise;
+    if (reads.length === 3) return { error: { code: 'SERVER_BUSY' } };
+    return page;
+  };
+  const load = cause => f.runObservation("loadMarks('" + cause + "')");
+  const advance = async ms => {
+    at += ms;
+    for (const [fn, when] of [...jobs]) if (when <= at) { jobs.delete(fn); fn(); }
+    await drain();
+  };
+  await load('initial');
+  for (let n = 0; n < 30; n++) load(n % 2 ? 'commit' : 'recorded');
+  await drain();
+  assert.deepEqual(reads, [['marks', 0, 'foreground'], ['marks', 0, 'background']]);
+  assert.equal(await load('commit'), true);
+  first.resolve(page); await advance(999);
+  assert.equal(reads.length, 2);
+  await advance(1); await advance(999); assert.equal(reads.length, 3);
+  await advance(1);
+  assert.deepEqual(reads.slice(2), [['marks', 1000, 'background'], ['marks', 2000, 'background']]);
+  load('commit'); await load('visibility');
+  assert.deepEqual(reads.at(-1), ['marks', 2000, 'foreground']);
+  await advance(2000); assert.equal(reads.length, 5);
+  load('commit'); await drain(); load('recorded');
+  f.runObservation('retired = new Map()');
+  await advance(2000); assert.equal(reads.length, 6);
+});
+
+test('1743 a topic without a live stream still restores marks immediately when it becomes visible', async () => {
+  const f = fixture(), base = f.api.view, reads = [];
+  f.api.view = async (name, args, options) => {
+    if (name !== 'marks') return base(name, args, options);
+    reads.push([options.openingTrigger, options.readClass]);
+    return { instance_id: 'fixture', topic_id: args.topic_id, items: [], next_cursor: null };
+  };
+  await f.initialize(); await drain();
+  assert.equal(f.runObservation('Boolean(live)'), false);
+  const listeners = f.events.filter(([kind, name]) => kind === 'document-handler' && name === 'visibilitychange').map(([, , fn]) => fn);
+  assert.ok(listeners.length);
+  const before = reads.length;
+  for (const listener of listeners) listener({ type: 'visibilitychange' });
+  await drain();
+  assert.deepEqual(reads.slice(before), [['visibility', 'foreground']]);
 });

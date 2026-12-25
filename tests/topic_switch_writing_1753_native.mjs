@@ -57,6 +57,8 @@ try {
       const draft = ['save', 'early', 'storage'].includes(mode);
       const card = mode === 'card', preparing = mode === 'prepare' || card;
       const sourceId = opening.result.message_id;
+      const saves = [], preparations = [];
+      let replyReport, dealId;
       const openReply = async () => {
         const source = page.locator('#messages .message-card[data-id="' + sourceId + '"]');
         await source.locator(':scope > .message-preview').hover();
@@ -118,6 +120,9 @@ try {
           const path = new URL(request.url()).pathname;
           if (!['/api/command', '/api/view'].includes(path)) return;
           const { kind, operation_id, target, name, args } = request.postDataJSON();
+          if (card && kind === 'draft.save' && (args.topic_id ?? target.topic_id) === b)
+            saves.push({ operation_id, draft: target.draft_id ?? args.draft_id });
+          if (card && kind === 'submission.prepare') preparations.push(operation_id);
           if (kind === 'message.send') result.sends.push([operation_id, target.topic_id]);
           if (name === 'operation') result.checks.push(args.operation_id);
           if (started && name === 'topic_opening' && args.topic_id === b) result.readMs ??= Date.now() - started;
@@ -190,6 +195,14 @@ try {
           await ready(a);
           assert.ok(!result.checks.includes(result.operation));
           assert.deepEqual(result.sends, []);
+          // Arm only for the second opening. If reload triggers the timing
+          // flush at pagehide, WebKit can cancel it before a request event.
+          // Wait for the normal ten-second batch without delaying the writing checks.
+          replyReport = page.waitForResponse(response => {
+            if (new URL(response.url()).pathname !== '/api/command') return false;
+            const { kind, args } = response.request().postDataJSON();
+            return kind === 'performance.record' && args.records.some(row => row.kind === 'reply_open');
+          }, { timeout: 20000 }).catch(error => { result.errors.push(error.message); });
           // The new reply also marks its stack as dealt with. Reloading
           // while that write is still in flight would cancel a second command.
           const [dealt] = await Promise.all([
@@ -198,6 +211,7 @@ try {
             openReply(),
           ]);
           assert.equal((await dealt.json()).status, 'committed');
+          dealId = dealt.request().postDataJSON().operation_id;
         }
         const original = draft || mode === 'refused' ? words : '';
         await page.waitForFunction(value => document.getElementById('inline-writing-body')?.value === value, original);
@@ -209,6 +223,42 @@ try {
             const reply = (await read('topic_messages', { topic_id: a })).items.find(item => item.body === words);
             assert.equal(reply?.reply_to, sourceId);
             result.replyTo = sourceId;
+            result.receipts = [];
+            const committed = async (kind, operation_id) => {
+              assert.ok(operation_id, kind);
+              const receipt = await read('operation', { operation_id });
+              const evidence = { kind: receipt.kind, operation_id: receipt.operation_id,
+                recorded: receipt.recorded, status: receipt.status };
+              result.receipts.push(evidence);
+              assert.deepEqual(evidence, { kind, operation_id, recorded: true, status: 'committed' });
+              return receipt.result;
+            };
+            assert.ok(saves.length, 'destination draft reached Core');
+            for (const { operation_id, draft } of saves) {
+              assert.ok(draft, 'destination draft ID');
+              const saved = await committed('draft.save', operation_id);
+              assert.equal(saved.draft_id, draft);
+            }
+            assert.deepEqual(preparations, [result.operation, result.operation], 'retry kept the aborted preparation ID');
+            const prepared = await committed('submission.prepare', result.operation);
+            assert.equal(prepared.send_operation_id, result.sendId);
+            const sent = await committed('message.send', result.sendId);
+            assert.ok(sent.message_id && prepared.submission_id);
+            assert.equal(sent.submission_id, prepared.submission_id);
+            assert.equal(sent.message_id, reply.id);
+            const deal = await committed('message.deal', dealId);
+            assert.equal(deal.message_id, sent.message_id);
+            assert.equal(deal.topic_id, a);
+            assert.equal(deal.dealt, true);
+
+            const report = await replyReport;
+            assert.ok(report, 'reply_open report before reload');
+            const receipt = await report.json();
+            assert.equal(receipt.operation_id, report.request().postDataJSON().operation_id);
+            assert.equal(receipt.kind, 'performance.record');
+            assert.equal(receipt.status, 'committed');
+            assert.equal(receipt.recorded, true);
+            result.replyReport = receipt.operation_id;
           }
         }
         await reload(a);

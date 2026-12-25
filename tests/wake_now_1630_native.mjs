@@ -79,7 +79,7 @@ async function exercise(browser, key, width, look) {
       await page.mouse.down();
       await shot(prefix + 'pressed');
       await run('snooze', { card, hours });
-      await fold.locator('h3').filter({ hasText: 'Snoozed · ' + total }).waitFor();
+      await fold.locator('h3').filter({ hasText: 'Coming up · ' + total }).waitFor();
       await shot(prefix + 'refresh');
       trace.during = await page.evaluate(() => ({
         pressed: window.pressed.isConnected, pending: Boolean(window.pending?.isConnected && window.pending.disabled),
@@ -141,9 +141,9 @@ async function exercise(browser, key, width, look) {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
       assert.equal((await run('wake', { card: 'plain', until: original })).changed, true);
-      await fold.locator('h3').filter({ hasText: 'Snoozed · 3' }).waitFor();
+      await fold.locator('h3').filter({ hasText: 'Coming up · 3' }).waitFor();
       const replacement = await run('snooze', { card: 'plain', hours: 6 });
-      await fold.locator('h3').filter({ hasText: 'Snoozed · 4' }).waitFor();
+      await fold.locator('h3').filter({ hasText: 'Coming up · 4' }).waitFor();
       await shot('replacement');
       await page.mouse.up();
       const events = await page.evaluate(() => window.events);
@@ -164,7 +164,7 @@ async function exercise(browser, key, width, look) {
       // forwarding the browser click to model a later touch compatibility click.
       const last = (await run('fill_preview')).items.at(-1);
       assert.equal(last.message_id, ids.short);
-      await fold.locator('h3').filter({ hasText: 'Snoozed · 50' }).waitFor();
+      await fold.locator('h3').filter({ hasText: 'Coming up · 50' }).waitFor();
       const edge = wake(ids.short);
       await edge.scrollIntoViewIfNeeded();
       const bounds = await edge.boundingBox();
@@ -179,7 +179,7 @@ async function exercise(browser, key, width, look) {
       await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
       await page.mouse.down();
       await run('snooze', { card: 'plain', hours: 2 });
-      await fold.locator('h3').filter({ hasText: 'Snoozed · 51' }).waitFor();
+      await fold.locator('h3').filter({ hasText: 'Coming up · 51' }).waitFor();
       const trimmed = (await run('view')).snoozed;
       assert.equal(trimmed.items.length, 50);
       assert.ok(!trimmed.items.some(item => item.message_id === ids.short));

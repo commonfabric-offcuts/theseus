@@ -17,10 +17,11 @@ class AnswerDelivery625(ReaderCase):
             args["reply_without_quote"] = "The entire scratch question is relevant"
         if ask and actor.startswith("agent-"):
             cover = self.store.view(actor, "dossier_cover", {"message_id": parent}) if parent else None
+            choices = {"options": [], "default": None, "reason": "This question uses Go ahead."} if go_ahead else {
+                "options": ["Proceed", "Wait"], "default": "Wait", "reason": None}
             args["ask_wait"] = dict(root_id=cover["root_id"] if cover else None,
                 cover_revision=cover["cover_revision"] if cover else 0,
-                questions=[dict(actor_id="owner", text="A separate question?", options=[], default=None,
-                                reason="This scratch question offers no choices or default")])
+                questions=[dict(actor_id="owner", text="A separate question?", **choices)])
         if go_ahead:
             args["go_ahead"] = True
         args.update(extra)
@@ -238,7 +239,7 @@ class AnswerDelivery625(ReaderCase):
     def test_every_asked_persons_unread_answer_must_be_acknowledged(self):
         self.participation("other-reader", True)
         ask = self.ask(addressees=["owner", "other-reader"], ask_wait=dict(root_id=None, cover_revision=0,
-            questions=[dict(actor_id=who, text="Question?", options=[], default=None, reason="No choices or default")
+            questions=[dict(actor_id=who, text="Question?", options=["Proceed", "Wait"], default="Wait", reason=None)
                        for who in ["owner", "other-reader"]]))
         self.committed(self.thumb(ask))
         self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},
@@ -256,8 +257,8 @@ class AnswerDelivery625(ReaderCase):
         self.committed(self.command("draft.save", dict(source_ref={"kind": "message", "id": ask}, topic_id="t1",
             generation="prepared-answer", body="Prepared exact question?", addressees=["owner"], intent="ask",
             reply_without_quote="The complete scratch question is relevant", ask_wait=dict(root_id=cover["root_id"],
-                cover_revision=cover["cover_revision"], questions=[dict(actor_id="owner", text="Question?", options=[],
-                    default=None, reason="No choices or default")])), target={"draft_id": "prepared-answer"},
+                cover_revision=cover["cover_revision"], questions=[dict(actor_id="owner", text="Question?", options=["Proceed", "Wait"],
+                    default="Wait", reason=None)])), target={"draft_id": "prepared-answer"},
             expected={"draft_revision": 0}, actor="agent-a"))
         self.committed(self.command("submission.prepare", dict(draft_id="prepared-answer", submission_id="prepared-answer",
             send_operation_id="prepared-answer-send"), target={"topic_id": "t1"}, expected={"draft_revision": 1}, actor="agent-a"))
@@ -330,8 +331,8 @@ class AnswerDelivery625(ReaderCase):
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": ask})
         args = dict(body="A destination question?", addressees=["owner"], intent="ask", reply_to=ask,
             reply_without_quote="The whole moved question is relevant", ask_wait=dict(root_id=cover["root_id"],
-            cover_revision=cover["cover_revision"], questions=[dict(actor_id="owner", text="Question?", options=[],
-                default=None, reason="No options or default")]))
+            cover_revision=cover["cover_revision"], questions=[dict(actor_id="owner", text="Question?", options=["Proceed", "Wait"],
+                default="Wait", reason=None)]))
         self.rejected(self.command("message.post", args, target={"topic_id": "t2"}, actor="agent-a"), "ANSWER_UNREAD")
 
     def test_conversation_uses_its_real_answerer_route_and_derives_waiting_from_the_thumb(self):

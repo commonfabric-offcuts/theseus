@@ -43,8 +43,8 @@ class ConversationCase(verbs.AgentVerbCase):
                 cover = self.store.view(actor, "dossier_cover", {"message_id": parent}) if parent else None
                 args["ask_wait"] = {"root_id": cover["root_id"] if cover else None,
                                     "cover_revision": cover["cover_revision"] if cover else 0,
-                                    "questions": [{"actor_id": member, "text": standing.excerpt(body), "options": [], "default": None,
-                                                   "reason": "The fixture requests a factual answer without choices or a promised default"} for member in people]}
+                                    "questions": [{"actor_id": member, "text": standing.excerpt(body), "options": ["Proceed", "Wait"], "default": "Wait",
+                                                   "reason": None} for member in people]}
         return self.command("message.post", dict({"body": body}, **args), target={"topic_id": topic or self.conversation}, actor=actor)
 
     def posted(self, body="Where does the launch stand?", actor="owner", topic=None, **args):
