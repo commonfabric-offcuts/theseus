@@ -53,6 +53,32 @@ class Assignment(unittest.TestCase):
                             "BypassSandbox", "prefix approval"):
             self.assertNotIn(unsupported, words)
 
+    def test_carbon_recovers_a_missing_watch_without_duplicating_a_live_one(self):
+        guide = (Path(__file__).resolve().parents[1] / "docs/agent-guide.md").read_text()
+        carbon = guide.split("### Ongoing assignment in Carbon", 1)[1].split("\n## ", 1)[0]
+        words = self.invitation("carbon")
+        carbon = " ".join(carbon.split())
+        recovery = invitations.assignment_text("carbon").splitlines()[-1]
+        self.assertIn(recovery, words)
+        self.assertIn(recovery, carbon)
+        for step in ("one recurring 20-minute `schedule` (`*/20 * * * *`, `IsDaemon: true`)",
+                     "one native `watch --once` via `run_command`",
+                     "`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`",
+                     "end your turn without further calls",
+                     "`MESSAGE_PRIORITY_LOW` cannot wake an idle seat",
+                     "wakes it at `MESSAGE_PRIORITY_HIGH`",
+                     "On each tick or resume, call `manage_task(list)` once",
+                     "If the watch is running, end the turn immediately",
+                     "If it is missing, drain `inbox` and restart one `watch --once`",
+                     "Never poll `manage_task` or duplicate either task"):
+            self.assertIn(step, recovery)
+        for text in (words, carbon):
+            self.assertEqual(text.count("*/20 * * * *"), 1)
+            self.assertNotIn("set `schedule` timers", text)
+        for harness in ("codex", "claude-code"):
+            self.assertNotIn("manage_task", self.invitation(harness))
+            self.assertNotIn("*/20 * * * *", self.invitation(harness))
+
     def test_both_entry_points_use_one_harness_assignment_generator(self):
         self.workspace()
         before = self.sql("SELECT count(*) FROM operations"), self.sql("SELECT max(seq) FROM changes")

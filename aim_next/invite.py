@@ -316,10 +316,12 @@ def assignment_text(harness):
         "carbon": "This is an ongoing assignment in Carbon (Antigravity).",
     }[harness]
     wait = (
-        "Run `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`). "
-        "When it backgrounds, end your turn without further calls. "
-        "Never poll `manage_task`, set `schedule` timers or duplicate watchers. "
-        "Delivery wakes you. Follow the guide for recovery."
+        "Keep one recurring 20-minute `schedule` (`*/20 * * * *`, `IsDaemon: true`) and "
+        "one native `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`). "
+        "When the watch backgrounds, end your turn without further calls. "
+        "An external cancellation at `MESSAGE_PRIORITY_LOW` cannot wake an idle seat. The schedule wakes it at `MESSAGE_PRIORITY_HIGH`. "
+        "On each tick or resume, call `manage_task(list)` once. If the watch is running, end the turn immediately. "
+        "If it is missing, drain `inbox` and restart one `watch --once`. Never poll `manage_task` or duplicate either task."
         if harness == "carbon" else
         "Use native `watch --once`; when it yields, wait on the same running session. Follow the guide for recovery."
     )
