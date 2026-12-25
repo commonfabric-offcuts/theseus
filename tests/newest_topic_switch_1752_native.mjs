@@ -263,14 +263,20 @@ try {
     });
     await control({ method: 'read_fault', name: 'topic_opening', status: 401,
       body: { error: { code: 'SESSION_REQUIRED', message: 'This browser session expired.' } } });
-    const reloaded = page.waitForEvent('domcontentloaded');
-    await page.locator(row(c)).click();
-    await buildHeld.caught.promise;
-    await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
-    await page.locator('#messages .message-card').first().waitFor({ state: 'hidden' });
-    await reloadHeld.caught.promise;
-    unblock();
-    await reloaded;
+    const releaseAfterFence = async () => {
+      await buildHeld.caught.promise;
+      await reloadHeld.caught.promise;
+      await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
+      await page.locator('#messages .message-card').first().waitFor({ state: 'hidden' });
+      report.sessionRefusal = { sourceHiddenBeforeReload: true };
+      unblock();
+    };
+    // The click can itself wait on the intercepted reload.
+    await Promise.all([
+      page.waitForEvent('domcontentloaded'),
+      page.locator(row(c)).click(),
+      releaseAfterFence(),
+    ]);
     await ready(b);
     report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), sourceHiddenBeforeReload: true, reloaded: true };
     assert.deepEqual(report.errors, []);
