@@ -14467,10 +14467,10 @@ async function preparePersonWriting() {
 
 function buildPersonPage(id, dm = null) {
   return new PersonPage({
-    doc: document, id, dm, viewer: bootstrap.actor, instanceId: bootstrap.instance_id,
+    doc: document, id, dm, viewer: bootstrap.actor, instanceId: bootstrap.instance_id, live, connection: releaseToasts,
     current: () => !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
       (!registry || !registry.disposed && !authorityReviewPending()),
-    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
+    read: async (name, args, options) => checkedView(await api.view(name, args, { readClass: 'background', ...options }), bootstrap.instance_id),
     send: pipelineSend, open: openDestination, refresh: () => panes.outline?.reload(new Set(['counts'])),
     withdraw: message => withdrawals.withdraw({ id: message }),
     messagesShown: () => views?.directMessages?.show(),
