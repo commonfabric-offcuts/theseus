@@ -31,12 +31,18 @@ async function fixture(page, name) {
     opener.textContent = 'Open';
     document.body.append(knowledge, opener);
     const topic = { id: 'topic', workspace_id: 'outcome' };
+    const { bindPendingChanges } = await import('/pending-change.mjs');
     const bootstrap = { instance_id: 'instance', actor: 'owner',
       authority: { authority_id: 'here', authority_epoch: 'one' },
       limits: { image_bytes: 10000, attachment_count: 3, media_name_utf8_bytes: 256, attachment_bytes: 30000 } };
     const envelope = request => ({ ...request, instance_id: bootstrap.instance_id,
       expected: { ...request.expected, authority: bootstrap.authority } });
-    const state = window.trial = { sends: [], opened: [], checks: [], pending: new Map() };
+    // Each return gets a fresh page run with a newly read bootstrap.
+    const state = window.trial = { sends: [], opened: [], checks: [] };
+    const visit = () => {
+      const reader = structuredClone(bootstrap);
+      return { reader, changes: bindPendingChanges(reader) };
+    };
     const gate = new Promise(resolve => { state.release = resolve; });
     const opened = () => state.opened.push('opened');
     const send = async request => {
@@ -72,7 +78,7 @@ async function fixture(page, name) {
       let shown;
       prefs.connect({ people: '?people', permission: () => 'default', views: {
         show: () => {
-          const page = shown = new PeopleAdminPage({ host: directory, add, pending: state.pending,
+          const page = shown = new PeopleAdminPage({ host: directory, add, pending: visit().changes.people,
             instanceId: 'instance', read: async (view, args) => ({ person_id: args.person_id, next_cursor: null,
               items: view === 'people_admin' && state.last?.result ? [state.last.result.person] : [] }),
             current: () => shown === page && panel.open,
@@ -90,18 +96,21 @@ async function fixture(page, name) {
       state.open = () => prefs.openPage('People');
     } else if (['link', 'add', 'correct'].includes(name)) {
       const { TopicKnowledge } = await import('/topic-knowledge.mjs');
-      const card = new TopicKnowledge({ host, topic, current: () => true, pendingActions: state.pending, detail: {},
-        send, envelope, destinations: async () => [{ id: 'second', title: 'Second outcome' }] });
       const fact = { fact_id: 'fact', fact_revision: 4, outcome: { id: 'outcome' }, subject: 'Port', words: 'Old text' };
-      card.load = card.showCard = opened;
-      card.closeCard = () => {};
-      state.open = () => name === 'link' ? card.link(fact) : card.edit(name === 'add' ? null : fact);
+      state.open = () => {
+        const card = state.active = new TopicKnowledge({ host, topic, current: () => state.active === card,
+          pendingActions: new Map(), editorActions: visit().changes.facts, detail: {},
+          send, envelope, destinations: async () => [{ id: 'second', title: 'Second outcome' }] });
+        card.load = card.showCard = opened;
+        card.closeCard = () => {};
+        return name === 'link' ? card.link(fact) : card.edit(name === 'add' ? null : fact);
+      };
     } else {
       const { WikiNewPage } = await import('/wiki-new-page.mjs');
       const { NewWikiSheet } = await import('/wiki-new-wiki.mjs');
       const sheet = ['wiki', 'tell'].includes(name) ? NewWikiSheet : WikiNewPage;
       state.open = async () => {
-        const active = state.active = new sheet({ host, opener, topic, bootstrap, envelope, read, send,
+        const active = state.active = new sheet({ host, opener, topic, bootstrap: visit().reader, envelope, read, send,
           current: () => state.active === active, closed: () => { if (state.active === active) state.active = null; },
           openWiki: opened, made: opened, wiki: { id: 'wiki', topic_id: topic.id }, workspaceId: 'outcome',
           api: { command: send, upload: send } });

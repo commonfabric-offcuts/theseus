@@ -1586,8 +1586,9 @@ checks through their normal views.
 
 In **Link fact**, **Add a fact** and **Correct fact**, Cancel and Escape
 also work while a change is being sent. Reopen the same editor in the
-current session to check the original request. A retry keeps its operation
-ID, destination, writing and sources.
+same tab to check the original request, even after switching topics and
+returning. A retry keeps its operation ID, destination, writing and sources.
+Signing out or changing readers clears these pending checks.
 
 Fact writes and recall publish an opaque Knowledge key for the affected topic
 inside the write transaction. Incremental topic change pages with

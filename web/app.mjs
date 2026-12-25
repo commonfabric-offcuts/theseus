@@ -210,6 +210,7 @@ import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReply
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
+import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession } from './person-account.mjs';
@@ -11380,7 +11381,7 @@ function reached() {
 // replies go out, and stopped updates resume once.
 let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
 let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
-const pendingPeopleActions = new Map();
+let pendingDialogs;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
@@ -11392,7 +11393,7 @@ async function pausePeopleSession(reason) {
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
   closeSettingsPeople();
-  pendingPeopleActions.clear();
+  pendingDialogs?.clear();
   pendingKnowledgeActions?.clear();
   deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
@@ -11543,6 +11544,8 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  if (retired || api !== client) return;
+  pendingDialogs = bindPendingChanges(bootstrap);
   // Each authenticated reader owns the names, misses and in-flight reads.
   const instance = bootstrap.instance_id;
   resolveIdsWith(async (ids, signal) => {
@@ -11564,6 +11567,7 @@ async function initialize() {
       if (answer.outline_session !== bootstrap.outline_session) {
         shell.outline?.clearSnapshot?.();
         bootstrap.outline_session = answer.outline_session;
+        if (!retired && api === client && !api.signedOut) pendingDialogs = bindPendingChanges(bootstrap);
       }
     } });
   if (bootstrap.person) {
@@ -14840,7 +14844,7 @@ function showSettingsPeople(person) {
   const host = $('settings-directory'), add = $('settings-add-person');
   host.hidden = add.hidden = false;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView, pending: pendingPeopleActions,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView, pending: pendingDialogs.people,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => peopleAdminPage === page && $('settings-dialog').open && !retired && !api.signedOut,
@@ -15156,6 +15160,7 @@ function closeTopicKnowledge(force = false) {
 function knowledgeControls(current) {
   return {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    editorActions: pendingDialogs.facts,
     wikiWriting: {
       api, bootstrap,
       notebookSheet: wikiNotebookSheet, wikiPagePinItems,

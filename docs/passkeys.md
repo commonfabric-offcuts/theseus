@@ -118,8 +118,9 @@ People commands take the normal authority fence and operation ID.
 Credential keys, token digests, and setup secrets stay out of all list and
 operation reads. The view cursors use the last returned item's ID.
 Cancel and Escape dismiss Settings during a People command or its directory
-update. Reopening the same unconfirmed action in this session checks the
-original receipt. If the result is still unknown, a retry keeps the original
+update. Switching topics in this tab keeps unconfirmed actions for the
+same login. Signing out clears them. Reopening the action checks the original
+receipt. If the result is still unknown, a retry keeps the original
 operation ID and arguments, including the name for Add. A setup address
 that arrived after dismissal stays private. Make a new link if needed.
 

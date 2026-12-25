@@ -5,6 +5,59 @@ import { PeopleAdminPage } from '../web/people-admin-page.mjs';
 import { WikiNewPage } from '../web/wiki-new-page.mjs';
 import { NewWikiSheet } from '../web/wiki-new-wiki.mjs';
 import { TopicKnowledge } from '../web/topic-knowledge.mjs';
+import { bindPendingChanges, pendingWikiRequests } from '../web/pending-change.mjs';
+
+const reader = () => ({ instance_id: 'here', actor: 'reader', actor_kind: 'human', person: { name: 'Robin' },
+  outline_session: 'login', authority: { authority_id: 'home', authority_epoch: 'one' } });
+
+test('1754 switching topics and back joins the original Add even after replacing the bootstrap', async () => {
+  const response = Promise.withResolvers(), sends = [];
+  function visit() {
+    return Object.assign(Object.create(TopicKnowledge.prototype), {
+      editorActions: bindPendingChanges(reader()).facts, pendingActions: new Map(),
+      write(operation) { sends.push(operation); return response.promise; },
+    });
+  }
+  const first = visit(), add = { operation_id: 'first' };
+  const save = first.editorWrite('A:add', add, () => false);
+  const other = visit();
+  assert.equal(other.pendingEditors.has('B:add'), false);
+  const again = visit();
+  assert.equal(again.pendingEditors.get('A:add').command, add);
+  const check = again.editorWrite('A:add', add, () => true);
+  response.resolve({ ok: true });
+  await Promise.all([save, check]);
+  assert.deepEqual(sends, [add]);
+  assert.equal(again.pendingEditors.size, 0);
+});
+
+test('1754 sign-out or a different login, actor, instance or authority clears pending dialogs and isolates late work', () => {
+  for (const change of [null, { actor: 'another' }, { instance_id: 'elsewhere' }, { outline_session: 'other' },
+    { authority: { authority_id: 'home', authority_epoch: 'two' } }, { person: null }, { outline_session: null }]) {
+    const original = reader(), before = bindPendingChanges(original);
+    const oldMaps = [before.people, before.facts, pendingWikiRequests(original)];
+    for (const map of oldMaps) map.set('old', 'private');
+    const same = reader();
+    same.person.name = 'Changed display name';
+    assert.equal(bindPendingChanges(same), before);
+    assert.equal(pendingWikiRequests(same), oldMaps[2]);
+    if (!change) before.clear();
+    const changed = { ...reader(), ...change };
+    const next = bindPendingChanges(changed);
+    assert.notEqual(next, before);
+    for (const map of oldMaps) {
+      assert.equal(map.size, 0);
+      map.set('late', 'private');
+    }
+    next.people.set('new', 'ok');
+    before.clear();
+    assert.deepEqual([...next.people], [['new', 'ok']]);
+    assert.equal(next.facts.size, 0);
+    assert.equal(pendingWikiRequests(changed).size, 0);
+    assert.equal(bindPendingChanges(reader()).facts.size, 0);
+    next.clear();
+  }
+});
 
 test('1754 dismissing a page as its journal clears cannot navigate or close the replacement', async () => {
   const clearing = Promise.withResolvers(), started = Promise.withResolvers();
@@ -86,11 +139,11 @@ test('1754 a late correction conflict read cannot unlock a replacement editor or
 });
 
 test('1754 People can leave a delayed operation read and never send another setup link', async () => {
-  const pending = new Map(), calls = [], gate = Promise.withResolvers(), checking = Promise.withResolvers();
+  const calls = [], gate = Promise.withResolvers(), checking = Promise.withResolvers();
   function open() {
     const doc = miniDocument(), host = doc.byId('directory'), add = doc.byId('add');
     host.ownerDocument = doc;
-    const page = new PeopleAdminPage({ host, add, pending, instanceId: 'instance',
+    const page = new PeopleAdminPage({ host, add, pending: bindPendingChanges(reader()).people, instanceId: 'instance',
       send: async (...args) => { calls.push(args); throw Error('No answer'); },
       readReceipt: id => { checking.resolve(id); return gate.promise; } });
     add.disabled = false;
@@ -114,7 +167,7 @@ test('1754 People can leave a delayed operation read and never send another setu
   assert.equal(calls.length, 1);
   assert.equal(second.link, null);
   assert.equal(second.list.childElementCount, 0);
-  assert.doesNotMatch(JSON.stringify([...pending]), /secret/u);
+  assert.doesNotMatch(JSON.stringify([...second.pending]), /secret/u);
 });
 
 test('1754 fact editors retain the original command on inexact or unconfirmed answers', async () => {

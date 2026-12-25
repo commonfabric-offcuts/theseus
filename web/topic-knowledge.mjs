@@ -116,8 +116,8 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
@@ -633,6 +633,7 @@ export class TopicKnowledge {
         factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
+          editorActions: this.editorActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
             destinations: this.destinations, layout,
             fieldsFact: id => frame.fieldTable?.facts.get(id),
@@ -1332,18 +1333,22 @@ export class TopicKnowledge {
     return { retry, conflict: kind === 'conflict', message: message + (retry ? '. Retry the same change.' : '.') };
   }
 
+  // Only fact editors survive a page run. Other card and Wiki actions keep
+  // their existing lifetime within the current page.
+  get pendingEditors() { return this.editorActions ?? this.pendingActions; }
+
   // A replacement editor offers an explicit check of a dismissed request.
   // It never submits a second command while the first answer is outstanding.
   async editorWrite(key, operation, current) {
-    let attempt = this.pendingActions.get(key);
+    let attempt = this.pendingEditors.get(key);
     if (!attempt?.completion) {
       attempt = { command: operation, completion: this.write(operation) };
-      this.pendingActions.set(key, attempt);
+      this.pendingEditors.set(key, attempt);
     }
     const result = await attempt.completion;
-    if (current() && this.pendingActions.get(key) === attempt) {
+    if (current() && this.pendingEditors.get(key) === attempt) {
       if (result.retry) attempt.completion = null;
-      else this.pendingActions.delete(key);
+      else this.pendingEditors.delete(key);
     }
     return result;
   }
@@ -1387,7 +1392,7 @@ export class TopicKnowledge {
     dialog.append(form);
     this.host.append(dialog);
     const key = fact.fact_id + ':link';
-    const pending = this.pendingActions.get(key);
+    const pending = this.pendingEditors.get(key);
     let operation = pending?.command;
     const current = this.watchEditor(dialog, opener);
     if (operation) {
@@ -1452,7 +1457,7 @@ export class TopicKnowledge {
   edit(fact = null) {
     if (this.dialog?.open) return;
     const key = fact ? fact.fact_id + ':supersede' : this.topic.id + ':add';
-    const pending = this.pendingActions.get(key);
+    const pending = this.pendingEditors.get(key);
     let operation = pending?.command, basis = fact;
     const opener = this.doc.activeElement;
     const dialog = this.dialog = this.node('dialog', 'knowledge-editor');

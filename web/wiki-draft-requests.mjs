@@ -1,3 +1,4 @@
+import { pendingWikiRequests } from './pending-change.mjs';
 import { notebookStore } from './notebook-writing.mjs';
 
 // A replacement sheet may open in the same turn. Wait only for this tab's
@@ -22,11 +23,8 @@ export function closeWikiDraft(binding, writes, store) {
 // A dismissed sheet leaves the exact envelope in the journal. Checking it
 // explicitly in the same session can join the original send or take its
 // answer. Only the sheet that still owns the journal may consume that answer.
-const sessions = new WeakMap();
-
 export async function sendWikiDraft(session, request, send, current) {
-  const requests = sessions.get(session) ?? new Map();
-  sessions.set(session, requests);
+  const requests = pendingWikiRequests(session);
   const id = request.operation_id;
   const answer = requests.get(id) ?? send(request);
   requests.set(id, answer);
