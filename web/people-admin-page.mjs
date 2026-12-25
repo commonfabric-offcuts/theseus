@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
 import { dayStart, shownTime } from './times.mjs';
@@ -60,12 +61,14 @@ export class PeopleAdminPage {
     this.notices = new Map();
     this.epoch = 0;
     this.summary = el(this.doc, 'p', 'team-summary');
+    this.previous = el(this.doc, 'p', 'people-detail');
+    this.previous.setAttribute('role', 'status');
     this.feedback = el(this.doc, 'p', 'people-error');
     this.feedback.setAttribute('role', 'alert');
     this.retry = button(this.doc, 'Retry People', null, () => void this.load());
     this.retry.hidden = true;
     this.list = el(this.doc, 'div', 'people-list');
-    host.append(this.summary, this.feedback, this.retry, this.list);
+    host.append(this.summary, this.previous, this.feedback, this.retry, this.list);
     add.disabled = true;
     add.onclick = () => this.openAdd();
   }
@@ -109,7 +112,7 @@ export class PeopleAdminPage {
     this.add.disabled = true;
     this.retry.disabled = true;
     this.retry.hidden = true;
-    this.feedback.textContent = '';
+    this.previous.textContent = this.feedback.textContent = '';
     let fresh = false;
     try {
       const people = await this.rows('people_admin');
@@ -141,8 +144,9 @@ export class PeopleAdminPage {
         messages.push(attempt.notice);
         this.pending.delete(slot);
       }
-      if (this.pending.size) messages.push('A previous change is unconfirmed. Open the same action to check it.');
-      this.feedback.textContent = messages.join(' ');
+      this.previous.textContent = messages.join(' ');
+      if (this.pending.size) this.previous.append(el(this.doc, 'span', 'people-pending',
+        ' Open the earlier action to check whether it went through.'));
     }
     this.paint(focus);
     if (fresh && this.landingPerson !== null) {
@@ -334,7 +338,15 @@ export class PeopleAdminPage {
     edit.args = args;
     confirm.disabled = true;
     if (input) input.readOnly = true;
-    error.textContent = check ? 'Checking the earlier change…' : '';
+    const checking = check || edit.unconfirmed;
+    edit.label ??= confirm.textContent;
+    if (checking) {
+      this.previous.querySelector('.people-pending')?.remove();
+      confirm.textContent = 'Check person';
+    }
+    error.className = 'people-detail';
+    error.setAttribute('role', 'status');
+    error.textContent = checking ? 'Checking the earlier change…' : '';
     let receipt;
     const previouslyUnconfirmed = edit.unconfirmed;
     edit.unconfirmed = true;
@@ -364,9 +376,12 @@ export class PeopleAdminPage {
     } catch (failure) {
       if (!edit.unconfirmed) attempt.notice = failure.message;
       if (current()) {
-        error.textContent = input && edit.unconfirmed
-          ? 'Could not confirm the add. Try the same name again to recover its result.'
-          : failure.message;
+        confirm.textContent = edit.unconfirmed ? 'Check person' : edit.label;
+        if (!edit.unconfirmed) {
+          error.className = 'people-error';
+          error.setAttribute('role', 'alert');
+        }
+        error.textContent = edit.unconfirmed ? checkPendingChange : failure.message;
         if (this.doc.activeElement === this.doc.body) input?.focus();
       }
       return;
@@ -443,7 +458,7 @@ export class PeopleAdminPage {
     this.notices.clear();
     this.add.disabled = true;
     this.retry.hidden = true;
-    this.summary.textContent = this.feedback.textContent = '';
+    this.summary.textContent = this.previous.textContent = this.feedback.textContent = '';
     this.list.replaceChildren();
   }
 }

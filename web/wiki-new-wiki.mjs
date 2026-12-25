@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { wikiSchedulePicker } from './wiki-schedule.mjs';
 import { wikiKeeperChoices } from './wiki-keeper.mjs';
 import { authorityPair } from './creation.mjs';
@@ -164,13 +165,13 @@ export class NewWikiSheet {
     this.modeFields = this.node('div', 'new-wiki-mode-fields');
     this.dialogStatus = this.node('p', 'new-wiki-status');
     this.dialogStatus.setAttribute('role', 'status');
-    this.dialogStatus.textContent = this.row.error ?? (this.row.create ? 'The original Create is saved. Try again to check it.' : '');
+    this.dialogStatus.textContent = this.row.create && !this.row.tellRejected ? checkPendingChange : this.row.error ?? '';
     content.append(this.node('h2', 'new-wiki-title', 'New wiki'), name.host, modes, this.modeFields);
     const footer = this.node('footer', 'new-wiki-actions');
     this.closeButton = this.button(this.row.create ? 'Close' : 'Cancel', () => this.closeDialog());
     this.setAsideCreate = this.button(this.row.tell ? 'Open the wiki anyway' : 'Set aside saved Create',
       () => this.run(() => this.setAside()));
-    this.createButton = this.node('button', 'new-wiki-primary', this.row.create ? 'Try Create again' : 'Create wiki');
+    this.createButton = this.node('button', 'new-wiki-primary');
     this.createButton.type = 'submit';
     footer.append(this.closeButton, this.setAsideCreate, this.createButton);
     sheet.append(content, this.dialogStatus, footer);
@@ -283,8 +284,7 @@ export class NewWikiSheet {
       this.setAsideCreate.disabled = Boolean(this.busy);
       this.createButton.disabled = Boolean(this.busy);
       this.createButton.textContent = this.row.tellRejected ? 'Open the wiki anyway' :
-        this.row.tell ? 'Tell ' + this.tellKeeperName() + ' again' :
-          this.row.create ? 'Try Create again' : 'Create wiki';
+        this.row.create ? 'Check wiki' : 'Create wiki';
     }
     if (this.retryPanel) {
       this.retryFields.disabled = Boolean(this.busy || this.row.questions);

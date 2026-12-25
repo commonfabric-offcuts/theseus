@@ -152,7 +152,13 @@ async function exercise(page, name, gesture, answer) {
   if (name === 'people') await add.click();
   await dialog.waitFor();
   if (answer === 'ok' && gesture === 'Cancel') await dialog.screenshot({ path: join(out, name + '-reopened.png') });
+  const label = { people: 'Check person', link: 'Check link', add: 'Check fact', correct: 'Check fact',
+    page: 'Check page', upload: 'Check page', wiki: 'Check wiki', tell: 'Check wiki' }[name];
+  assert.ok((await primary.innerText()).startsWith(label));
+  const notice = name === 'people' ? 'Checking the earlier change…' : "Not sure it went through. Checking won't do it twice.";
+  await dialog.getByText(notice, { exact: true }).waitFor();
   if (name === 'people') {
+    assert.equal(await dialog.locator('.people-pending, .people-error:not(:empty)').count(), 0);
     assert.equal(await dialog.locator('.people-add input').inputValue(), 'Harbor');
     assert.ok(await primary.isDisabled());
   } else if (name === 'link') assert.equal(await dialog.locator('select').inputValue(), 'second');
@@ -185,7 +191,7 @@ async function exercise(page, name, gesture, answer) {
     await primary.click();
   }
   if (answer === 'lost') {
-    await dialog.getByText(/Lost reply|Retry the same change|Could not confirm the add/iu).first().waitFor();
+    await dialog.getByText(/Lost reply|Not sure it went through/iu).first().waitFor();
     await primary.click();
     await page.waitForFunction(() => trial.sends.length === 2);
     const sent = await page.evaluate(() => trial.sends);

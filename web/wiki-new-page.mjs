@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { imageLine } from './deck.mjs';
 import { listenForFileDrop } from './file-picker.mjs';
 import { notebookStore } from './notebook-writing.mjs';
@@ -351,7 +352,7 @@ export class WikiNewPage {
     this.setAside.disabled = this.busy;
     this.create.disabled = Boolean(this.busy || (!this.pending && (!clean(this.name.value) ||
       this.parked || (this.custom && !clean(this.other.value)) || !this.dupes || (this.dupes.length && !this.allowDuplicate))));
-    const label = this.pending && !this.busy ? 'Check Create page' : 'Create page';
+    const label = this.awaitingReceipt && !this.busy ? 'Check page' : 'Create page';
     this.create.replaceChildren(label, this.shortcut);
   }
 
@@ -386,8 +387,7 @@ export class WikiNewPage {
     this.paintImages();
     this.paintCreate();
     if (this.parked) this.status.textContent = 'Theseus changed while this draft was saved. The earlier writing is kept on this device.';
-    else if (pending) this.status.textContent = 'The earlier Create is saved on this device. Check it to learn whether the page was made.';
-    else if (this.awaitingReceipt) this.status.textContent = 'Create page will resume the saved image upload.';
+    else if (this.awaitingReceipt) this.status.textContent = checkPendingChange;
   }
 
   save() {

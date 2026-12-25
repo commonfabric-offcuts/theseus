@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { finishPaint, finishUnpainted, loadTimedModule, timingCall } from './action-timing.mjs';
 import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
@@ -1390,8 +1391,8 @@ export class TopicKnowledge {
     let operation = pending?.command;
     const current = this.watchEditor(dialog, opener);
     if (operation) {
-      save.textContent = pending.completion ? 'Check link' : 'Retry link';
-      status.textContent = 'Check whether the earlier link went through.';
+      save.textContent = 'Check link';
+      status.textContent = checkPendingChange;
       placeholder.value = operation.args.target_id;
       placeholder.textContent = 'Original destination';
       save.disabled = false;
@@ -1409,7 +1410,7 @@ export class TopicKnowledge {
         void this.showCard(fact.fact_id, this.cardOpener);
         return;
       }
-      status.textContent = result.message;
+      status.textContent = result.retry ? checkPendingChange : result.message;
       if (!result.retry) {
         operation = null;
         placeholder.value = '';
@@ -1417,7 +1418,7 @@ export class TopicKnowledge {
       }
       save.disabled = !operation && list.options.length === 1;
       list.disabled = Boolean(operation) || save.disabled;
-      save.textContent = result.retry ? 'Retry link' : 'Link fact';
+      save.textContent = result.retry ? 'Check link' : 'Link fact';
     };
     dialog.showModal();
     void Promise.resolve().then(() => this.destinations()).then(outcomes => {
@@ -1489,8 +1490,8 @@ export class TopicKnowledge {
     const current = this.watchEditor(dialog, opener, sources.dispose);
     if (operation) {
       subject.input.disabled = words.input.disabled = sources.host.disabled = true;
-      save.textContent = pending.completion ? 'Check save' : 'Retry save';
-      status.textContent = 'Check whether the earlier change went through.';
+      save.textContent = 'Check fact';
+      status.textContent = checkPendingChange;
     }
     form.onsubmit = async event => {
       event.preventDefault();
@@ -1517,10 +1518,10 @@ export class TopicKnowledge {
         void this.load({ reset: true });
         return;
       }
-      status.textContent = result.message;
+      status.textContent = result.retry ? checkPendingChange : result.message;
       save.disabled = false;
       if (result.retry) {
-        save.textContent = 'Retry save';
+        save.textContent = 'Check fact';
       } else {
         operation = null;
         save.textContent = fact ? 'Save correction' : 'Add fact';
