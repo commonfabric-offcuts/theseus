@@ -22,6 +22,7 @@ const examples = [
   ['north', long, 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
   ['shore', 'The water is rising.', 'Put signs by the shore?', 'Consider the tide.', 'Meet at the pier.'],
   ['command', '`' + command + '` lists safe routes.', 'Run the survey?', 'Run the survey?', 'Check the report.'],
+  ['blue', 'Ready. Use *blue*?', 'Use `blue`?', '', ''],
 ];
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
@@ -42,7 +43,7 @@ try {
     await commit({ method: 'stack_act', kind: 'stack.birth', sender: agent, message_id: root,
       args: { nature: 'Decision', reply_id: first, stands: 'The west trail is open.', done_when: 'The team has a trail plan.' } });
     const revision = (await control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } })).cover_revision;
-    const body = ['**' + lead + '**', repeat, tail].join('\n\n');
+    const body = ['**' + lead + '**', repeat, tail].filter(Boolean).join('\n\n');
     const { message_id: id } = await post(agent, body, { join: true, whole_topic: true, post_args: {
       ...reply, intent: 'ask', addressees: [actor], go_ahead: false, ask_wait: { root_id: root, cover_revision: revision,
         questions: [{ actor_id: actor, text, options: ['Yes', 'No'], default: 'No', reason: null }] },
@@ -111,19 +112,35 @@ try {
         await host.waitFor();
         await host.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const words = (await host.innerText()).replace(/\s+/gu, ' ');
+        // The Copy affordance can put punctuation on a new innerText line.
+        const words = (await host.innerText()).replace(/\s+/gu, ' ').replace(/ (?=[?.])/gu, '');
         const count = words.split(s.text).length - 1;
         const lines = await host.locator('.ask-opening').first().evaluateAll(nodes => nodes.map(el => ({
           text: el.innerText, height: el.getBoundingClientRect().height, leading: parseFloat(getComputedStyle(el).lineHeight),
         })));
-        results.push({ width, surface, name: s.name, words, count, lines });
+        const labels = await host.locator('[role="group"][aria-label]').evaluateAll(nodes =>
+          nodes.map(node => node.getAttribute('aria-label')).filter(label => label.includes('blue')));
+        results.push({ width, surface, name: s.name, words, count, lines, labels });
         console.log(width, surface, s.name, count, words.slice(0, 146));
         await page.screenshot({ path: join(out, [width, surface, s.name].join('-') + '.png') });
-        if (side === 'control') {
-          if (surface !== 'outcome' && s.name !== 'shore') assert.ok(count >= 2, words);
+        if (side === 'control' || side === 'held') {
+          if (side === 'control' && surface !== 'outcome' && !['shore', 'blue'].includes(s.name)) assert.ok(count >= 2, words);
+          if (side === 'held' && ['waiting', 'cover'].includes(surface) && s.name === 'blue') assert.equal(count, 2);
           return;
         }
         assert.equal(count, 1, words);
+        if (s.name === 'blue') {
+          if (['cover', 'waiting', 'outcome'].includes(surface)) assert.deepEqual(labels, [s.text]);
+          const token = host.locator('code.md-code:visible').filter({ hasText: /^blue$/u });
+          assert.equal(await token.count(), 1);
+          for (let i = 0; i < 2; i++) {
+            if (!phone) await token.hover();
+            const before = await page.evaluate(() => window.writes.length);
+            await press(token);
+            assert.equal(await page.evaluate(() => window.writes.length), before + 1);
+            assert.equal(await page.evaluate(() => window.writes.at(-1)), 'blue');
+          }
+        }
         if (surface === 'waiting' && s.name === 'north') {
           assert.equal(lines[0].text, long);
           assert.equal(await host.locator('.wh-explanation').innerText(), 'Ask the park ranger.');

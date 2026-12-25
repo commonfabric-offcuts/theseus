@@ -1,4 +1,4 @@
-import { askNodes, inlineWords, markSourceDecoration, parseBlocks, sourcePosition, withoutInlineEmphasis } from './message-format.mjs';
+import { askNodes, inlineWordRange, inlineWords, markSourceDecoration, parseBlocks, sourcePosition, withoutInlineEmphasis } from './message-format.mjs';
 
 const normalized = words => words.replace(/\s+/gu, ' ').trim();
 const plain = source => normalized(inlineWords(source));
@@ -75,13 +75,13 @@ export function askPreview(doc, context, prompt) {
     if (!preserves(original, assets)) {
       // A plain opening can borrow the question's code or named link, but
       // never overwrite an existing destination or change the visible text.
-      const index = questionIndex(opening, question);
+      const range = inlineWordRange(opening, at, at + question.length);
       // The opening is already bold. Borrow only links and code, and check
       // that the raw match corresponds to the same rendered occurrence.
-      const insert = value => opening.slice(0, index) + value + opening.slice(index + question.length);
+      const insert = value => range && opening.slice(0, range[0]) + value + opening.slice(range[1]);
       const marked = insert(withoutInlineEmphasis(caption));
-      const merged = resources(doc, marked);
-      if (index >= 0 && plain(insert('\uFFFC')) === words.slice(0, at) + '\uFFFC' + words.slice(at + question.length) &&
+      const merged = marked && resources(doc, marked);
+      if (merged && plain(insert('\uFFFC')) === words.slice(0, at) + '\uFFFC' + words.slice(at + question.length) &&
           plain(marked) === words && preserves(merged, original) && preserves(merged, assets)) opening = marked;
       else repeated = false;
     }

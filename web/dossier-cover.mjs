@@ -1254,6 +1254,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       { ...waitContext, answering: afterAnswer, review, snooze: Boolean(timerOwner), inlineClose: inBlock,
       leadingControls: inBlock && groupAnswers ? answers.querySelectorAll('button.cover-answer') : [],
       showLiteralDefault: !wait.ask_id, showReason: Boolean(reason) && !openAnswer });
+    // Give the action group the question alone, without Markdown markers
+    // or the opening that already contains it.
+    if (preview?.repeated) (choices ?? answers)?.setAttribute('aria-label', words.textContent || words.text);
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);

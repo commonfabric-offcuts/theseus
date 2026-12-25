@@ -22,6 +22,21 @@ test('1727 markup enriches the matching word without rewriting a suffix or nesti
   assert.ok(bold.repeated);
 });
 
+test('1727 maps an emphasized question back to its original paragraph before borrowing code', () => {
+  for (const body of ['**Ready. Use *blue*?**', '**Ready. _Use_ blue?**', '**Ready. Use   *blue*?**',
+    '**Ready. Use\r\n*blue*?**', '**Ready. Use blueish? Use *blue*?**']) {
+    const result = preview(body, 'Use `blue`?');
+    assert.ok(result.repeated, body);
+    const prefix = body.includes('blueish') ? 'Ready. Use blueish?' : 'Ready.';
+    assert.equal(result.opening, '**' + prefix + ' Use `blue`?**');
+    assert.equal(result.rest, null);
+  }
+  const linked = preview('**Ready. Use *blue*?**', 'Use [blue](https://example.test/blue)?');
+  assert.equal(linked.opening, '**Ready. Use [blue](https://example.test/blue)?**');
+  const other = preview('**Ready. Use [blue](https://example.test/old)?**', 'Use `blue`?');
+  assert.equal(other.repeated, false);
+});
+
 test('1727 compares visible words across paragraphs and leaves the following context intact', () => {
   const decision = preview('**The bridge is ready.**\r\n\r\nUse   `blue`?\r\n\r\nMeet at noon.', 'Use blue?');
   assert.equal(decision.opening, '**The bridge is ready.**');
