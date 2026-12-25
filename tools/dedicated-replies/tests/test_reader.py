@@ -188,6 +188,30 @@ class Intake(unittest.TestCase):
         self.tick("paused", metadata=True, disabled=True)
         self.assertFalse(self.records())
 
+    def test_group_guid_and_identifier_are_independent_exact_selectors(self):
+        self.configure(group=dict(GROUP, identifier="thread456"))
+        selected = self.group_chat(identifier="thread456")
+        self.activate()
+        self.append(chats=self.group_chat())
+        self.append(chats=self.group_chat(chat="iMessage;+;thread456", identifier="thread456"))
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        key = self.append(chats=selected, handle_id=2)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual(self.records()[key]["from"], "mate")
+
+    def test_group_record_requires_sender_on_restart(self):
+        self.configure(group=GROUP)
+        chat = self.group_chat()
+        self.activate()
+        key = self.append(chats=chat)
+        self.tick("ready")
+        event = self.records()[key]
+        del event["from"]
+        write(self.queue / (key + ".json"), encoded(event))
+        self.tick("invalidRecord", metadata=True, disabled=True)
+
     def test_group_metadata_rejections_never_read_a_body(self):
         self.configure(group=GROUP)
         chat = self.group_chat()
@@ -234,6 +258,8 @@ class Intake(unittest.TestCase):
     def test_bad_group_enrollment_fails_closed(self):
         for change in [dict(alias="sailor"), dict(alias="mate"), dict(alias="Bad alias"),
                        dict(chat="SMS;+;chat123"), dict(chat="any;-;chat123"), dict(identifier=""),
+                       dict(chat="any;+;"), dict(chat="iMessage;+;chat123\x00extra"),
+                       dict(members={"sailor": "+12025550100", "mate": HANDLE}),
                        dict(identifier="chat123\x00else"), dict(extra="unknown"),
                        dict(members={"a": HANDLE}), dict(members={"a": HANDLE, "b": HANDLE.upper()}),
                        dict(members={"a": HANDLE, "b": ""}), dict(members={"a": HANDLE, "b!": "+12025550100"}),

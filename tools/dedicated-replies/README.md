@@ -22,7 +22,7 @@ To enroll one group alongside the direct chat, add this optional `group` object 
 {"alias":"crew","chat":"iMessage;+;chat123","identifier":"chat123","members":{"mate":"other@example.invalid","sailor":"sailor@example.invalid"}}
 ```
 
-The group must be an iMessage chat (style 43). Copy its exact GUID (prefix `iMessage;+;` or `any;+;`) and identifier. The two distinct member aliases map to two distinct iMessage handles. The group alias must differ from the direct and member aliases. The reader checks the complete membership and the sending handle in the same read-only snapshot before reading text. Another thread with the same pair is ineligible. No handle, account or chat GUID goes into the shared event.
+The group must be an iMessage chat (style 43). Copy its exact GUID (prefix `iMessage;+;` or `any;+;`) and identifier separately. Both must match the stored values. The two distinct member aliases map to two distinct iMessage handles. The group alias must differ from the direct and member aliases. The reader checks the complete membership and the sending handle in the same read-only snapshot before reading text. Another thread with the same pair is ineligible. No handle, account or chat GUID goes into the shared event.
 
 Verify the same group alias and pair in the sender's approved groups at enrollment. The existing sender resolves the unique chat for that pair at send time. If a thread disappears and is replaced by one with the same pair, a delayed reply can reach the replacement. Pause and re-enroll when a thread changes. A missing or ambiguous group must never fall back to individual sends.
 

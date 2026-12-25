@@ -83,8 +83,7 @@ struct GroupPolicy: Codable {
         guard validAlias(alias), alias != direct.alias, members[alias] == nil,
               !identifier.isEmpty, identifier.utf8.count <= 254,
               identifier.utf8.allSatisfy({ $0 >= 33 && $0 <= 126 }),
-              chat.utf8.elementsEqual(("iMessage;+;" + identifier).utf8) ||
-              chat.utf8.elementsEqual(("any;+;" + identifier).utf8),
+              chat.range(of: #"\A(?:iMessage|any);\+;[!-~]{1,254}\z"#, options: .regularExpression) != nil,
               members.count == 2, members.keys.allSatisfy(validAlias),
               Set(members.values.map { $0.lowercased() }).count == 2 else { return false }
         // One alias cannot name different people in the two chats.
