@@ -849,6 +849,10 @@ their acts.
   cover stays there, with no duplicate reply. This also applies under a cover,
   under a quiet agent header and in the center dossier. A personal fold
   stays saved and applies again when the reply no longer needs to show whole.
+  Explicitly folding a displayed new reply keeps it in place and closes its
+  body to one line. A saved fold closes the body without another write.
+  A waiting Ask, a starred reply, a private note or an open editor keeps
+  its card whole.
   A read Ask stops qualifying when this reader answers or the sender withdraws
   it, even if another reader still needs to answer.
 

@@ -26,7 +26,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -1885,7 +1885,19 @@ export class StackFeed {
   // takes the focus, so ⌘Z is at hand (not on a phone's swipe).
   setFold(item, on, { focus = true, undoable = true, readerView = null } = {}) {
     const acts = item && this.actsOf(item.id, item);
+    const retained = on && item && foldableClosedReply(this.list, item.id);
     if (on && acts?.folded && !acts.starred) {
+      if (retained) {
+        const { explicitReplyFolds: folds, peeked, reading, landingPeeks } = this.state;
+        const shownBy = [peeked, reading, landingPeeks].filter(set => set?.has(item.id));
+        folds.add(item.id);
+        if (undoable) this.remember(() => {
+          if (!folds.delete(item.id)) return false;
+          for (const set of shownBy) set.add(item.id);
+          this.arrange();
+        });
+        return this.applySavedFold(item, focus);
+      }
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
         const doc = this.list.ownerDocument, active = doc.activeElement;
         return Promise.resolve(this.closeReplyToFold(item.id, hide => {
@@ -1902,6 +1914,7 @@ export class StackFeed {
     const reason = this.foldReason(item, on);
     if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
+    if (retained) this.state.explicitReplyFolds.add(item.id);
     if (on) this.releaseFoldPeek(item.id);
     else this.state.peeked.delete(item.id);
     const closeReply = on && this.captureEmptyReply?.(item.id);
