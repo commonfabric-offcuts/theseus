@@ -1121,12 +1121,13 @@ class Checks:
             if not base or base["commit_sha"] != live:
                 continue
             readings = context["readings_by_run"].get(run["id"], {})
-            if not any(check_id in active and row["fix_topic_id"] for check_id, row in readings.items()):
+            # The refusal belongs to the paired measurements, even if the reporter could not publish.
+            if not active.keys() & readings.keys():
                 continue
             regressions = self._run_regressions(db, workspace_id, context, run)["worse"]
             for item in regressions:
                 check_id = item["check_id"]
-                if item["kind"] == "failed" and check_id in active and readings[check_id]["fix_topic_id"]:
+                if item["kind"] == "failed" and check_id in active and check_id in readings:
                     holds.setdefault(check_id, {"check_id": check_id, "name": active[check_id], "run_id": run["id"]})
         return list(holds.values())
 

@@ -19,7 +19,7 @@ record keeps them as known reds, never as passes.
 With an outcome in the config, deploy measures its checks before anything stops.
 Train deploys can run the paired release speed checks without a local summary.
 In the existing outcome gate (docs/targets.md, "What got worse"), anything worse than the
-live release opens or posts in a fix topic and the run is recorded, so the
+live release is reported in a fix topic. Even if reporting fails, the run is recorded, so the
 outcome page shows the stopped candidate, before the deploy refuses.
 Every step writes its result to EVIDENCE_DIR; the first failure stops the run
 (exit 1). --dry-run reads the live processes, checkout, checks and release
@@ -32,6 +32,7 @@ writes no record of its own. docs/tools.md describes the config.
 
 import collections
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,7 @@ import urllib.request
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from aim_next.checks import run_id
 from aim_next.contract import Refusal
 from aim_next import backup, passkey_helper, speed_checks
 from aim_next.profile import ProfileError, read_binding
@@ -768,19 +770,38 @@ def live_checks(config, sha):
     return view
 
 
-def as_reporter(config, *argv):
-    """One write by the reporter through the live CLI; its last receipt's result, or a refusal naming what was asked."""
-    answer = run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile", str(config.reporter_profile), "--json"]
-                 + list(argv))
+class ReporterFailure(Refused):
+    def __init__(self, action, code, stdout, stderr):
+        self.receipt = {"action": action, "exit": code, "stdout": stdout, "stderr": stderr}
+        super().__init__("%s was not written (exit %s): %s" % (action, code, (stdout + "\n" + stderr).strip()))
+
+
+def reporter_receipts(stdout):
     receipts = []
-    for line in answer.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             receipts.append(json.loads(line))
         except ValueError:
             pass
-    result = receipts[-1].get("result") if receipts and isinstance(receipts[-1], dict) else None
-    require(answer.returncode == 0 and isinstance(result, dict), "%s was not written (exit %s): %s" % (
-        argv[0], answer.returncode, (answer.stdout + answer.stderr).strip()[:300]))
+    return receipts
+
+
+def as_reporter(config, *argv):
+    """Keep both parts of a failed start, including any refusal after a committed save."""
+    # The raw command already returns JSON and does not take --json.
+    flags = [] if argv[0] == "command" else ["--json"]
+    try:
+        answer = run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile",
+                      str(config.reporter_profile)] + flags + list(argv))
+    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+        raise ReporterFailure(argv[0], None, "", str(error)) from error
+    receipts = reporter_receipts(answer.stdout)
+    last = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
+    result = last.get("result")
+    if (answer.returncode or last.get("error") or not isinstance(result, dict)
+            or (argv[0] in ("start", "command") and
+                (not isinstance(result.get("topic"), dict) or not result["topic"].get("id")))):
+        raise ReporterFailure(argv[0], answer.returncode, answer.stdout, answer.stderr)
     return result
 
 
@@ -790,7 +811,7 @@ def names(items):
     return named[0] if len(named) == 1 else "%s and %s" % (", ".join(named[:-1]), named[-1])
 
 
-def tell_worse(config, sha, view, found, summary):
+def tell_worse(config, sha, view, found, summary, *, suffix=""):
     """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
@@ -798,7 +819,7 @@ def tell_worse(config, sha, view, found, summary):
     speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     for item in found:
         check_id = item["check_id"]
-        operation = "fix-%s-%s" % (check_id, sha[:12])
+        operation = "fix-%s-%s" % (check_id, sha[:12]) + suffix
         known = view["fix_topics"].get(check_id)
         if known and known["commit"] == sha:
             # Its reading at SHA already names the topic: this deploy was run again after its run was written.
@@ -809,8 +830,8 @@ def tell_worse(config, sha, view, found, summary):
             # can differ. Keep the operation's words stable across the retry.
             title = "%s held at the release %d candidate" % (item["name"], release)
             body = ("The paired speed check held the release %d candidate at `%s`. "
-                    "See [Measurements](?measurements=%s) for the readings and the live comparison."
-                    % (release, sha, config.outcome))
+                    "Open Measurements in this outcome to compare the readings with Live."
+                    % (release, sha))
             if not known:
                 body += "\n\n" + outcome_checks.RENAME
         else:
@@ -818,7 +839,8 @@ def tell_worse(config, sha, view, found, summary):
             body = outcome_checks.fix_body(item, release, summary, not known)
         if known:
             as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
-                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
+                        "--divergence-reason", "This report covers a separate candidate commit, %s." % sha,
+                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]) + suffix, body)
             told[check_id] = known["topic_id"]
         else:
             result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
@@ -827,11 +849,36 @@ def tell_worse(config, sha, view, found, summary):
     return told
 
 
+def report_checks(config, sha, evidence, view, measured, found, summary):
+    """A successful Tell belongs on the immutable reading. A failed Tell must never suppress the run."""
+    told, failures, errors = {}, {}, []
+    for item in found:
+        try:
+            told.update(tell_worse(config, sha, view, [item], summary))
+        except ReporterFailure as error:
+            failures[item["check_id"]] = error.receipt
+            errors.append(str(error))
+    report = {"told": told}
+    if failures:
+        report.update(failures=failures, commit=sha, instance_id=view["instance_id"], reader=view["reader"],
+                      coordinator=view["coordinator"], summary=str(summary),
+                      checks=[{"check_id": c["check_id"], "source": c["source"]} for c in view["checks"]])
+    record(evidence, "02-worse", report)
+    record_run(config, evidence, view, measured, found, told)
+    if failures:
+        raise Refused("%s got worse. Run recorded. Retry the failed reports with retry-report. %s" %
+                      (names(found), "\n".join(errors)))
+
+
+def linked_run(measured, told):
+    """Only published reports belong on the immutable readings."""
+    return dict(measured, readings=[dict(r, fix_topic_id=told[r["check_id"]]) if r["check_id"] in told else r
+                                    for r in measured["readings"]])
+
+
 def record_run(config, evidence, view, measured, found, told):
-    """02-run: the candidate's run, written by the server as the reporter, each worse reading naming its fix topic, and
-    so read by Core as the open release piece's; that piece, held, says why."""
-    measured = dict(measured, readings=[dict(reading, fix_topic_id=told[reading["check_id"]]) if reading["check_id"] in told else reading
-                                        for reading in measured["readings"]])
+    """02-run: store the complete candidate as the reporter, then note the hold on the open release."""
+    measured = linked_run(measured, told)
     path = (evidence / "checks-run.json").resolve()
     path.write_text(json.dumps(measured, indent=1) + "\n")
     argv = [config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "record-checks", "--profile",
@@ -841,11 +888,88 @@ def record_run(config, evidence, view, measured, found, told):
     piece = view["release_piece"]
     if wrote.returncode == 0 and found and piece:
         words = "Held: %s got worse." % names(found)
-        as_reporter(config, "stage-note", piece["id"], words)
+        try:
+            as_reporter(config, "stage-note", piece["id"], words)
+        except ReporterFailure as error:
+            result["note_failure"] = error.receipt
+            record(evidence, "02-run", result)
+            raise
         result["held"] = {"piece": piece["id"], "note": words}
     record(evidence, "02-run", result)
     require(wrote.returncode == 0, "the candidate's run of the outcome's checks was not written (%s); nothing was stopped"
             % (wrote.stdout or wrote.stderr).strip()[:300])
+
+
+def republish(config, evidence, operation, saved):
+    """A recorded rejection is final. Retry only the publish, against the exact same opening revision."""
+    profile = read_binding(config.reporter_profile)
+    binding = dict(instance_id=profile.instance_id, actor_id=profile.actor_id, db_path=str(profile.db_path),
+                   authority_id=profile.authority_id, authority_epoch=profile.authority_epoch)
+    opening = "o-" + hashlib.sha256(operation.encode()).hexdigest()[:32]
+    require(saved.get("operation_id") == operation + "-save" and saved.get("status") == "committed"
+            and saved.get("recorded") is True and saved.get("instance_id") == profile.instance_id
+            and saved["result"]["opening_id"] == opening and saved["result"]["opening_revision"] == 1,
+            "the failed publication has no matching saved opening")
+    command = dict(v=1, instance_id=profile.instance_id, operation_id=operation + "-republish",
+                   kind="opening.publish", target={"opening_id": opening}, args={},
+                   expected={"opening_revision": 1, "authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}})
+    with NamedTemporaryFile(mode="w", dir=evidence) as request:
+        json.dump(dict(v=1, binding=binding, command=command), request)
+        request.flush()
+        return as_reporter(config, "command", request.name)["topic"]["id"]
+
+
+def retry_reports(config, sha, evidence):
+    """File outstanding reports from a recorded run. Never remeasure, rewrite a reading or move a piece."""
+    require(config.outcome and re.fullmatch(r"[0-9a-f]{40}", sha), "give an outcome config and full candidate commit")
+
+    def step(name):
+        return json.loads((evidence / (name + ".json")).read_text())
+
+    checks, report, result = step("02-checks"), step("02-worse"), step("02-run")
+    require(checks["outcome"] == config.outcome and checks["run"]["commit"] == report["commit"] == sha
+            and result["exit"] == 0 and report.get("failures"), "expected failed reports for this recorded run")
+    measured = step("checks-run")
+    original = checks["run"]
+    identity = run_id(config.outcome, sha, outcome_checks._ms(original["started_at"]), "release-check")
+    require(measured == linked_run(original, report["told"]) and measured["outcome"] == config.outcome
+            and json.loads(result["stdout"])["run_id"] == identity, "the recorded run does not match the report")
+    current = live_checks(config, sha)
+    require(current and all(current[key] == report[key] for key in ("instance_id", "reader", "coordinator"))
+            and current["reader"] in current["members"] and current["reader"] != current["coordinator"],
+            "the reporter, coordinator or instance changed")
+    # Only the original targets and original wording can be retried. A new candidate may be in Checks now.
+    view = dict(report, candidate_release=checks["candidate_release"], fix_topics=checks["fix_topics"])
+    items = {item["check_id"]: item for item in checks["worse"]}
+    require(set(report["failures"]) == items.keys() - report["told"].keys() and report["told"].keys() <= items.keys(),
+            "the failed reports do not match this run")
+    retry = Path(mkdtemp(prefix="report-retry-", dir=evidence))
+    told, failures = {}, {}
+    for key, failure in report["failures"].items():
+        receipts = reporter_receipts(failure["stdout"])
+        last = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
+        rejected = last.get("recorded") is True and last.get("status") == "rejected"
+        operation = "fix-%s-%s" % (key, sha[:12])
+        try:
+            if rejected:
+                expected = {"opening.publish": operation + "-publish", "opening.save": operation + "-save",
+                            "message.post": "fix-post-%s-%s" % (key, sha[:12])}
+                require(last.get("kind") in expected and last.get("operation_id") == expected[last["kind"]]
+                        and last.get("instance_id") == report["instance_id"],
+                        "the refusal does not match this check")
+            if rejected and last["kind"] == "opening.publish":
+                require(len(receipts) == 2, "missing the original save receipt")
+                told[key] = republish(config, retry, operation, receipts[0])
+            else:
+                # Lost response or retryable error: same exact named request. Only a recorded
+                # refusal of the save or post can require a separate operation.
+                told.update(tell_worse(config, sha, view, [items[key]], report["summary"],
+                                       suffix="-retry" if rejected else ""))
+        except ReporterFailure as error:
+            failures[key] = error.receipt
+    record(retry, "02-worse", {"commit": sha, "run_id": identity, "told": told, "failures": failures})
+    require(not failures, "reporting still failed, see %s" % retry)
+    return told
 
 
 def enter_deploy(config, evidence, view, planned):
@@ -859,7 +983,11 @@ def enter_deploy(config, evidence, view, planned):
     if not view.get("has_deploy_stage", True):
         record(evidence, "03-stage", {"entered": None, "piece": piece, "why": "this pipeline verifies deployment in Checks"})
         return
-    result = as_reporter(config, "enter-stage", piece["id"], "deploy", "--left", "passed")
+    try:
+        result = as_reporter(config, "enter-stage", piece["id"], "deploy", "--left", "passed")
+    except ReporterFailure as error:
+        record(evidence, "03-stage", {"entered": None, "piece": piece, "failure": error.receipt})
+        raise
     record(evidence, "03-stage", {"entered": "deploy", "piece": piece, "result": result})
 
 
@@ -1305,10 +1433,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                                        "release_piece": view["release_piece"], "run": measured, "worse": found,
                                        "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
         if not dry:
-            # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.
-            told = tell_worse(config, sha, view, found, reading_evidence)
-            record(evidence, "02-worse", {"told": told})
-            record_run(config, evidence, view, measured, found, told)
+            report_checks(config, sha, evidence, view, measured, found, reading_evidence)
     # The verdict: anything worse first, then a summary that did not pass. Nothing has stopped.
     if found:
         raise Refused("%s got worse: %s" % (names(found), "; ".join(item["why"] for item in found)))
@@ -1642,6 +1767,18 @@ def publish_release_branch(config, sha, evidence):
 def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "retry-report":
+        parser = argparse.ArgumentParser(description="Retry failed fix reports without re-running or deploying a candidate.")
+        parser.add_argument("--config", required=True)
+        parser.add_argument("sha")
+        parser.add_argument("evidence", type=Path)
+        options = parser.parse_args(argv[1:])
+        try:
+            retry_reports(load_config(options.config), options.sha, options.evidence)
+        except (Refused, ProfileError, OSError, ValueError, KeyError, TypeError) as error:
+            print("refused: %s" % error, file=sys.stderr)
+            return 1
+        return 0
     if argv and argv[0] == "admit":
         parser = argparse.ArgumentParser(description="Read judged admission before a hosted run or landing; no effects.")
         parser.add_argument("candidate")
