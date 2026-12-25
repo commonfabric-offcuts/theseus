@@ -72,7 +72,7 @@ class HealthCase(HostedFixture):
             delayed = self.agent("agent-b")
             self.assertTrue(delayed.get("external_delivery_overdue"), delayed)
             self.assertEqual((delayed["waiting"], delayed["waiting_since_ms"]), (1, sent_ms))
-            self.assertIn(f"  - agent-b has had 1 message waiting since {sent_ms}. Its watcher may have stopped.",
+            self.assertIn(f"  - agent-b hasn't picked up its messages since {sent_ms}, so its watcher may have stopped.",
                           report_lines(self.health(), str))
 
             self.send_next("Fresh work can still wait", ["agent-b"])
@@ -85,7 +85,7 @@ class HealthCase(HostedFixture):
             self.ack(fresh["id"], actor="agent-b")
             self.assertEqual(self.agent("agent-b")["waiting"], 0)
 
-        self.assertFalse(any("Its watcher may have stopped" in body for _, body in self.notices()))
+        self.assertFalse(any("its watcher may have stopped" in body for _, body in self.notices()))
 
     @mock.patch("aim_next.conversation._now_ms")
     def test_external_delivery_warning_excludes_unseen_stale_and_disabled_seats(self, sent_clock):
