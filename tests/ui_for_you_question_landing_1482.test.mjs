@@ -58,11 +58,11 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
   return { calls, settle, move, document, jump: (foldCover = false) => land('ask', { source, exact: true, question: true, foldCover }) };
 }
 
-test('1719 a Waiting title folds for the cover and a resolved Ask falls back to its header without Reader', async () => {
-  for (const row of [true, false]) {
-    const f = fixture({ row });
+test('1719 a folded visit targets the cover, an uncovered visible Ask, or the header for a missing Ask', async () => {
+  for (const [options, name] of [[{}, 'cover'], [{ row: false }, 'card'],
+    [{ row: false, visible: false }, 'header'], [{ row: false, projected: 'other' }, 'header']]) {
+    const f = fixture(options);
     assert.equal(await f.jump(true), true);
-    const name = row ? 'cover' : 'header';
     assert.deepEqual(f.calls, [['fold', 'ask'], 'focus ' + name, 'reveal ' + name, ['anchor', true], 'light ' + name]);
   }
 });

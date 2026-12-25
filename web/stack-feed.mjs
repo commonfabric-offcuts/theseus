@@ -2142,8 +2142,8 @@ export class StackFeed {
   // reader's saved level alone, including an explicitly opened Record.
   foldForCover(id) {
     const stack = this.stackFor(id);
-    if (!stack || this.state.only ||
-        levelOf(this.state, stack.id) === 'folded' && !this.state.recordOpen.has(stack.id)) return;
+    if (!stack || this.state.only) return;
+    // A folded dossier may still have temporary peeks or unread holds.
     setLevel(this.state, stack, 'folded');
     this.arrange();
   }

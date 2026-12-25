@@ -373,6 +373,8 @@ function cardFor(doc, data, context) {
       question.snoozed?.some(timer => timer.actor_id === viewer))) continue;
     const root = item?.stack_position?.root_id ?? ask.root_id;
     const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
+    const outcomeWait = workspaceId && rich;
+    const cover = outcomeWait && item ? { ...destination, land: 'cover' } : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
@@ -387,17 +389,16 @@ function cardFor(doc, data, context) {
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
-      if (workspaceId && rich && item) {
-        const target = { ...destination, land: 'cover' };
-        linkQuestion(description, index => {
-          const title = link(root, '', 'wh-ask', target);
+      if (outcomeWait) {
+        if (cover) linkQuestion(description, index => {
+          const title = link(root, '', 'wh-ask', cover);
           title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
           return title;
         });
         const from = data.topicMap.titles.get(ask.topic_id);
         const named = from && from !== plainWords;
         const topic = link(ask.topic_id, named ? from : 'Topic', 'wh-topic-link');
-        topic.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'topic']);
+        topic.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, 'topic']);
         if (named) detail.prepend(topic, ' · ');
         else detail.append(' · ', topic);
       }
@@ -427,7 +428,7 @@ function cardFor(doc, data, context) {
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
     if (workspaceId || rich) {
-      if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
+      if (root && (!outcomeWait || cover)) actions.append(answers ?? link(root, 'Open', 'wh-open', cover ?? destination));
       if (rich) entry.append(face(ask.by));
       entry.append(description, actions);
     } else {

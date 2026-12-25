@@ -29,17 +29,20 @@ try {
   const root = seed.result.message_id;
   const question = async (text, options, parent) => {
     const { message_id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
-      body: text, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor],
+      body: text, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor], go_ahead: !options.length,
         ...(parent ? { reply_to: parent, reply_without_quote: 'This concerns the whole plan.' }
           : { divergence_reason: 'A separate decision about the schedule.' }),
         ask_wait: { root_id: parent, cover_revision: 0, questions: [
-          { actor_id: actor, text, options, default: options[0], reason: null },
+          { actor_id: actor, text, options, default: options[0] ?? null, reason: options.length ? null : 'Confirm the new hours.' },
         ] } } });
     return message_id;
   };
   // A reply's own ID must light its cover row, not the dossier's first message.
   const ask = await question('**Use [the map](' + map + ') for the visitor guide?**', ['Use it', 'Not yet'], root);
   const second = await question('When should the gate open?', ['Today', 'Tomorrow'], null);
+  // Editing a permission removes the answer fence, leaving the Open action.
+  const edited = await question('May I update the hours?', [], null);
+  await commit({ method: 'agent_edit', sender: agent, message_id: edited, body: 'What are the new hours?' });
   await commit({ method: 'agent_outcome_pulse', sender: agent, revision: 0,
     args: { headline: 'The harbor is ready for visitors.', moves: [] } });
   // An ordinary question landing would leave this dossier open. The cover
@@ -47,16 +50,18 @@ try {
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init.headers, Origin: origin } }));
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
-  const level = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
-    kind: 'stack.level', target: { message_id: root }, args: { level: 'open' },
-    expected: { level_revision: 0, authority: { authority_id, authority_epoch } } });
-  assert.equal(level.status, 'committed', JSON.stringify(level));
-  await commit({ method: 'agent_message', topic_id: topic, sender: agent, body: 'The west gate is clear.',
-    read: false, whole_topic: true, post_args: { reply_to: root, reply_without_quote: 'A new inspection.',
-      intent: 'tell', addressees: [actor] } });
   browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) {
     const phone = width === 390;
+    const saved = phone ? 'folded' : 'open';
+    const level = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
+      kind: 'stack.level', target: { message_id: root }, args: { level: saved },
+      expected: { level_revision: phone ? 1 : 0, authority: { authority_id, authority_epoch } } });
+    assert.equal(level.status, 'committed', JSON.stringify(level));
+    await commit({ method: 'agent_message', topic_id: topic, sender: agent,
+      body: phone ? 'The east gate is clear.' : 'The west gate is clear.',
+      read: false, whole_topic: true, post_args: { reply_to: root, reply_without_quote: 'A new inspection.',
+        intent: 'tell', addressees: [actor] } });
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
     await context.route(map, route => route.fulfill({ contentType: 'text/plain', body: 'Map' }));
@@ -96,7 +101,7 @@ try {
       }));
       const fold = await stack.getAttribute('data-fold');
       assert.equal(fold, 'folded');
-      results.push({ width, gesture, id, dossier, fold });
+      results.push({ width, gesture, id, dossier, saved, fold });
       await shot(gesture, p);
     };
     try {
@@ -131,12 +136,24 @@ try {
       await press(row(second).locator('a.wh-ask'));
       await landed(page, 'opening', second, second);
       await visit();
+      const jump = row(edited).locator('a.wh-open');
+      assert.equal(await jump.innerText(), 'Open');
+      assert.equal(await jump.getAttribute('href'), await row(edited).locator('a.wh-ask').getAttribute('href'));
+      if (!phone) {
+        const [tab] = await Promise.all([context.waitForEvent('page'), jump.click({ modifiers: ['Meta'] })]);
+        await landed(tab, 'open-command', edited, edited);
+        await tab.close();
+        assert.equal(page.url(), workspace);
+      }
+      await press(jump);
+      await landed(page, 'open', edited, edited);
+      await visit();
       const subtitle = row(ask).locator('.wh-detail a');
       assert.equal(await subtitle.innerText(), name);
       assert.equal(await subtitle.getAttribute('href'), '?topic=' + topic);
       await press(subtitle);
       await page.waitForURL(origin + '/?topic=' + topic);
-      await page.locator('#messages [data-dossier="' + root + '"][data-fold="open"]').waitFor();
+      await page.locator('#messages [data-dossier="' + root + '"][data-fold="' + saved + '"]').waitFor();
       assert.equal(await page.locator('#reader[open]').count(), 0);
       if (phone) {
         await visit();

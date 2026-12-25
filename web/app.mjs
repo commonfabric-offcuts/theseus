@@ -5864,11 +5864,13 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
     if (foldCover) stackFeed.foldForCover(id);
-    const section = dossierSection(root);
+    const section = covered ? null : dossierSection(root);
     let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
     if (foldCover && !target?.getClientRects().length) {
-      // The Ask may have been answered since the outcome page was drawn.
-      target = dossierHandle(section);
+      // An unframed Ask can already be visible in the folded view. Never
+      // expand the Record or substitute another reply for a missing Ask.
+      const entry = stackFeed.landingEntry(id);
+      target = entry?.dataset.id === id && entry.getClientRects().length ? entry : dossierHandle(section);
       if (!target?.getClientRects().length) return false;
     }
     if (!target?.getClientRects().length) {
