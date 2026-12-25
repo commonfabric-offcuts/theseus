@@ -89,19 +89,35 @@ try {
       await row(ask).evaluate(node => node.scrollIntoView({ block: 'center' }));
     };
     const landed = async (p, gesture, id = ask, dossier = root) => {
-      const stack = p.locator('#messages .reply-stack[data-dossier="' + dossier + '"]');
-      const target = stack.locator('[data-question-source="' + id + '"]:focus.waiting-landing');
-      await target.waitFor();
+      const section = '#messages .reply-stack[data-dossier="' + dossier + '"]';
+      const stack = p.locator(section);
+      const target = section + ' [data-question-source="' + id + '"]:focus.waiting-landing';
+      // Focus can precede the feed's scroll correction. Observe the same
+      // focused row across paints without scrolling it into view ourselves.
+      const sample = await p.evaluateHandle(selector => ({ selector, frames: 0 }), target);
+      const bounds = await p.waitForFunction(state => {
+        const row = document.querySelector(state.selector);
+        const box = row?.getBoundingClientRect();
+        if (!box || box.width <= 0 || box.height <= 0 || box.top < -1 || box.bottom > innerHeight + 1 ||
+            box.left < -1 || box.right > innerWidth + 1 ||
+            !row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+          state.frames = 0;
+          return false;
+        }
+        const same = row === state.row && box.x === state.box.x && box.y === state.box.y &&
+          box.width === state.box.width && box.height === state.box.height;
+        state.row = row;
+        state.box = box;
+        state.frames = same ? state.frames + 1 : 1;
+        return state.frames >= 3 && { top: box.top, bottom: box.bottom, viewportHeight: innerHeight };
+      }, sample);
+      await sample.dispose();
       assert.equal(await p.locator('#reader[open]').count(), 0);
       assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), 0);
       assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
-      assert.ok(await target.evaluate(el => {
-        const box = el.getBoundingClientRect();
-        return box.top >= -1 && box.bottom <= innerHeight + 1;
-      }));
       const fold = await stack.getAttribute('data-fold');
       assert.equal(fold, 'folded');
-      results.push({ width, gesture, id, dossier, saved, fold });
+      results.push({ width, gesture, id, dossier, saved, fold, bounds: await bounds.jsonValue() });
       await shot(gesture, p);
     };
     try {
