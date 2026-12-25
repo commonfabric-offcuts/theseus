@@ -313,7 +313,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
-      list: action => action({ readClass: 'foreground' }) },
+      list: action => action({ readClass: 'foreground' }), reconnected() { events.push(['cleanup-reconnect']); } },
     runtime: { current: bootstrap.authority },
   };
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
@@ -1023,6 +1023,7 @@ test('reaching Theseus again resumes held replies, and nothing does while the se
   assert.equal(resumed(), 2);
   live.emit({ kind: 'state', state: 'live' }); await drain();
   assert.equal(resumed(), 3, 'the live feed back up');
+  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 3, 'deferred cleanup resumes on renewal, reconnect and live recovery');
 });
 
 // Reconnect pressed while Theseus is not answering says so; the page then
@@ -5828,7 +5829,7 @@ test('880 all four startup reads are already asked while messages are held, with
   assert.deepEqual(JSON.parse(JSON.stringify(one('memory_items').args)), { owner_scope: { kind: 'topic', id: 't1' }, limit: 20 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').args)), { limit: 100 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').options)), { readClass: 'foreground' });
-  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person' });
+  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person', topicId: 't1' });
   for (const name of ['topic_messages', 'memory_items']) assert.deepEqual(one(name).baselines, ['feed', 'actor']);
   s.unpublished();
   for (const name of ['memory_items', 'colors', 'journal']) s.release(name);
@@ -9776,11 +9777,11 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, true, 'retired rows need no recovery action');
 });
-test('931 R2 cleanup failure keeps the only door to retry', () => {
+test('1736 cleanup alone adds no recovery action', () => {
   const { f, needs } = review931(); f.editor.cleanupError = 'Could not check the saved writing';
   assert.equal(needs(), false);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true); assert.equal(state.warning, '');
 });
 test('931 R2 own retained bytes and unsettled image attempts keep recovery reachable', () => {
   const { f, needs } = review931();

@@ -182,7 +182,10 @@ A press or Tab into the field makes it the composer:
   written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
-  never moves as the status changes. While an image uploads, Send or
+  never moves as the status changes. Long notices have their own line below
+  the controls. Once Theseus has a safe copy, recovery-copy cleanup retries
+  quietly in the background and on reconnection. Draft and file warnings
+  still give the reader a way to check recovery. While an image uploads, Send or
   Cmd-Return shows “Sending…” and sends the reply once all selected images
   are ready. Editing the reply, changing the selection, switching to a note,
   stepping to another message or closing the Reader cancels that send. An image

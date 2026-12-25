@@ -101,6 +101,22 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(self.drain(), b"")
         self.verify("sent")
 
+    def test_numbered_replies_recover_a_lost_receipt_without_another_dispatch(self):
+        prefix = "reply.0DCA7BD8-2222-4333-8888-AAAAAAAAAAAA."
+        for n, body in enumerate(("👀", "Result", "More detail"), 1):
+            self.msg.update(id=prefix + str(n), text=body)
+            name = spool.key_for(self.msg["id"]) + ".json"
+            self.queue()
+            self.assertEqual(self.drain(), b"D")
+            self.verify("sent", name)
+            (self.rcpt / name).unlink()
+            self.assertEqual(mcp.check_receipt(self.msg["id"], spool=self.root), "no receipt")
+            self.assertEqual(list(self.req.iterdir()), [])
+            # Simulate recovery by the dedicated helper with its private record.
+            self.queue()
+            self.assertEqual(self.drain(), b"")
+            self.assertEqual(mcp.check_receipt(self.msg["id"], spool=self.root), "sent")
+
     def test_register_private_pair_once(self):
         path = self.state / "approved-groups.json"
         def register(numbers, confirm="old-well"):
