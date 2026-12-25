@@ -196,11 +196,24 @@ try {
         await page.waitForFunction(node => document.activeElement === node, await reply.elementHandle());
         assert.equal(await reply.isVisible(), true, 'empty Escape returns focus to the visible pill');
       }
-      const strip = await reply.boundingBox();
-      assert.ok(strip);
-      const x = strip.x - 2, y = strip.y + strip.height / 2;
-      if (phone) await page.touchscreen.tap(x, y);
-      else await page.mouse.click(x, y);
+      const gap = await reply.evaluate(button => {
+        const row = button.closest('.message-reactions');
+        const { left, right, top, height } = row.getBoundingClientRect();
+        const y = top + height / 2;
+        for (let x = left + 12; x < right - 12; x += 4) {
+          if ([-10, 0, 10].every(dx => document.elementFromPoint(x + dx, y) === row)) return { x, y };
+        }
+      });
+      assert.ok(gap, 'there is empty space beside Reply');
+      if (phone) await page.touchscreen.tap(gap.x, gap.y);
+      else {
+        await page.mouse.move(gap.x, gap.y);
+        assert.equal((await hoverCue(reply)).caret, 'none', 'blank space does not advertise a reply');
+        await page.mouse.click(gap.x, gap.y);
+      }
+      await frames();
+      assert.equal(await field.isVisible(), false, 'only the Reply button opens a reply in the footer');
+      await press(reply);
       await assertReplyFocus(card);
 
       await commit({ method: 'agent_thumb', sender: actor, message_id: feedMessage, operation_id: topic + '-thumb' });

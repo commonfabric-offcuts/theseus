@@ -2385,10 +2385,11 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill] .message-reply-label::after{
+  #messages .message-reply-slot>[data-reply-pill]:hover .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }

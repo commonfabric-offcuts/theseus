@@ -6500,6 +6500,50 @@ async function editClick890(options = {}) {
     cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
 
+test('1731 pointer replies start inside this card’s plain or designed text and skip controls', async () => {
+  for (const designed of [false, true]) {
+    const x = await editClick890({ author: 'another-person' });
+    const body = designed ? x.control('div', x.card) : x.words;
+    if (designed) body.setAttribute('data-designed-words', '');
+    for (const tag of ['a', 'button', 'select', 'input', 'textarea', 'img']) x.click(x.control(tag, body));
+    const editable = x.control('span', body), button = x.control('span', body);
+    editable.setAttribute('contenteditable', 'true');
+    button.setAttribute('role', 'button');
+    x.click(x.control('strong', editable));
+    x.click(x.control('em', button));
+    assert.equal(x.inlineOpens(), 0, 'interactive text remains independent');
+    x.click(x.control('strong', body));
+    await settle();
+    assert.equal(x.inlineOpens(), 1);
+    x.click(x.card, { timeStamp: 1500 });
+    await settle();
+    assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 Ask gaps, card padding and footer clicks do not start a reply', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  const area = (name, parent = x.card) => {
+    const node = x.control('div', parent);
+    node.classList.add(name);
+    return node;
+  };
+  const panel = area('ask-choice-panel'), group = area('ask-choice-group', panel);
+  const controls = area('ask-choice-controls', group), row = area('ask-choice-row', controls);
+  x.control('button', row);
+  const nested = area('message-card');
+  const foreignDesign = x.control('div', nested);
+  foreignDesign.setAttribute('data-designed-words', '');
+  for (const target of [x.card, panel, group, controls, row, area('message-reactions'), area('attachments'),
+    area('reply-wait'), area('message-preview', nested), foreignDesign]) {
+    x.click(target, { pointerType: 'mouse' });
+    assert.equal(x.inlineOpens(), 0, target.className);
+    assert.equal(x.opened(), 0, target.className);
+  }
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.inlineOpens(), 1);
+});
+
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
   const x=await editClick890({ author: 'another-person' });
   x.f.runObservation('cardReplies').open=async()=>{throw Error('This message is not available to you.');};

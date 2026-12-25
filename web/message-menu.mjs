@@ -255,7 +255,7 @@ export class MessageMenu {
     // A press on the card's reaction line acts without opening the card.
     // A phone tap on the message body goes straight to its reply (907).
     // Ask choices, body links, and agent names act on their first tap.
-    // Other non-control parts of a card still light it before opening it.
+    // A tap on blank space can still light the card.
     const cardClick = event => {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji, .dossier-end-status')) return;
       const entry = this.entryOf(event.target);
@@ -278,12 +278,12 @@ export class MessageMenu {
       const card = cardIn(entry), pill = replyPill(card);
       // Bubble buttons already own their action, including the excerpt link.
       if (card.classList.contains('dm-bubble') && event.target.closest?.('button')) return;
-      if (pill && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
+      // The Edit strip is still active. Reply requires the button itself.
+      if (pill?.hasAttribute('data-edit-pill') && (!this.touch || this.before === entry) && !card.hasAttribute('data-card-reply') &&
           event.target.matches?.('.message-reactions') &&
           event.target.closest('.message-card') === card) {
         event.preventDefault(); event.stopPropagation();
-        const action = pill.hasAttribute('data-edit-pill') ? 'edit-pill' : 'reply';
-        this.light(entry); this.act(action, entry);
+        this.light(entry); this.act('edit', entry);
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -294,7 +294,9 @@ export class MessageMenu {
       // A focused row can have lost its light to the pointer. Restore it on
       // touch so the bar appears when the row opens, even without a focusin.
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
-      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
+      // Space clicks the focused card even if the last pointer press was a tap elsewhere.
+      if (event.detail === 0 && event.target === card) return;
+      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, [data-designed-words], .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('.inline-code-click, .inline-code-editable')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && !event.target.closest?.('button.wiki-done')
