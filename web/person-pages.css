@@ -343,7 +343,10 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
   grid-column:1/-1; min-width:0;
 }
-#messages[data-direct] #inline-composer .save-status:has(> [data-save]:not(:empty,[data-save=saved],[data-save=saving])) {
+/* Track the live region's message as an attribute so WebKit restores the
+   row when a quiet save changes to a warning. */
+#messages[data-direct] #inline-composer .save-status:has(> #inline-save-state[data-save-message=yes]:not([data-save=saved],[data-save=saving])) {
+  display:flex;
   grid-row:10;
   margin-block-start:.25rem;
   > span { white-space:normal; overflow-wrap:anywhere }

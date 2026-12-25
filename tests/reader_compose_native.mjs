@@ -2876,6 +2876,8 @@ async function pencilBranch(p,state,words,tolerance) {
     if(state==='server saving'){assert.equal(m.sign.state,'saving');assert.equal(m.sign.text,'Saved on this device — saving to Theseus…');}
     if(state==='saved')assert.equal(m.sign.state,'saved');
     if(state==='device-only')assert.equal(m.sign.state,'device');
+    if(state==='cleanup attention')assert.doesNotMatch(m.sign.text,/Device cleanup needs attention/);
+
     if(['journal attention','authority recovery','version conflict'].includes(state))assert.equal(m.sign.state,'attention');
     if(['adopting','inactive'].includes(state))assert.equal(m.readOnly,true);
     if(state==='recovery discovery'){assert.equal(m.readOnly,false);assert.equal(await p.locator('#inline-send').isEnabled(),true,'advisory discovery admits current Send');assert.equal(await p.locator('#inline-choose-image').isDisabled(),false);}
