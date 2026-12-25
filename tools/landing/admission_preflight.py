@@ -11,6 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_reads import retry_read  # noqa: E402
+
 
 GUARD_POLICY_FILES = (
     'tools/deploy.py', 'tools/gauntlet_admission.py', 'tools/train.py',
@@ -92,7 +95,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
                 'The installed guard requested an operation outside read-only Git and pipeline access')
         key = (tuple(argv), kwargs.get('input'))
         if key not in board_reads:
-            board_reads[key] = deployment.run(argv, **kwargs)
+            board_reads[key] = retry_read(lambda: deployment.run(argv, **kwargs), instance_id=config.pipeline_instance)
         return board_reads[key]
 
     try:

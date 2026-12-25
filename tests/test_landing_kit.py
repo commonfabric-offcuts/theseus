@@ -443,11 +443,25 @@ class Landing(Seat):
             "from pathlib import Path\n"
             "combined = Path(os.environ['FIXTURE_FOLDER']) / 'fixture-combined'\n"
             "(combined.parent / 'board-command-ran').touch()\n"
-            "if 'releases' in sys.argv:\n"
-            "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
+            "verb = sys.argv[sys.argv.index('--json') + 1]\n"
+            "marker = combined.parent / ('busy-' + verb)\n"
+            "if verb in ('read', 'item', 'releases', 'stage-note') and not marker.exists():\n"
+            "    marker.touch()\n"
+            "    print('DATABASE_BUSY: unavailable', file=sys.stderr)\n"
+            "    sys.exit(75)\n"
+            "if verb == 'stage-note': (combined.parent / 'repeated-write').touch()\n"
+            "if verb == 'read':\n"
+            "    assert sys.argv[-5:] == ['t', '--after', '6', '--limit', '1']\n"
+            "    print(json.dumps({'items': [{'id': 'm-proof', 'author_id': 'fable', 'sent_ms': 9000, "
+            "'body': os.environ['FIXTURE_HEAD']}]}))\n"
+            "elif verb == 'releases':\n"
+            "    moved = os.environ.get('FIXTURE_CHANGED')\n"
+            "    print(json.dumps({'instance_id': 'other' if moved == 'instance' else 'landing-fixture', "
+            "'items': [{'release': 2 if moved == 'release' else 1, "
+            "'commit': os.environ['FIXTURE_HEAD' if moved == 'commit' else 'FIXTURE_BASE']}]}))\n"
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
-            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}, 'kind': 'piece', 'items': [1300]}, "
             "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
             "elif 'combine' in sys.argv:\n"
@@ -583,6 +597,7 @@ class Landing(Seat):
             'kind': 'judged-first', 'wt': str(candidate), 'base': base, 'source': head, 'tree': tree, 'pr': 1,
             'items': [1300], 'piece': 'p', 'topic': 't', 'release': 2, 'review': 'Fixture review', 'title': 'Fixture',
             'files': 1, 'guard': self.settings['guard'], 'review_head': head, 'approved_head': head,
+            'carry_read': {'topic': 't', 'seq': 7, 'id': 'm-proof'},
             'judgment': {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'},
         }
         spec_path.write_text(json.dumps(landing_spec))
@@ -632,6 +647,19 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
+        for changed in ('release', 'commit', 'instance'):
+            with self.subTest(changed=changed):
+                (folder / 'PR-BEFORE.json').unlink(missing_ok=True)
+                (folder / 'busy-releases').unlink(missing_ok=True)
+                self.env['FIXTURE_CHANGED'] = changed
+                stopped = self.run_kit('land.py', folder, '--preflight')
+                del self.env['FIXTURE_CHANGED']
+                self.assertNotEqual(stopped.returncode, 0)
+                reason = 'different instance' if changed == 'instance' else 'Live predecessor changed'
+                self.assertIn(reason, stopped.stdout)
+                self.assertIn('DATABASE_BUSY', stopped.stderr)
+                self.assertFalse((folder / 'PR-BEFORE.json').exists())
+        (folder / 'busy-releases').unlink()
         self.env['FIXTURE_PENDING_GROUP'] = '1'
         blocked = self.run_kit('land.py', folder, '--preflight')
         del self.env['FIXTURE_PENDING_GROUP']
@@ -702,6 +730,7 @@ class Landing(Seat):
             module.write(
                 '\nimport json, os\nfrom pathlib import Path\n'
                 'def merge_pull(*args, **kwargs):\n'
+                '    kwargs["before_merge"](1)\n'
                 '    pre = Path(os.environ["FIXTURE_FOLDER"]) / "PRE-MERGE.json"\n'
                 '    return {"mergeCommit": {"oid": json.loads(pre.read_text())["candidate"]}}\n'
             )
@@ -718,6 +747,10 @@ class Landing(Seat):
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
         self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
+        for verb in ('item', 'releases', 'read', 'stage-note'):
+            self.assertTrue((folder / ('busy-' + verb)).exists(), verb)
+        self.assertTrue((folder / 'STAGE-NOTE-REFUSED.json').exists())
+        self.assertFalse((folder / 'repeated-write').exists())
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')
         receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())
@@ -1516,6 +1549,78 @@ class Publication(Seat):
             del self.env[key]
         return out
 
+    def test_card_reads_retry_but_an_existing_card_and_a_busy_write_never_repost(self):
+        (self.posts_dir / 'card-1300.md').write_text('### Heading\nrelease NNN at TIME\n')
+        cli = Path(self.settings['live']) / 'bin' / 'aim-next'
+        cli.write_text(
+            "import os, sys\nfrom pathlib import Path\n"
+            "root = Path(os.environ['STUB_DIR'])\n"
+            "verb = 'releases' if 'releases' in sys.argv else sys.argv[sys.argv.index('note')+1]\n"
+            "if os.environ.get('REFUSE') == verb:\n"
+            "    print('full stdout ' + 'x'*400)\n"
+            "    print('AUTHORITY_BUSY: stop', file=sys.stderr)\n    sys.exit(75)\n"
+            "marker = root / verb\n"
+            "if not marker.exists():\n"
+            "    marker.touch()\n    print('DATABASE_BUSY: test', file=sys.stderr)\n    sys.exit(75)\n"
+            "if verb == 'releases': print('release 9 abc 2026-11-24T09:31:05-08:00')\n"
+            "elif verb == 'read': print('revision 7\\n\\n## Done\\n' + os.environ.get('TITLE',''))\n"
+            "else: (root / 'duplicate').touch()\n")
+        for verb in ('releases', 'read'):
+            self.env['REFUSE'] = verb
+            result = self.run_kit('cards_add.py', '1300', '9')
+            self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+            self.assertIn('AUTHORITY_BUSY: stop', result.stderr)
+            self.assertIn('full stdout ' + 'x'*400, result.stderr)
+        del self.env['REFUSE']
+        self.env['TITLE'] = '### Heading'
+        result = self.run_kit('cards_add.py', '1300', '9')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('already there at revision 7', result.stdout)
+        self.assertFalse((self.root / 'revise').exists())
+        del self.env['TITLE']
+        result = self.run_kit('cards_add.py', '1300', '9')
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertIn('DATABASE_BUSY: test', result.stderr)
+        self.assertTrue((self.root / 'revise').exists())
+        self.assertFalse((self.root / 'duplicate').exists())
+
+    def test_dossier_carry_read_recovers_without_accepting_a_foreign_message(self):
+        folder = self.folder()
+        attempt = folder / 'attempts' / '1'
+        attempt.mkdir(parents=True)
+        (folder / 'SPEC.json').write_text(json.dumps({
+            'items': [1300], 'piece': 'p-source', 'approved_head': A,
+            'carry_read': {'topic': 't-proof', 'seq': 7, 'id': 'm-proof'},
+        }))
+        (attempt / 'node-suite.exit').write_text('0\n')
+        (attempt / 'node-suite.out').write_text(
+            'carry: tests 1 pass 1 fail 0\nlive: tests 1 pass 1 fail 0\nno new node failure\n'
+            'every case that passed on live runs on the carry (1 cases, 0 stopped with a named reason)\n')
+        (attempt / 'land.out').write_text('06-migrate {"skipped":true,"schema":"85","why":"same"}\nDEPLOY EXIT0\n')
+        cli = Path(self.settings['live']) / 'bin' / 'aim-next'
+        cli.write_text(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "if 'item' in sys.argv:\n"
+            "    print(json.dumps({'item': {'pieces': [{'kind': 'piece', 'id': 'p-source'}]}}))\n"
+            "else:\n"
+            "    assert sys.argv[-6:] == ['read', 't-proof', '--after', '6', '--limit', '1']\n"
+            "    marker = Path(__file__).with_suffix('.busy')\n"
+            "    if not marker.exists():\n"
+            "        marker.touch()\n"
+            "        print(json.dumps({'instance_id': 'landing-fixture', 'error': "
+            "{'code': 'DATABASE_BUSY', 'retryable': True, 'message': 'unavailable'}}))\n"
+            "        sys.exit(75)\n"
+            "    print(json.dumps({'items': [{'id': 'm-proof', 'sent_ms': 9000, "
+            "'author_id': os.environ['PROOF_AUTHOR'], 'body': 'a'*40}]}))\n")
+        dossier = self.posts_dir / 'dossier-1300.txt'
+        for author, status, proof in (('someone', 2, 'is not fable'), ('fable', 0, 'carry read by fable')):
+            self.env['PROOF_AUTHOR'] = author
+            result = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+            self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+            self.assertIn('DATABASE_BUSY', result.stderr)
+            self.assertIn(proof, result.stdout)
+            cli.with_suffix('.busy').unlink()
+
     def test_a_combined_landing_uses_the_source_approval_from_its_exact_offer(self):
         folder = self.folder()
         attempt = folder / 'attempts' / '1'
@@ -1534,7 +1639,12 @@ class Publication(Seat):
              'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}},
             {'id': 'p-release', 'kind': 'release'},
         ]}}
-        (Path(self.settings['live']) / 'bin' / 'aim-next').write_text(f'print({json.dumps(record)!r})\n')
+        (Path(self.settings['live']) / 'bin' / 'aim-next').write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "marker = Path(__file__).with_suffix('.busy')\n"
+            "if not marker.exists():\n"
+            "    marker.touch()\n    print('DATABASE_BUSY: unavailable', file=sys.stderr)\n    sys.exit(75)\n"
+            f"print({json.dumps(record)!r})\n")
         offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'message_id': 'm-offer', 'source_piece_id': 'p-source'}
         premerge = folder / 'ITEM-STAGE-PREMERGE.json'
         dossier = self.posts_dir / 'dossier-1300.txt'
@@ -1542,6 +1652,9 @@ class Publication(Seat):
             offer['base'] = base
             premerge.write_text(json.dumps({'item': {'piece': {'id': 'p-release', 'landing_offer': offer}}}))
             out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+            if base == B:
+                self.assertIn('DATABASE_BUSY', out.stderr)
+                self.assertIn('exact offer', out.stdout)
             if base == BASE:
                 self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
                 self.assertIn('approved in Review', dossier.read_text())

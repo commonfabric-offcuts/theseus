@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from tools.landing import landing_path_reading as tool
+from tools.landing import cleanup_released_work as cleanup
 from tools.landing import compare_ordinary, release_group
 
 
@@ -79,6 +81,89 @@ class BindingReadCase(unittest.TestCase):
             self.check_lookup([_answer({"error": error}, 75)], "The tool returned an invalid binding error")
         self.check_lookup([subprocess.CompletedProcess([], 0, b"{", b"DATABASE_BUSY")],
                           "The tool returned no complete JSON (exit 0)")
+
+
+class BoardReadCase(unittest.TestCase):
+    def setUp(self):
+        self.binding = {"actor_id": "builder", "instance_id": "i"}
+        self.cli = ["bound-cli", "--profile", "selected"]
+        self.busy = _answer({"recorded": False, "error": {"code": "DATABASE_BUSY", "retryable": True,
+                                                         "message": "Temporarily unavailable"}}, 75)
+        with patch.object(tool.config, "cli", return_value=self.cli), \
+                patch.object(tool, "_run", return_value=_answer({"v": 1, "binding": self.binding})):
+            self.recorder = tool.Recorder({"seat": "builder", "coordinator": "/fixture", "work": "/fixture",
+                                           "workspace": "first"})
+
+    def test_cleanup_retries_just_the_busy_page_with_identical_input(self):
+        first = _answer({"instance_id": "i", "items": [{"release": 9}], "next_cursor": "next"})
+        last = _answer({"instance_id": "i", "items": [{"release": 8}], "next_cursor": None})
+        with patch.object(tool, "_run", side_effect=[first, self.busy, last]) as run, patch("time.sleep") as sleep:
+            self.assertEqual(cleanup.releases({}, {8}, recorder=self.recorder), [{"release": 9}, {"release": 8}])
+        sleep.assert_called_once()
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_args_list[1], run.call_args_list[2])
+        argv, data = run.call_args.args
+        self.assertEqual(argv, [*self.cli, "view", "-"])
+        self.assertEqual(json.loads(data), {"v": 1, "binding": self.binding,
+                         "view": {"name": "releases", "args": {"limit": 50, "order": "deployment", "cursor": "next"}}})
+
+    def test_cleanup_runs_once_after_busy_and_never_on_persistent_contention(self):
+        latest = _answer({"instance_id": "i", "items": [{"release": 8, "items": [71], "source": "deploy"}]})
+        busy = subprocess.CompletedProcess([], 75, b"", b"DATABASE_BUSY: unavailable")
+        with tempfile.TemporaryDirectory() as work, patch.object(cleanup, "Recorder", return_value=self.recorder), \
+                patch.object(cleanup, "clean") as clean, patch("time.sleep") as sleep:
+            settings = {"work": work}
+            with patch.object(tool, "_run", side_effect=[busy, latest]):
+                cleanup.prune_before_backup(settings)
+            clean.assert_called_once_with(settings, 71, 8, recorder=self.recorder)
+            clean.reset_mock()
+            sleep.reset_mock()
+            with patch.object(tool, "_run", return_value=busy) as run:
+                with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY: unavailable"):
+                    cleanup.prune_before_backup(settings)
+                self.assertEqual(run.call_count, 6)
+                self.assertEqual(sleep.call_count, 5)
+                clean.assert_not_called()
+
+    def test_busy_requires_consistent_unrecorded_refusal_and_exit_75(self):
+        error = {"code": "DATABASE_BUSY", "message": "busy"}
+        for result in (_answer({"error": error}, 1), _answer({"error": error}, 0),
+                       _answer({"error": dict(error, retryable=False)}, 75),
+                       _answer({"error": error, "recorded": True}, 75),
+                       _answer({"error": error, "instance_id": "other"}, 75),
+                       _answer({"error": error, "binding": self.binding}, 75),
+                       _answer({"error": {"code": "BINDING_MISMATCH"}}, 75),
+                       _answer({"error": {"code": "AUTHORITY_BUSY", "message": "DATABASE_BUSY"}}, 75),
+                       subprocess.CompletedProcess([], 75, b"partial", b"DATABASE_BUSY: busy"),
+                       subprocess.CompletedProcess([], 75, b"", b"DATABASE_BUSY: busy\nFORBIDDEN: stop")):
+            with self.subTest(result=result), patch.object(tool, "_run", return_value=result) as run, \
+                    patch("time.sleep") as sleep:
+                with self.assertRaises(tool.Refused):
+                    self.recorder.view("operation", {})
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_budget_expires_during_read_or_sleep(self):
+        for ticks, sleeps in (((0, 60), 0), ((0, 0, 60), 1)):
+            with self.subTest(ticks=ticks), patch("time.monotonic", side_effect=ticks), \
+                    patch.object(tool, "_run", return_value=self.busy) as run, patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY"):
+                    cleanup.releases({}, {8}, recorder=self.recorder)
+                run.assert_called_once()
+                self.assertEqual(sleep.call_count, sleeps)
+
+    def test_chart_write_preserves_the_code_and_both_streams_without_replay(self):
+        self.busy.stderr = b"separate diagnostic"
+        with tempfile.TemporaryDirectory() as root, patch.object(tool, "_run", return_value=self.busy) as run, \
+                patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
+            pending = Path(root) / "event.pending"
+            pending.touch()
+            with self.assertRaisesRegex(tool.Refused, "DATABASE_BUSY: Temporarily unavailable"):
+                self.recorder._refresh_chart_event("m-chart", pending)
+            self.assertTrue(pending.exists())
+            run.assert_called_once()
+            self.assertIn(self.busy.stdout.decode(), diagnostics.getvalue())
+            self.assertIn(self.busy.stderr.decode(), diagnostics.getvalue())
 
 
 class LandingPathReadingCase(unittest.TestCase):
