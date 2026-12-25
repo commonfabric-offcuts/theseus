@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, signal, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 

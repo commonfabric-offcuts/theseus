@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import closing
 import hashlib
 from pathlib import Path
-import sqlite3
 
 
 def identifier(name):
@@ -29,6 +28,8 @@ def digest_rows(db, table, columns):
 
 
 def snapshot(path, original=None):
+    import sqlite3  # The selected checkout has loaded its runtime.
+
     """Hash original values. Added tables still get a count."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         names = [row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")]
