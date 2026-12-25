@@ -31,6 +31,7 @@ writes no record of its own. docs/tools.md describes the config.
 """
 
 import collections
+import ctypes
 import datetime
 import json
 import os
@@ -39,7 +40,7 @@ import re
 import select
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile, mkdtemp
+from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
 import time
 import urllib.error
 import urllib.request
@@ -48,7 +49,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import backup, passkey_helper, speed_checks
+from aim_next import backup, passkey_helper, recovery_io, speed_checks
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
@@ -58,6 +59,8 @@ from tools.landing import backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
+ONLINE_BACKUP_RETRY_SECONDS = 6.0
+ONLINE_BACKUP_RETRY_PAUSE = 0.25
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
     "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir backup_root",
@@ -905,14 +908,18 @@ def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, 
             'the live processes or their run records changed before stop')
 
 
-def backup_database(config):
+def backup_profile(config):
     try:
-        return read_binding(config.server_profile).db_path
+        return read_binding(config.server_profile)
     except ProfileError as error:
         raise Refused('the server profile database binding could not be read: %s' % error) from error
 
 
-def take_backup(config, destination, verify, candidate=None, *, database=None):
+def backup_database(config):
+    return backup_profile(config).db_path
+
+
+def take_backup(config, destination, verify, candidate=None, *, database=None, expected_profile=None, timeout=None):
     # Always use the deployed checkout, which understands the source DB.
     if candidate is None:
         script = "from aim_next import recovery\n"
@@ -923,6 +930,7 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
             "    print(json.dumps({'skip': 'online_backup_unavailable'}))\n"
             "    sys.exit(0)\n"
             "from aim_next import backup\n"
+            "from aim_next.authority import AuthorityError\n"
             "from aim_next.contract import StoreError\n"
             "from aim_next.store import SCHEMA_VERSION\n"
             "from tools.runner_runtime import schema\n"
@@ -931,10 +939,30 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
             "    sys.exit(0)\n"
         ) % (str(config.live), candidate)
     bounded_copy = ", bounded_copy=True" if candidate is not None else ""
-    copy = "p = load_profile(%r)\n" % str(config.server_profile)
+    copy = ""
+    if expected_profile is not None:
+        identity = (expected_profile.instance_id, expected_profile.actor_id, str(expected_profile.db_path),
+                    expected_profile.binding)
+        check_binding = (
+            "if (p.instance_id, p.actor_id, str(p.db_path), p.binding) != %r:\n"
+            "    raise ProfileError('the server profile binding changed after backup admission')\n"
+        ) % (identity,)
+        # Refuse a replaced profile before opening its database, and fence the
+        # second read in load_profile as well.
+        copy += ("import aim_next.profile as profile_api\n"
+                 "if hasattr(profile_api, 'read_binding'):\n"
+                 "    p = profile_api.read_binding(%r)\n" % str(config.server_profile))
+        copy += ''.join('    ' + line for line in check_binding.splitlines(keepends=True))
+    copy += "p = load_profile(%r)\n" % str(config.server_profile)
     if database is not None:
         copy += ("if str(p.db_path) != %r:\n"
                  "    raise ProfileError('the server profile database changed after backup admission')\n" % str(database))
+    if expected_profile is not None:
+        copy += check_binding
+    if candidate is not None:
+        copy += "phase = 'copying'\n"
+        if timeout is not None:
+            copy += "print('online backup phase: copying', file=sys.stderr, flush=True)\n"
     copy += ("r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
              % (str(destination), bounded_copy))
     if verify:
@@ -946,19 +974,33 @@ def take_backup(config, destination, verify, candidate=None, *, database=None):
         # snapshot checks both before publishing a complete bundle.
         script += (
             "r = None\n"
+            "phase = 'profile_binding'\n"
             "try:\n"
             + ''.join('    ' + line for line in copy.splitlines(keepends=True)) +
             "except (ProfileError, StoreError) as error:\n"
+            "    code = getattr(error, 'code', None)\n"
+            "    actual = (getattr(error, 'evidence', None) or {}).get('phase')\n"
+            "    if isinstance(error, AuthorityError):\n"
+            "        phase = 'profile_binding'\n"
+            "    elif actual:\n"
+            "        phase = actual\n"
+            "    elif phase == 'copying' and code == 'DATABASE_BUSY':\n"
+            "        phase = 'sqlite_wait_or_copying'\n"  # An older live worker does not report this boundary.
+            "    busy = code == 'DATABASE_BUSY' and getattr(error, 'retryable', False)\n"
+            # A retry can time out during cleanup. Publish any refusal before
+            # cleanup so the parent cannot mistake it for an exhausted busy retry.
+            "    if not busy:\n"
+            "        print(json.dumps({'error': code or 'BACKUP_UNCONFIRMED', 'phase': phase}), flush=True)\n"
             "    if r is not None:\n"
             "        backup.discard(r['bundle_path'], r['bundle_identity'])\n"
-            "    if getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False):\n"
-            "        print(json.dumps({'skip': 'DATABASE_BUSY'}))\n"
+            "    if busy:\n"
+            "        print(json.dumps({'skip': code, 'phase': phase}))\n"
             "        sys.exit(0)\n"
             "    raise\n")
     script += "print(json.dumps(r, default=str))"
     return run([config.python, '-I', '-B', '-c',
                 "import sys,json\nsys.path.insert(0, %r)\nfrom aim_next.profile import ProfileError, load_profile\n%s"
-                % (str(config.live), script)])
+                % (str(config.live), script)], **({'timeout': timeout} if timeout is not None else {}))
 
 
 def backup_evidence(destination, probe, mode, fallback_reason, **observations):
@@ -970,7 +1012,7 @@ def online_backup_receipt(destination, probe):
     if probe.returncode == 0:
         try:
             receipt = json.loads(probe.stdout)
-            if set(receipt) == {'skip'} and receipt['skip'] in (
+            if set(receipt) in ({'skip'}, {'skip', 'phase'}) and receipt['skip'] in (
                     'schema_change', 'online_backup_unavailable', 'DATABASE_BUSY'):
                 return receipt
             dest = destination.lstat()
@@ -982,6 +1024,118 @@ def online_backup_receipt(destination, probe):
         except (OSError, KeyError, ValueError, TypeError):
             pass
     raise Refused('the online backup failed or could not be confirmed; nothing was stopped')
+
+
+def backup_process_detail(output):
+    try:
+        detail = json.loads(output)
+    except (ValueError, TypeError):
+        return {}
+    return detail if isinstance(detail, dict) else {}
+
+
+def check_online_attempt(config, path, verify, candidate, profile, destination, evidence, attempts, timeout=None):
+    started = time.monotonic()
+    timed_out_phase = None
+    try:
+        options = {'candidate': candidate, 'database': profile.db_path, 'expected_profile': profile}
+        if timeout is not None:
+            options['timeout'] = timeout
+        probe = take_backup(config, path, verify, **options)
+    except subprocess.TimeoutExpired as error:
+        # Only retries have a timeout, after the initial busy result. The child
+        # has exited and its private staging directory can be discarded.
+        stderr = error.stderr or ''
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors='replace')
+        timed_out_phase = ('copying' if 'online backup phase: copying' in stderr.splitlines()
+                           else 'profile_binding')
+        detail = backup_process_detail(error.stdout)
+        output = error.stdout or ''
+        if isinstance(output, bytes):
+            output = output.decode(errors='replace')
+        probe = subprocess.CompletedProcess(error.cmd, None, output, stderr)
+        if set(detail) in ({'skip'}, {'skip', 'phase'}) and detail.get('skip') == 'DATABASE_BUSY':
+            attempts.append(dict(number=len(attempts) + 1, elapsed_seconds=time.monotonic() - started,
+                                 phase=detail.get('phase', timed_out_phase), result='deadline', exit=None))
+            return probe, {'skip': 'DATABASE_BUSY'}
+    except OSError as error:
+        probe = subprocess.CompletedProcess([], 1, '', str(error))
+    detail = backup_process_detail(probe.stdout)
+    phase = timed_out_phase or ('profile_binding' if detail.get('skip') in
+                                ('schema_change', 'online_backup_unavailable') else 'copying')
+    attempt = dict(number=len(attempts) + 1, elapsed_seconds=time.monotonic() - started,
+                   phase=detail.get('phase', phase),
+                   result=detail.get('error', detail.get('skip', 'unconfirmed')), exit=probe.returncode)
+    attempts.append(attempt)
+    try:
+        receipt = online_backup_receipt(path, probe)
+    except Refused:
+        record(evidence, '04-backup', backup_evidence(destination, probe, 'online', None,
+                                                     snapshot_to_stop_seconds=None, attempts=attempts))
+        raise
+    if 'skip' not in receipt:
+        attempt.update(result='verified', phase='complete')
+    return probe, receipt
+
+
+def publish_retried_backup(path, destination, receipt):
+    # Darwin's exclusive rename refuses any occupied name, even an empty
+    # directory or a symlink that arrives after checking the destination.
+    rename = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(os.fsencode(path), os.fsencode(destination), 0x00000004):  # RENAME_EXCL
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+    info = recovery_io.checked(destination, True, 'BUNDLE_INVALID')
+    require(recovery_io.identity(info) == receipt['bundle_identity'],
+            'the verified online backup directory was replaced before publication; nothing was stopped')
+    try:
+        recovery_io.flush_path(destination.parent, True)
+    except (OSError, backup.RecoveryError):
+        backup.discard(destination, receipt['bundle_identity'])
+        raise
+    return dict(receipt, bundle_path=str(destination))
+
+
+def retry_online_backup(config, destination, verify, candidate, profile, evidence, disk):
+    attempts = []
+    probe, receipt = check_online_attempt(config, destination, verify, candidate, profile,
+                                          destination, evidence, attempts)
+    deadline = time.monotonic() + ONLINE_BACKUP_RETRY_SECONDS
+    while receipt.get('skip') == 'DATABASE_BUSY':
+        record(evidence, '04-backup', backup_evidence(destination, probe, 'online', 'DATABASE_BUSY',
+                                                     snapshot_to_stop_seconds=None, attempts=attempts))
+        require(not os.path.lexists(destination), 'the online backup left an occupied destination; nothing was stopped')
+        # If another busy result would likely outlast the budget, use the
+        # confirmed result rather than starting an attempt we may have to kill.
+        last_attempt_seconds = attempts[-1]['elapsed_seconds']
+        if deadline - time.monotonic() <= ONLINE_BACKUP_RETRY_PAUSE + last_attempt_seconds:
+            break
+        time.sleep(ONLINE_BACKUP_RETRY_PAUSE)
+        try:
+            recheck_backup_volume(config, disk)
+            with TemporaryDirectory(prefix='.online-backup-', dir=destination.parent) as staging:
+                remaining = deadline - time.monotonic()
+                if remaining <= last_attempt_seconds:
+                    break
+                path = Path(staging) / destination.name
+                probe, receipt = check_online_attempt(config, path, verify, candidate, profile,
+                                                      destination, evidence, attempts, timeout=remaining)
+                if 'skip' not in receipt:
+                    record(evidence, '04-backup', backup_evidence(destination, probe, 'online', None,
+                                                                 snapshot_to_stop_seconds=None, attempts=attempts))
+                    recheck_backup_volume(config, disk)
+                    receipt = publish_retried_backup(path, destination, receipt)
+                    probe = subprocess.CompletedProcess(probe.args, probe.returncode,
+                                                        json.dumps(receipt), probe.stderr)
+        except (OSError, backup.RecoveryError) as error:
+            record(evidence, '04-backup', backup_evidence(destination, probe, 'online', None,
+                                                         snapshot_to_stop_seconds=None, attempts=attempts,
+                                                         retry_error=str(error)))
+            raise Refused('the online backup retry could not be confirmed; nothing was stopped') from error
+    return probe, receipt, attempts
 
 
 def take_train(config, sha, evidence, train, known_reds, github):
@@ -1355,7 +1509,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     # 2. Take the last slow step while HTTP still serves a compatible schema.
     verify_backup = planned is not None and config.release_branch
     try:
-        database = backup_database(config)
+        admitted_profile = backup_profile(config)
+        database = admitted_profile.db_path
         disk = backup_space.guard(config.instance, database=database, backup_root=config.backup_root, create=True)
     except backup_space.InsufficientSpace as error:
         record(evidence, '04-backup-admission', error.reading)
@@ -1366,13 +1521,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     backup_root = recheck_backup_volume(config, disk)
     backup_dir = backup_root / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
     require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
-    attempt = take_backup(config, backup_dir, verify_backup, candidate=sha, database=database)
-    online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None)
-    try:
-        receipt = online_backup_receipt(backup_dir, attempt)
-    except Refused:
-        record(evidence, "04-backup", online_evidence)
-        raise
+    attempt, receipt, online_attempts = retry_online_backup(config, backup_dir, verify_backup, sha,
+                                                            admitted_profile, evidence, disk)
+    online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None,
+                                     attempts=online_attempts)
     skip_online = receipt.get('skip')
     fallback_reason = None if skip_online == 'schema_change' else skip_online
     online = skip_online is None
@@ -1388,7 +1540,9 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             if fallback_reason:
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
-        require(backup_database(config) == database, 'the server profile database changed after backup admission; nothing was stopped')
+        current_profile = backup_profile(config)
+        require(current_profile.db_path == database, 'the server profile database changed after backup admission; nothing was stopped')
+        require(current_profile == admitted_profile, 'the server profile binding changed after backup admission; nothing was stopped')
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
@@ -1427,9 +1581,9 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
 
     if not online:
         recheck_backup_volume(config, disk)
-        probe = take_backup(config, backup_dir, verify_backup, database=database)
+        probe = take_backup(config, backup_dir, verify_backup, database=database, expected_profile=admitted_profile)
         record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
-                                                      snapshot_to_stop_seconds=None))
+                                                      snapshot_to_stop_seconds=None, attempts=online_attempts))
         require(probe.returncode == 0, "the backup failed")
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)

@@ -297,6 +297,152 @@ class Refusals(DeployCase):
         self.assertIn("refused:", err.getvalue())
 
 
+class OnlineBackupRetries(DeployCase):
+    def setUp(self):
+        super().setUp()
+        self.elapsed = 0.0
+        self.calls = []
+        self.host = FakeHost(self.config, migrate=1)
+
+    def sleep(self, seconds):
+        self.elapsed += seconds
+
+    def backup(self, outcomes):
+        def copy(_config, destination, _verify, *, candidate=None, database=None, expected_profile=None, timeout=None):
+            self.assertEqual(expected_profile.db_path, database)
+            self.assertEqual(expected_profile.actor_id, 'fixture-server')
+            self.calls.append((destination, candidate, timeout))
+            if candidate is None:
+                self.assertEqual(self.kills, [(222, 15), (111, 15)])
+                return subprocess.CompletedProcess([], 0, '', '')
+            self.assertEqual(self.kills, [])
+            self.assertFalse(os.path.lexists(destination))
+            result = next(outcomes)
+            if result in ('deadline', 'late_refusal'):
+                destination.mkdir(mode=0o700)
+                (destination / 'data.sqlite3').touch()
+                self.sleep(timeout)
+                refusal = (b'{"error":"AUTHORITY_CHANGED","phase":"profile_binding"}\n'
+                           if result == 'late_refusal' else None)
+                raise subprocess.TimeoutExpired([], timeout, output=refusal, stderr=b'online backup phase: copying\n')
+            self.sleep(.25)
+            if result == 'verified':
+                destination.mkdir(mode=0o700)
+                info = destination.stat()
+                payload = {'bundle_path': str(destination), 'bundle_identity': [info.st_dev, info.st_ino],
+                           'bundle_digest': '0' * 64, 'snapshot_at_ms': 1}
+            elif result == 'busy':
+                payload = {'skip': 'DATABASE_BUSY', 'phase': 'sqlite_wait'}
+            else:
+                payload = result
+            return subprocess.CompletedProcess([], int('error' in payload), json.dumps(payload), '')
+        clock = mock.Mock(wraps=deploy.time)
+        clock.monotonic.side_effect = lambda: self.elapsed
+        clock.sleep.side_effect = self.sleep
+        with mock.patch.object(deploy, 'take_backup', side_effect=copy), \
+                mock.patch.object(deploy, 'time', clock), \
+                mock.patch.object(deploy, 'ONLINE_BACKUP_RETRY_SECONDS', 1.0):
+            reason = self.refused(self.host)
+        return reason, DeployRefusesKnownReds.evidence_of(self, '04-backup')
+
+    def test_transient_busy_retries_online_and_promotes_the_verified_backup(self):
+        reason, receipt = self.backup(iter(['busy', 'verified']))
+        self.assertIn('migration failed', reason)
+        self.assertEqual(receipt['mode'], 'online')
+        self.assertEqual([(a['result'], a['phase'], a['elapsed_seconds']) for a in receipt['attempts']],
+                         [('DATABASE_BUSY', 'sqlite_wait', .25), ('verified', 'complete', .25)])
+        self.assertEqual([candidate for _, candidate, _ in self.calls], [SHA, SHA])
+        destination, retry = [call[0] for call in self.calls]
+        self.assertEqual(Path(receipt['path']), destination)
+        self.assertEqual(json.loads(receipt['stdout'])['bundle_path'], str(destination))
+        self.assertTrue(destination.is_dir())
+        self.assertFalse(retry.parent.exists())
+        self.assertEqual(self.calls[1][2], .75)
+
+    def test_persistent_busy_is_fenced_by_one_budget_and_keeps_the_stopped_fallback(self):
+        reason, receipt = self.backup(itertools.repeat('busy'))
+        self.assertIn('migration failed', reason)
+        self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertEqual([(a['number'], a['phase']) for a in receipt['attempts']],
+                         [(1, 'sqlite_wait'), (2, 'sqlite_wait')])
+        self.assertEqual([timeout for _, _, timeout in self.calls], [None, .75, None])
+        self.assertEqual(self.calls[0][0], self.calls[-1][0])
+        self.assertIsNone(self.calls[-1][1])
+
+    def test_budget_cancels_an_unconfirmed_retry_and_keeps_the_server_up(self):
+        reason, receipt = self.backup(iter(['busy', 'deadline']))
+        self.assertIn('nothing was stopped', reason)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('online', None))
+        self.assertEqual(receipt['attempts'][-1],
+                         dict(number=2, elapsed_seconds=.75, phase='copying', result='unconfirmed', exit=None))
+        self.assertFalse(self.calls[1][0].parent.exists())
+
+    def test_retry_setup_leaves_too_little_time_for_another_worker(self):
+        create_directory = deploy.TemporaryDirectory
+
+        def slow_retry_setup(*args, **kwargs):
+            if kwargs.get('prefix') == '.online-backup-':
+                self.sleep(.625)
+            return create_directory(*args, **kwargs)
+
+        with mock.patch.object(deploy, 'TemporaryDirectory', side_effect=slow_retry_setup):
+            reason, receipt = self.backup(iter(['busy', 'deadline']))
+
+        self.assertIn('migration failed', reason)
+        self.assertEqual((receipt['mode'], receipt['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertEqual([attempt['result'] for attempt in receipt['attempts']], ['DATABASE_BUSY'])
+        self.assertEqual([candidate for _, candidate, _ in self.calls], [SHA, None])
+
+    def test_binding_refusal_records_one_attempt_before_any_process_is_stopped(self):
+        reason, receipt = self.backup(iter([{'error': 'AUTHORITY_CHANGED', 'phase': 'profile_binding'}]))
+        self.assertIn('nothing was stopped', reason)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(receipt['attempts'],
+                         [dict(number=1, elapsed_seconds=.25, phase='profile_binding',
+                               result='AUTHORITY_CHANGED', exit=1)])
+
+    def test_nonretryable_database_busy_does_not_fall_back_to_the_stopped_backup(self):
+        reason, receipt = self.backup(iter([{'error': 'DATABASE_BUSY', 'phase': 'copying'}]))
+        self.assertIn('nothing was stopped', reason)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(receipt['attempts'][0]['exit'], 1)
+
+    def test_a_binding_refusal_on_retry_prevents_the_stopped_fallback_even_at_the_deadline(self):
+        reason, receipt = self.backup(iter(['busy', 'late_refusal']))
+        self.assertIn('nothing was stopped', reason)
+        self.assertEqual(self.kills, [])
+        self.assertEqual([a['result'] for a in receipt['attempts']], ['DATABASE_BUSY', 'AUTHORITY_CHANGED'])
+        self.assertEqual(receipt['attempts'][1]['phase'], 'profile_binding')
+        self.assertFalse(self.calls[1][0].parent.exists())
+
+    def test_publication_does_not_replace_an_occupied_backup_directory(self):
+        source, destination = [self.instance / name for name in ('new-bundle', 'existing-bundle')]
+        for folder in (source, destination):
+            folder.mkdir(mode=0o700)
+        identity = destination.stat().st_ino
+        with self.assertRaises(FileExistsError):
+            deploy.publish_retried_backup(source, destination, {})
+        self.assertEqual(destination.stat().st_ino, identity)
+        self.assertTrue(source.is_dir())
+
+    def test_a_profile_replacement_at_the_same_database_path_refuses_before_stop(self):
+        def copy(_config, _destination, _verify, *, candidate, database, expected_profile):
+            self.assertEqual(candidate, SHA)
+            self.config.server_profile.write_bytes(
+                profile_bytes(database, expected_profile.instance_id, 'replacement', expected_profile.binding))
+            return subprocess.CompletedProcess([], 0, '{"skip":"schema_change"}', '')
+
+        with mock.patch.object(deploy, 'take_backup', side_effect=copy) as snapshot:
+            reason = self.refused(self.host)
+        self.assertIn('profile binding changed after backup admission', reason)
+        self.assertEqual(self.kills, [])
+        snapshot.assert_called_once()
+
+
 class ReleasePlan(DeployCase):
     """Before anything stops, the deploy works out the release record it will write and checks it can be written."""
 
@@ -840,9 +986,10 @@ class FullDeploy(Restarting):
         prune.assert_called_once_with(self.instance.resolve())
 
     def test_schema_change_rechecks_the_admitted_database_before_stopping(self):
-        def fallback(_config, _destination, _verify, *, candidate, database):
+        def fallback(_config, _destination, _verify, *, candidate, database, expected_profile):
             self.assertEqual(candidate, SHA)
             self.assertEqual(database, self.instance.resolve() / "data.sqlite3")
+            self.assertEqual(expected_profile.db_path, database)
             self.server_database(self.instance / "moved.sqlite3")
             return subprocess.CompletedProcess([], 0, stdout='{"skip":"schema_change"}', stderr='')
 
@@ -969,8 +1116,9 @@ class FullDeploy(Restarting):
             backup.inspect(str(corrupt), expected_digest=damaged['bundle_digest'])
         fresh = []
 
-        def take(_config, destination, verify, candidate=None, *, database=None):
+        def take(_config, destination, verify, candidate=None, *, database=None, expected_profile=None):
             self.assertTrue(verify)
+            self.assertEqual(expected_profile.db_path, database)
             if candidate is not None:
                 return subprocess.CompletedProcess([], 0, '{"skip":"schema_change"}', '')
             made = fixture.backup(name=destination)
