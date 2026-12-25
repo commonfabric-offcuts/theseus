@@ -173,20 +173,26 @@ try {
     pendingB = hold();
     unblock = pendingB.release.resolve;
     const feedTop = await headerTop();
+    const firstCard = page.locator('#messages .message-card').first();
+    const cardTop = () => firstCard.evaluate(card => card.getBoundingClientRect().top);
+    const originalCardTop = await cardTop();
     await page.locator(row(b)).click();
     await pendingB.caught.promise;
     const notice = page.locator('#topic-switch-status');
     await notice.waitFor();
     assert.match(await notice.textContent(), /Opening Skipped topic B/);
     assert.equal(await headerTop(), feedTop);
-    report.slow = { headerTop: feedTop, openingShown: true };
+    assert.equal(await cardTop(), originalCardTop);
+    report.slow = { headerTop: feedTop, cardTop: originalCardTop, openingShown: true };
     if (process.env.AIM_1752_SCREENSHOT) await page.screenshot({ path: process.env.AIM_1752_SCREENSHOT });
 
     const attempts = calls.length;
     await page.locator('#new-message').click();
     const availableDraft = page.locator('#inline-writing-body');
     await availableDraft.and(page.locator(':focus:enabled')).waitFor();
-    await availableDraft.pressSequentially(' during the held switch');
+    // Use the saved draft from the first switch. A new edit would make the
+    // departure guard correctly hold this separate navigation check.
+    assert.equal(await availableDraft.inputValue(), 'Writing is on C only');
     await page.keyboard.press('Meta+Enter');
     await page.locator('#new-message-sheet[open] #topic-switch-status').waitFor();
     assert.ok(!calls.slice(attempts).some(read => ['message.send', 'submission.prepare'].includes(read.name)));
