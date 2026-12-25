@@ -12,10 +12,12 @@ and times a disposable deploy from requesting the server stop through candidate 
 A copy is bound to its own scratch authority and its people access is fenced before migration or serving. The fence
 reports counts. Read checks report shapes and fingerprints. Every copy and scratch authority is deleted at the end,
 and the deletion is read back. The migration runs in its own process with WORKTREE's code on its path."""
-import argparse, fcntl, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import argparse, fcntl, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+KIT_CHECKOUT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(KIT_CHECKOUT)]
+from aim_next.sqlite_runtime import BINARY, DIRECTORY, sqlite3  # noqa: E402
 import config, rehearsal_checks  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -29,7 +31,6 @@ args = parser.parse_args()
 if args.round_trip and not (args.base and args.proposed_merge):
     parser.error('--round-trip requires --base and --proposed-merge')
 BACKUP, OUT, REHEARSE = args.backup.resolve(), args.out.resolve(), args.rehearse.resolve()
-KIT_CHECKOUT = Path(__file__).resolve().parents[2]
 ROUND_TRIP = args.round_trip
 # Keep the source present until the rehearsal and any media-copy child are done.
 BACKUP_FD = os.open(BACKUP, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -147,11 +148,12 @@ print(json.dumps(bind_copied_database(db, instance, anchor)))
 '''
 
 STAGE_MEDIA = r'''
-import json, sqlite3, sys
+import json, sys
 from contextlib import closing
 from pathlib import Path
 from aim_next.backup import media_rows
 from aim_next.recovery_io import copy_file
+import sqlite3
 
 db, bundle = Path(sys.argv[1]), Path(sys.argv[2])
 with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
@@ -175,10 +177,11 @@ print(json.dumps(recovery.backup(db, instance, expected_binding=json.loads(bindi
 '''
 
 READ = r'''
-import hashlib, json, sqlite3, sys
+import hashlib, json, sys
 from aim_next.contract import READABLE
 from aim_next.store import Store
 from aim_next.whispers import VISIBLE
+import sqlite3
 db, instance, binding, actor, topic = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4], sys.argv[5]
 store = Store(db, instance, expected_binding=binding)
 deliveries = store.view(actor, 'deliveries', {'limit': 50})
@@ -346,6 +349,9 @@ def migrate(name, wt, home, copy, instance, binding, target, step, original_tabl
 def rehearse_readiness(entry):
     # Prepare a disposable predecessor checkout and store before starting the clock.
     checkout = SCRATCH / 'deploy-checkout'
+    if BINARY is not None:
+        from tools.sqlite_build import publish
+        publish(SCRATCH, DIRECTORY, output=BINARY.parent)
     assert git(REHEARSE, 'rev-parse', args.proposed_merge + '^{tree}') == entry['tree']
     subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', 'clone', '-q', '--shared', '--no-checkout',
                     '--', str(REHEARSE), str(checkout)], check=True)
@@ -391,6 +397,7 @@ save()
 ok = True
 summary = {'result': str(OUT / 'RESULT.json')}
 try:
+    RESULT['managed_runtime'] = rehearsal_checks.check_runtime(REHEARSE)
     home, copy, instance, binding, entry = prepare('rehearse', REHEARSE)
     RESULT['versions']['rehearse'] = entry
     entry['before'] = snapshot(copy)
