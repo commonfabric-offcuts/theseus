@@ -8,6 +8,7 @@ other-reader and outsider are on no team. t1 is w1's topic, with agent-a in it."
 
 import unittest
 
+from test_posting_fixtures import choices
 from reader_fixture import ReaderCase
 
 
@@ -306,7 +307,7 @@ class WhatEachReaderSeesCase(PipelineCase):
     def test_an_ask_about_an_item_waits_on_the_one_asked_until_they_answer(self):
         self.participation("agent-b", True)
         ask = self.post("@owner which first, 2 or 1?", actor="agent-a", addressees=["owner"], intent="ask",
-                        subjects=[{"kind": "item", "ref": 2}])
+                        ask_wait=choices("Which item first?", options=("2", "1")), subjects=[{"kind": "item", "ref": 2}])
         owner = self.store.view("owner", "pipeline", {"workspace_id": "w1"})
         self.assertEqual([(row["number"], row["message_id"], row["by"]) for row in owner["waiting"]], [(2, ask, "agent-a")])
         self.assertEqual({item["number"]: item["glyph"] for item in self.store.view("owner", "pipeline", {"workspace_id": "w1", "section": "next"})["items"]},

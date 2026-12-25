@@ -72,6 +72,22 @@ function folded(f) {
   assert.equal(f.menu().label, 'Unfold');
 }
 
+test('1719 a cover visit releases transient replies at either saved level without saving a fold', () => {
+  for (const level of ['open', 'folded']) {
+    const { feed, state, commands } = fixture({ count: 3 });
+    const saved = { root: 'm1', revision: 2, level };
+    state.savedLevels.set('m1', { ...saved });
+    const holds = [state.peeked, state.landingPeeks, state.reading, state.kept, state.unreadKept];
+    for (const held of holds) held.add('m2');
+    state.on = { ...state.on, level: () => assert.fail('saved a visit fold') };
+    feed.foldForCover('m3');
+    assert.equal(state.levels.get('m1'), 'folded');
+    for (const held of holds) assert.equal(held.has('m2'), false);
+    assert.deepEqual(state.savedLevels.get('m1'), saved);
+    assert.deepEqual(commands, []);
+  }
+});
+
 test('1230 a resident switch rebuilds a dossier when a loaded outside row has just joined it', () => {
   for (const joining of [false, true]) {
     const f = fixture({ count: 3 });

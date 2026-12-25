@@ -121,6 +121,14 @@ def record_ask_ids(db, workspaces):
     """The record_ask test for a batch of {ask ID: outcome ID}."""
     if not workspaces:
         return set()
+    if len(workspaces) > 1 and len(set(workspaces.values())) == 1:
+        # Stage history is indexed by outcome, not by Ask. Scan each of its
+        # two ranges once for an outline batch, even on a large pipeline.
+        match = "AND ask_message_id IN (SELECT key FROM json_each(:asks))"
+        return {mid for mid, in db.execute(
+            "SELECT ask_message_id FROM outcome_target_revisions WHERE workspace_id=:workspace "
+            + match + " UNION ALL " + _stage_asks(match),
+            {"workspace": next(iter(workspaces.values())), "asks": json.dumps(workspaces)})}
     receipt = _RECORD_ASK.replace(":workspace", "candidate.value").replace(":ask", "candidate.key")
     return {mid for (mid,) in db.execute(
         "SELECT candidate.key FROM json_each(?) candidate WHERE EXISTS (" + receipt + ")",

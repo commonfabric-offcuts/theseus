@@ -91,7 +91,7 @@ try {
 
   await page.waitForLoadState('networkidle');
   await start();
-  await dialog.getByRole('button', { name: 'Tell Avery again', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Check wiki', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
   await frame.locator('.wiki-page-title').filter({ hasText: /^South shore migration$/ }).waitFor();
   await frame.locator('.research-home').getByText(startingQuestion, { exact: true }).waitFor();

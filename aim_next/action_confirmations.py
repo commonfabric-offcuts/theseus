@@ -110,9 +110,13 @@ def definitions_changed(store, db, root, previous, definitions):
             for run in action.get("superseded_runs", {}).values():
                 action_notices.forget_candidates(db, run)
         prior = schedules.read_state(db, root, key)
-        if "confirmation" in prior:
+        if prior:
+            # Clear the old choice in the edit transaction, even if the
+            # author later restores the old words or reuses a removed ID.
             state = dict(prior)
-            discard(store, db, state, delivery._now_ms())
+            schedules.reset_confirmation(state)
+            if "confirmation" in state:
+                discard(store, db, state, delivery._now_ms())
             schedules._save(db, root, key, prior, state)
 
 
