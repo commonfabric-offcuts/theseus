@@ -252,7 +252,8 @@ def group_offer(store, db, workspace, record, sources, cache, *, admitted=False,
     recipient = _build_actor(db, workspace)
     if not recipient:
         return None
-    key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], record["revision"], choice]).encode()).hexdigest()
+    revision = (gate or {}).get("plan_revision", record["revision"])
+    key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], revision, choice]).encode()).hexdigest()
     sent = db.execute("SELECT metadata.value, messages.topic_id FROM metadata "
                       "JOIN messages ON messages.id=metadata.value WHERE metadata.key=?", (key,)).fetchone()
     if gate and (not sent or (gate["message_id"], gate["by"]) != (sent["value"], recipient)):
@@ -260,7 +261,7 @@ def group_offer(store, db, workspace, record, sources, cache, *, admitted=False,
     return {"status": "ready", "key": key, "item": choice["items"][0], "items": choice["items"],
             "source_piece_ids": group["piece_ids"], "head": group["candidate_commit"], "base": group["base_commit"],
             "recipient": recipient, "message_id": sent["value"] if sent else None,
-            "topic_id": sent["topic_id"] if sent else None, "plan_revision": record["revision"]}
+            "topic_id": sent["topic_id"] if sent else None, "plan_revision": revision}
 
 
 def read_group_sources(store, db, workspace, snapshots, cache, *, admitted_at_ms, transferred=False):
@@ -307,7 +308,7 @@ def combined_group_offer(store, db, workspace, release, members, transfer, cache
         return None
     record = read_plan(db, workspace["id"])
     gate = current_merge_gate(record, landing_live_base(db, cache))
-    if record["revision"] != transfer["plan_revision"] or not gate:
+    if not gate or gate.get("plan_revision", record["revision"]) != transfer["plan_revision"]:
         return None
     sources = read_group_sources(store, db, workspace, transfer["sources"], cache,
                                  admitted_at_ms=gate["at_ms"], transferred=True)

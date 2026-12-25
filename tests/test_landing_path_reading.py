@@ -367,6 +367,11 @@ class LandingPathReadingCase(unittest.TestCase):
                                                   "release", read_remote, identity="restart")
             recorder.group.assert_not_called()
             read_remote.return_value = BASE
+            # The next mark moved twice. Clear with the fixed admission
+            # revision even if the plan advances again before Core writes.
+            options = recorder.view.return_value["facts"]["release_options"]
+            options["merge_gate"]["plan_revision"] = 9
+            options["revision"] = 11
             release_group.clear_unmerged_gate(Path("/fixture"), spec, recorder, dict(pr, state="OPEN"),
                                               "release", read_remote, identity="restart")
             recorder.group.assert_called_once_with("pipeline.release_group_merge_gate",
