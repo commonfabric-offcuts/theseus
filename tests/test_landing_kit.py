@@ -458,7 +458,8 @@ class Landing(Seat):
         git(live, 'add', '.')
         git(live, 'commit', '-qm', 'Base')
         base = git(live, 'rev-parse', 'HEAD')
-        candidate = self.root / 'worktrees' / 'candidate'
+        # Keep the runtime isolated without registering a judged carry.
+        candidate = self.root / 'rehearsal' / 'candidate'
         candidate.parent.mkdir()
         git(live, 'worktree', 'add', '-q', '--detach', str(candidate))
         (candidate / 'schema.txt').write_text('75\n')
