@@ -94,6 +94,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
   const capture = async (p, label, error = null) => {
     const actual=await p.evaluate(readerSnapshot);
     actual.departureNotices = await p.evaluate(departureNotices);
+    actual.departure = await p.evaluate('window.item715Departure ?? null');
     await writeFile(path.join(evidencePath,label+'-state.json'),JSON.stringify({actual,error:error?.stack??null,
       calls:p.calls.map(c=>c.payload),errors:p.errors},null,2));
     await shot(p,label);
@@ -169,6 +170,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
           const ids = await p.evaluate(`[...document.querySelectorAll(${children})].map(e=>e.dataset.dossierId)`);
           assert.deepEqual(ids,[...seed.roots].reverse(),'newest stars first, equal titles retain separate real identities');
           assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.roots[3]))}).textContent.trim()`),'★ Fallback words 3','empty name uses the feed preview');
+          await until(() => p.evaluate(`[...document.querySelectorAll(${children})].every(row => row.hasAttribute('aria-level'))`),
+            'the outline has assigned its visible rows a tree level');
           const geometry = await p.evaluate(`(${railGeometry})(${JSON.stringify({
             parentSelector: parentRow(seed.topic), groupSelector: dossierGroup(seed.topic),
           })})`);
@@ -261,9 +264,26 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await p.key('Escape');
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close before leaving the topic');
             if(width!==1280) await press(p,'#rail-open',width);
+            // Observe the real navigation promise. A transport refusal can
+            // leave the toast tray when Connection hears a successful read.
+            await p.evaluate(`(async expected => {
+              const entry = document.querySelector('script[type="module"][src]').src;
+              const {TopicNavigation} = await import(new URL('topic-navigation.mjs', entry).href);
+              const open = TopicNavigation.prototype.openTarget;
+              window.item715Departure = null;
+              TopicNavigation.prototype.openTarget = function(destination, ...args) {
+                const moved = open.call(this, destination, ...args);
+                if (destination.id === expected) void moved.then(
+                  result => { window.item715Departure = {destination, result}; },
+                  error => { window.item715Departure = {destination, error:error.message}; });
+                return moved;
+              };
+            })(${JSON.stringify(seed.unloaded.topic)})`);
             await press(p,row(seed.unloaded.root),width);
-            await until(() => p.evaluate(`(${departureNotices}).some(words => words.includes('not confirmed saved'))`),
-              'the real writing guard reports the refused cross-topic navigation');
+            await until(() => p.evaluate('Boolean(window.item715Departure)'), 'the native cross-topic press settles its departure guard');
+            const departure = await p.evaluate('window.item715Departure');
+            assert.equal(departure.destination.message, seed.unloaded.root, 'the press asked for the exact other dossier');
+            assert.match(departure.error ?? '', /not confirmed saved/, 'the real writing guard refuses a move after the failed save');
             const originalRowState = `(()=>{
               const rail=document.getElementById('rail'), parent=document.querySelector('#outline a[data-topic-id="${seed.topic}"]'),
                 group=document.querySelector(${JSON.stringify(group)}),
