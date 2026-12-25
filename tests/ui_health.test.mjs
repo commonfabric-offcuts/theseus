@@ -24,14 +24,15 @@ test('Health highlights overdue external delivery and clears it after acknowledg
   const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
   await page.load();
   assert.deepEqual(healthProblems(report, { now: NOW }), [
-    'outside — External delivery overdue: 2 waiting since 8:44 AM.',
+    'outside has had 2 messages waiting since 8:44 AM. Its watcher may have stopped.',
   ]);
   assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, true);
-  assert.match(host.text, /External delivery overdue: 2 waiting/);
+  assert.match(host.text, /watcher may have stopped/);
+  assert.match(host.querySelector('[data-key="agent:outside"]').text, /waiting over 15 min/);
 
   report = answer({ agents: [agent('outside', { route: null })] });
   await page.load();
-  assert.doesNotMatch(host.text, /External delivery overdue/);
+  assert.doesNotMatch(host.text, /watcher may have stopped|waiting over 15 min/);
   assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, false);
 });
 

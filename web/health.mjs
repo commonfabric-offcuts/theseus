@@ -179,7 +179,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   }
   for (const agent of agents) {
     if (agent.external_delivery_overdue) {
-      problems.push(`${actorName(agent)} — External delivery overdue: ${count(agent.waiting)} waiting since ${at(agent.waiting_since_ms, now)}.`);
+      problems.push(`${actorName(agent)} has had ${plural(agent.waiting, 'message')} waiting since ${at(agent.waiting_since_ms, now)}. Its watcher may have stopped.`);
     }
   }
   const machine = answer.machine;
@@ -272,7 +272,8 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
+  const overdue = agent.external_delivery_overdue ? ' · waiting over 15 min' : '';
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue}${replaced ? ' · context replaced' : ''}`, details,
     agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
     bad: Boolean(agent.failing || agent.not_answering || agent.external_delivery_overdue) };
 }

@@ -1397,8 +1397,9 @@ def report_lines(answer, at):
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if agent.get("external_delivery_overdue"):
-            problems.append(f"{agent['actor_id']} — External delivery overdue: {agent['waiting']:,} waiting"
-                            + when(agent["waiting_since_ms"]) + ".")
+            waiting = _count(agent["waiting"], "message", "messages")
+            problems.append(f"{agent['actor_id']} has had {waiting} waiting" + when(agent["waiting_since_ms"])
+                            + ". Its watcher may have stopped.")
         if failing:
             since = when(failing.get("since_ms"))
             line = "%s can't be woken: %s. Why: %s." % (agent["actor_id"], (
