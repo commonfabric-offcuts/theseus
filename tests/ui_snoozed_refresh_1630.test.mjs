@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { configureAskChoices } from '../web/ask-choice-controls.mjs';
-import { snoozeTime } from '../web/ask-snooze.mjs';
+import { upcomingTime } from '../web/coming-up.mjs';
 import { paintSnoozed } from '../web/for-you-snoozed.mjs';
 import { dispatch, escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 
@@ -33,9 +33,9 @@ test('1630 patches the same fold, row, focus and Wake deadline across additions,
   paint(timer('b'), timer('c'), updated);
   assert.ok(button('a') === wake && wake.parentNode === row && row.parentNode === list);
   assert.ok(host.querySelector('.for-you-group button') === toggle && doc.activeElement === wake);
-  assert.equal(toggle.textContent, 'Snoozed · 3');
+  assert.equal(toggle.textContent, 'Coming up · 3');
   assert.equal(row.querySelector('strong').textContent, 'Sam: Where?');
-  assert.equal(row.querySelector('span').textContent, 'Itinerary · until ' + snoozeTime(updated.until_ms));
+  assert.equal(row.querySelector('time').textContent + row.querySelector('span span').textContent, upcomingTime(updated.until_ms, Date.now()) + ' · Itinerary');
   assert.deepEqual(order(), ['b', 'c', 'a']);
   const done = wake.onclick();
   assert.equal(sends[0].args.if_until_ms, updated.until_ms);

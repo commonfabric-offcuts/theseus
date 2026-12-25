@@ -3763,12 +3763,43 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .for-you-snoozed h3 button[aria-expanded=true]::before { transform:rotate(90deg); }
 .for-you-snoozed button:hover { background:var(--row-hover); }
 .snoozed-row {
-  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.5rem;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:.5rem;
   padding:.6rem .75rem; color:var(--muted); font-size:.8rem; border-block-end:1px solid var(--line);
 }
-.snoozed-row strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:.875rem; }
-.snoozed-row span { overflow-wrap:anywhere; }
+.upcoming-place { display:block; min-width:0; text-decoration:none; color:inherit; overflow-wrap:anywhere; }
+.upcoming-place:hover, .upcoming-place:active { text-decoration:underline; }
+.snoozed-row strong {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  color:var(--ink); font-size:.875rem; line-height:1.45;
+}
+.snoozed-row time { font-variant-numeric:tabular-nums; font-weight:600; color:var(--ink); white-space:nowrap; }
+.snoozed-row .upcoming-wait { color:var(--highlight-text); font-weight:600; white-space:nowrap; }
+/* The floating window defaults to dark highlight ink, even on a light For you panel. */
+@media (prefers-color-scheme:light) {
+  :root:not([data-look=black]) .for-you-window .upcoming-wait { color:var(--highlight-text-light); }
+}
+.snoozed-row button { white-space:nowrap; min-height:2.65rem; }
+.snoozed-row .upcoming-more { grid-column:4; }
+.snoozed-row .ask-choice-group { grid-column:3 / -1; inline-size:auto; max-inline-size:9rem; justify-content:flex-end; }
+.snoozed-row .ask-choice-status { overflow-wrap:anywhere; }
+.snoozed-row .upcoming-more {
+  min-width:1.875rem; padding:0; font-size:1rem; color:var(--muted); border:none; border-radius:.4rem;
+}
+.snoozed-row .upcoming-more[aria-expanded=true] { color:var(--ink); background:var(--row-hover); }
+.snoozed-row [data-wake] { margin-inline-end:2.375rem; grid-column:3 / -1; justify-self:start; }
+.upcoming-menu:not([hidden]) {
+  grid-column:1 / -1; display:flex; gap:.4rem; justify-content:flex-end; flex-wrap:wrap;
+  margin:.125rem -.75rem -.6rem; padding:.45rem .75rem; background:var(--soft); border-top:1px solid var(--line);
+}
+.upcoming-status { grid-column:2 / -1; overflow-wrap:anywhere; }
+.upcoming-status:empty { display:none; }
+.for-you-action-notice .upcoming-place {
+  display:flex; align-items:center; padding:.65rem .75rem; min-height:44px; color:var(--ink); font-weight:600; font-size:.875rem;
+}
 @media (max-width:760px), (pointer:coarse) {
+  .snoozed-row .upcoming-more { min-width:44px; }
+  .snoozed-row [data-wake] { margin-inline-end:calc(44px + .5rem); }
+  .snoozed-row .upcoming-place { min-height:44px; }
   .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
   .snooze-fields input { font-size:1rem; }
 }

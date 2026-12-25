@@ -562,9 +562,11 @@ export class Api {
       // A private read queued before the check must yield its foreground slot to confirmation.
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
-    const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
-      read: true, current: options?.whileBusy,
-    });
+    // A background projection with its own retry timer owns busy replies too.
+    const retryBusyRead = !foreground && options?.retryBusy === false ? send
+      : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
+        read: true, current: options?.whileBusy,
+      });
     const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name, options?.openingTrigger);
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
@@ -696,7 +698,7 @@ export class Api {
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
     // Keep busy ownership, Deadline's contact tracking and other individual timings.
-    const read = (timing && !observingTeam) || whileBusy || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || whileBusy || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {

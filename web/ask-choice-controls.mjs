@@ -825,7 +825,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
   current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
-  inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true } = {}) {
+  inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, optionsOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -839,7 +839,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
-  const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
+  const defaultOrdinal = optionsOnly ? -1 : row.options.indexOf(row.default), defaultWords = '\u00a0· default';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', withoutInlineEmphasis(row.text));
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [...leadingControls];
@@ -881,7 +881,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     lines.append(chip);
     return { chip, suffix };
   });
-  if (otherActionable) {
+  if (otherActionable && !optionsOnly) {
     other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
     other.textContent = otherLabel;
@@ -947,7 +947,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const attribution = text(doc, 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
     if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
-  } else {
+  } else if (!optionsOnly) {
     const detail = [row.record_undone ? 'Undone · back in Proposed' : '',
       edited ? 'Edited after asking. Reply in words.' : '',
       row.default == null ? 'No default promised' : showLiteralDefault && defaultOrdinal < 0 ? 'Default: ' + row.default : '',
