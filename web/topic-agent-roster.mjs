@@ -88,10 +88,18 @@ export class TopicAgentRoster {
     this.chevron = this.node('span', 'topic-roster-chevron', '›');
     this.chevron.setAttribute('aria-hidden', 'true');
     this.preview = this.node('span', 'topic-roster-preview');
-    this.other.append(this.otherLabel, this.chevron, this.preview);
+    this.other.append(this.otherLabel, this.chevron);
     this.other.onclick = () => { void this.showOther(!this.expanded); };
-    this.otherHeading = this.node('h3', 'topic-roster-disclosure');
-    this.otherHeading.append(this.other);
+    const directoryTitle = this.node('h3');
+    directoryTitle.append(this.other);
+    this.otherHeading = this.node('div', 'topic-roster-disclosure');
+    this.otherHeading.append(directoryTitle, this.preview);
+    this.chips = new Map();
+    this.more = this.button('', 'topic-roster-more');
+    this.more.onclick = () => {
+      this.other.focus({ preventScroll: true });
+      void this.showOther(true);
+    };
     this.others = this.node('section', 'knowledge-resource-group topic-roster-outside');
     this.none = this.node('p', 'knowledge-empty topic-roster-none', 'Everyone on the team is here');
     this.error = this.node('p', 'team-note');
@@ -107,6 +115,13 @@ export class TopicAgentRoster {
     if (page.management) this.newAgent = this.addTile('New agent…', 'topic-roster-create team-add-agent', page.management.add);
     this.newPerson = this.addTile('Add person…', 'topic-roster-person-add');
     this.newPerson.firstElementChild.onclick = () => this.openPeople(this.newPerson.firstElementChild);
+    this.summary = this.node('div', 'topic-roster-summary');
+    this.faces = this.node('span', 'topic-roster-faces');
+    this.faces.setAttribute('aria-hidden', 'true');
+    this.addAgent = this.shortcut('New agent', 'agent', this.newAgent);
+    this.addPerson = this.shortcut('Add person', 'person', this.newPerson);
+    this.summary.append(this.faces, this.addAgent, this.addPerson);
+    this.sectionHeader.append(this.summary);
     this.tiles = new Map();
     this.short = new Map();
     this.arrivals = new Set();
@@ -158,6 +173,71 @@ export class TopicAgentRoster {
     return line;
   }
 
+  shortcut(label, kind, tile) {
+    const action = this.button('', 'topic-roster-shortcut');
+    action.dataset.add = kind;
+    action.title = label;
+    action.setAttribute('aria-label', label);
+    action.append(this.node('span', '', '+'));
+    action.onclick = () => {
+      if (!this.page.current() || !tile || action.hidden || action.disabled) return;
+      // Reveal temporarily, just like a link into the shelf. The tile owns the action.
+      this.reveal();
+      tile.firstElementChild.click();
+    };
+    return action;
+  }
+
+  paintSummary(here, creation, mayAdd) {
+    const faces = here.slice(0, 6).map(row => {
+      const tile = this.tiles.get(actorId(row));
+      if (!tile.face) {
+        tile.face = this.node('span');
+        tile.face.append(rosterPicture(this.doc, agent(row)));
+      }
+      tile.face.className = 'topic-roster-picture ' + this.color(participant(row));
+      tile.face.toggleAttribute('data-person', !agent(row));
+      tile.face.title = tile.button.title;
+      return tile.face;
+    });
+    arrange(this.faces, faces);
+    this.addAgent.hidden = !creation;
+    this.addAgent.disabled = !creation || this.newAgent.firstElementChild.disabled;
+    this.addPerson.hidden = !mayAdd;
+    this.faces.toggleAttribute('data-divider', Boolean(faces.length && (creation || mayAdd)));
+  }
+
+  paintPreview(rows, count, expanded, busy) {
+    const sample = expanded ? [] : rows.slice(0, 4);
+    const chips = sample.map(row => {
+      const id = actorId(row);
+      let chip = this.chips.get(id);
+      if (!chip) {
+        chip = this.button('', 'topic-roster-chip');
+        chip.dataset.quickAgent = id;
+        chip.append(this.node('span', 'topic-roster-cross', '+'), this.node('span', 'topic-roster-name'));
+        this.chips.set(id, chip);
+      }
+      const label = this.page.personChoice(row, rows);
+      words(chip.children[1], label);
+      chip.title = 'Add ' + label;
+      chip.setAttribute('aria-label', chip.title);
+      chip.setAttribute('aria-disabled', String(Boolean(busy)));
+      chip.onclick = () => {
+        if (!busy && this.chips.get(id) === chip && this.page.current()) return this.change(participant(row), true);
+      };
+      return chip;
+    });
+    for (const [id, chip] of this.chips) if (!chips.includes(chip)) this.chips.delete(id);
+    const more = count - chips.length;
+    if (chips.length && more > 0) {
+      words(this.more, `and ${more} more ›`);
+      chips.push(this.more);
+    }
+    this.preview.hidden = !chips.length;
+    arrange(this.preview, chips, this.doc.activeElement);
+  }
+
   showShelf(open, animate = false) {
     const { fold, toggle } = this;
     const glide = animate && fold.animate && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -165,6 +245,7 @@ export class TopicAgentRoster {
     this.folding?.cancel();
     this.folding = null;
     this.shelfOpen = open;
+    this.summary.hidden = open;
     this.paintCount();
     toggle.setAttribute('aria-expanded', String(open));
     if (!open && fold.contains(this.doc.activeElement)) toggle.focus({ preventScroll: true });
@@ -237,6 +318,7 @@ export class TopicAgentRoster {
     const layout = JSON.stringify([here.map(actorId), team.map(actorId), outside.map(actorId), otherVisible, expanded, creation, mayAdd]);
     const active = this.doc.activeElement;
     const held = this.grid.contains(active);
+    const focusedAgent = active?.dataset.quickAgent;
     const paint = () => {
       const inTopic = here.map(row => this.tile(row, byId.get(actorId(row)), { here: true, busy, mayAdd, manage }));
       const invite = { busy, mayAdd };
@@ -251,9 +333,8 @@ export class TopicAgentRoster {
       this.others.hidden = !otherVisible;
       this.other.setAttribute('aria-expanded', String(expanded));
       words(this.otherLabel, `Other agents · ${otherCount}`);
-      const preview = otherRows.slice(0, 4).map(row => this.page.personChoice(row, otherRows));
-      const more = Math.max(0, otherCount - preview.length);
-      words(this.preview, preview.length ? preview.join(', ') + (more ? ` and ${more} more` : '') : '');
+      this.paintSummary(here, creation, mayAdd);
+      this.paintPreview(otherVisible ? otherRows : [], otherCount, expanded, busy);
       arrange(this.here, [this.hereHeading, ...inTopic], active?.closest('.topic-pin-line'));
       arrange(this.team, [this.teamHeading, ...(team.length ? fromTeam : [this.none]),
         ...(creation && !expanded ? [this.newAgent] : []), ...(mayAdd ? [this.newPerson] : [])],
@@ -262,7 +343,8 @@ export class TopicAgentRoster {
         active?.closest('.topic-pin-line'));
       if (held && this.doc.activeElement === this.doc.body) {
         const tile = active?.closest('.topic-pin-line');
-        const target = active.isConnected && !active.closest('[hidden]') ? active :
+        const target = focusedAgent && joined.has(focusedAgent) ? this.tiles.get(focusedAgent).button :
+          active.isConnected && !active.closest('[hidden]') ? active :
           tile?.isConnected ? tile.firstElementChild : otherVisible ? this.other : this.page.backTarget();
         target?.focus({ preventScroll: true });
       }

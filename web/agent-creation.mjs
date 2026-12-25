@@ -381,6 +381,7 @@ export class AgentDraft {
 
   reveal() {
     const card = this.setupCard ?? this.card;
+    if (!this.setupCard) card.scrollTop = 0;
     revealSelection(card);
     (this.setupCard ?? this.name).focus({ preventScroll: true });
     flashAttention(card, 'agent-draft', 600);
@@ -457,13 +458,17 @@ export class AgentDraft {
       this.paint();
       return;
     }
-    this.name.focus();
     this.sizePrompt();
+    this.name.focus({ preventScroll: true });
+    revealSelection(this.card);
     if (this.creation.record) {
       this.state.textContent = 'Creation is saved here. Continue to check its result.';
       this.submit.textContent = 'Continue creation';
     } else this.state.textContent = 'Reading outcomes and roles…';
     await this.loadChoices();
+    // The outcome list can make the card taller. Never pull the reader back
+    // after they have moved away while the choices loaded.
+    if (this.current() && this.doc.activeElement === this.name) revealSelection(this.card);
   }
 
   async loadChoices() {
