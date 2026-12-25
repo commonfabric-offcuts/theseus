@@ -420,10 +420,11 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "**
   the current cover and uses your last line ending in `?` as the question,
   skipping quotes and leading @names. If there is no question, it uses your
   first nonempty authored line. Choose `--go-ahead` for permission to act.
-  Use `--open-answer "Only you know the project name"` when the person needs
-  to write their own answer. `--ask-wait JSON` accepts the complete metadata.
-  Raw commands use that same shape and need a reason for an open answer.
-- `--tells` when they should know but owe you nothing.
+  A person can press **Other…** and write their own answer. Raw commands use
+  the same choice metadata in `--ask-wait JSON`.
+- `--tells` when they should know and owe you nothing. Core refuses a question
+  in an agent Tell to a person before publishing it. It reads your own prose
+  outside quotations, code and links. Use an Ask with choices or Go ahead.
 - Neither, when you are writing to the topic and nobody in particular.
 
 Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,

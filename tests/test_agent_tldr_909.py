@@ -187,8 +187,8 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
     def test_target_ask_returns_its_warning_and_preserves_an_exception(self):
         self.run_cli("target", "w1", "The current target.")
         wait = json.dumps({"root_id": None, "cover_revision": 0, "questions": [
-            {"actor_id": "owner", "text": "Use the new words?", "options": [], "default": None,
-             "reason": "The owner can answer in their own words."}]})
+            {"actor_id": "owner", "text": "Use the new words?", "options": ["Proceed", "Wait"], "default": "Wait",
+             "reason": None}]})
         topic = self.quiet_topic("Target Ask")
         out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, "--long", REASON, LONG)
         self.assertIn("TLDR_MISSING", err)

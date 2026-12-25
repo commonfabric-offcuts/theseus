@@ -314,7 +314,14 @@ Reads:
   batch in smaller groups and keeps the same admission checks.
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
-  of. The page reads it when an `acts` change arrives.
+  of. An older server can still refresh loaded messages this way.
+  On an `acts` change the page asks for `message_acts {topic_id, message_ids}`
+  with one to 100 distinct loaded IDs per batch. It returns that same
+  `version` and one `{message_id, seq, acts}` row per visible message in the
+  topic, including empty acts and the reader’s dossier tags. Unknown,
+  hidden and other-topic IDs are omitted. No paging or version arguments
+  accompany the IDs. If a batch exceeds the response budget, Core refuses
+  the whole batch with `VIEW_TOO_LARGE` and the page retries smaller groups.
   `message_acts {topic_id, versions}` reads up to 50 exact recorded act versions
   from that topic. It returns the visible message ID, sequence and act kind
   for each version, using the reader's usual access and personal-act rules.

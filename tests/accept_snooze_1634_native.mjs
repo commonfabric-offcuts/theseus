@@ -114,7 +114,7 @@ async function run(width, look) {
       await card.waitFor({ state: 'detached' });
       await snoozed.waitFor();
       assert.match(await snoozed.locator('strong').textContent(), /^.+: Review the revised mock$/);
-      assert.match(await snoozed.locator('span').first().textContent(), /.+ · until .+/);
+      assert.match(await snoozed.locator('span').first().textContent(), /\d+:\d\d [AP]M · .+ · .+/);
       if (label) await shot(label, snoozed);
       const args = await command(snoozed.getByRole('button', { name: 'Wake now' }), 'ask.unsnooze', id);
       assert.equal(args.if_until_ms, until);
@@ -126,6 +126,17 @@ async function run(width, look) {
       for (let i = 0; i < 2; i++) await wake(await snooze(actions, id), i ? null : 'snoozed');
       await navigate(topic);
       const until = await snooze(strip, id);
+      await navigate(main);
+      await showWindow();
+      // A folded dossier can stop a feed jump at its summary. The snoozed
+      // deliverable link must open the exact preview without waking it.
+      const link = snoozed.locator('.upcoming-place');
+      await link.waitFor();
+      assert.equal(new URL(await link.getAttribute('href'), topic).searchParams.get('message'), id);
+      await press(link);
+      const exact = page.locator('#reader[open]').filter({ hasText: 'Review the revised mock' });
+      await exact.waitFor();
+      await shot('snoozed-preview', exact);
       await navigate(main);
       await showWindow();
       await wake(until, 'dossier-snoozed');

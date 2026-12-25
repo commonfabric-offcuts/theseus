@@ -78,6 +78,8 @@ test('1544 recovery offers only Reload and Dismiss, even after Health supplies t
   assert.equal(info.querySelectorAll('a').length, 0);
   served = answer(live({ dossier, build }), 11);
   await health.heard({ kind: 'commit', seq: 11, health: { seq: 11, red: [] } });
+  assert.equal(reads, 1);
+  await health.load(); // Return to view can still supply a release observation.
   assert.equal(reads, 2);
   assert.equal(f.owner.release.dossier, dossier);
   assert.equal(f.owner.observe(answer(live({ dossier, build: 'd'.repeat(20) }), 12)), false);
@@ -174,7 +176,7 @@ test('1131 Health holds the last paint and uses the same background read', async
   assert.equal(link.textContent, 'Health'); assert.equal(reads, 1);
   f.owner.recovered(); state = 'live'; served = answer(live(), 11, { red: ['head'] });
   await health.heard({ kind: 'state', state, seq: 11, health: { seq: 11, red: ['head'] } });
-  assert.equal(link.textContent, 'Health · needs attention'); assert.equal(reads, 2);
+  assert.equal(link.textContent, 'Health · needs attention'); assert.equal(reads, 1);
 });
 
 test('1131 closing the page releases the shared wait and stale observations stay quiet', async () => {
@@ -248,7 +250,7 @@ test('1131 the previous fade cannot dismiss a new-build offer', () => {
 test('1135 a read failure and a read from before the live-feed floor deliver no release observation', async () => {
   const f = fixture(); let feed = 'live', served = answer(starting(), 5), failure = false;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => feed, observe: a => f.owner.observe(a), read: async () => { if (failure) throw Error('offline'); return served; } });
-  await health.heard({ kind: 'state', state: 'live', seq: 8, health: { red: [], seq: 8 } }); assert.equal(f.info(), null);
+  await health.heard({ kind: 'state', state: 'live', seq: 8 }); assert.equal(f.info(), null);
   failure = true; await health.load(); assert.equal(f.info(), null);
   failure = false; served = answer(starting(), 9); feed = 'down'; await health.load(); assert.equal(f.info(), null);
 });
@@ -257,9 +259,9 @@ test('1135 shared reads coalesce same-commit reconnect and preserve a later comm
   const f = fixture(), first = deferred(); let reads = 0;
   const health = new HealthLight({ link: f.doc.createElement('a'), feed: () => 'live', observe: a => f.owner.observe(a),
     read: () => ++reads === 1 ? first.promise : Promise.resolve(answer(live(), 11)) });
-  const task = health.heard({ kind: 'state', state: 'live', seq: 10, health: { red: [], seq: 10 } });
-  health.heard({ kind: 'commit', seq: 10, health: { red: [], seq: 10 } }); assert.equal(reads, 1);
-  health.heard({ kind: 'commit', seq: 11, health: { red: [], seq: 11 } }); first.resolve(answer(starting(), 10)); await task;
+  const task = health.heard({ kind: 'state', state: 'live', seq: 10 });
+  health.heard({ kind: 'commit', seq: 10 }); assert.equal(reads, 1);
+  health.heard({ kind: 'commit', seq: 11 }); first.resolve(answer(starting(), 10)); await task;
   assert.equal(reads, 2); assert.equal(f.info(), null, 'an unread older Starting is not replayed after the newer floor');
   await tick(); assert.equal(reads, 2, 'settling starts no recurring poll');
 });

@@ -320,8 +320,9 @@ class TopicState:
         if self._actor_kind(db, actor) == "agent":
             snapshot["ask_wait"] = {"root_id": None, "cover_revision": 0,
                                     "questions": [{"actor_id": recipient, "text": body[:300],
-                                                   "options": [], "default": None,
-                                                   "reason": "The topic started waiting for your reply."}]}
+                                                   "options": ["No reply needed"],
+                                                   "default": "Keep waiting for a reply.",
+                                                   "reason": None}]}
         # A topic update can publish several questions. The control prefix
         # keeps their operation IDs outside the caller's identifier space.
         if recipient != owner_signal.RECIPIENT:

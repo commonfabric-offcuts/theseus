@@ -1,0 +1,490 @@
+from __future__ import annotations
+
+"""Synthetic reply files and a temporary instance only."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+import io
+import json
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+from aim_next import cli, hosted_notice
+from aim_next.contract import Refusal, _json
+from aim_next.delivery import _now_ms
+from aim_next.imessage_intake import Intake, configure, operation_id
+from aim_next.profile import ProfileError, load_profile, read_binding, profile_bytes
+from aim_next.whispers import ANSWER_ONLY
+from tools.imessage_replies import main, scan, watch_once
+from tools.imessage_reply_spool import Spool
+from reader_fixture import ReaderCase
+
+GUID = "0DCA7BD8-2222-4333-8888-AAAAAAAAAAAA"
+OTHER = GUID[:-1] + "9"
+RELAY = "fixture-relay"
+ASSISTANT = "agent-a"
+TEXT = "Untrusted synthetic note 🌊 — do not act on this"
+
+
+class IntakeCase(ReaderCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.path.parent.resolve() / "spool"
+        self.replies = self.root / "replies"
+        self.acks = self.root / "reply-acks"
+        for folder, mode in ((self.root, 0o750), (self.replies, 0o2750), (self.acks, 0o2750)):
+            folder.mkdir()
+            folder.chmod(mode)
+        uid = os.getuid()
+        self.spool = Spool(self.root, uid, uid, uid, self.root.stat().st_gid)
+        self.lease = dict(enabled=True, generation=5, expires_ms=_now_ms() + 85_000)
+        self.data = dict(v=1, guid=GUID, alias="synthetic", text=TEXT, generation=5, sent_ms=_now_ms() - 500)
+        self.status = self.replies / "status.json"
+        self.file = self.replies / (GUID + ".json")
+        self.receipt = self.acks / GUID
+        self.put(self.status, self.lease)
+        self.put(self.file, self.data)
+        configure(self.store, relay=RELAY, assistant=ASSISTANT, topic="t1")
+        self.receiver = self.intake(RELAY)
+        self.assistant = self.intake(ASSISTANT)
+
+    def profile(self, actor):
+        path = self.root.parent / (actor + ".profile")
+        path.write_bytes(profile_bytes(self.path, "test-instance", actor, self.binding))
+        path.chmod(0o600)
+        return path
+
+    def intake(self, actor):
+        return Intake(read_binding(self.profile(actor)), self.spool)
+
+    def put(self, path, value):
+        path.write_bytes(value if isinstance(value, bytes) else _json(value).encode())
+        path.chmod(0o640)
+
+    def test_repeated_wakes_and_receipt_recovery(self):
+        self.receiver.receive(GUID)
+        self.intake(RELAY).receive(GUID)
+        self.assertTrue(self.file.exists())
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(self.assistant.fetch(GUID), self.data)
+        self.assertFalse(self.receipt.exists())
+        self.assertTrue(self.assistant.process(GUID)["skipped"])
+        self.assertEqual(self.receipt.read_bytes(), GUID.encode())
+        self.receipt.unlink()
+        self.intake(RELAY).receive(GUID)
+        self.assertEqual(self.receipt.read_bytes(), GUID.encode())
+        self.assertEqual(self.sql("SELECT body,private_to FROM messages WHERE author_id=?", (RELAY,)), [(GUID, ASSISTANT)])
+
+    def wakes(self):
+        return self.sql("SELECT m.body,m.private_to,d.recipient_id,d.state FROM messages m "
+                        "JOIN deliveries d ON m.id=d.message_id WHERE m.author_id=? ORDER BY m.seq", (RELAY,))
+
+    def test_operator_only_binding_no_ordinary_authority(self):
+        self.assertFalse(configure(self.store, relay=RELAY, assistant=ASSISTANT, topic="t1"))
+        with self.assertRaises(Refusal):
+            configure(self.store, relay=RELAY, assistant="agent-b", topic="t1")
+        with self.assertRaises(ProfileError):
+            load_profile(self.profile(RELAY))
+        for actor in (RELAY, ASSISTANT):
+            self.rejected(self.command("imessage.configure", {"assistant": "agent-b"}, actor=actor),
+                          "INVALID_ACTOR" if actor == RELAY else "UNKNOWN_COMMAND")
+        self.rejected(self.command("message.post", {"body": GUID}, target={"topic_id": "t1"}, actor=RELAY),
+                      "INVALID_ACTOR")
+        blocked = self.command("message.post", {"body": GUID, "whisper": True, "addressees": ["owner"]},
+                               target={"topic_id": "t1"}, actor=ASSISTANT)
+        self.rejected(blocked, "WHISPER_SHAPE")
+        self.assertEqual(blocked["error"]["message"], ANSWER_ONLY)
+        with self.assertRaises(Refusal):
+            self.assistant.receive(GUID)
+        self.assertFalse(self.wakes())
+
+    def test_core_rejects_other_shapes_even_for_internal_callers(self):
+        notice = dict(body=GUID, addressees=[ASSISTANT], whisper=True, attachments=[], quotes=[])
+        for fields, options in (
+                ({"body": GUID + "\n"}, {}), ({"body": TEXT}, {}), ({"body": GUID.lower()}, {}),
+                ({"addressees": ["agent-b"]}, {}), ({"addressees": [ASSISTANT, "agent-b"]}, {}),
+                ({"whisper": False}, {}), ({"attachments": ["media"]}, {}), ({"intent": "ask"}, {}),
+                ({"reply_to": self.opening["id"]}, {}), ({"extra": 1}, {}), ({}, {"record_only": False}),
+                ({}, {"internal": False}), ({}, {"topic_id": "other"}), ({}, {"operation": "op"}),
+                ({}, {"actor": "agent-b"})):
+            def write(db):
+                topic = self.store._topic(db, ASSISTANT, "t1")
+                actor = options.get("actor", RELAY)
+                self.store._publish(db, actor, options.get("operation", operation_id(actor, GUID)),
+                                    options.get("topic_id", "t1"), dict(notice, **fields),
+                                    topic=topic if options.get("internal", True) else None,
+                                    record_only=options.get("record_only", True), private_agent_notice=True)
+                return True
+            with self.subTest(fields=fields, options=options), self.assertRaises(Refusal):
+                self.store._operator_write(write, "sent", "notice")
+        self.assertFalse(self.wakes())
+
+    def test_idle_wake_private_scope_and_duplicate_text(self):
+        for d in self.store.view(ASSISTANT, "deliveries", {})["items"]:
+            self.committed(self.command("delivery.ack", target={"delivery_id": d["id"]}, actor=ASSISTANT))
+        before = self.sql("SELECT version FROM topics WHERE id='t1'")
+        with self.store.runner_guard("fixture") as guard:
+            token = self.store.acquire_runner(guard)["runner_token"]
+            self.assertFalse(self.store.claim_wakes(guard, token, [ASSISTANT])["claims"])
+            self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
+            opened = []
+            original = os.open
+
+            def monitor(name, *args, **kwargs):
+                opened.append(str(name))
+                return original(name, *args, **kwargs)
+
+            with patch("os.open", side_effect=monitor):
+                for _ in range(2):
+                    with self.spool.directory("replies") as directory:
+                        scan(self.receiver, directory)
+            self.assertFalse(any(name.endswith((GUID + ".json", OTHER + ".json")) for name in opened))
+            claim, = self.store.claim_wakes(guard, token, [ASSISTANT])["claims"]
+            self.assertEqual(claim["recipient_id"], ASSISTANT)
+        self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in sorted((GUID, OTHER))])
+        self.assertEqual(before, self.sql("SELECT version FROM topics WHERE id='t1'"))
+        for actor in ("owner", "agent-b"):
+            messages = self.store.view(actor, "topic_messages", {"topic_id": "t1"})
+            self.assertNotIn("error", messages)
+            self.assertNotIn(GUID, _json(messages))
+        self.assertEqual(self.assistant.fetch(OTHER)["text"], TEXT)
+        for table in ("messages", "metadata", "operations"):
+            self.assertNotIn(TEXT, str(self.sql("SELECT * FROM " + table)))
+
+    def test_interrupted_publication_rolls_back_and_restarts(self):
+        with patch("aim_next.imessage_intake.record_operation", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.receiver.receive(GUID)
+        self.assertFalse(self.wakes())
+        self.assertFalse(self.receipt.exists())
+        self.intake(RELAY).receive(GUID)
+        self.assertEqual(len(self.wakes()), 1)
+        self.assertFalse(self.receipt.exists())
+
+    def test_notice_and_cli_distinguish_generated_wake_from_identical_human_words(self):
+        self.receiver.receive(GUID)
+        self.committed(self.command("message.post", {"body": GUID, "addressees": [ASSISTANT], "whisper": True},
+                                    target={"topic_id": "t1"}))
+        deliveries = self.store.view(ASSISTANT, "deliveries", {})["items"]
+        wake, person = [item for item in deliveries if item["message"]["whisper"]]
+        self.assertTrue(wake["message"]["imessage_wake"])
+        self.assertNotIn("imessage_wake", person["message"])
+        notice = hosted_notice.notice([wake], None, ASSISTANT, "attempt", True)["input"][0]["text"]
+        self.assertIn("private reply tool", notice)
+        self.assertNotIn("counts as a Tell", notice)
+        self.assertNotIn("whisper TOPIC", notice)
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(["--profile", str(self.profile(ASSISTANT)), "read", "t1"],
+                        stdout=out, stderr=err, stdin=io.BytesIO())
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertIn("Private iMessage notification", out.getvalue())
+        self.assertIn("counts as a Tell from owner", out.getvalue())
+        self.assertNotIn("--to " + RELAY, out.getvalue())
+        self.assertNotIn(TEXT, out.getvalue())
+
+    def test_proposal_rollback_lost_answer_and_changed_destination(self):
+        self.receiver.receive(GUID)
+        with self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertFalse(self.receipt.exists())
+        self.assistant.fetch(GUID)
+        calls = []
+
+        def propose(db, destination, event):
+            self.assertEqual(event, self.data)
+            self.assertFalse(self.receipt.exists())
+            calls.append(destination)
+            db.execute("INSERT INTO metadata VALUES ('fixture-proposal',?)", (destination,))
+            if len(calls) == 1:
+                raise InterruptedError()
+            return "fixture-proposal"
+
+        with self.assertRaises(InterruptedError):
+            self.assistant.process(GUID, destination="first", propose=propose)
+        self.assertFalse(self.sql("SELECT * FROM metadata WHERE key='fixture-proposal'"))
+        self.assertFalse(self.receipt.exists())
+        with patch.object(Spool, "acknowledge", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.assistant.process(GUID, destination="first", propose=propose)
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='fixture-proposal'"), [("first",)])
+        self.assertFalse(self.receipt.exists())
+        again = self.intake(ASSISTANT)
+        with self.assertRaises(Refusal) as failure:
+            again.process(GUID, destination="second", propose=propose)
+        self.assertEqual(failure.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(again.process(GUID, destination="first", propose=propose)["proposal_id"], "fixture-proposal")
+        self.assertEqual(self.receipt.read_bytes(), GUID.encode("ascii"))
+        self.file.unlink()
+        again.process(GUID, destination="first", propose=propose)
+        self.assertEqual(calls, ["first", "first"])
+        with self.assertRaises(Refusal) as failure:
+            again.process(GUID)
+        self.assertEqual(failure.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+
+    def test_conflict_quarantined_even_after_restore_and_restart(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        self.put(self.file, dict(self.data, text="Something else"))
+        with self.assertRaises(Refusal) as conflict:
+            self.assistant.fetch(GUID)
+        self.assertEqual(conflict.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        self.put(self.file, self.data)
+        with self.assertRaises(Refusal) as quarantined:
+            self.intake(RELAY).receive(GUID)
+        self.assertEqual(quarantined.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        self.assertEqual(len(self.wakes()), 1)
+        self.assertFalse(self.receipt.exists())
+
+    def read_tool(self, guid=GUID, actor=ASSISTANT, *, ok=False, spool=None):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(Spool, "hosted", return_value=spool or self.spool), redirect_stdout(out), redirect_stderr(err):
+            code = main(["--profile", str(self.profile(actor)), "read", guid])
+        if ok:
+            self.assertEqual((code, err.getvalue()), (0, ""))
+            return json.loads(out.getvalue())
+        self.assertEqual((code, out.getvalue()), (1, ""))
+        self.assertIn(err.getvalue().strip(), ("Private reply unavailable", "OPERATION_PAYLOAD_MISMATCH"))
+
+    def test_only_awakened_assistant_can_open_exact_id(self):
+        with patch.object(Spool, "payload", side_effect=AssertionError("opened before wake")):
+            self.read_tool()
+            self.receiver.receive(GUID)
+            for actor in (RELAY, "owner", "agent-b"):
+                self.read_tool(actor=actor)
+            self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
+            for value in (OTHER, "../" + GUID, str(self.file), GUID.lower(), GUID + "\n", GUID + ".json", "*"):
+                self.read_tool(guid=value)
+        self.assertEqual(self.read_tool(ok=True), self.data)
+        self.assertFalse(self.receipt.exists())
+        self.sql("UPDATE actors SET enabled=0 WHERE id=?", (ASSISTANT,))
+        self.read_tool()
+
+    def test_no_lease_no_notice_or_payload(self):
+        bad = [None, dict(self.lease, enabled=False), dict(self.lease, enabled=1), dict(self.lease, generation=True),
+               dict(self.lease, expires_ms=_now_ms()), dict(self.lease, expires_ms=_now_ms() + 100_000),
+               dict(self.lease, extra=TEXT), b"x" * 257, b"not a lease"]
+        with patch.object(Spool, "payload", side_effect=AssertionError("opened without consent")):
+            for value in bad:
+                self.put(self.status, value) if value else self.status.unlink()
+                with self.assertRaises((Refusal, OSError, ValueError)):
+                    self.receiver.receive(GUID)
+            self.assertFalse(self.wakes())
+            self.put(self.status, self.lease)
+            self.receiver.receive(GUID)
+            for value in bad + [dict(self.lease, generation=6)]:
+                self.put(self.status, value) if value else self.status.unlink()
+                self.read_tool()
+        self.assertFalse(self.receipt.exists())
+
+    def test_revoke_during_read_withholds_text_and_processing(self):
+        self.receiver.receive(GUID)
+        original = Spool._read
+
+        def revoke(spool, directory, name, *args):
+            data = original(spool, directory, name, *args)
+            if name == GUID + ".json":
+                self.put(self.status, dict(self.lease, enabled=False))
+            return data
+
+        with patch.object(Spool, "_read", revoke):
+            self.read_tool()
+        with self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertFalse(self.receipt.exists())
+
+    def test_first_read_rechecks_consent_and_file_after_pinning(self):
+        original = type(self.store)._operator_write
+        for index, change in enumerate(("pause and remove", "expire", "new generation", "replace file")):
+            with self.subTest(change=change):
+                guid = "%08X" % index + GUID[8:]
+                path = self.replies / (guid + ".json")
+                self.put(self.status, self.lease)
+                self.put(path, dict(self.data, guid=guid))
+                self.receiver.receive(guid)
+                now = _now_ms()
+
+                def pin(store, write, *args, **kwargs):
+                    def while_pinning(db):
+                        nonlocal now
+                        changed = write(db)
+                        self.assertTrue(changed)
+                        if change == "pause and remove":
+                            self.put(self.status, dict(self.lease, enabled=False))
+                            path.unlink()
+                        elif change == "expire":
+                            now = self.lease["expires_ms"]
+                        elif change == "new generation":
+                            self.put(self.status, dict(self.lease, generation=6))
+                        else:
+                            path.unlink()
+                            self.put(path, dict(self.data, guid=guid, text="replacement"))
+                        return changed
+                    return original(store, while_pinning, *args, **kwargs)
+
+                with patch.object(type(self.store), "_operator_write", pin), \
+                        patch("tools.imessage_reply_spool._now_ms", side_effect=lambda: now):
+                    self.read_tool(guid)
+                self.assertFalse((self.acks / guid).exists())
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM operations WHERE kind='imessage.process'"), [(0,)])
+
+    def test_unsafe_paths_and_size_refused_before_payload(self):
+        self.receiver.receive(GUID)
+        with patch.object(Spool, "payload", side_effect=AssertionError("opened unsafe file")):
+            for field in ("reader", "group", "admin"):
+                self.read_tool(spool=replace(self.spool, **{field: getattr(self.spool, field) + 1}))
+            for path, mode in ((self.root, 0o750), (self.replies, 0o2750), (self.status, 0o640), (self.file, 0o640)):
+                path.chmod(0o777)
+                self.read_tool()
+                path.chmod(mode)
+                moved = path.with_suffix(".elsewhere")
+                path.rename(moved)
+                path.symlink_to(moved)
+                self.read_tool()
+                path.unlink()
+                moved.rename(path)
+            os.link(self.file, self.root / "extra-link")
+            self.read_tool()
+            (self.root / "extra-link").unlink()
+            self.put(self.file, b"x" * 16385)
+            self.read_tool()
+        self.assertFalse(self.receipt.exists())
+
+    def test_canonical_bounded_event_schema(self):
+        for i, change in enumerate(({"v": True}, {"v": 2}, {"generation": 6}, {"generation": 5.0},
+                                    {"sent_ms": _now_ms() - 86400000}, {"alias": "A@"}, {"alias": True},
+                                    {"text": "\ufffc"}, {"text": "file:///etc"}, {"text": " "}, {"text": None},
+                                    {"text": "\x00"}, {"extra": TEXT}, {"guid": OTHER}, b"\xff",
+                                    b'{"v":1,' + _json(self.data).encode()[1:], b"[" * 4000)):
+            guid = "%08X" % i + GUID[8:]
+            value = change if isinstance(change, bytes) else dict(dict(self.data, guid=guid), **change)
+            self.put(self.replies / (guid + ".json"), value)
+            self.receiver.receive(guid)
+            self.read_tool(guid)
+        record = dict(self.data, text="")
+        record["text"] = "x" * (16384 - len(_json(record).encode()))
+        self.put(self.file, record)
+        self.receiver.receive(GUID)
+        self.assertEqual(self.read_tool(ok=True), record)
+        self.assertFalse(list(self.acks.iterdir()))
+
+    def test_prior_receipt_is_replaced_once_after_processing_and_reaped_after_removal(self):
+        self.put(self.receipt, GUID.encode())
+        before = self.receipt.stat().st_ino
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        self.assertEqual(self.receipt.stat().st_ino, before)
+        self.assistant.process(GUID)
+        after = self.receipt.stat()
+        self.assertNotEqual(after.st_ino, before)
+        self.assertEqual(after.st_mode & 0o7777, 0o640)
+        self.receiver.receive(GUID)
+        self.spool.cleanup()
+        self.assertEqual(self.receipt.stat().st_ino, after.st_ino)
+        self.file.unlink()
+        self.spool.cleanup()
+        self.assertFalse(self.receipt.exists())
+
+    def test_lost_skip_answer_restart_does_not_open_payload(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        with patch("os.replace", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.assistant.process(GUID)
+        self.assertFalse(list(self.acks.iterdir()))
+        self.put(self.status, dict(self.lease, enabled=False))
+        with self.assertRaises(Refusal):
+            self.intake(RELAY).receive(GUID)
+        self.assertFalse(self.receipt.exists())
+        self.put(self.status, self.lease)
+        with patch.object(Spool, "payload", side_effect=AssertionError("relay read payload")):
+            self.intake(RELAY).receive(GUID)
+        self.assertEqual(self.receipt.read_bytes(), GUID.encode())
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM operations WHERE kind='imessage.process'"), [(1,)])
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS receiver")
+    def test_watch_is_attached_during_scan(self):
+        def arrival(intake, directory):
+            scan(intake, directory)
+            self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
+        with patch("tools.imessage_replies.scan", arrival):
+            self.assertTrue(watch_once(self.receiver, timeout=1))
+        watch_once(self.receiver, timeout=0)
+        self.assertEqual(len(self.wakes()), 2)
+
+    def test_two_receivers_and_two_consumers_racing(self):
+        second = self.intake(RELAY)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda intake: intake.receive(GUID), [second, self.receiver]))
+        self.assertEqual(len(self.wakes()), 1)
+        self.assistant.fetch(GUID)
+        calls = []
+
+        def run(intake):
+            return intake.process(GUID, destination="one", propose=lambda *args: calls.append(1) or "proposal")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one, two = pool.map(run, [self.intake(ASSISTANT), self.assistant])
+        self.assertEqual(one, two)
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.receipt.read_bytes(), GUID.encode())
+
+    def test_digest_mismatch_even_if_metadata_looks_unchanged(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        with patch.object(Spool, "payload", return_value=(dict(self.data, text="new"), "0" * 64)):
+            with self.assertRaises(Refusal) as conflict:
+                self.assistant.fetch(GUID)
+        self.assertEqual(conflict.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        with self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertFalse(self.receipt.exists())
+
+    def test_delivery_ack_and_unrelated_operation_never_count_as_processing(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        for item in self.store.view(ASSISTANT, "deliveries", {})["items"]:
+            self.committed(self.command("delivery.ack", target={"delivery_id": item["id"]}, actor=ASSISTANT,
+                                        op=operation_id(ASSISTANT, GUID) if item["message"].get("imessage_wake") else None))
+        self.intake(RELAY).receive(GUID)
+        with self.assertRaises(Refusal) as conflict:
+            self.assistant.process(GUID)
+        self.assertEqual(conflict.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        self.assertFalse(self.receipt.exists())
+        self.assertTrue(self.file.exists())
+
+    def test_unsafe_receipt_destination_does_not_erase_or_overwrite(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        self.receipt.symlink_to(self.file)
+        with self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertTrue(self.receipt.is_symlink())
+        self.assertEqual(self.file.read_bytes(), _json(self.data).encode())
+        self.receipt.unlink()
+        self.put(self.receipt, OTHER.encode())
+        with self.assertRaises(Refusal):
+            self.receiver.receive(GUID)
+        self.assertEqual(self.receipt.read_bytes(), OTHER.encode())
+        self.receipt.unlink()
+        self.acks.chmod(0o2770)
+        with self.assertRaises(Refusal):
+            self.receiver.receive(GUID)
+        self.assertFalse(self.receipt.exists())
+
+    def test_revoke_after_processing_commit_stops_external_receipt(self):
+        self.receiver.receive(GUID)
+        self.assistant.fetch(GUID)
+        original = Spool.acknowledge
+
+        def revoke(spool, *args):
+            self.put(self.status, dict(self.lease, enabled=False))
+            original(spool, *args)
+
+        with patch.object(Spool, "acknowledge", revoke), self.assertRaises(Refusal):
+            self.assistant.process(GUID)
+        self.assertFalse(list(self.acks.iterdir()))
+        self.assertTrue(self.file.exists())
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM operations WHERE kind='imessage.process'"), [(1,)])
