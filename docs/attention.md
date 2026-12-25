@@ -445,8 +445,10 @@ clear the mark together (docs/thumbs.md), with the same next revision and
   told it: every page of the `marks` view, an open's `editor_state`, a
   receipt, a refusal's `current_versions`. A mark the page knew before a
   `marks` read began and that read no longer lists has been cleared since.
-  It reads the marks at start, after each commit (beside the rails), and
-  after any recorded answer to a mark it sent.
+  It reads the marks on opening and returning to the topic. When a change
+  calls for new marks, the page schedules a background read. Unread counts
+  and the other topic lists can proceed while that read waits or retries.
+  A direct retry after a refused mark still runs in the foreground.
 - Loaded cards show an Unread pill beside the author. When the person has
   marks in the topic, a line says how many ("1 message marked unread") and
   its Read it opens the oldest one in the Reader directly by its source,
@@ -617,7 +619,7 @@ without a topic, whatever writes it. Stepping back to 24 puts the version-18
 index back.
 
 The page keeps the newest answer as said above, and reads `topic_unread` again
-after each announced commit (beside its rails and marks, in the same reload),
+after each announced commit (beside its rails),
 and after the reader's own Mark read. Its first answer places the line, and
 so does the first answer to a read asked after Mark read;
 any other answer moves it only to show more, as above. When that read fails,
@@ -688,12 +690,17 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` at start, after each announced commit, when the
-stream comes back and when it becomes visible again. It reads in the foreground
-lane, which queues: the background lane sheds reads that keep a retry timer of
-their own, and this one keeps none. Every open page asks after the same commit,
-and the server lets identical waiting reads share one, so many pages cost one
-waiting place. The tab title carries the unread total, and each topic and
+The page reads `attention` in the foreground on opening, on reconnect and
+when it becomes visible again. Changes to content or reading request a
+background read. Each page keeps at most one read in progress and one
+pending refresh for attention, and independently for the open topic's
+personal `marks`. Background refreshes for each start at least one second
+apart. A busy or failed attempt keeps the last result and retries on the
+same timer. A foreground request can interrupt the background read and
+takes the next turn immediately. A pending change still counts even when
+the totals stay the same, since the people or messages can change.
+
+The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open
 topic's row carries the count its list read for it. A visible page reloads its
 outcome and topic lists after each commit, on topic pages as on outcome pages

@@ -66,7 +66,7 @@ def _actions(db, actor, now, end, page, active):
                 continue
             due = now
         elif (not due or row["due_key"] != action_schedules._queue_key(due, root, key)
-              or plan["kind"] == "after_activity" or (action.get("risky") and not plan["confirm_first"])
+              or plan["kind"] == "after_activity"
               or plan.get("skip_next_ms") in (due, plan["slot_ms"])):
             continue
         item = dict(kind="action", topic_id=row["topic_id"], next_ms=due, what=action["text"],
@@ -248,6 +248,9 @@ def attach(store, db, actor, rows, timers):
     for item in _items(store, db, actor, timers, now, topics={row["id"] for row in rows}, end=now + DAY):
         clock = clocks[item["topic_id"]]
         if len(clock) < 3:
-            clock.append({key: item[key] for key in ("what", "next_ms", "waiting", "ask_id") if key in item})
+            entry = {key: item[key] for key in ("kind", "what", "next_ms", "waiting", "ask_id") if key in item}
+            if item["kind"] == "snooze":
+                entry["snooze_kind"] = item["target"]["snooze_kind"]
+            clock.append(entry)
     for row in rows:
         row["coming_up"] = clocks[row["id"]]
