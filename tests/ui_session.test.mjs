@@ -2201,11 +2201,18 @@ test('1753 switching before debounce journals an idle save before the departure 
     await release.promise;
     return f.api.command(envelope);
   };
+  // A later read waits behind every queued write and can hide an early
+  // snapshot that was missing its ticket. Inspect the first durable row.
+  const put = f.storage.backend.put;
+  let snapshot;
+  f.storage.backend.put = async row => {
+    await put(row);
+    snapshot ??= copy(row.snapshot);
+  };
   f.editor.edit({ body: 'Before debounce' });
   const first = f.session.save({ switching: true });
   try {
     await f.session.persist();
-    const { snapshot } = await f.storage.own(f.editor.key);
     assert.equal(snapshot.attempts.length, 1);
     assert.equal(snapshot.attempts[0].ticket.draft.body, 'Before debounce');
     assert.equal(snapshot.attempts[0].envelope.operation_id, f.calls[0].operation_id);
