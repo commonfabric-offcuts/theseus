@@ -110,6 +110,50 @@ class HealthCase(HostedFixture):
         self.assertGreater(stale["waiting"], 0)
         self.assertNotIn("external_delivery_overdue", stale)
 
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ignores_private_activity(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        sent_ms = self.now
+        self.send_next("Public work for the external agent", ["agent-b"])
+        self.now += 16 * 60_000
+
+        private = self.command("message.post", {"body": "Between us", "addressees": ["agent-b"], "whisper": True},
+                               target=topic)
+        self.assertEqual(private["status"], "committed", private)
+        reply = self.command("message.post", {"body": "I saw your note", "addressees": ["owner"], "whisper": True,
+                             "reply_to": private["result"]["message_id"], "reply_without_quote": "Answering the note"},
+                             target=topic, actor="agent-b")
+        self.assertEqual(reply["status"], "committed", reply)
+        row = self.agent("agent-b", reader="agent-a")
+        self.assertEqual((row["waiting"], row["waiting_since_ms"]), (1, sent_ms))
+        self.assertNotIn("external_delivery_overdue", row)
+
+        public = self.command("message.post", {"body": "I am here for public work"}, target=topic, actor="agent-b")
+        self.assertEqual(public["status"], "committed", public)
+        self.assertTrue(self.agent("agent-b", reader="agent-a").get("external_delivery_overdue"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_excludes_hosted_seat_with_missing_route(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True}, target=topic)
+        self.assertEqual(joined["status"], "committed", joined)
+        posted = self.command("message.post", {"body": "Here for review"}, target=topic, actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        self.send_next("Waiting for a hosted agent", ["agent-b"])
+        self.now += 16 * 60_000
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+
+        self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms) "
+                 "VALUES ('seat-b','w1','agent-b','owner','owner','Reviewer','ready','ready',1,0)")
+        row = self.agent("agent-b")
+        self.assertIsNone(row["route"])
+        self.assertNotIn("execution", row)
+        self.assertNotIn("external_delivery_overdue", row)
+
     def conversation(self):
         return self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
 

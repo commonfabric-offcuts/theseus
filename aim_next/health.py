@@ -1261,13 +1261,6 @@ class Health:
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
-            if route is None and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS:
-                # Authored activity is a proxy for an active seat, not proof of a watch.
-                last = db.execute(
-                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=? "
-                    "ORDER BY seq DESC LIMIT 1", (row["id"],)).fetchone()
-                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
-                    item["external_delivery_overdue"] = True
             if row["question_in_tell"] or row["choices_needed"]:
                 item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
             observation = wake_diagnostics.health(db, row['id'], now)
@@ -1288,6 +1281,15 @@ class Health:
                     item["waking"] = True
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
+            if (route is None and execution is None and not item.get("failing") and not item.get("not_answering")
+                    and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS):
+                # A hosted seat can lose its pin. Private replies must never change shared Health.
+                last = db.execute(
+                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=:agent AND private_to IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent) "
+                    "ORDER BY seq DESC LIMIT 1", {"agent": row["id"]}).fetchone()
+                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
+                    item["external_delivery_overdue"] = True
             agents.append(item)
         workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()

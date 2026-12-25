@@ -36,6 +36,14 @@ test('Health highlights overdue external delivery and clears it after acknowledg
   assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, false);
 });
 
+test('Health ignores an overdue flag without a valid waiting timestamp', () => {
+  const report = answer({ agents: [agent('outside', { route: null, waiting: 2, external_delivery_overdue: true })] });
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+  const row = healthLines(report, { now: NOW }).find(item => item.key === 'agent:outside');
+  assert.equal(row.bad, false);
+  assert.doesNotMatch(row.summary, /not picking up messages/);
+});
+
 test('Health opens the refusal counts in the affected agent’s row', async () => {
   const doc = miniDocument();
   const host = doc.createElement('div');

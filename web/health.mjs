@@ -110,6 +110,8 @@ function mailWatcherPhrase(watcher, now) {
 
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
+const externalDeliveryOverdue = agent => agent.external_delivery_overdue === true && Number.isInteger(agent.waiting_since_ms);
+
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
   const problems = [];
   const alert = answer.host_attention;
@@ -178,7 +180,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
   }
   for (const agent of agents) {
-    if (agent.external_delivery_overdue) {
+    if (externalDeliveryOverdue(agent)) {
       problems.push(`${actorName(agent)} hasn't picked up its messages since ${at(agent.waiting_since_ms, now)}, so its watcher may have stopped.`);
     }
   }
@@ -272,10 +274,10 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  const overdue = agent.external_delivery_overdue ? ' · not picking up messages' : '';
-  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue}${replaced ? ' · context replaced' : ''}`, details,
+  const overdue = externalDeliveryOverdue(agent);
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${overdue ? ' · not picking up messages' : ''}${replaced ? ' · context replaced' : ''}`, details,
     agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
-    bad: Boolean(agent.failing || agent.not_answering || agent.external_delivery_overdue) };
+    bad: Boolean(agent.failing || agent.not_answering || overdue) };
 }
 
 // Settings can find the standard rows before the first Health read. Conditional
