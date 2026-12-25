@@ -39,6 +39,7 @@ from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_a
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
+from .workspace_waits import CoverSources
 from .visual_parts import VisualParts, has_rendered_now, parts_written, record_part_use
 
 
@@ -288,22 +289,28 @@ class Covers(VisualParts, CoverRuns):
                           "AND " + VISIBLE + " AND " + ACTIVE + " AND " + READABLE,
                           params)
         roots = roots if roots is not None else StackRoots(db, actor)
+        if workspace_id is not None and topics is None:
+            rows = rows.fetchall()
+            roots.prefetch((row["message_id"] for row in rows), minimum=1)
         for row in rows:
             if roots.root(row["message_id"]) == row["message_id"]:
                 yield row
 
-    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None, *, snoozed=()):
-        roots = StackRoots(db, actor)
-        visibility = VisibleWaitDossiers(db, actor, roots)
-        rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)
-                if visibility.includes_root(row["topic_id"], row["message_id"])]
-        settled = self._settled_wait_payloads(db, actor, rows, roots)
+    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None, *, snoozed=(), batch=None):
+        if batch is not None:
+            roots, rows = batch.roots, batch.covers
+        else:
+            roots = StackRoots(db, actor)
+            visibility = VisibleWaitDossiers(db, actor, roots)
+            rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)
+                    if visibility.includes_root(row["topic_id"], row["message_id"])]
+        settled = self._settled_wait_payloads(db, actor, rows, roots, evidence=batch.sources if batch else None)
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
             waits = [wait for wait in value["waiting"] if (wait.get("actor_id") or owner) == actor
                      and wait.get("ask_id") not in snoozed
-                     and (not wait.get("message_id") or cover_wait_open(db, wait, owner))
+                     and (not wait.get("message_id") or (batch.sources.open(wait) if batch else cover_wait_open(db, wait, owner)))
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
             payload = value["payload"] if actor == owner else None
@@ -313,7 +320,7 @@ class Covers(VisualParts, CoverRuns):
                 counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _settled_wait_payloads(self, db, actor, rows, roots, *, timers=False):
+    def _settled_wait_payloads(self, db, actor, rows, roots, *, timers=False, evidence=None):
         from .preview_answers import preview_answers, settled_timer_previews
         from .source_item_covers import payload_releases
         deliveries, previews = {}, {}
@@ -324,9 +331,13 @@ class Covers(VisualParts, CoverRuns):
             if item_shipment_payload(payload):
                 deliveries.setdefault(row["topic_id"], {})[row["message_id"]] = payload
             if pending_preview(payload):
+                # Like timer reads, the outline can batch preview answers once
+                # it has verified the visible source still belongs to this root.
+                if evidence and not evidence.preview_in(payload["message_id"], row, roots):
+                    continue
                 previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
         shipped = payload_releases(db, actor, deliveries, roots).keys()
-        if timers:
+        if timers or evidence:
             return shipped | settled_timer_previews(db, actor, previews)
         return shipped | preview_answers(db, actor, previews).keys()
 
@@ -479,12 +490,15 @@ class Covers(VisualParts, CoverRuns):
                           "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
                           {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
         roots = roots if roots is not None else StackRoots(db, actor)
+        if workspace_id is not None and topics is None:
+            rows = rows.fetchall()
+            roots.prefetch((row["message_id"] for row in rows), minimum=1)
         for row in rows:
             if not withheld(row["message_id"]) and roots.root(row["message_id"]) == row["message_id"]:
                 yield row
 
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                          ask_authors=None, asks_only=False, snoozed=None):
+                          ask_authors=None, asks_only=False, snoozed=None, batch=None):
         """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
@@ -493,29 +507,45 @@ class Covers(VisualParts, CoverRuns):
         if snoozed is None:
             snoozed = snoozes.read(db, actor).active
         outcome_topics = topics is not None and workspace_id is not None
-        ancestry = StackRoots(db, actor)
-        visibility = VisibleWaitDossiers(db, actor, ancestry)
+        ancestry = batch.roots if batch else StackRoots(db, actor)
+        visibility = batch.visibility if batch else VisibleWaitDossiers(db, actor, ancestry)
         asks_only = asks_only or ask_authors is not None
         rows = {row["message_id"]: row for row in self._pending_cover_waits(
             db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry, asks_only=asks_only)}
+        wait_roots = set(rows) if batch else set()
         if not asks_only:
             for row in self._pending_payload_covers(db, actor, workspace_id, topics, roots=ancestry):
                 rows.setdefault(row["message_id"], row)
+        if batch:
+            visibility.prefetch(rows)
         groups, active, current = {}, {}, []
-        for row in rows.values():
+        for root, row in rows.items():
             workspace = row["workspace_id"]
             if workspace not in active:
                 active[workspace] = self._closed(db, workspace) is None
-            if (active[workspace] and not withheld(row["message_id"])
-                    and (not public_only or row["private_to"] is None)
-                    and visibility.includes_root(row["topic_id"], row["message_id"])):
-                current.append((row, stored_value(row["value"])))
-        settled = set() if asks_only else self._settled_wait_payloads(db, actor, current, ancestry)
+            visible = active[workspace] and not withheld(root) and (not public_only or row["private_to"] is None)
+            # Cover counts also include visible read-only prompts on closed
+            # outcomes. Only actionable dossiers contribute to Needs you.
+            if not visible and root not in wait_roots:
+                continue
+            if not visibility.includes_root(row["topic_id"], root):
+                continue
+            cover = stored_value(row["value"])
+            if root in wait_roots:
+                batch.covers.append((row, cover))
+            if visible:
+                current.append((row, cover))
+        evidence = None
+        if batch:
+            covers = batch.covers + [(row, value) for row, value in current if row["message_id"] not in wait_roots]
+            evidence = batch.sources = CoverSources(db, actor, covers, ancestry)
+        settled = set() if asks_only else self._settled_wait_payloads(db, actor, current, ancestry, evidence=evidence)
         for row, cover in current:
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
                                                   settled=root in settled, public_only=public_only,
-                                                  ask_authors=ask_authors, asks_only=asks_only, snoozed=snoozed)
+                                                  ask_authors=ask_authors, asks_only=asks_only, snoozed=snoozed,
+                                                  evidence=evidence)
             if authors:
                 groups[root] = (row, authors)
 
@@ -556,7 +586,9 @@ class Covers(VisualParts, CoverRuns):
                 active[workspace] = self._closed(db, workspace) is None
             if not active[workspace]:
                 continue
-            if current_asks:
+            if batch:
+                asks = batch.asks.get(topic["id"], ())
+            elif current_asks:
                 # Conversation keeps the earliest open Ask here. In an
                 # ordinary topic a held decision can take that position.
                 after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
@@ -572,7 +604,8 @@ class Covers(VisualParts, CoverRuns):
                 if withheld(root) or not visibility.includes_root(topic["id"], root):
                     continue
                 if root not in groups:
-                    row = db.execute("SELECT m.id AS message_id,m.topic_id,t.workspace_id,m.seq,m.private_to "
+                    row = batch.root_rows[root] if batch else db.execute(
+                                     "SELECT m.id AS message_id,m.topic_id,t.workspace_id,m.seq,m.private_to "
                                      "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
                                      (root,)).fetchone()
                     if public_only and row["private_to"] is not None:
@@ -586,7 +619,8 @@ class Covers(VisualParts, CoverRuns):
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors, asks_only, snoozed):
+    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only, ask_authors, asks_only,
+                               snoozed, evidence=None):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner and not asks_only else None
         authors = {}
@@ -597,24 +631,30 @@ class Covers(VisualParts, CoverRuns):
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
             if ask_id in snoozed or (asks_only and not ask_id):
                 continue
-            if not cover_wait_open(db, wait, owner) or (row["met"] and not (ask_id or wait.get("actor_id"))):
+            if not (evidence.open(wait) if evidence else cover_wait_open(db, wait, owner)):
+                continue
+            if row["met"] and not (ask_id or wait.get("actor_id")):
                 continue
             # A joined Ask is projected at its current dossier by the Ask loop.
             if ask_id and ancestry.root(ask_id) != root:
                 continue
             source_id = ask_id or message_id or root
-            source = self._waiting_source(db, actor, source_id)
+            source = evidence.sources.get(source_id) if evidence else self._waiting_source(db, actor, source_id)
             if source is None or (public_only and source["private_to"] is not None):
                 continue
             if not ask_id and payload and payload["message_id"] == source_id:
                 # A linked payload already has its own acceptance below.
                 continue
-            if message_id and not ask_id and self._cover_message_read(db, actor, source):
-                continue
+            if message_id and not ask_id:
+                read = source_id in evidence.read if evidence else self._cover_message_read(db, actor, source)
+                if read:
+                    continue
             if not ask_id:
                 # Accepting a separate payload changes the revision actor, not
                 # the writer. The linked message still owns the thumb action.
-                if writer is None:
+                if evidence:
+                    writer = evidence.writers.get(root, row["cover_by"])
+                elif writer is None:
                     saved = db.execute("SELECT actor_id FROM cover_writers WHERE message_id=?", (root,)).fetchone()
                     writer = saved[0] if saved else row["cover_by"]
                 source = dict(source, message_author_id=source["author_id"], author_id=writer)
@@ -626,11 +666,13 @@ class Covers(VisualParts, CoverRuns):
                 sources[source_id] = (source, wait, None)
         if (payload and payload.get("kind") != "release" and not settled and not payload.get("done")
                 and row["private_to"] is None and payload["message_id"] not in snoozed):
-            source = self._waiting_source(db, actor, payload["message_id"])
-            if (source is not None and source["private_to"] is None
-                    and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
-                                   (source["id"],)).fetchone() is None):
-                authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
+            mid = payload["message_id"]
+            source = evidence.sources.get(mid) if evidence else self._waiting_source(db, actor, mid)
+            if source is not None and source["private_to"] is None:
+                withdrawn = mid in evidence.withdrawn if evidence else db.execute(
+                    "SELECT 1 FROM message_withdrawals WHERE message_id=?", (mid,)).fetchone()
+                if not withdrawn:
+                    authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
         return authors
 
     def _dossier_list_waits(self, db, actor, topic, question_counts=None):
@@ -665,17 +707,18 @@ class Covers(VisualParts, CoverRuns):
         return kinds
 
     def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                                   snoozed=None):
+                                   snoozed=None, batch=None):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
         for row, authors, kind in self._dossiers_with_checking(
-                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only, snoozed=snoozed):
+                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only,
+                snoozed=snoozed, batch=batch):
             if authors:
                 yield row, authors, kind
 
     def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
-                                snoozed=None):
+                                snoozed=None, batch=None):
         dossiers = list(self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
-                                              topics=topics, public_only=public_only, snoozed=snoozed))
+                                              topics=topics, public_only=public_only, snoozed=snoozed, batch=batch))
         asks = {wait["ask_id"] for _, authors, _ in dossiers for sources in authors.values()
                 for _, wait, _ in sources.values() if wait.get("ask_id")}
         pending = pending_checks(db, actor, asks)
@@ -692,16 +735,23 @@ class Covers(VisualParts, CoverRuns):
             yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None,
-                            routes=None, uncovered=None, counted_asks=None, snoozed=None):
+                            routes=None, uncovered=None, counted_asks=None, snoozed=None, batch=None):
         counts = {}
         # Reuse the rail's actionable dossiers. Checking, hidden and settled
         # questions have already been removed, just as on the For you page.
         quiet = routes is not None and workspace_id in routes.quiet
         if quiet:
             uncovered["uncovered_waiting"] = 0
-        for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id,
-                                                          workspace_id=workspace_id, topics=topics, snoozed=snoozed):
-            if quiet and any(routes.entries(workspace_id, authors)):
+        dossiers = self._counted_waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
+                                                   topics=topics, snoozed=snoozed, batch=batch)
+        if quiet:
+            dossiers = list(dossiers)
+            covered = routes.covered_asks({wait["ask_id"]: workspace_id for _, authors, _ in dossiers
+                                           for sources in authors.values() for _, wait, _ in sources.values()
+                                           if wait.get("ask_id")})
+        for row, authors, kind in dossiers:
+            if quiet and any(wait.get("ask_id") and wait["ask_id"] not in covered
+                             for sources in authors.values() for _, wait, _ in sources.values()):
                 uncovered["uncovered_waiting"] += 1
             if counted_asks is not None:
                 counted_asks.update(wait["ask_id"] for sources in authors.values()
