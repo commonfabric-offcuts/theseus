@@ -1021,11 +1021,12 @@ export class NotebookPage extends DeckPage {
     // Even an empty Notebook editor owns its caret arrows. Keep an unused
     // key from reaching the window's spatial fallback; leave its native
     // text action and the editor's own key handling intact.
-    if (event.key.startsWith('Arrow') && (event.target === this.editing?.field ||
-        this.mode === 'text' && event.target === this.text)) event.stopPropagation?.();
-    // A paused card retains focus, but its editing keys (including Tab for
-    // indentation) must not trap navigation away from the recovery controls.
-    if (this.readOnly && event.target === this.editing?.field && event.key !== 'Escape') return;
+    if (event.target === this.editing?.field || this.mode === 'text' && event.target === this.text) {
+      if (event.key.startsWith('Arrow')) event.stopPropagation?.();
+      // While paused, leave navigation (including Tab) to the browser.
+      // Escape still belongs to the editor rather than the surrounding sheet.
+      if (this.readOnly && event.key !== 'Escape') return;
+    }
     const picker=this.mode==='text'?this.textImages:this.cardImages;
     if(event.target===picker?.field&&picker.key(event))return;
     if(this.mode==='text') {

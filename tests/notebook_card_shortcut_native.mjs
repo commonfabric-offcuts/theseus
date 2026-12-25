@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
-const [out, engine = 'chromium'] = process.argv.slice(2);
+const [out, engine = 'chromium', only] = process.argv.slice(2);
+if (only) assert.ok(['cards', 'text'].includes(only));
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['notebook-editor.mjs', 'notebook-page.mjs']);
 await mkdir(out, {recursive: true});
@@ -45,40 +46,47 @@ try {
   await composer.waitFor({state: 'hidden'});
   console.log('Topic shortcut opened one composer and Escape closed it.');
 
-  const page = await open('&page=' + item);
-  let refused;
-  await page.route('**/api/command', route => {
-    const e = route.request().postDataJSON();
-    if (e.kind !== 'memory.revise' || e.target.item_id !== item) return route.continue();
-    refused = e.args.body;
-    return route.fulfill({json: {instance_id: e.instance_id, operation_id: e.operation_id,
-      kind: e.kind, status: 'rejected', recorded: false, error: {code: 'FORBIDDEN', message: 'Writing paused.'}}});
-  });
-  const sheet = page.locator('#notebook-sheet-dialog[open].notebook-docked');
-  await sheet.locator('button.notebook-menu').click();
-  await page.locator('.notebook-palette [data-notebook-action="cards"]').click();
-  await sheet.locator('.deck-card .deck-title').click();
-  const editor = sheet.locator('.deck-editor');
-  await sheet.locator('.deck-editor:focus').waitFor();
-  await page.keyboard.insertText('Kept words');
-  const retry = sheet.getByRole('button', {name: 'Try again', exact: true});
-  await retry.waitFor();
-  assert.ok(refused.includes('Kept words'));
-  const state = () => editor.evaluate(el => [el.readOnly, el.value, el === document.activeElement]);
-  const paused = await state();
-  console.log('Refused card', paused);
-  await page.keyboard.press('Meta+Enter');
-  await shot(page, 'refused');
-  assert.equal(await page.locator('#new-message-sheet[open]').count(), 0, 'Command-Return stays in the Notebook');
-  assert.deepEqual(await state(), [true, paused[1], true]);
-  assert.ok(paused[1].includes('Kept words'));
-  const after = await current();
-  assert.deepEqual([after.body, after.source_ref.revision], [body, before.source_ref.revision]);
-  await retry.click({trial: true});
-  await page.keyboard.press('Tab');
-  assert.equal((await state())[2], false, 'Tab can leave the paused editor');
+  for (const mode of only ? [only] : ['cards', 'text']) {
+    const page = await open('&page=' + item);
+    let refused;
+    await page.route('**/api/command', route => {
+      const e = route.request().postDataJSON();
+      if (e.kind !== 'memory.revise' || e.target.item_id !== item) return route.continue();
+      refused = e.args.body;
+      return route.fulfill({json: {instance_id: e.instance_id, operation_id: e.operation_id,
+        kind: e.kind, status: 'rejected', recorded: false, error: {code: 'FORBIDDEN', message: 'Writing paused.'}}});
+    });
+    const sheet = page.locator('#notebook-sheet-dialog[open].notebook-docked');
+    const field = mode === 'cards' ? '.deck-editor' : '.notebook-text';
+    if (mode === 'cards') {
+      await sheet.locator('button.notebook-menu').click();
+      await page.locator('.notebook-palette [data-notebook-action="cards"]').click();
+      await sheet.locator('.deck-card .deck-title').click();
+    } else {
+      await sheet.locator('.notebook-text[contenteditable=true]').click();
+    }
+    const editor = sheet.locator(field);
+    await sheet.locator(field + ':focus').waitFor();
+    await page.keyboard.insertText('Kept words');
+    const retry = sheet.getByRole('button', {name: 'Try again', exact: true});
+    await retry.waitFor();
+    assert.ok(refused.includes('Kept words'));
+    const state = () => editor.evaluate(el => [el.readOnly, el.value, el === document.activeElement]);
+    const paused = await state();
+    console.log('Refused', mode, paused);
+    await page.keyboard.press('Meta+Enter');
+    await shot(page, mode + '-refused');
+    assert.equal(await page.locator('#new-message-sheet[open]').count(), 0, 'Command-Return stays in the Notebook');
+    assert.deepEqual(await state(), [true, paused[1], true]);
+    assert.ok(paused[1].includes('Kept words'));
+    const after = await current();
+    assert.deepEqual([after.body, after.source_ref.revision], [body, before.source_ref.revision]);
+    await retry.click({trial: true});
+    await page.keyboard.press('Tab');
+    assert.equal((await state())[2], false, 'Tab can leave the paused editor');
+  }
   assert.deepEqual(pageErrors, []);
-  console.log('The card kept its words, Core did not change and Try again was reachable.');
+  console.log('The editor kept its words, Core did not change and Try again was reachable.');
 } finally {
   await browser?.close();
   fixture.stdin.end();
