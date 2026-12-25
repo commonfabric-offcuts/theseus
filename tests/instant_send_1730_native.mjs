@@ -14,7 +14,7 @@ const [output, engine, ...only] = process.argv.slice(2);
 const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs']);
+const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs', 'pending-sends.mjs']);
 const cases = ['inline', 'sheet', 'hosted', 'center', 'card', 'reader', 'dm', 'unconfirmed', 'archived', 'other', 'refused'];
 const results = [];
 try {
@@ -120,6 +120,8 @@ try {
               reader: document.querySelector('#reader').open,
               readerOpacity: getComputedStyle(document.querySelector('#reader')).opacity, focus: document.activeElement.id || document.activeElement.className,
               pending: !!box && box.height > 0 && box.top < innerHeight && box.bottom > 0, top: box?.top, bottom: box?.bottom,
+              width: box?.width, height: box?.height, header: !!card?.querySelector('.message-author'),
+              statusShown: !!card?.nextElementSibling?.matches('.dm-status:not([hidden])'),
               dock: dock?.top, focused: document.activeElement === input || card === document.activeElement };
           });
         }, { capture: true });
@@ -156,7 +158,13 @@ try {
         assert.equal(log.frame.pending, true);
         assert(!log.destinations.includes('send'));
         assert(log.frame.focused);
-        if (mode === 'dm') assert(log.frame.bottom <= log.frame.dock);
+        if (mode === 'dm') {
+          assert(log.frame.bottom <= log.frame.dock);
+          assert(!log.frame.header && !log.frame.statusShown);
+          const status = page.locator('[data-pending-send] + .dm-status.dm-mine');
+          await status.filter({ hasText: 'Sending…' }).waitFor();
+          await page.screenshot({ path: join(output, 'dm-waiting.png') });
+        }
         // Native auto-repeat may target the feed once the sheet closes.
         await page.keyboard.down('Enter');
         assert.equal(await sheet.count(), 0);
@@ -177,6 +185,14 @@ try {
         assert.equal(sends.length, 1);
         assert.equal(sends[0][1], prepares[0][3]);
         if (['card', 'reader', 'hosted', 'unconfirmed'].includes(mode)) assert.equal(prepares[0][2], false);
+        if (mode === 'dm') {
+          const bubble = page.locator('.dm-bubble:not([data-pending-send])').filter({ hasText: words });
+          const { width, height } = await bubble.boundingBox();
+          log.confirmed = { width, height };
+          assert(Math.abs(log.frame.height - height) < 1 && Math.abs(log.frame.width - width) < 1);
+          assert.equal(await page.locator('.dm-pending').count(), 0);
+          await page.screenshot({ path: join(output, 'dm-confirmed.png') });
+        }
         if (['inline', 'sheet', 'dm'].includes(mode)) {
           if (mode === 'sheet') await page.locator('#new-message').click();
           const again = 'A second ' + mode + ' message.';

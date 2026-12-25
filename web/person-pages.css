@@ -192,6 +192,8 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   max-width:var(--dm-width); margin:.2rem 0 0; font-size:.74rem; color:var(--muted); overflow-wrap:anywhere;
 }
 #messages[data-direct] > .dm-status.dm-mine { text-align:end }
+#messages[data-direct] > .dm-pending .pending-send-state { font:inherit; opacity:1; margin:0 }
+#messages[data-direct] > .dm-pending .pending-send-reason { margin:0 }
 .dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
 .dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
 .dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }
@@ -223,7 +225,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
 /* A short retraction still needs room for the status below it, which is
    capped at the width of the bubble. */
-#messages[data-direct] > .dm-bubble:has(+ .dm-status) { min-width:min(8.5rem,var(--dm-width)) }
+#messages[data-direct] > .dm-bubble:has(+ .dm-status:not(.dm-pending)) { min-width:min(8.5rem,var(--dm-width)) }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=first],[data-group=middle]) { border-bottom-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=last],[data-group=middle]) { border-top-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=first],[data-group=middle]) { border-bottom-left-radius:.35rem }
