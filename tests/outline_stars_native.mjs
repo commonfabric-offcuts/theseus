@@ -280,8 +280,9 @@ export async function item715Checks({check, page, until, control, view, facts, s
               };
             })(${JSON.stringify(seed.unloaded.topic)})`);
             await press(p,row(seed.unloaded.root),width);
-            await until(() => p.evaluate('Boolean(window.item715Departure)'), 'the native cross-topic press settles its departure guard');
-            const departure = await p.evaluate('window.item715Departure');
+            // Departure waits behind the queued save and its busy retries.
+            const departure = await until(() => p.evaluate('window.item715Departure'),
+              'the native cross-topic press settles its departure guard', 20000);
             assert.equal(departure.destination.message, seed.unloaded.root, 'the press asked for the exact other dossier');
             assert.match(departure.error ?? '', /not confirmed saved/, 'the real writing guard refuses a move after the failed save');
             const originalRowState = `(()=>{
@@ -298,15 +299,13 @@ export async function item715Checks({check, page, until, control, view, facts, s
                 actual.loaded==='true' && actual.busy==='false' && actual.rowVisible && actual.dossier===${JSON.stringify(seed.roots[0])};
               return actual;
             })()`;
-            const captureOriginalRow = async (phase, error = null) => {
-              const actual=await p.evaluate(originalRowState);
+            const captureOriginalRow = async (phase, actual, error = null) => {
               await writeFile(path.join(evidencePath,label+'-'+phase+'-navigation-state.json'),JSON.stringify({actual,
                 expected:{topic:seed.topic,dossier:seed.roots[0]},error:error?.stack??null},null,2));
               observations.push({name:'item715 guarded original row readiness',label,phase,actual});
               await shot(p,label+'-'+phase+'-navigation');
-              return actual;
             };
-            await captureOriginalRow('cross-topic-refused');
+            await captureOriginalRow('cross-topic-refused', await p.evaluate(originalRowState));
             const refused=await capture(p,label+'-cross-topic-refused');
             assert.equal(new URL(refused.url).searchParams.get('topic'),seed.topic,'refusal keeps the original topic');
             assert.equal(refused.open,false,'refusal opens no Reader in the other topic');
@@ -316,18 +315,23 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(p.calls.some(c=>c.payload?.kind==='message.send'),false,'pressing a title sends no writing');
             const restored=await control({method:'item715_save_fault',enabled:false});
             assert.ok(restored.refused>fault.refused,'the guard encountered an actual failed save');
-            const afterRestoration=await captureOriginalRow('fault-restored');
+            const afterRestoration = await p.evaluate(originalRowState);
+            await captureOriginalRow('fault-restored', afterRestoration);
             // A refused link press also closes the phone drawer and removes its children.
             if(width!==1280 && !afterRestoration.drawerOpen) await press(p,'#rail-open',width);
+            let readiness;
             try {
-              await until(async()=> (await p.evaluate(originalRowState)).ready,
+              await until(async () => {
+                readiness = await p.evaluate(originalRowState);
+                return readiness.ready;
+              },
                 'the original topic has its loaded, nonbusy, visible original dossier row after native drawer reopening');
             } catch(error) {
-              const actual=await captureOriginalRow('unsupported-original-row',error);
-              throw Error('Unsupported original row readiness: '+JSON.stringify(actual)+'; '+error.message);
+              await captureOriginalRow('unsupported-original-row', readiness ?? await p.evaluate(originalRowState), error);
+              throw error;
             }
-            const ready=await captureOriginalRow('original-row-ready');
-            assert.equal(ready.ready,true,'Unsupported original row readiness: '+JSON.stringify(ready));
+            // Keep the exact ready sample before another background read can mark the group busy.
+            await captureOriginalRow('original-row-ready', readiness);
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-original-after-refusal');
             await press(p,sourceLinks[0],width);
