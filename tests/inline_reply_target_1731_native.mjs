@@ -216,7 +216,19 @@ try {
         assert.equal(await card.getAttribute('data-card-reply'), '');
         await checkCursor('docked fold header', dragHeader ? 'grab' : 'pointer', docked);
         await checkCursor('docked author', 'pointer', docked.locator('.author-name'));
-        record('docked reply role', await card.getAttribute('role'));
+        const role = await card.getAttribute('role');
+        record('docked reply role', role);
+        // CardReplies can leave the outer button in place. Also check the
+        // group role used by Reader.placeReply on the same docked card.
+        if (role === 'button') {
+          await card.evaluate(el => el.setAttribute('role', 'group'));
+          try {
+            await checkCursor('Reader fold header', dragHeader ? 'grab' : 'pointer', docked);
+            await checkCursor('Reader author', 'pointer', docked.locator('.author-name'));
+          } finally {
+            await card.evaluate(el => el.setAttribute('role', 'button'));
+          }
+        }
       }
 
       const design = await dossier(designed);
