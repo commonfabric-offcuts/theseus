@@ -77,10 +77,10 @@ class OnboardingCase(unittest.TestCase):
 
     def test_terminal_commands_for_people_are_fenced_in_the_guide_and_rendered_prompts(self):
         guidance = (
-            "When you give a person a terminal command to run, put one command per fenced code block",
-            "Use inline code for short references such as command names and flags.",
-            "which login and Terminal window to use and what prompts to expect, such as a password or confirmation.",
-            "Say when the command runs without a prompt.",
+            "Give people one terminal command per fenced code block.",
+            "Use inline code for command names and flags.",
+            "Outside the block, name the login and Terminal window.",
+            "List any expected prompts or say there are none.",
         )
         guide = Path(__file__).resolve().parents[1] / "docs" / "agent-guide.md"
         guide_text = " ".join(guide.read_text(encoding="utf-8").split())

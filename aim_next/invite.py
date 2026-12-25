@@ -328,10 +328,8 @@ def assignment_text(harness):
         "Handle authorized deliveries, verify and report results, then keep waiting until the user explicitly ends the assignment.",
         TLDR_GUIDANCE,
         ASK_A_PERSON,
-        "When you give a person a terminal command to run, put one command per fenced code block "
-        "so they can copy it without shell backticks. Use inline code for short references such as command names and flags. "
-        "Outside each block, say which login and Terminal window to use and what prompts to expect, "
-        "such as a password or confirmation. Say when the command runs without a prompt.",
+        "Give people one terminal command per fenced code block. Use inline code for command names and flags. "
+        "Outside the block, name the login and Terminal window. List any expected prompts or say there are none.",
         wait,
     ])
 
