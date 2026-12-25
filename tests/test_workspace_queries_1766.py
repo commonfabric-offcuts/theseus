@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from aim_next import store as storage
+from aim_next.delivery import _now_ms
+from reader_fixture import ReaderCase
+import test_for_you_721 as fixtures
+import test_needs_you_1567 as needs
+import test_outcome_light as light
+import test_workspace_topic_folders_916 as folders
+
+
+class WorkspaceQueriesCase(ReaderCase):
+    ask = fixtures.ForYouCase.ask
+    post = fixtures.ForYouCase.post
+    conversation = fixtures.ForYouCase.conversation
+    cover = fixtures.ForYouCase.cover
+    preview = fixtures.ForYouCase.preview
+    on = fixtures.ForYouCase.on
+    add = fixtures.ForYouCase.add
+    stages = fixtures.ForYouCase.stages
+    item = fixtures.ForYouCase.item
+    move = fixtures.ForYouCase.move
+    build_topic = fixtures.ForYouCase.build_topic
+    read = needs.NeedsYouCase.read
+    topic = light.LightReadsCase.topic
+    update = folders.WorkspaceTopicFoldersCase.update
+
+    def measured(self, reader, name, args):
+        statements = []
+        connect = storage._connect
+
+        def trace(*args, **kwargs):
+            db, facts = connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, facts
+
+        with patch.object(storage, "_connect", side_effect=trace):
+            result = self.store.view(reader, name, args)
+        self.assertNotIn("error", result, result)
+        return result, len(statements)
+
+    def pair(self, reader="owner", **args):
+        page, listing = self.measured(reader, "workspaces", args)
+        items = {row["id"]: row for row in page["items"]}
+        refresh, counts = self.measured(reader, "workspace_counts", {"workspace_ids": list(items)})
+        self.assertEqual(len(refresh["items"]), len(items))
+        for row in refresh["items"]:
+            self.assertEqual(row, {key: items[row["id"]][key] for key in row})
+        return (page, refresh), (listing, counts)
+
+    def test_ten_and_twenty_questions_in_one_topic(self):
+        samples = {}
+        for count in (10, 20):
+            asks = [self.ask("Review %d of %d?" % (i, count)) for i in range(count)]
+            for state in ("unread", "read", "answered"):
+                if state == "read":
+                    for ask in asks:
+                        self.read(ask)
+                if state == "answered":
+                    for ask in asks:
+                        self.committed(self.command("message.thumb", {"thumbed": True},
+                                                    {"message_id": ask}, {"thumb_revision": 0}))
+                (page, _), samples[count, state] = self.pair()
+                item = page["items"][0]
+                expected = count if state != "answered" else 0
+                self.assertEqual(item["wait_counts"]["questions"], expected)
+                self.assertEqual(item["needs_you"], expected)
+                self.assertEqual(item["addressed"], count if state == "unread" else 0)
+                if expected:
+                    self.assertEqual(item["light"]["short"], {"kind": "asks", "count": count})
+        for state in ("unread", "read", "answered"):
+            with self.subTest(state=state):
+                self.assertEqual(samples[10, state], samples[20, state], samples)
+
+    def test_topics_cross_the_activity_window_page_boundary(self):
+        self.topics = 10
+        samples = {}
+        for count in range(1, 31):
+            topic = "place-%d" % count
+            self.topic(topic)
+            self.ask("What next in %s?" % topic, topic=topic)
+            if count in (1, 5, 10, 30):
+                (listing, _), samples[count] = self.pair()
+                self.assertEqual(listing["items"][0]["needs_you"], count)
+        self.assertEqual(len(set(samples.values())), 1, samples)
+
+    def test_more_outcomes_cost_at_most_one_fixed_batch_each(self):
+        samples = {}
+        for count in range(1, 11):
+            if count > 1:
+                self.conversation("more-%d" % count)
+            if count in (1, 5, 10):
+                (page, _), samples[count] = self.pair()
+                self.assertEqual(len(page["items"]), count)
+        for first, five, ten in zip(samples[1], samples[5], samples[10]):
+            self.assertLessEqual(ten - five, (five - first) * 5 // 4 + 1, samples)
+
+    def mixed(self):
+        self.topics = 10
+        self.topic("archived")
+        self.topic("done")
+        self.ask("Out of sight?", topic="archived")
+        self.update("archived", archived=True)
+        self.ask("Still waiting?", topic="done")
+        self.update("done", state="done")
+        for kind in ("aside", "trash"):
+            root = self.ask("Hidden by " + kind)
+            through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+            options = {"through": through}
+            if kind == "trash":
+                options["trashed"] = True
+            self.committed(self.command("stack." + kind, options, {"message_id": root},
+                                        {kind + "_revision": 0}))
+        self.read(self.ask("Read, still open?"))
+        self.ask("Proceed?", go_ahead=True)
+        later = self.ask("Later today?")
+        self.committed(self.command("ask.snooze", {"until_ms": _now_ms() + 86400000}, {"message_id": later}))
+        self.post("Only the coordinator", actor="owner", whisper=True, addressees=["agent-a"])
+        self.post("Draft this?", actor="owner", intent="ask", addressees=["agent-a"])
+        self.preview("Review", "A preview", waiting=True)
+        conversation = self.conversation("second")
+        self.post("Review the handoff?", topic=conversation, actor="owner", intent="ask", addressees=["agent-b"])
+        other = self.conversation("third", owner="other-reader")
+        self.ask("A different owner?", topic=other, recipient="other-reader")
+
+    def test_complete_results_match_single_dossier_reads_for_each_viewer(self):
+        self.mixed()
+        for reader in ("owner", "other-reader", "agent-a", "agent-b"):
+            with self.subTest(reader=reader):
+                # Retain the individual reads for detailed views as a reference
+                # for the complete list and refresh, including all nested fields.
+                with patch("aim_next.rail_counts.WorkspaceWaits", return_value=None, create=True):
+                    reference, _ = self.pair(reader)
+                actual, _ = self.pair(reader)
+                self.assertEqual(actual, reference)
+                if reader == "owner":
+                    self.assertEqual({row["id"] for row in actual[0]["items"]}, {"w1", "second"})
+                self.assertTrue(all(not row["light"]["unreadable"] for row in actual[0]["items"]))
+
+    def test_pipeline_items_and_their_work_topics_use_one_batch(self):
+        self.committed(self.on())
+        self.stages({"stage_id": "build", "name": "Build"})
+        samples = {}
+        for count in range(1, 11):
+            number = self.add("Item %d" % count)
+            self.committed(self.move(number, section="now"))
+            topic = "build-%d" % count
+            self.build_topic(topic)
+            self.committed(self.command("pipeline.piece_start",
+                                         {"numbers": [number], "topic_id": topic, "stage_id": "build"},
+                                         {"workspace_id": "w1"}))
+            if count in (1, 5, 10):
+                (page, _), samples[count] = self.pair()
+                self.assertFalse(page["items"][0]["light"]["unreadable"])
+        self.assertEqual(len(set(samples.values())), 1, samples)
+
+    def test_preview_and_linked_wait_counts_do_not_walk_each_cover(self):
+        samples = {}
+        for count in range(1, 11):
+            self.preview("Draft %d" % count, "Please review", waiting=True)
+            if count in (1, 5, 10):
+                (page, _), samples[count] = self.pair()
+                self.assertEqual(page["items"][0]["wait_counts"]["to_accept"], count)
+        self.assertEqual(len(set(samples.values())), 1, samples)
