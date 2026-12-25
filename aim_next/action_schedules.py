@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import re
+import uuid
 from zoneinfo import ZoneInfo
 
 from .cadence_plan import HOUR_MS, MINUTE_MS, lead_ms, plan_schedule
@@ -169,6 +170,10 @@ def configure(store, db, actor, root, action, value, now):
         discard(store, db, state, now)
         if value is None:
             state = {}
+    # Editing a schedule does not revise its cover. A pause and resume or
+    # delete and recreate must also invalidate a pending reminder proposal.
+    if state.get("kind") == "once" and state != prior:
+        state.update(configured_ms=now, configuration_id=uuid.uuid4().hex)
     _save(db, root["id"], action["id"], prior, state)
     return schedule_view(state, now)
 
