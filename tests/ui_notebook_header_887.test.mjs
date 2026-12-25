@@ -203,3 +203,32 @@ test('887 review empty recovery region remains rendered and fills the same regio
   assert.ok(p.status===region);assert.ok(s.status.children[0]===region);assert.match(region.text,/Permission refused/);assert.ok(region.querySelector('button'));
   assert.notEqual(cssRule('.notebook-sheet-status').display,'none');assert.equal(s.status.hidden,false);assert.equal(region.hidden,false);
 });
+
+test('recovery keeps the confirmation space only while the same sheet heading still fits', async t => {
+  const {sheet, p} = await fixture(t);
+  sheet.saved.getBoundingClientRect = () => ({width: 67.5});
+  for (const width of [500, 360]) {
+    sheet.heading.clientWidth = width;
+    p.say('Saved to Theseus', 'saved');
+    assert.ok(sheet.saved.querySelector('time'));
+    p.say('Connection lost', 'attention');
+    sheet.fitSaveTime();
+    assert.equal(sheet.saved.childElementCount, 0, 'no stale confirmation is announced');
+    assert.equal(sheet.saved.style.width, '67.5px');
+    sheet.heading.clientWidth -= 110;
+    sheet.fitSaveTime();
+    assert.ok(!sheet.saved.style.width, 'a new dock width releases the old reservation');
+  }
+});
+
+test('only visible view controls precede recovery when the same sheet changes mode', async t => {
+  const {sheet, p} = await fixture(t);
+  const tools = p.host.querySelector('.notebook-tools');
+  for (const fullScreen of [true, false, true, false]) {
+    await sheet.open('p', {fullScreen});
+    assert.equal(tools.hidden, !fullScreen);
+    assert.ok(p.host.children[0] === (fullScreen ? tools : sheet.status));
+    assert.ok(p.host.children[fullScreen ? 1 : 0] === sheet.status);
+    assert.ok(p.host.children[fullScreen ? 2 : 1] === p.pageNotice);
+  }
+});

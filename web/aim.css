@@ -1781,6 +1781,47 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.deck-page>.notebook-editor-bar:not([hidden]),.notebook-editor-dock>.notebook-editor-bar:not([hidden]){
+  position:sticky;bottom:0;z-index:2;background:var(--panel);
+  border-top:1px solid var(--line);padding:.5rem
+}
+.notebook-editor-dock:has(>.above:not([hidden])){position:sticky;top:0;z-index:2}
+.notebook-editor-dock:has(>.above:not([hidden]))>.deck-keys{opacity:0;pointer-events:none}
+.notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+  position:absolute;inset:0 0 auto;border-top:0;border-bottom:1px solid var(--line)
+}
+.notebook-editor-slot{display:contents}
+@media(max-width:760px){
+  /* The phone keyboard can shrink and pan the visible window without
+     resizing the page. Give the last card room to clear it too. */
+  .deck-page:has(>.notebook-editor-slot,>.notebook-editor-bar:not([hidden])){
+    --deck-covered:max(0px,calc(100dvh - var(--vv-top,0px) - var(--vv-height,100dvh)));
+    margin-block-end:var(--deck-covered)
+  }
+  .deck-page>.notebook-editor-bar:not([hidden]){
+    bottom:var(--deck-covered)
+  }
+  /* Phones have no shortcut row. Share the existing New card row,
+     letting the formatting tools scroll between the fixed actions. */
+  .notebook-editor-slot:has(.above:not([hidden])){
+    position:sticky;top:var(--vv-top,0px);z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr);
+    align-items:center;gap:.5rem;width:100vw;justify-self:center;padding-inline:.5rem;background:var(--panel)
+  }
+  .notebook-editor-slot:has(.above:not([hidden]))>.deck-bar,.notebook-editor-dock{display:contents}
+  .notebook-editor-slot .deck-count{grid-column:1/-1}
+  .notebook-editor-slot button{padding-inline:.55rem}
+  .notebook-editor-dock>.notebook-editor-bar.above:not([hidden]){
+    grid-column:2;position:static;flex-wrap:nowrap;padding:0;border:0
+  }
+  .notebook-editor-dock .message-edit-toolbar{flex:1}
+  .notebook-editor-dock .message-edit-tools{--md-edge-fade:min(3.5rem,42%);padding:0;border:0;overflow-x:auto;flex-wrap:nowrap}
+  .notebook-editor-dock .message-edit-text-tools{flex-wrap:nowrap;max-width:none}
+  .notebook-editor-slot:has(.message-edit-link:not([hidden])) :is(.deck-bar button,.notebook-editor-actions){display:none}
+  .notebook-editor-dock>.notebook-editor-bar.above:has(.message-edit-link:not([hidden])){grid-column:1/-1}
+}
+/* A save message or toolbar can move the document's bottom anchor
+   even when the cards themselves keep their exact positions. */
+html:has(.deck-page>.notebook-editor-bar,.deck-page>.notebook-editor-slot){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
@@ -2666,6 +2707,15 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
+@media(min-width:761px) and (pointer:fine){
+  /* Center the taller action targets on the title's line without pushing
+     the body below the line it occupies in the rendered editor. */
+  .deck-card:is(.deck-worded,:has(>.deck-words:not(:empty)))>.notebook-card-actions{margin-block:-.35rem}
+  /* A title can fit on one line in the editor after wrapping beside its
+     actions. Share the spare room above and below that shorter line. */
+  .deck-writing:not(.deck-worded)>.deck-editor.notebook-rendered{padding-top:clamp(0px,(var(--kept,0px) - 2rem)/2,.5rem)}
+  .deck-worded>.deck-editor.notebook-rendered{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
+}
 .notebook-card-copy{position:relative}
 .notebook-card-copy-receipt{display:none}
 .notebook-card-copy-receipt.said{position:absolute;z-index:1;inset-inline-end:0;inset-block-end:calc(100% + .2rem);display:block;padding:.15rem .45rem;border-radius:.35rem;background:var(--tip-bg);color:var(--tip-ink);font-size:.78rem;font-weight:650;white-space:nowrap;pointer-events:none;user-select:none}

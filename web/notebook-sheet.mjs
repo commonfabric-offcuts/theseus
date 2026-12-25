@@ -503,9 +503,11 @@ export class NotebookSheet {
     this.status.replaceChildren(page.status);
     // The header owns confirmation and actions; recovery stays in the same
     // scroller as the cards, which keeps its scroll position across closes.
-    page.host.prepend(this.status,page.pageNotice);
     const tools = page.host.querySelector('.notebook-tools');
     if (tools) tools.hidden = !this.fullScreen;
+    // Recovery grows below the view controls, never above a button in use.
+    page.host.prepend(this.status, page.pageNotice);
+    if (tools && !tools.hidden) page.host.prepend(tools);
     page.addImage?.remove();
     page.bar?.replaceChildren(page.count);
     this.paintHeader(page);
@@ -604,6 +606,14 @@ export class NotebookSheet {
       nodes.push(dot);
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
+    // When recovery replaces confirmation, keep the exact space it had
+    // here, including the dock's decision to hide a crowded timestamp.
+    if (nodes.length || this.savedItem !== page.item) this.saved.style.removeProperty('width');
+    else if (this.saved.childElementCount) {
+      this.reservedAt = this.heading.clientWidth;
+      this.saved.style.width = `${this.saved.getBoundingClientRect().width}px`;
+    }
+    this.savedItem = page.item;
     this.saved.replaceChildren(...nodes);
     this.queueSaveTimeFit();
   }
@@ -616,7 +626,11 @@ export class NotebookSheet {
   }
   fitSaveTime() {
     const time = this.saved.querySelector('time');
-    if (!time) return;
+    if (!time) {
+      // A dock or resize invalidates the old title's available width.
+      if (this.saved.style.width && this.reservedAt !== this.heading.clientWidth) this.saved.style.removeProperty('width');
+      return;
+    }
     time.hidden = false;
     const words = this.current?.titleControl;
     if (!this.showing || !this.docked || !words || !this.title.contains(words)) return;

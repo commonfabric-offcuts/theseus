@@ -737,8 +737,12 @@ export class NotebookPage extends DeckPage {
     if (this.editing.field.applySourceEdit) {
       const e = this.editing;
       e.tools = notebookTools(this, e.field, discard => this.finishCard(discard));
-      e.bar = e.tools.bar;
-      e.field.after(e.bar);
+      // Keep the full-page tools in the deck, outside the measured card.
+      // Sheets and pop-outs keep their inline controls beside the editor.
+      if (this.inNotebookSheet || this.inNotebookWindow) {
+        e.bar = e.tools.bar;
+        e.field.after(e.bar);
+      } else e.tools.placeByList();
       // The split precedes the new field's own history. Let the deck
       // reverse it when the user has undone all typing in the fresh card.
       e.field.addEventListener('keydown', event => {
@@ -751,7 +755,7 @@ export class NotebookPage extends DeckPage {
     } else this.editing.history=new NotebookEditHistory({field:this.editing.field,
       readOnly:()=>this.readOnly||this.editing?.input.readOnly()||this.writing?.closed});
     this.editing.field.addEventListener('input',()=>this.save());
-    this.stopCaret = watchNotebookCaret(this.editing.field, this.host);
+    this.stopCaret = watchNotebookCaret(this.editing.field, this.host, this.editing.tools?.bar);
     this.cardImages=this.imagePicker(this.editing.field,this.editing.input,this.list);
   }
   finish({discard=false,target=null} = {}) {
@@ -772,7 +776,14 @@ export class NotebookPage extends DeckPage {
     if(this.writing)this.writing.active=false;
     return at;
   }
-  moveWriting(act) { super.moveWriting(act); this.save(); }
+  moveWriting(act) {
+    // A move, including Tab at a card boundary, owns its keyboard reveal
+    // even if the last input's animation frame hasn't run yet.
+    this.stopCaret?.cancel?.();
+    super.moveWriting(act);
+    this.stopCaret?.afterMove?.();
+    this.save();
+  }
   drafted() { return this.writing?.value?.draft === true; }
   // Marking the page a draft, or clearing the mark, is an act of its own: saved as a revision as the words are,
   // and taken back by Undo (or, in the Text view, by the toggle itself).

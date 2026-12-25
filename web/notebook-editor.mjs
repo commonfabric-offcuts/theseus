@@ -1,5 +1,7 @@
 // The writer remains the only owner of the page. A field exposes the same
 // Markdown offsets as WritingInput, even though its DOM shows rendered runs.
+import { edgeFades } from './message-format.mjs';
+import { caretRect } from './notebook-caret.mjs';
 import { cardTextValue } from './notebook-card-text.mjs';
 import { renderedInput } from './rendered-input.mjs';
 import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
@@ -49,5 +51,27 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
-  return {bar, paint, dispose() { tools.marks.dispose(); field.dispose(); }};
+  let slot;
+  function placeByList() {
+    page.list.after(bar);
+    // A click opens in place, even in the viewport's bottom line.
+    const caret = caretRect(field) ?? field.getBoundingClientRect();
+    const bounds = bar.getBoundingClientRect();
+    if (caret.bottom > bounds.top && caret.top < bounds.bottom) {
+      // Reuse the shortcut row on desktop or share New card's row
+      // on phones. Both keep the first card and the save controls clear.
+      slot = node('div', 'notebook-editor-slot');
+      const dock = node('div', 'notebook-editor-dock');
+      page.bar.before(slot);
+      slot.append(page.bar, dock);
+      bar.classList.add('above');
+      dock.append(page.keys, bar);
+      edgeFades(tools.tools);
+    }
+  }
+  return {bar, paint, placeByList, dispose() {
+    bar.remove();
+    slot?.replaceWith(page.bar, page.keys);
+    tools.marks.dispose(); field.dispose();
+  }};
 }

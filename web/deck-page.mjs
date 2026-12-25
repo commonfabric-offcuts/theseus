@@ -710,7 +710,11 @@ export class DeckPage {
     if (this.editing) this.finish();
     const index = findCard(this.deck, text, near);
     if (index < 0) return;
+    // On a phone the previous card loses its row of actions when picked
+    // elsewhere. Keep that layout change out of the editor's scroll snapshot.
+    const restore = this.keyed ? null : this.holdPage();
     this.pick(index);
+    restore?.();
     this.edit(at);
   }
   // Where a click fell in a card, as a place in its box's text (the title, a line break, the words as written), or
