@@ -1725,7 +1725,7 @@ class LocalReplayer:
         env = dict(os.environ)
         if extra_env:
             env.update(extra_env)
-        argv = [self.python_bin, "-I", str(self.lane_lock), "run", "--label", label, "--", *cmd]
+        argv = [self.python_bin, "-I", str(self.lane_lock), "run", "--priority", "--label", label, "--", *cmd]
         proc = subprocess.Popen(
             argv,
             cwd=str(cwd),

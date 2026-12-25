@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -49,6 +50,16 @@ def retry_read(read, failure):
 
 def read_command(argv):
     return retry_read(lambda: run(argv), CommandFailed)
+
+
+def pr_readiness_refusal(pr, *, number, repo):
+    draft = pr.get('isDraft')
+    if draft is True:
+        command = shlex.join(['gh', 'pr', 'ready', str(number), '--repo', repo])
+        return f'PR #{number} is a draft. Run `{command}`, then retry.'
+    if draft is not False:
+        return f'GitHub did not report the draft state of PR #{number}.'
+    return None
 
 
 def read_merge(worktree, live, remote, merge):
