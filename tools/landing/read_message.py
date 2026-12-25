@@ -14,20 +14,32 @@ import decisions  # noqa: E402
 PAGES, LIMIT = 100, 50
 
 
-def find(topic, message_id, after):
-    cli = config.cli() + ['--json']
+def find(topic, message_id, after, *, run=None, instance=None):
+    if run is None:
+        cli = config.cli()
+
+        def run(args):
+            return subprocess.run(cli + args, capture_output=True, text=True)
+
     cursor = int(after)
     for _ in range(PAGES):
-        got = subprocess.run(cli + ['read', topic, '--after', str(cursor), '--limit', str(LIMIT)], capture_output=True, text=True)
+        got = run(['--json', 'read', topic, '--after', str(cursor), '--limit', str(LIMIT)])
         if got.returncode != 0:
             raise RuntimeError('read %s after %d failed: %s' % (topic, cursor, (got.stdout + got.stderr)[-300:]))
         rows = [json.loads(line) for line in got.stdout.split('\n') if line.strip()]
+        for row in rows:
+            if not isinstance(row, dict) or row.get('error'):
+                raise RuntimeError('Invalid message readback')
+            if instance is not None and row.get('instance_id', instance) != instance:
+                raise RuntimeError('Readback belongs to another instance')
+            if 'topic' in row and (not isinstance(row['topic'], dict) or row['topic'].get('id') != topic):
+                raise RuntimeError('Readback belongs to another topic')
         message = decisions.message_from_read(rows, message_id)
         if message:
             return message
         page = next((r for r in rows if 'items' in r), {})
         following = page.get('next_cursor')
-        if not page.get('items') or following is None or following <= cursor:
+        if not page.get('items') or type(following) is not int or following <= cursor:
             return None
         cursor = following
     return None

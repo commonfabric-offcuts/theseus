@@ -175,6 +175,19 @@ publication uses the saved board operations. The publication marker records
 the completed posting and seat hook before verification or cleanup. A retry
 after that marker resumes verification and cleanup without rerunning the hook.
 
+The dossier step checks that the release shipped the item before saving
+`release-N.post.txt` and its `release-N.after` cursor. Release lookup, the
+post and every page of readback share one 60-second monotonic budget. Only
+an explicit `DATABASE_BUSY` with CLI exit 75 retries the current command.
+No new call starts at the deadline. An in-flight call may finish later.
+
+If an answer is lost without that refusal, rerun publication. Keep both
+saved files together. The same seat sends the original text under the same
+`SEAT-dossier-N-ITEM` operation ID. Readback resumes from the saved cursor
+and must match the returned message ID, topic, author and visible body
+before the step writes `release-N.id`. A missing release, missing saved
+cursor, changed profile or inconsistent readback stops publication.
+
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
 group's tree from both approved sources. On current Live it checks the release
