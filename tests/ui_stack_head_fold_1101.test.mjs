@@ -72,6 +72,22 @@ function folded(f) {
   assert.equal(f.menu().label, 'Unfold');
 }
 
+test('1719 a cover visit releases transient replies at either saved level without saving a fold', () => {
+  for (const level of ['open', 'folded']) {
+    const { feed, state, commands } = fixture({ count: 3 });
+    const saved = { root: 'm1', revision: 2, level };
+    state.savedLevels.set('m1', { ...saved });
+    const holds = [state.peeked, state.landingPeeks, state.reading, state.kept, state.unreadKept];
+    for (const held of holds) held.add('m2');
+    state.on = { ...state.on, level: () => assert.fail('saved a visit fold') };
+    feed.foldForCover('m3');
+    assert.equal(state.levels.get('m1'), 'folded');
+    for (const held of holds) assert.equal(held.has('m2'), false);
+    assert.deepEqual(state.savedLevels.get('m1'), saved);
+    assert.deepEqual(commands, []);
+  }
+});
+
 test('1230 a resident switch rebuilds a dossier when a loaded outside row has just joined it', () => {
   for (const joining of [false, true]) {
     const f = fixture({ count: 3 });
@@ -364,11 +380,20 @@ test('448 landing on an open starred dossier keeps its level without arranging s
 
   setLevel(f.state, f.state.stacks[0], 'folded');
   f.draw();
-  assert.equal(f.section().dataset.headOpen, 'false');
+  assert.equal(f.section().dataset.fold, 'folded');
+  assert.equal(f.section().dataset.headOpen, 'true', 'the starred opening message stays whole under the closed header');
+  assert.notEqual(f.head().dataset.earlier, 'true');
+  assert.notEqual(f.head().dataset.folded, 'true');
   countArrangements();
   reveal(f.head(), { full: true });
+  assert.equal(f.section().dataset.fold, 'open');
   assert.equal(f.section().dataset.headOpen, 'true');
   assert.equal(draws, 1);
+
+  const ordinary = fixture({ count: 2 });
+  setLevel(ordinary.state, ordinary.state.stacks[0], 'folded');
+  ordinary.draw();
+  assert.equal(ordinary.section().dataset.headOpen, 'false', 'an unstarred opening message still closes');
 });
 
 test('1146 an unfolded reveal still sends the ordinary saved fold and keeps Undo', () => {

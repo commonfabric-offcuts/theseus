@@ -216,19 +216,22 @@ class VisibleWaitDossiers:
         return self.placements
 
     def prefetch(self, messages):
-        """Preload clock placements. A timed aside still belongs in Coming up."""
+        """Preload placements. Only Coming up keeps an unexpired timed aside."""
         if not self._has_placements():
             return
         messages = list(messages)
         self.roots.prefetch(messages, minimum=1)
         roots = {self.roots.root(mid) for mid in messages} - self.visible.keys()
+        if not roots:
+            return
         rows = self.db.execute(
-            "SELECT s.value,(SELECT CASE WHEN json_extract(value,'$.until_ms') IS NULL "
-            "THEN json_extract(value,'$.through') END FROM message_acts "
+            "SELECT s.value,(SELECT CASE WHEN json_extract(value,'$.until_ms') IS NULL OR "
+            "(NOT :include AND json_extract(value,'$.until_ms')>:now) THEN json_extract(value,'$.through') END FROM message_acts "
             "WHERE message_id=s.value AND kind='aside' AND owner=:reader ORDER BY revision DESC LIMIT 1),"
             "(SELECT json_extract(value,'$.trashed') FROM message_acts "
             "WHERE message_id=s.value AND kind='trash' AND owner=:reader ORDER BY revision DESC LIMIT 1) "
-            "FROM json_each(:roots) s", {"roots": json.dumps(sorted(roots)), "reader": self.actor})
+            "FROM json_each(:roots) s", {"roots": json.dumps(sorted(roots)), "reader": self.actor,
+                                       "include": self.include_snoozed, "now": _now_ms()})
         archived = {}
         for root, through, trashed in rows:
             self.visible[root] = through is None and not trashed

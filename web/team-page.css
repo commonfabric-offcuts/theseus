@@ -2349,7 +2349,7 @@ body[data-topic-knowledge] dialog.notebook-docked .notebook-rename { width: 100%
 :root .knowledge-materials-head .shelf-view:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .topic-knowledge .knowledge-add {
   border: 0; border-radius: 50%; background: transparent; color: var(--knowledge-muted); padding: 0;
-  width: 1.5rem; height: 1.5rem; min-height: 0; font-size: 1.125rem; line-height: 1;
+  min-width: 44px; height: 44px; font-size: 1.125rem; line-height: 1;
 }
 .topic-knowledge .knowledge-add:is(:hover,[aria-expanded=true]) { color: var(--knowledge-ink); background: var(--row-hover); }
 .knowledge-shelf { padding: .7rem .85rem .6rem; --lead: 0px; }
@@ -2413,7 +2413,6 @@ body > .message-menu-list:is([aria-label="This page"],[aria-label="Link"],[aria-
 }
 @media (max-width: 760px), (pointer: coarse), (hover: none) {
   :root .knowledge-materials-head .shelf-views .shelf-view { min-width: 44px; height: 44px; padding: 0 .8rem; font-size: .8rem; }
-  .topic-knowledge .knowledge-add { min-width: 44px; height: 44px; }
   .message-menu-list[aria-label="Add to notes, files and links"] button, .knowledge-resources .knowledge-link { min-height: 44px; }
   .knowledge-resource-group .knowledge-add-tile { opacity: 1; }
   .knowledge-grid .knowledge-add-tile .topic-pin-icon {
