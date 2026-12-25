@@ -173,7 +173,7 @@ test('failed selected views retain their checkpoint, and a retired run publishes
 test('scoped Notebook/private star changes and opaque outcome keys preserve exact owners',async()=>{
   assert.ok(owner,'sidebar change owner exists');
   const ctx=context();
-  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
+  for(const [scope,kind,id,wanted] of [['actor','acts','other',['counts','stars','topics']],['actor','memory_star','new-page',['pages']],['actor','memory_read','n',['pages']],['topic','memory','n',['pages']],['workspace','workspace','w',['counts','outcomes','pages','stars','topics']]]) {
     const dirty=owner.sidebarInvalidation([{scope:{kind:scope,id:scope==='workspace'?'w':'t'},items:[key(kind,id)]}],ctx);
     assert.deepEqual([...dirty].sort(),wanted);
   }

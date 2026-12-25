@@ -823,6 +823,9 @@ class Delivery:
         self._removal_fields(db, row["recipient_id"], [message])
         message["question"] = self._read_question(db, row["recipient_id"], row["message_id"]) if message["intent"] == "ask" else None
         parent = message.pop("reply_to")
+        if message["whisper"] and not parent:
+            from .imessage_intake import mark_wake
+            mark_wake(db, message, body)
         if parent and not (message["whisper"] or message["removal"]):
             from .ask_choice_views import reply_choice
             choice = reply_choice(db, row["recipient_id"], message["id"], parent, message["author_id"])

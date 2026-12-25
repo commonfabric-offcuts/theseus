@@ -13,6 +13,16 @@ function choiceHost() {
   return doc.createElement('div');
 }
 
+test('1731 Other keeps its explicit reply action and consumes the card click', () => {
+  const host = choiceHost(), calls = [];
+  const choices = new AskChoices({ other: (question, button) => calls.push([question.ask_id, button]) });
+  paintChoiceRows(host, [{ ...row, text: 'Which day?' }], { viewer: row.actor_id, choices });
+  const other = host.querySelector('.ask-choice-other');
+  assert.equal(other.textContent, 'Other…');
+  other.onclick({ stopPropagation: () => calls.push('stopped') });
+  assert.deepEqual(calls, ['stopped', [row.ask_id, other]]);
+});
+
 test('Ask choices remove paired emphasis from the question and accessible group name', () => {
   const host = choiceHost();
   const context = { viewer: row.actor_id, readOnly: true };

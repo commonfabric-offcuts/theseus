@@ -52,6 +52,65 @@ function actPaint() {
 }
 const invalid = message => Object.assign(Error(message), { code: 'INVALID_FRESHNESS_VIEW' });
 const behind = () => Object.assign(Error('The requested version is not available yet.'), { code: 'RESOURCE_NOT_CURRENT' });
+// A tab can outlive its server. Only an explicit argument refusal sends
+// us back to paging. Restart the whole read so partial batches never land.
+async function loadedActs(view, messages, alone, version, read, current) {
+  const ids = [...messages.keys()];
+  if (alone && !messages.has(alone.id)) ids.push(alone.id);
+  const batches = [], found = new Map();
+  for (let start = 0; start < ids.length; start += 100) batches.push(ids.slice(start, start + 100));
+  let reached = null;
+  while (batches.length) {
+    const batch = batches.shift();
+    let answer;
+    try {
+      answer = checkedView(await read('message_acts', { topic_id: view.topicId, message_ids: batch }), view.instanceId);
+    } catch (error) {
+      if (!current()) return false;
+      const { code } = readFailure(error);
+      if (code === 'INVALID_ARGUMENT') return pagedActs(view, messages, alone, version, read, current);
+      if (code !== 'VIEW_TOO_LARGE' || batch.length === 1) throw error;
+      const middle = Math.floor(batch.length / 2);
+      batches.unshift(batch.slice(0, middle), batch.slice(middle));
+      continue;
+    }
+    if (!current()) return false;
+    const requested = new Set(batch);
+    if (answer.topic_id !== view.topicId || !integer(answer.version) || !Array.isArray(answer.items) ||
+        answer.items.some(item => !requested.delete(item?.message_id) || !integer(item.seq) ||
+          !item.acts || typeof item.acts !== 'object' || Array.isArray(item.acts))) throw invalid('The requested acts are malformed.');
+    if (answer.version < version) throw behind();
+    // A newer change seen partway through does not cover the earlier batches.
+    reached ??= answer.version;
+    for (const item of answer.items) found.set(item.message_id, item.acts);
+  }
+  return { found, reached };
+}
+
+async function pagedActs(view, messages, alone, version, read, current) {
+  let oldest = alone?.seq ?? Infinity;
+  for (const item of messages.values()) oldest = Math.min(oldest, item.seq);
+  const found = new Map();
+  const ranges = view.windowOptions ? topicActRanges(messages, view.runs, alone) : [{ oldest, newest: null, count: 100 }];
+  let reached = null;
+  for (const range of ranges) {
+    let cursor = range.newest === null ? null : range.newest + 1;
+    do {
+      const answer = checkedView(await read('message_acts', { topic_id: view.topicId, limit: Math.min(100, range.count), ...(cursor === null ? {} : { cursor }) }), view.instanceId);
+      if (!current()) return false;
+      if (answer.topic_id !== view.topicId || !Array.isArray(answer.items) || !integer(answer.version) || !(answer.next_cursor === null || integer(answer.next_cursor)) ||
+          answer.items.some(item => typeof item?.message_id !== 'string' || !integer(item.seq) || !item.acts || typeof item.acts !== 'object')) throw invalid('The acts page is malformed.');
+      if (cursor !== null && answer.next_cursor !== null && answer.next_cursor >= cursor) throw invalid('The acts paging made no progress.');
+      reached ??= answer.version;
+      if (answer.version < version) throw behind();
+      for (const item of answer.items) if (messages.has(item.message_id) || alone?.id === item.message_id) found.set(item.message_id, item.acts);
+      cursor = answer.items.length && answer.items.at(-1).seq < range.oldest ||
+        view.windowOptions && answer.next_cursor !== null && answer.next_cursor <= range.oldest ? null : answer.next_cursor;
+    } while (cursor !== null);
+  }
+  return { found, reached };
+}
+
 // A reply's line reads how the message it answers begins: its first 120
 // characters, as Core cuts it (aim_next/conversation.py, reply_to_excerpt).
 const excerptOf = body => Array.from(body).slice(0, 120).join('');
@@ -669,9 +728,8 @@ export class TopicViews {
     if (this.neighborsAt !== undefined && this.neighborsAt >= result.acts_before) this.neighborsAt = Math.max(this.neighborsAt, result.acts_version);
   }
   // What people recorded about the loaded messages (docs/reply-stacks.md),
-  // read again newest first down to the oldest message loaded: each loaded
-  // message the answer names takes its acts as Core holds them. version: the
-  // newest act the change named, which the answer must have reached.
+  // refreshed by ID even across gaps in the loaded history. Each batch
+  // must have reached the newest act the change named.
   async readActs(version, read, current) {
     const alone = this.alone;
     // Supplemental admitted originals share current acts/positions without
@@ -681,26 +739,10 @@ export class TopicViews {
       if (this.dossierPaging && current()) this.offPageActs();
       return true;
     }
-    let oldest = alone?.seq ?? Infinity;
-    for (const item of messages.values()) oldest = Math.min(oldest, item.seq);
-    const found = new Map(), landed = this.reading('acts');
-    const ranges = this.windowOptions ? topicActRanges(messages, this.runs, alone) : [{ oldest, newest: null, count: 100 }];
-    let reached = null;
-    for (const range of ranges) {
-      let cursor = range.newest === null ? null : range.newest + 1;
-      do {
-      const answer = checkedView(await read('message_acts', { topic_id: this.topicId, limit: Math.min(100, range.count), ...(cursor === null ? {} : { cursor }) }), this.instanceId);
-      if (!current()) return false;
-      if (answer.topic_id !== this.topicId || !Array.isArray(answer.items) || !integer(answer.version) || !(answer.next_cursor === null || integer(answer.next_cursor)) ||
-          answer.items.some(item => typeof item?.message_id !== 'string' || !integer(item.seq) || !item.acts || typeof item.acts !== 'object')) throw invalid('The acts page is malformed.');
-      if (cursor !== null && answer.next_cursor !== null && answer.next_cursor >= cursor) throw invalid('The acts paging made no progress.');
-      reached ??= answer.version;
-      if (answer.version < version) throw behind();
-      for (const item of answer.items) if (messages.has(item.message_id) || alone?.id === item.message_id) found.set(item.message_id, item.acts);
-      cursor = answer.items.length && answer.items.at(-1).seq < range.oldest ||
-        this.windowOptions && answer.next_cursor !== null && answer.next_cursor <= range.oldest ? null : answer.next_cursor;
-      } while (cursor !== null);
-    }
+    const landed = this.reading('acts');
+    const result = await loadedActs(this, messages, alone, version, read, current);
+    if (!result || !current()) return false;
+    const { found, reached } = result;
     if (reached < version) throw behind();
     // The Reader's neighbours beyond what the page loaded carry Core's place
     // for their dossier, which an act on another device can move (Move below
