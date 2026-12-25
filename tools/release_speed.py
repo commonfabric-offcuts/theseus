@@ -324,16 +324,16 @@ def seed_equivalence(fresh, copied):
     return outside_floor
 
 
-def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=None):
+def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=None, playwright=None):
     """Compare once, and replay the exact pair at most once for timing confirmation."""
     started = monotonic()
-    options = {}
+    options = {"playwright": playwright}
     if seeds is not None:
         recipe = sha256(b"".join(sha256(path.read_bytes()).digest() for path in RECIPE_FILES)).hexdigest()
         proof = {"recipe": recipe}
         qualified = seeds.proof() == proof
         prepare = partial(prepare_seeds, seeds, base=base, candidate=candidate, recipe=recipe)
-        options = {"prepare": partial(prepare, reuse=qualified)}
+        options["prepare"] = partial(prepare, reuse=qualified)
     trees = {"live": runtime_trees(repo, base), "candidate": runtime_trees(repo, candidate)}
     first = measure(repo, base, candidate, evidence, instance=instance, **options)
     baseline, current = _paired_series(first, base, candidate, checks)
@@ -371,7 +371,7 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
         if not qualified and seeds.latest.is_file() and "capture_ms" in detail["boards"]["candidate"]:
             try:
                 copied = measure(repo, base, candidate, evidence / "seed-qualification", instance=instance,
-                                 prepare=partial(prepare, reuse=True, qualify=True))
+                                 playwright=playwright, prepare=partial(prepare, reuse=True, qualify=True))
                 differences = seed_equivalence(first, copied)
                 detail["qualification"] = {"status": "outside-floor" if differences else "passed",
                                            "differences": differences,
