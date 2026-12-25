@@ -3714,6 +3714,52 @@ class FailedChecksReporting(test_agent_cli.AgentCLIBase):
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
         self.assertEqual(len(self.live_view()["speed_holds"]), 1)
 
+    def test_refused_republication_then_lost_answer_then_recovery_publishes_once(self):
+        check, summary = self.speed_regression()
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_publish",
+                                  side_effect=Refusal("LINK_UNOPENABLE", "still refused")):
+            self.assertIn("still refused", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        [(topic,)] = self.sql("SELECT topic_id FROM openings WHERE actor_id='agent-b'")
+        self.assertEqual(self.sql("SELECT id FROM topics WHERE id=?", (topic,)), [])
+        run = self.candidate()["run_id"]
+        send = self.reporter_cli
+
+        def lose_answer(argv, **kw):
+            answer = send(argv, **kw)
+            if "command" in argv:
+                self.assertEqual(answer.returncode, 0, answer.stdout)
+                return subprocess.CompletedProcess(argv, 75, "", "reply lost")
+            return answer
+
+        with mock.patch.object(self, "reporter_cli", lose_answer):
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: topic})
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+        self.assertEqual(self.candidate()["run_id"], run)
+        self.assertEqual(self.sql("SELECT count(*) FROM check_runs WHERE commit_sha=?", (SHA,)), [(1,)])
+        self.assertEqual(self.evidence_of("report-retry"),
+                         {"commit": SHA, "run_id": run, "told": {check["check_id"]: topic}, "failures": {}})
+
+    def test_repeatedly_refused_save_then_refused_publish_uses_the_saved_revision(self):
+        check, summary = self.speed_regression()
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_save", side_effect=Refusal("NOT_FOUND", "no save")):
+            self.assertIn("no save", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        with mock.patch.object(type(self.store), "_command_opening_publish", side_effect=Refusal("NOT_FOUND", "no publish")):
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        [(topic,)] = self.sql("SELECT topic_id FROM openings WHERE actor_id='agent-b' AND state='open'")
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: topic})
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+
     def test_changed_saved_report_cannot_be_published_by_retry(self):
         _, summary = self.speed_regression()
         with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
@@ -3744,6 +3790,8 @@ class FailedChecksReporting(test_agent_cli.AgentCLIBase):
                 mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
                 mock.patch.object(type(self.store), "_command_message_post", side_effect=Refusal("NOT_FOUND", "post refused")):
             self.assertIn("post refused", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
         saved = self.evidence_of("02-worse")
         self.assertEqual(set(saved["failures"]), {check["check_id"]})
         successful = saved["told"][second["check_id"]]

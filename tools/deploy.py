@@ -811,7 +811,13 @@ def names(items):
     return named[0] if len(named) == 1 else "%s and %s" % (", ".join(named[:-1]), named[-1])
 
 
-def tell_worse(config, sha, view, found, summary, *, suffix=""):
+def report_operation(check_id, sha, attempt, *, post=False):
+    prefix = "fix-post" if post else "fix"
+    name = "%s-%s-%s" % (prefix, check_id, sha[:12])
+    return name + ("-retry-%d" % attempt if attempt else "")
+
+
+def tell_worse(config, sha, view, found, summary, *, attempt=0):
     """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
@@ -819,7 +825,6 @@ def tell_worse(config, sha, view, found, summary, *, suffix=""):
     speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     for item in found:
         check_id = item["check_id"]
-        operation = "fix-%s-%s" % (check_id, sha[:12]) + suffix
         known = view["fix_topics"].get(check_id)
         if known and known["commit"] == sha:
             # Its reading at SHA already names the topic: this deploy was run again after its run was written.
@@ -840,11 +845,11 @@ def tell_worse(config, sha, view, found, summary, *, suffix=""):
         if known:
             as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
                         "--divergence-reason", "This report covers a separate candidate commit, %s." % sha,
-                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]) + suffix, body)
+                        "--operation", report_operation(check_id, sha, attempt, post=True), body)
             told[check_id] = known["topic_id"]
         else:
             result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
-                                 view["coordinator"], "--operation", operation, body)
+                                 view["coordinator"], "--operation", report_operation(check_id, sha, attempt), body)
             told[check_id] = result["topic"]["id"]
     return told
 
@@ -900,17 +905,19 @@ def record_run(config, evidence, view, measured, found, told):
             % (wrote.stdout or wrote.stderr).strip()[:300])
 
 
-def republish(config, evidence, operation, saved):
+def republish(config, evidence, key, sha, attempt, draft):
     """A recorded rejection is final. Retry only the publish, against the exact same opening revision."""
     profile = read_binding(config.reporter_profile)
     binding = dict(instance_id=profile.instance_id, actor_id=profile.actor_id, db_path=str(profile.db_path),
                    authority_id=profile.authority_id, authority_epoch=profile.authority_epoch)
+    saved = draft["save"]
+    operation = report_operation(key, sha, draft["attempt"])
     opening = "o-" + hashlib.sha256(operation.encode()).hexdigest()[:32]
     require(saved.get("operation_id") == operation + "-save" and saved.get("status") == "committed"
             and saved.get("recorded") is True and saved.get("instance_id") == profile.instance_id
             and saved["result"]["opening_id"] == opening and saved["result"]["opening_revision"] == 1,
             "the failed publication has no matching saved opening")
-    command = dict(v=1, instance_id=profile.instance_id, operation_id=operation + "-republish",
+    command = dict(v=1, instance_id=profile.instance_id, operation_id=report_operation(key, sha, attempt) + "-republish",
                    kind="opening.publish", target={"opening_id": opening}, args={},
                    expected={"opening_revision": 1, "authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}})
     with NamedTemporaryFile(mode="w", dir=evidence) as request:
@@ -919,12 +926,33 @@ def republish(config, evidence, operation, saved):
         return as_reporter(config, "command", request.name)["topic"]["id"]
 
 
+def next_report(key, sha, instance_id, failure):
+    """Uncertain sends keep their identity. Only a matching recorded rejection spends it."""
+    attempt, draft = failure.get("attempt", 0), failure.get("draft")
+    require(type(attempt) is int and attempt >= 0, "invalid report attempt")
+    receipts = reporter_receipts(failure["stdout"])
+    last = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
+    if last.get("recorded") is not True or last.get("status") != "rejected":
+        return attempt, draft
+    operation = report_operation(key, sha, attempt)
+    expected = {"opening.publish": operation + ("-republish" if draft else "-publish"),
+                "opening.save": operation + "-save", "message.post": report_operation(key, sha, attempt, post=True)}
+    require(last.get("kind") in expected and last.get("operation_id") == expected[last["kind"]]
+            and last.get("instance_id") == instance_id, "the refusal does not match this check")
+    if last["kind"] == "opening.publish" and not draft:
+        require(len(receipts) == 2, "missing the original save receipt")
+        draft = {"attempt": attempt, "save": receipts[0]}
+    return attempt + 1, draft
+
+
 def retry_reports(config, sha, evidence):
     """File outstanding reports from a recorded run. Never remeasure, rewrite a reading or move a piece."""
     require(config.outcome and re.fullmatch(r"[0-9a-f]{40}", sha), "give an outcome config and full candidate commit")
 
     def step(name):
-        return json.loads((evidence / (name + ".json")).read_text())
+        data = json.loads((evidence / (name + ".json")).read_text())
+        require(isinstance(data, dict), "expected a recorded %s receipt" % name)
+        return data
 
     checks, report, result = step("02-checks"), step("02-worse"), step("02-run")
     require(checks["outcome"] == config.outcome and checks["run"]["commit"] == report["commit"] == sha
@@ -943,31 +971,33 @@ def retry_reports(config, sha, evidence):
     items = {item["check_id"]: item for item in checks["worse"]}
     require(set(report["failures"]) == items.keys() - report["told"].keys() and report["told"].keys() <= items.keys(),
             "the failed reports do not match this run")
+    latest = evidence / "report-retry.json"
+    told, pending = {}, report["failures"]
+    if latest.exists():
+        state = step("report-retry")
+        told, pending = state["told"], state["failures"]
+        require(state["run_id"] == identity and state["commit"] == sha
+                and (told.keys() | pending.keys()) == report["failures"].keys()
+                and not (told.keys() & pending.keys()),
+                "the retry receipts do not match this run")
+    if not pending:
+        print("Reports already filed", json.dumps(told))
+        return told
     retry = Path(mkdtemp(prefix="report-retry-", dir=evidence))
-    told, failures = {}, {}
-    for key, failure in report["failures"].items():
-        receipts = reporter_receipts(failure["stdout"])
-        last = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
-        rejected = last.get("recorded") is True and last.get("status") == "rejected"
-        operation = "fix-%s-%s" % (key, sha[:12])
+    failures = {}
+    for key, failure in pending.items():
+        attempt, draft = next_report(key, sha, report["instance_id"], failure)
         try:
-            if rejected:
-                expected = {"opening.publish": operation + "-publish", "opening.save": operation + "-save",
-                            "message.post": "fix-post-%s-%s" % (key, sha[:12])}
-                require(last.get("kind") in expected and last.get("operation_id") == expected[last["kind"]]
-                        and last.get("instance_id") == report["instance_id"],
-                        "the refusal does not match this check")
-            if rejected and last["kind"] == "opening.publish":
-                require(len(receipts) == 2, "missing the original save receipt")
-                told[key] = republish(config, retry, operation, receipts[0])
+            if draft:
+                told[key] = republish(config, retry, key, sha, attempt, draft)
             else:
-                # Lost response or retryable error: same exact named request. Only a recorded
-                # refusal of the save or post can require a separate operation.
-                told.update(tell_worse(config, sha, view, [items[key]], report["summary"],
-                                       suffix="-retry" if rejected else ""))
+                told.update(tell_worse(config, sha, view, [items[key]], report["summary"], attempt=attempt))
         except ReporterFailure as error:
-            failures[key] = error.receipt
+            failures[key] = dict(error.receipt, attempt=attempt, draft=draft)
+    # Preserve every attempt. A crash before replacement replays the same named writes.
     record(retry, "02-worse", {"commit": sha, "run_id": identity, "told": told, "failures": failures})
+    (retry / "latest").write_bytes((retry / "02-worse.json").read_bytes())
+    os.replace(retry / "latest", latest)
     require(not failures, "reporting still failed, see %s" % retry)
     return told
 
