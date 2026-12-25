@@ -86,6 +86,8 @@ async function run(context, key, topic, phone, origin, { message_id, view, cover
     await press(dialog.getByRole('button', {name:'Remove Marina · iMessage'}));
     assert.ok(await save.isEnabled());
     await add.selectOption({label:'Sailing crew · iMessage'});
+    assert.equal(await dialog.locator('.cover-schedule-note').innerText(),
+      'Runs without asking · This sends an iMessage to the crew.');
     if (capture) await shot('chosen', dialog);
     await press(save);
     await dialog.waitFor({state:'detached'});

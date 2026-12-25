@@ -36,7 +36,7 @@ export function approvalNote({ action, state, note, destinations, node, button, 
     note.append(same ? 'Runs without asking · sends to ' + selected.map(r => r.label).join(', ') +
       ' · you approved ' + date(approved.at_ms) + ' · ' : 'Saving a different list restores asking · ',
       button('Ask again', askAgain));
-  } else note.append(selected.length ? action.risky : 'Runs without asking. Each send still needs approval.');
+  } else note.append(selected.length ? 'Runs without asking · ' + action.risky : 'Runs without asking. Each send still needs approval.');
   destinations.append(node('span', 'cover-send-label', 'Sends to'));
   for (const row of selected) {
     const chip = button(row.label + ' · iMessage ×', () => {
