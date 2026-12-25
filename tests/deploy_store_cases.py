@@ -1359,7 +1359,7 @@ class DeployAgainstStoreCases:
         return True
 
     def test_after_every_write_what_is_stored_is_the_state_derived_from_the_facts(self):
-        # A seeded property check: 60 sequences of 60 writes, each write of any kind with arguments chosen at random, from
+        # A seeded property check: 60 sequences of 120 writes, each write of any kind with arguments chosen at random, from
         # release 23 (items 1 and 2) in checks with items 3 to 8 in Now, under stages where a piece's last stage and the
         # release's approval wait on the owner's word, beside outcome w2, which keeps a pipeline of its own items 1 to 8
         # in Now and ships in releases whenever w1 does not. After every write, taken or refused, the store holds exactly
@@ -1389,7 +1389,9 @@ class DeployAgainstStoreCases:
                 copy.backup(db)
             rng = random.Random(seed)
             done = []
-            for step in range(60):
+            # Retain every original 60-write prefix. With refusals of conversation and busy-topic starts,
+            # continue each sequence so enough pieces reach Combine and subsequent release stages.
+            for step in range(120):
                 kind = rng.choice(kinds)
                 before = self.words()
                 if self.write_at_random(rng, kind, topics, w2_topics):
