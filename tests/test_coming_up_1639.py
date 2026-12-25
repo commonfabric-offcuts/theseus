@@ -130,7 +130,7 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.rail(now=due), [
             dict(kind="action", what=title, next_ms=due, waiting=True, ask_id=confirmation), snooze])
 
-    def test_risky_removed_paused_skipped_and_polling_plans_are_not_runs(self):
+    def test_warning_changes_keep_the_slot_but_removed_paused_skipped_and_polling_plans_have_no_run(self):
         for plan in (dict(HOURLY, paused=True), dict(HOURLY, paused=False, skip_next_ms=NOW + HOUR),
                      dict(kind="after_activity", min_gap_hours=2, tz="UTC")):
             self.committed(self.config(plan))
@@ -138,7 +138,10 @@ class ComingUpCase(ScheduleCase):
         self.committed(self.config(HOURLY))
         self.assertEqual(self.upcoming()["total"], 1)
         self.committed(self.cover(self.root, {"actions": [dict(CHECK, risky="Check first"), SEND]}, 1))
-        self.assertEqual(self.upcoming()["total"], 0)
+        self.assertEqual(self.upcoming()["total"], 1)
+        self.committed(self.config({"confirm_first": False}, revision=2))
+        self.assertEqual(self.upcoming()["total"], 1)
+        self.assertEqual(self.rail()[0]["next_ms"], NOW + HOUR)
         self.committed(self.cover(self.root, {"actions": [SEND]}, 2))
         self.assertEqual(self.rail(), [])
 

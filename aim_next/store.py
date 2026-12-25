@@ -441,8 +441,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         if self._person_access is not None and not allow_person_session:
             raise Refusal("FORBIDDEN", "This action requires the local operator")
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=True)
+            db = None
             try:
+                db, _ = _connect(self.path, write=True)
                 db.execute("BEGIN IMMEDIATE")
                 fence.verify()
                 self._check_instance(db)
@@ -453,13 +454,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db.commit()
                 return changed
             except sqlite3.Error as error:
-                if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error).lower() or "busy" in str(error).lower()):
+                if runner_faults.busy(error):
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy; nothing was " + done, retryable=True) from error
                 raise StoreError("The %s could not be confirmed" % noun) from error
             finally:
-                if db.in_transaction:
-                    db.rollback()
-                db.close()
+                if db is not None:
+                    if db.in_transaction:
+                        db.rollback()
+                    db.close()
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
@@ -1221,6 +1223,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _workspace_member_added(self, db, workspace, member):
         """After an enabled member joins, fill a vacancy and advance the team once."""
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace["id"], [member])
         coordinator = workspace["coordinator_id"]
         if coordinator is None and self._actor_kind(db, member) == "agent":
             coordinator = member
