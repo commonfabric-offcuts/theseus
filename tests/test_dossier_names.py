@@ -27,8 +27,8 @@ class NamesCase(AgentVerbCase):
         self.committed(self.command("participation.set", {"actor_id": "agent-b", "present": True}, target={"topic_id": "t1"}))
 
     def post(self, body="Words", actor="owner", **args):
-        if actor in ("agent-a", "agent-b") and args.get("reply_to"):
-            args["reply_without_quote"] = "This reply concerns the whole plan."
+        if actor in ("agent-a", "agent-b") and args.get("reply_to") and "reply_passage" not in args:
+            args.setdefault("reply_without_quote", "This reply concerns the whole plan.")
         return self.committed(self.command("message.post", dict({"body": body}, **args), target={"topic_id": "t1"}, actor=actor))["message_id"]
 
     def mint(self, message, words, revision=0, actor="agent-a", op=None):

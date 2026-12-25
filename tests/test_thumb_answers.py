@@ -32,9 +32,9 @@ class ThumbAnswerCase(test_targets.TargetCase):
         if actor == "agent-a":
             parent = args.get("reply_to")
             cover = self.store.view(actor, "dossier_cover", {"message_id": parent}) if parent else None
-            if parent:
-                args["reply_without_quote"] = "The question concerns the whole launch."
-            args["ask_wait"] = permission(body) if args.get("go_ahead") else choices(body, to, cover=cover)
+            if parent and "reply_passage" not in args:
+                args.setdefault("reply_without_quote", "The question concerns the whole launch.")
+            args.setdefault("ask_wait", permission(body) if args.get("go_ahead") else choices(body, to, cover=cover))
         return self.post(body, actor=actor, topic=topic, addressees=list(to), intent="ask", **args)
 
     def thumbed(self, message, on=True, actor="owner"):

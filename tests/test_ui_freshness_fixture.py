@@ -15,8 +15,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from types import SimpleNamespace
 
-from test_posting_fixtures import choices
-
 
 class FixtureCase(unittest.TestCase):
     fixture_flags = ()
@@ -85,14 +83,6 @@ class FixtureCase(unittest.TestCase):
                 return events
             time.sleep(0.005)
         self.fail("Expected fixture event did not arrive")
-
-
-    def ask_reader(self, operation, topic, question, options):
-        person = self.ready["actor"]
-        return self.control("agent_message", operation_id=operation, whole_topic=True, topic_id=topic,
-                            body=question, post_args={"intent": "ask", "addressees": [person],
-                                "divergence_reason": "A new decision for the reader.",
-                                "ask_wait": choices(question, [person], options)})
 
 
 class FreshnessFixtureTests(FixtureCase):
@@ -183,8 +173,7 @@ class FreshnessFixtureTests(FixtureCase):
         # The control the native rail check drives, without a browser.
         _, before = self.view("attention", {"workspace_id": "w1"})
         self.assertEqual(before["waiting_outcomes"], {"count": 0, "here": False})
-        asked = self.control("agent_topic", operation_id="rail-topic", title="Deck review", body="Both decks are ready.")
-        self.ask_reader("rail-ask", asked["topic_id"], "Which deck do we send?", ("Short", "Long"))
+        asked = self.control("elsewhere_ask", operation_id="rail-ask", body="Which deck do we send?")
         _, here = self.view("attention", {"workspace_id": "w1"})
         self.assertEqual(here["waiting_outcomes"], {"count": 1, "here": False})
         _, there = self.view("attention", {"workspace_id": asked["workspace_id"]})
@@ -359,16 +348,12 @@ class PipelineFixtureTests(FixtureCase):
                                                              {"stage_id": "review", "name": "Review", "gate": {"owner": True}}]})
         number = self.pipeline("pipeline.item_add", w1, {"title": "Build me", "section": "now", "sources": [{"note": "n"}]})["result"]["number"]
         self.pipeline("pipeline.item_edit", dict(w1, number=number), {"size": "small"})
-        topic = self.control("source_start", operation_id="build-source", message_id=self.ready["sources"][0]["id"],
-                             title="Build", body="Build the requested item.")["result"]["topic"]["id"]
-        piece = self.pipeline("pipeline.piece_start", w1, {"numbers": [number], "topic_id": topic, "stage_id": "build"})["result"]["piece_id"]
+        piece = self.pipeline("pipeline.piece_start", w1, {"numbers": [number], "topic_id": "t1", "stage_id": "build"})["result"]["piece_id"]
         # An agent enters the owner-gated stage only after asking the person there.
         refused = self.pipeline("pipeline.stage_enter", {"piece_id": piece}, {"stage_id": "review", "left_outcome": "approved"}, sender="agent", refusable=True)
         self.assertEqual(refused["error"]["code"], "ASK_REQUIRED")
-        ask = self.ask_reader("review-ask", topic, "Does the review read well?", ("Yes", "Revise"))
-        entered = self.pipeline("pipeline.stage_enter", {"piece_id": piece},
-                                {"stage_id": "review", "left_outcome": "approved", "ask_message_id": ask["result"]["message_id"]},
-                                sender="agent")
+        entered = self.pipeline("pipeline.stage_enter", {"piece_id": piece}, {"stage_id": "review", "left_outcome": "approved"},
+                                sender="agent", ask="Does the review read well?")
         self.assertEqual(entered["status"], "committed", entered)
         status, view = self.view("pipeline", {"workspace_id": "w1", "section": "now"})
         self.assertEqual(status, 200, view)

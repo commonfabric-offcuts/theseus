@@ -39,7 +39,7 @@ class WhisperCase(fixtures.ReaderCase):
         return self.command("message.post", dict({"body": body}, **args), target={"topic_id": topic}, actor=actor)
 
     def whisper(self, body="Is the copy final?", actor="owner", to="agent-a", **args):
-        if actor == "agent-a" and args.get("reply_to"):
+        if actor == "agent-a" and args.get("reply_to") and "reply_passage" not in args:
             args.setdefault("reply_without_quote", "This answers the complete private request.")
         return self.committed(self.post(body, actor, addressees=[to], whisper=True, **args))["message_id"]
 
