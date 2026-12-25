@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
-const build = pencilBuild(['dossier-calendar.mjs', 'open-dossiers.mjs', 'rails.css', 'glyphs.mjs']);
-const { [engine]: driver } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const build = pencilBuild(['dossier-calendar.mjs', 'open-dossiers.mjs', 'rails.css', 'look.css', 'look-touch.css', 'glyphs.mjs']);
+const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(out, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(child);
@@ -123,20 +124,24 @@ try {
       await shot('calendar');
 
       sample.phase = 'sticky';
-      sample.sticky = await headings.first().evaluate(async heading => {
+      sample.sticky = await headings.first().evaluate(async (heading, phone) => {
         let port = heading.parentElement;
         while (port && !['auto', 'scroll'].includes(getComputedStyle(port).overflowY)) port = port.parentElement;
         const top = port.getBoundingClientRect().top + port.clientTop;
         const normalTop = heading.getBoundingClientRect().top;
         port.scrollTop += normalTop - top + 35;
         await new Promise(requestAnimationFrame);
-        const result = { position: getComputedStyle(heading).position, scroll: port.scrollTop,
-          top, headingTop: heading.getBoundingClientRect().top };
+        const style = getComputedStyle(heading);
+        const surface = phone ? port : heading.closest('.things-sec');
+        const result = { position: style.position, scroll: port.scrollTop,
+          top, headingTop: heading.getBoundingClientRect().top,
+          surfaceMatches: style.backgroundColor === getComputedStyle(surface).backgroundColor };
         return result;
-      });
+      }, phone);
       assert.equal(sample.sticky.position, 'sticky');
       assert.ok(sample.sticky.scroll > 0, JSON.stringify(sample.sticky));
       assert.ok(Math.abs(sample.sticky.top - sample.sticky.headingTop) < 3, JSON.stringify(sample.sticky));
+      assert.ok(sample.sticky.surfaceMatches, JSON.stringify(sample.sticky));
       await shot('scrolled');
 
       sample.phase = 'preferences';

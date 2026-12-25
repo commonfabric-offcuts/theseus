@@ -997,6 +997,7 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
   .dossier-dock-controls:has(>.open-dossiers-calendar){order:3;flex-basis:100%}
   .dossier-dock-controls:has(>.open-dossiers-calendar) .open-dossiers-hide{--quiet-size:44px}
   .things-sec[data-key=dossiers]>summary:has(.open-dossiers-calendar)>.things-disclosure{width:44px;height:44px}
+  #things .dossier-calendar-heading{top:calc(-1 * var(--things-top-inset))}
 }
 .dock-view-switch{display:inline-flex;align-items:center;gap:.125rem;margin-inline-start:auto}
 .new-dossier-action+.dock-view-switch{margin-inline-start:0}

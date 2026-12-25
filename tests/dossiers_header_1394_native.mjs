@@ -74,11 +74,12 @@ try {
       assert.ok(geometry.width >= (phone ? 44 : 28) && geometry.height >= (phone ? 44 : 28));
       await page.screenshot({ path: out + '/' + look + '-' + width + '-' + name + '.png' });
       const quiet = header.getByRole('button', { name: 'Hide quiet' });
-      assert.ok(await quiet.evaluate(button => {
-        const row = button.parentElement, box = button.getBoundingClientRect();
-        return box.left >= row.querySelector('.dock-view-switch').getBoundingClientRect().right - 1 &&
-          box.right <= row.querySelector('.sum, .dock-popup-count').getBoundingClientRect().left + 1;
-      }), 'Hide quiet follows the switch and precedes the count');
+      assert.ok(await quiet.evaluate((button, phone) => {
+        const header = button.closest('summary,.open-dossiers-head'), box = button.getBoundingClientRect();
+        const view = header.querySelector('.dock-view-switch').getBoundingClientRect();
+        const count = header.querySelector('.sum, .dock-popup-count').getBoundingClientRect();
+        return box.left >= view.right - 1 && (phone ? box.top >= count.bottom - 1 : box.right <= count.left + 1);
+      }, phone), 'Hide quiet follows the switch in the correct control row');
       await press(quiet);
       await quiet.locator('.open-dossiers-hide-answer').filter({ hasText: /^(1 hidden|Nothing quiet)$/ }).waitFor();
       const feedback = await header.evaluate(row => {

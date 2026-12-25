@@ -3,4 +3,5 @@
 /* On a phone Paper's rails float over the page. */
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
+  :root[data-look=paper] #things{--dossier-calendar-surface:var(--look-deep)}
 }
