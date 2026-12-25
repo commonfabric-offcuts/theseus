@@ -36,14 +36,19 @@ export class RailMenuCommands {
   async send(handles, envelope, timing = null) {
     const key = JSON.stringify([handles.bootstrap.instance_id, handles.bootstrap.actor, handles.bootstrap.authority,
       envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : []),
+      ...(envelope.kind === 'image.star' ? [envelope.expected.star_revision] : []),
       ...(envelope.kind === 'outcome.unfollow_set' ? [envelope.expected.unfollow_revision] : [])]);
     if (this.flights.has(key)) return this.flights.get(key);
     const request = this.pending.get(key) ?? envelope; this.pending.set(key, request);
     const task = (async () => {
       let receipt;
-      try { receipt = await handles.api.command(request, { timing }); }
-      catch { throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.'); }
-      if (receipt?.recorded === true || receipt?.status === 'committed') this.pending.delete(key);
+      const forget = () => { if (this.pending.get(key) === request) this.pending.delete(key); };
+      try { receipt = await handles.api.command(request, { timing, onChecked: forget }); }
+      catch (error) {
+        if (error.checking) throw error;
+        throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.');
+      }
+      if (receipt?.recorded === true || receipt?.status === 'committed') forget();
       if (receipt?.status !== 'committed') throw Object.assign(
         Error(receipt?.error?.message ?? 'The action was not confirmed. Choose it again to retry the same request.'),
         { receipt });

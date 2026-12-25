@@ -27,6 +27,8 @@ class Element {
     this.style.setProperty = this.style.set.bind(this.style);
   }
   get ownerDocument() { return globalThis.document; }
+  get textContent() { return (this.words ?? '') + this.children.map(child => child.textContent ?? child).join(''); }
+  set textContent(words) { this.words = words; this.children = []; }
   getBoundingClientRect() { return { width: 300 }; }
   addEventListener() {}
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
@@ -693,6 +695,37 @@ test('Address is the topic\'s people as names tapped once, lit while named; anyo
   assert.deepEqual(host.children, [], 'nobody in the topic and nobody named: no chips');
 });
 
+test('To choices keep full names and warnings on buttons, typed chips and phone summaries', t => {
+  dom(t);
+  const host = new Element('div'), field = new Element('input');
+  const summary = { host: new Element('div'), opener: new Element('button') };
+  const id = 'fixture-agent';
+  const paint = (label, people, outside) => paintAddress(host, field, {
+    people, named: [id], summary, nameOf: () => label, outsidePerson: () => outside,
+    toggle() {}, remove() {},
+  });
+  const initial = 'A'.repeat(300), renamed = 'Avery '.repeat(49) + 'Hudson';
+  paint(initial, [id]);
+  const choice = host.children[0];
+  choice.focus();
+  for (const label of [initial, renamed]) {
+    paint(label, [id]);
+    assert.equal(document.activeElement, choice);
+    for (const chip of [choice, summary.host.children[0]]) {
+      assert.equal(chip.title, label);
+      assert.equal(chip.getAttribute('aria-label'), label);
+      assert.equal(chip.nameNode.textContent, label);
+    }
+    assert.equal(summary.host.children[0].out.getAttribute('aria-label'), 'Remove ' + label);
+  }
+  paint(renamed, []);
+  assert.equal(host.children[0].title, renamed);
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed);
+  paint(renamed, [id], { outside: true, outside_owner: 'Sam' });
+  assert.equal(host.children[0].getAttribute('aria-label'), renamed + ' · OUTSIDE · Sam’s agent');
+  assert.equal(host.children[0].nameNode.textContent, renamed);
+});
+
 test('recipient choices and named summaries repaint current names without changing their identity or held controls', t => {
   dom(t);
   const host = new Element('div'), field = new Element('input'), summary = { host: new Element('div'), opener: new Element('button') };
@@ -910,6 +943,43 @@ test('item 643 B1 Team dismissal uses both pointer endpoints, not the common-anc
   assert.deepEqual(sent, [], 'no endpoint gesture submits the filter');
 });
 
+test('Pencil dismisses the participant notice and suppresses receipts while open', t => {
+  dom(t);
+  const host = new Element('div'), person = { id: 'relay', name: 'Relay' };
+  host.classList.toggle = () => {};
+  const sheet = { open: false };
+  const watching = new Set();
+  document.getElementById = id => id === 'new-message-sheet' ? sheet : null;
+  document.defaultView = { MutationObserver: class {
+    constructor(fn) { this.fn = fn; }
+    observe(node, options) {
+      assert.equal(node, sheet);
+      assert.deepEqual(options.attributeFilter, ['open']);
+      watching.add(this.fn);
+    }
+    disconnect() { watching.delete(this.fn); }
+  } };
+  const panel = new PeoplePanel({ host, label: 'Add to topic', candidates: () => [person],
+    topicAdd: { title: () => 'First outcome', showAll() {} } });
+  t.after(() => panel.clearTopicUndo());
+  panel.paint([], true, 1);
+  panel.showTopicUndo(person, true);
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  sheet.open = true;
+  for (const changed of watching) changed();
+  assert.equal(watching.size, 0);
+  assert.equal(panel.topicUndo, null);
+  panel.showTopicUndo(person, true);
+  assert.equal(panel.topicUndo, null);
+  assert.equal(watching.size, 0);
+  sheet.open = false;
+  panel.showTopicUndo(person, false);
+  assert.equal(watching.size, 1);
+  panel.clearTopicUndo();
+  assert.equal(watching.size, 0);
+});
+
 test('Undo pressed during a second topic add applies to the first add when the second settles', async t => {
   let panel;
   t.after(() => panel?.clearTopicUndo());
@@ -950,4 +1020,31 @@ test('Undo pressed during a second topic add applies to the first add when the s
   ]);
   assert.deepEqual(panel.presentPeople().map(person => person.actor_id), [second.id]);
   assert.equal(toast().children[0].textContent, 'Added Scribe');
+});
+
+test('Topic membership receipt leaves outside-agent delivery to the topic read', async t => {
+  dom(t);
+  const host = new Element('div');
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  let version = 1;
+  const commit = () => ({ status: 'committed', result: { version: ++version } });
+  const panel = new PeoplePanel({
+    host, label: 'Add to topic', add: commit, remove: commit,
+    topicAdd: { title: () => 'First outcome', showAll() {} },
+  });
+  const directoryEntry = { actor_id: 'visitor', name: 'Visitor', outside: true };
+  const outside = { ...directoryEntry, receiving: true };
+  const cutOff = { ...directoryEntry, receiving: false };
+  panel.paint([], true, 1);
+  await panel.changeTopic(directoryEntry, true, { undo: false });
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
+  panel.paint([outside], true, 2);
+  assert.deepEqual(panel.presentPeople(), [outside]);
+  await panel.changeTopic(outside, false, { undo: false });
+  assert.deepEqual(panel.presentPeople(), []);
+  await panel.changeTopic(outside, true, { undo: false });
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
+  panel.paint([cutOff], true, 4);
+  assert.deepEqual(panel.presentPeople(), [cutOff]);
 });

@@ -39,6 +39,12 @@ export function readingMovement(doc, within = null, at = doc.activeElement) {
 // :hover alone is not selection (in particular, a rail topic's hover).
 export const plainReturn = event => event?.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 
+export function focusedDossier(host, target = host.ownerDocument.activeElement) {
+  if (!target?.matches?.('.stack-toggle, .stack-head, .stack-frame-head .stack-name') || target.closest('.only-new')) return null;
+  const section = target.closest('.reply-stack');
+  return section?.parentElement === host ? section : null;
+}
+
 // Whether some of the element is actually drawn in the viewport and its
 // scrolling ancestors. A retained .lit or DOM focus outside that area is no
 // visible promise. This reads geometry only; it never scrolls or moves focus.
@@ -67,21 +73,28 @@ function returnShown(el, doc) {
 export function returnIntent(event, doc, host, shown = entry => entry, controls = true) {
   const at = doc.activeElement;
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
+  if (at?.matches?.('#feed-wheelhouse a[href], #feed-wheelhouse button, #messages .wheelhouse a[href], #messages .wheelhouse button, ' +
+      '#messages > button[data-wh-focus], #messages .one-dossier-caught-up button') && returnShown(at, doc)) return null;
   if (at?.matches?.('.inline-code-copy, .fence-copy')) return null;
   if (at?.matches?.('a[href]') && at.querySelector('.inline-code-linked')) return null;
-  if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
-  if (at?.matches?.('.topic-header-tabs [role="tab"]') && returnShown(at, doc)) return null;
-  if (at?.closest?.('.topic-knowledge') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
+  if (at?.closest?.('.agent-card-waits, .agent-card-coordinate, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
+  if (at?.closest?.('.agent-wheelhouse') && at.matches('.agent-wheelhouse-row, button, a[href]')) return null;
+  if (at?.matches?.('.workspace-eyebrow-link') && returnShown(at, doc)) return null;
+  if (at?.matches?.('.topic-header-tabs [role="tab"], .team-filter[role="tab"]') && returnShown(at, doc)) return null;
+  if (at?.closest?.('.topic-knowledge, .topic-agent-roster') && at.matches?.('button, a[href], summary, [role="button"]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
+  // Pinned cards and covers also own Return outside the message list.
+  if (at?.matches?.('.message-changes-toggle, .message-edit-history-button, .message-edit-history button')) return null;
+  if (at?.matches?.('.cover-actions button, .cover-actions a[href]')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle, .dossier-source-status a[href], .dossier-source-status button') && host.contains(at)) return null;
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary, .stack-pending-elsewhere') && host.contains(at)) return null;
   if (at?.matches?.('.stack-pending-question, .stack-pending-question > button') && host.contains(at)) return null;
-  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .stack-record-edit, .edit-echo-earlier, .message-edit-history-button, .message-edit-history button') && host.contains(at)) return null;
-  if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
-  if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
+  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .stack-record-edit, .edit-echo-earlier') && host.contains(at)) return null;
+  if (at?.closest?.('.archive-trash, .archive-shelf-head') && at.matches?.('button')) return null;
+  if (at?.matches?.('.archive-shelf-more, .kept-dossier-toast button, .tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
-  if (at?.matches?.('.ol-topic-more') && returnShown(at, doc)) return null;
+  if (at?.matches?.('#rail [data-href], .ol-topic-more, .ol-tile, .ol-for-you, .rail-tile') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&
@@ -100,11 +113,12 @@ export function visibleFeedSelection(doc, host, shown) {
     const surface = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : shown(entry);
     if (returnShown(surface, doc)) return { entry, dossier: surface !== entry && surface?.matches?.('.reply-stack') ? surface : null };
   }
-  // With no lit message, a focused chevron draws the dossier outline, even
-  // after pointer focus. Its current title-bar Reply owns the target (StackFeed).
-  if (!host.querySelector('.lit') && host.contains(at) && at?.matches?.('.stack-toggle') && !at.closest('.only-new') && returnShown(shown(at), doc)) {
-    const entry = at.closest('.reply-stack')?.querySelector(':scope > [data-id]');
-    if (entry) return { entry, dossier: at.closest('.reply-stack') };
+  // The title-bar Reply owns Return even when a pointer press or Send
+  // focused the dossier handle without drawing the keyboard ring.
+  const dossier = focusedDossier(host, at);
+  if (dossier && returnShown(dossier, doc)) {
+    const entry = dossier.querySelector(':scope > [data-id]');
+    if (entry) return { entry, dossier };
   }
   return null;
 }
@@ -124,17 +138,15 @@ export const archiveDossierKey = event => event.key === 'ArrowRight' && event.me
 export const fileDossierKey = event => event.code === 'KeyK' && event.altKey && !event.metaKey &&
   !event.ctrlKey && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
 
-// Reader accelerators target the same offered choices as the open palette.
-export function readerDossierKey(event) {
+// Only shortcuts for the displayed card belong to the Reader. The
+// composer owns Return when focus is outside the open message menu.
+export function readerMessageKey(event, { menu = false } = {}) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.target?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], .composer')) return null;
-  if (archiveDossierKey(event)) return 'aside';
   if (fileDossierKey(event)) return 'File to wiki…';
-  if (event.ctrlKey) return null;
-  if (event.altKey) return !event.metaKey && !event.shiftKey && event.code === 'KeyT' ? 'Tags…' : null;
-  if (!event.metaKey) return null;
-  if (event.key === 'ArrowRight') return event.shiftKey ? 'mark-done' : 'keep-dossier';
-  return !event.shiftKey && event.key === 'Backspace' ? 'trash' : null;
+  if (event.shiftKey || event.ctrlKey || event.altKey) return null;
+  if (menu && event.metaKey && event.key === 'Enter') return 'reply';
+  return !event.metaKey && event.key === 'x' ? 'fold' : null;
 }
 
 export function keyAction(event) {
@@ -150,24 +162,27 @@ export const KEY_WORDS = [
   ['↑ ↓', 'move through the outcomes and topics; Home and End go to the first and last'],
   ['Return', 'replies to the visibly outlined message or dossier; with nothing outlined, opens New message here. Rail hover is not selection. Writing and a button or link showing its focus ring keep their own Return. On an outline row showing its focus ring, Return opens the topic at its oldest unread message when it has an unread count, or the outcome page with its topics, without folding other outcomes. On the current outcome page, Return on its name folds or unfolds its topics. On a pencil, Return opens a new topic\'s or outcome\'s title line'],
   ['⌘→ ⌘←', 'open and fold an outcome'],
+  ['⌘⌫ · Ctrl+Backspace', 'archive selected left rail topics or delete folders and archive their topics. Use Ctrl+Backspace off Mac. Undo brings them back.'],
   ['⇧⌘→ ⇧⌘←', 'open every outcome, or fold every one'],
   ['→ ←', 'open or fold, then move between the outline, the messages and the right rail'],
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
-  ['Option-D · Option-N · Option-S · Option-C · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-S opens Search. Option-C opens Conversation. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. Tab and Shift-Tab switch modes from the writing box after its pickers and from the search box. Use Up, Down and Return to open a search result. ⌘Return opens it in a new tab. After clicking Dossier, Note or Conversation, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
+  ['Option-D · Option-N · Option-S · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-S opens Search. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. Tab and Shift-Tab switch modes from the writing box after its pickers and from the search box. Use Up, Down and Return to open a search result. ⌘Return opens it in a new tab. After clicking Dossier or Note, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
   ['⌘↑ ⌘↓', 'move an outcome, or a topic within its outcome, up or down; your order is kept wherever you sign in'],
+  ['⇧⌘-click · ⇧⌘Return', 'write to a topic or Conversation in the pencil sheet. Hold ⇧⌘ and click, or hover over the destination and press ⇧⌘Return.'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],
 ];
 // The same keys on a message, as the outline's legend lists them under "In the messages" (docs/reply-stacks.md).
 export const MESSAGE_KEY_WORDS = [
   ['↑ ↓', 'move the light from message to message, down a stack to its newer replies and on to the stack below'],
+  ['R', 'opens the focused message’s inline reply'],
   ['⌘↑', 'move the message\'s stack up; your order is yours, kept wherever you sign in'],
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
-  ['⌘→', 'close a dossier into the Dock from its chevron or one of its messages'],
+  ['⌘→', 'close a dossier into Dossiers from its chevron or one of its messages'],
   ['⇧⌘→', 'mark the dossier done from a focused card or cover'],
   ['⌃⌘→', 'archive the dossier from a focused card, cover or title'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
-  ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
+  ['⇧↓', 'after clicking or tapping a row in Dossiers in the right rail, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],
   ['←', 'goes straight to the current topic in the visible left rail and leaves the dossier open. With the rail hidden, ← folds to latest and unread. The chevron folds the dossier in either layout'],
   ['⇧⌘↑ ⇧⌘↓', 'open a named Join choice for the stack above or below; confirm it to join for everyone here. Split back out in ⋯ takes it out again'],
@@ -180,7 +195,7 @@ export const DOSSIER_RAIL_KEY_WORDS = [
   ['⌘↑ ⌘↓', 'move the dossier up or down, as in the feed'],
   ['⇧⌘↑ ⇧⌘↓', 'choose the dossier above or below and confirm the Join for everyone'],
   ['⇧↑ ⇧↓', 'extend the selection from its starting row to the next row in that direction'],
-  ['⌘→', 'close a dossier into the Dock, then press again on its closed row to archive it'],
+  ['⌘→', 'close a dossier into Dossiers, then press again on its closed row to archive it'],
   ['⌘⌫', 'move the focused dossier or its selected set to Trash'],
   ['⌘Z', 'undo the last action, including Archive, Trash or a move'],
 ];

@@ -24,7 +24,14 @@ One act that carries its content, for a topic that already exists.
   `intent` is `"ask"` or `"tell"`. Without it an agent's post is refused,
   unrecorded, as `INTENT_REQUIRED`, and a person's is a tell (see
   [agent-cli.md](agent-cli.md#asking-and-telling)).
-  Attachments must already be ready media owned by the actor.
+  Attachments must be ready. A writer can use their own upload or reuse a
+  file they can read in a message in the destination outcome. The message
+  must still contain the file and be visible to the writer, outside an edit
+  hold, and neither removed nor withdrawn. Core checks this when saving a
+  draft, preparing it and publishing it. A pencil draft uses its selected
+  destination. The new message carries the same file ID and gives its
+  readers access through that message. Mail delivery and Notebook writes
+  still require the writer's own uploads for new attachments.
 - It runs the same publication helper as a prepared send and
   `opening.publish`: the same access, quote, addressee, reply-path and
   delivery rules, and the same receipt
@@ -43,6 +50,19 @@ Prepared sends (`draft.save`, `submission.prepare`, `message.send`) remain
 for clients that keep private drafts. A prepared message to someone carries
 `intent` in its saved writing the same way: an agent's without one is refused
 at preparation with `INTENT_REQUIRED`, and a person's is frozen as a tell.
+
+For the same actor, source and destination, the last committed save wins.
+A concurrent first save can return the existing draft or note ID. Use the ID,
+revision and draft generation in the receipt for later writes. Revision numbers
+can advance by more than one. A sent draft changes generation, so its earlier
+saves cannot replace the next reply.
+
+An ID-only preparation requires the exact saved revision. If another writer
+has replaced it, read the draft again before choosing what to send. Fields
+echoed at the top level of the request must match that revision. Human editors
+send the writing visible at Send with `visible_reply` and `expected.reply_through` for messages
+and topics. In other reply boxes they use `saved_reply` with the exact source
+and generation after saving. A later private save cannot change that submission.
 
 ### Which message a reply answers
 
@@ -124,11 +144,14 @@ activity first, done topics apart ([topic-list.md](topic-list.md)).
   other topics, messages outside the range, or deliveries whose subscription
   was already cancelled.
 - The result is `{topic_id, seq, acknowledged}`, the count it settled, with
-  `from_seq` when the request gave it. The read position is recorded by those
-  acknowledgments and by this recorded receipt; there is no separate
-  read-position table, since nothing reads a position the acknowledgments do
-  not already answer.
-- It settles deliveries only. A message the actor marked unread
+  `from_seq` when the request gave it. A person's read also records the
+  revision seen for [scheduled action replies](dossier-covers.md) in this
+  topic and range, even without a pending delivery. This can hide a result
+  notice while `acknowledged` remains zero. An explicit revision list covers
+  only its matching current words. An older range without revisions covers
+  only first revisions. A whole-topic read through a sequence covers the
+  current words up to it.
+- A message the actor marked unread
   (`message.mark`, [attention.md](attention.md)) stays marked and counted;
   `delivery.ack` leaves a mark as well.
 - The browser reports what a person has seen: while the page is visible and
@@ -311,6 +334,12 @@ human owner on its anchor outcome; a Mac invitation can anchor on an
 outcome its inviter owns or coordinates. Existing team permissions apply
 to each outcome independently.
 
+Once Core confirms the new agent's ID, its card takes the draft's place.
+Use ⚙ for settings. Setup progress, retries and the Mac sign-in prompt
+stay on that card. The new agent keeps its position through Ready and
+joins the usual sort order the next time you open Team. Reloading the
+same tab during setup restores the saved steps and any pending request.
+
 Hosted Add (`workspace.hosted_seat_add`) takes a plain display name. The New
 agent card and Core refuse Markdown delimiters in a new name. These include
 backticks, asterisks, underscores, tildes, square brackets and angle brackets.
@@ -387,8 +416,9 @@ signs in).
   full team still gives it back.
 - It registers the agent (kind `agent`, enabled) and adds it to the team in
   the same transaction, as `workspace.member_set` would: the outcome's
-  version advances and its change keys are written, and the agent is not one
-  of the conversation's people unless it is made coordinator. The result is
+  version advances and its change keys are written. When nobody coordinates,
+  the new agent becomes coordinator and joins the Conversation. Otherwise
+  the current coordinator and Conversation participants stay in place. The result is
   `{workspace_id, title, version, harness, agent: {id, name, kind}}`, so the
   recorded receipt keeps which program it runs in.
 
@@ -484,7 +514,7 @@ authorize decisions. `wait` returns on a delivery, revocation, or after
 
 ## Agents in a topic
 
-A topic’s Agents view shows the agents who participate in that topic. A
+An ordinary topic’s Agents view shows the agents who participate in that topic. A
 waiting visitor on the outcome’s team can still have a pill under the
 title that opens its day. The visitor gets a roster card after joining.
 
@@ -496,15 +526,24 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
-Once an empty topic has agents who work here, **Write the first message…**
-opens the regular pencil sheet with those agents named. The sheet uses the
+The Agents tab in an ordinary topic shows people and agents together on the
+same shelf. In this topic lists current participants. The outcome's Team
+group lists members who can be added. Other agents opens the remaining
+directory agents in place. Press a participant to open their person menu or
+reach their agent card. The balloon opens the addressed pencil sheet.
+Membership changes use the topic's existing add and remove operations and
+Undo. The person who invited an outside agent can remove that agent from
+their tile and undo the removal. The roster follows the same motion as the
+Knowledge shelf.
+
+Once an empty topic has agents who can receive its messages, **Write the first
+message…** opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in
 the Dock, including when the topic has already refreshed.
 
-The outcome Team page keeps This team and All agents. Full cards in a topic
-use its existing Team read for the outcome’s members. A participant from
+Full cards in a topic use its existing Team read for the outcome’s members. A participant from
 outside that team gets a short card and may have a link to their oldest
 wait here, from the topic’s existing agent attention. Their Team history
 and setup require the existing Team access.
@@ -515,12 +554,30 @@ and setup require the existing Team access.
 team in `items`, ordered by actor ID. The existing outcome access rule and
 128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
 or open Team in Health and choose an active outcome you can
-read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
+read. Both links and `?team=WORKSPACE_ID` open the Agents tab of the
+outcome’s Conversation. The tab shows the entire team, identifies the
+coordinator who answers there, and shows a reminder above the team when
+nobody coordinates. Any reader can press **Make coordinator** on another
+enabled team agent's card. The card changes after the team refreshes.
+People, ended seats and agents outside the team have no such control.
+Use `coordinator OUTCOME ACTOR` to choose a person or `coordinator OUTCOME
+--none` to clear the choice. Conversation membership follows the outcome, so
+there is no topic add line. A member link focuses that card. The new-agent
+link opens team creation. An outcome without a Conversation keeps a
+standalone Team view. Both views read the roster only while open.
 The Everyone, Hosted and On Tony's Mac filters work on that snapshot. Hosted
 includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
 managed seats the viewer can see.
+
+The Agents wheelhouse above these cards summarizes active team agents and
+shows their 12-hour activity on one team-wide scale, busiest first. Hover
+an hour, move with the arrow keys on a focused row, or press and slide on
+touch to inspect it. Enter or the agent pill takes you to that agent's card.
+The six newest outputs link to the same sources as the card tiles.
+Calendar and output previews are shared with the cards and read in batches
+of eight, including agents whose cards are offscreen.
 `directory_count: true` adds `directory_agents`, the number of enabled
 agents with an active or unhosted seat in the instance directory.
 
@@ -662,8 +719,8 @@ rows keep their place and focus. A denial clears the sheet's rows, and a
 denied Team read clears the roster and outcome title. Stale status names
 the last visible turn or says when a turn time is unavailable.
 
-The scope switch offers “This team” and “All agents”. All agents pages the
-enabled agent directory and shows agents outside the outcome below the team.
+The team filters leave the separate “Not on this team” section in place.
+It names the outcome and pages the enabled agent directory below the team.
 `actors` with `kind: "agent", with_runtime: true` includes `runtime` (“hosted”
 or “mac”). The outside cards use directory names and runtime, with teams
 only where the directory already supplies them.
@@ -788,12 +845,11 @@ quotes and Open stays whole on a narrow screen.
 The setup control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 
-The outcome’s Team page shows the same agent cards. A name there opens the
-agent’s day from the outcome’s Conversation, where the message box starts
-its dossier. The “for you” chip opens the oldest public waiting dossier for
+Team cards in Conversation open the agent’s day there. The Team
+view’s “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents and the floating agent card use the local wait details
+agent. Ordinary topic rosters and the floating agent card use the local wait details
 from `workspace_team` with `topic_id`. The first wait carries
 `dossier_title`, using the dossier name or the same opening line as the
 Dock, and `sent_ms` for the source. The row opens that source in the dossier.
@@ -869,6 +925,12 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+
+For a plain Ask from a person that the reader can answer by replying, For you
+offers ✓ Done just after Reply…. It adds a 👍 to that message. Undo takes back
+that thumb and restores the wait unless a direct reply has since answered it.
+Opening the topic or posting elsewhere in it leaves the Ask open. Agent Asks,
+options, go-aheads and questions answered by a record keep their own actions.
 
 On a fresh Ask, the 14 px circled question mark on the Ask card and in For you has the
 tooltip “Still needed?” and the accessible name “Ask if still needed”.
@@ -946,13 +1008,26 @@ Everywhere result, which has no `elsewhere` field. Page positions and cursor
 formats stay the same.
 With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
 `outcome_color`. The wait supplies its author and time even for a payload.
+For a message wait or a payload, `wait.message_id` and `wait.message_revision`
+identify the selected source. A payload's own destination, when present, is
+`wait.link`. A separate wait in the same dossier does not inherit it.
 The window reads separately after topic opening and refreshes on live changes.
-On desktop it opens on the current outcome from a topic or outcome page.
+On desktop it includes the current outcome and the outcomes expanded in
+the sidebar. With multiple outcomes open, the window groups waits by current
+topic, then by outcome in sidebar order with the current outcome first.
+Outcome headings show full totals even when more pages remain. Use Show
+under a heading to read that outcome’s next page of waits directly. Show
+more continues through the whole selection without repeating those rows.
+Opening or folding another outcome keeps revealed waits in the outcomes
+that stay selected. Live updates recheck those waits even when they are
+beyond the first page. The byline counts waits outside the selection. If it exceeds 64 outcomes,
+the window shows the current outcome alone.
+
 The topic header still opens the topic's waits. The line below the list
-widens the topic to its outcome, then offers Everywhere when other outcomes
-have waits or release notices. In Everywhere, it switches back to the current
-outcome. A scope change starts at the first page. The choice lasts for the
-visit, and the Outcomes home and left-rail waiting total stay global.
+widens the topic to the selected outcomes, then offers Everywhere when other
+outcomes have waits or release notices. In Everywhere, it switches back to
+the selection. A scope change starts at the first page. The choice lasts
+for the visit, and the Outcomes home and left-rail waiting total stay global.
 
 Web links in the window and phone sheet appear as pills with the authored
 label or a shortened address. A pill opens its full destination in a new
@@ -969,6 +1044,17 @@ oldest wait here. The sheet's footer widens to the rest of the outcome and
 to other outcomes. Release notices are available in the sheet and the
 desktop window. The outline's waiting light and outcome counts still show
 work elsewhere.
+
+The `for_you` view accepts `workspace_ids` to select 1–64 distinct outcomes.
+Use this list on its own, without `workspace_id` or `exclude_workspace_id`.
+Only list requests return `counts`, the number of visible waits in each
+selected outcome before pagination, including zeros. `count` totals the
+selected waits and `elsewhere` counts waits outside the list. Checking,
+snoozes, answers and notices stay out of wait totals. An explicit
+`answer_topic_id` keeps the topic’s linked Wiki answers even when a source
+lives in another outcome. Otherwise, answers follow the outcome selection.
+Large count maps can shorten a page. Use each section’s continuation cursor
+to fetch its remaining rows.
 
 For other clients, `exclude_workspace_id` filters out an outcome before
 paging and `release_only: true` narrows a release-aware read to notices.
@@ -1062,10 +1148,27 @@ invited the agent from the page, then the reserved human owner. An agent
 invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
 work. The prompt uses the agent's own ownership record.
 
-`agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
-`version`, `body`, `editor_id`, `recorded_ms` and `source_kind`, or null
+An enabled agent can read and save another agent’s current prompt when
+the recorded owner directly addresses it in a readable message. Supply
+`because_message_id` to both operations. The message must be the owner’s
+own, still present and newer than the latest saved version. A direct
+whisper from the owner also qualifies. The target must work in the
+message’s outcome and be named in the current words, the recipients, or
+the dossier’s name, opening or parent. Removing the requester or target
+from the words of a public request revokes that mention, even if the
+delivery still lists the recipient. A direct recipient who was never
+named in the original words can still qualify after an unrelated edit.
+Core checks again inside the save transaction. Roles, older versions, history and seat-file import remain
+owner-only. In Team, Restore loads an earlier version into the editor.
+Saving it appends a new version and preserves the intervening edits.
+
+`agent_prompt` takes `{actor_id, version?, because_message_id?}`. It returns `prompt`, with
+`version`, `body`, `editor_id`, `editor_name`, `recorded_ms` and `source_kind`, or null
 when there is no current prompt. `current_version` is zero before the first
-save. The response also gives `may_edit` and `seat_file_imported`.
+save. A cited version includes `because_message_id` and `because_topic_id`,
+both null when the reader cannot open the source. Only a readable source
+includes `because_author_name`, the cited author’s display name. The response
+also gives `may_edit` and `seat_file_imported`.
 `agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
 version metadata newest first, without bodies. A version can be opened by
 its exact number in `agent_prompt`.
@@ -1308,7 +1411,7 @@ CLI checks the broker's capability over the original actor binding.
 The board's operator can also grant their own work for the person who owns a
 shared outcome. In `workspace.delegation_set`, the operator supplies that
 person's `principal_id` and their own `writer_id`. The outcome owner can end the
-grant in the account menu or by setting `present` to false with the operator
+grant in Settings under You or by setting `present` to false with the operator
 as writer. Pass the active grant's `grant_seq` to ensure a delayed end
 applies only to the grant the owner selected. The operator reads the grant
 with `operator_delegation {workspace_id}`. Owners read their active operator

@@ -9,6 +9,7 @@ import { isPictureAttachment } from './api.mjs';
 import { pictureRows } from './card-picture-layout.mjs';
 import { keepTop } from './reveal.mjs';
 import { foldedPictures } from './message-preview.mjs';
+import { messagePictures } from './image-window-links.mjs';
 
 // How near the window a square is read: half a window above and below, so a
 // card scrolled to has its pictures on the way before it shows.
@@ -184,6 +185,8 @@ export function paintCardImages(card, item, read, persisted = true) {
   const after = card.querySelector(':scope > .message-preview-cue') ?? card.querySelector(':scope > .message-preview');
   if (after ? after.nextElementSibling !== strip : strip.parentElement !== card) { if (after) after.after(strip); else card.append(strip); }
   const keys = images.map(attachment => `${item.id}:${attachment.id}`);
+  const source = persisted && item.topic_id ? { kind: 'message', id: item.id } : null;
+  const pictures = messagePictures(images, source, item.topic_id);
   for (const host of [...strip.children]) if (!keys.includes(host.dataset.key)) { forget(host); host.remove(); }
   images.forEach((attachment, index) => {
     const key = keys[index], name = attachment.name || 'Image';
@@ -196,9 +199,8 @@ export function paintCardImages(card, item, read, persisted = true) {
     }
     const known = sizeOf(attachment) ?? sizeOf(host.cardAttachment);
     host.cardAttachment = { ...structuredClone(attachment), ...known };
-    if (persisted && item.topic_id) {
-      host.imageWindowSource = { attachment, source_ref: { kind: 'message', id: item.id }, topic_id: item.topic_id };
-    }
+    if (source) host.imageWindowSource = { attachment, source_ref: source, topic_id: item.topic_id, pictures };
+    else delete host.imageWindowSource;
     if (strip.children[index] !== host) strip.insertBefore(host, strip.children[index] ?? null);
     host.setAttribute('aria-label', `Image: ${name}`);
     host.querySelector('.card-image-name').textContent = name;

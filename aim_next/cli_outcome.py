@@ -78,9 +78,25 @@ def register(verb):
     on.add_argument("--unsized", action="store_true")
     on.add_argument("--releases", action="store_true")
     on.add_argument("--off", action="store_true")
+    approver = verb("move-approver")
+    approver.add_argument("outcome")
+    choice = approver.add_mutually_exclusive_group()
+    choice.add_argument("approver", nargs="?")
+    choice.add_argument("--clear", action="store_true")
+    choice.add_argument("--day")
+    approver.add_argument("--because")
     stages = verb("stages")
     stages.add_argument("outcome")
     stages.add_argument("--set", dest="stages_file")
+    watch = verb("watch-checks")
+    watch.add_argument("outcome")
+    watch.add_argument("run_id", type=int)
+    watch.add_argument("--repo", required=True)
+    watch.add_argument("--head", required=True)
+    watch.add_argument("--timeout", type=int, default=7200)
+    watch.add_argument("--check-run", action="store_true")
+    watch.add_argument("--attempt", type=int, default=1)
+    watch.add_argument("--operation")
     audit_window = verb("audit-window")
     audit_window.add_argument("outcome")
     audit_window.add_argument("state", nargs="?", choices=("open", "closed"))
@@ -402,6 +418,10 @@ class PipelineVerbs:
             what = "set aside to %s" % payload["after"]["section"] if aside else event["kind"]
             word = (" on %s's word%s" % (payload["go_ahead"], " (%s)" % because["message_id"] if because.get("readable") else "")
                     if payload.get("go_ahead") else "")
+            if payload.get("because_grant_seq"):
+                word += " under grant event %d" % payload["because_grant_seq"]
+                if payload.get("because_approval_message_id"):
+                    word += " (%s)" % payload["because_approval_message_id"]
             self.out.plain("     event %d: %s by %s %s%s%s" % (event["seq"], what, event["by"], _at(event["ms"]), word,
                                                           ": " + aside["note"] if aside else ""))
             advance = payload.get("lane_advance")
@@ -409,6 +429,44 @@ class PipelineVerbs:
                 for passed in advance["passed"]:
                     self.out.plain("       Passed item %d while it waits for %s." %
                                    (passed["number"], _and(passed["unfinished_needs"])))
+
+    def do_move_approver(self):
+        options = self.options
+        if options.because is not None and options.approver is None:
+            self.refuse("INVALID_ARGUMENT", "--because accompanies a grant to a named member")
+        target = {"workspace_id": options.outcome}
+        if options.day is not None:
+            from .pipeline_report import report_bounds
+            from .team_calendar import calendar_date
+            start, end = report_bounds(calendar_date(options.day), None)
+            query = dict(target, window=dict(from_ms=start, until_ms=end), include_move_approvals=True)
+            while True:
+                page = self.view("pipeline_events", query)
+                for event in page["items"]:
+                    if "because_grant_seq" in event:
+                        self.out.plain("Item %d to %s by %s (event %d) on %s's word under grant event %d" % (
+                            event["items"][0], event["section"], event["by"], event["move_event"],
+                            event["because_author_id"], event["because_grant_seq"]))
+                if not page["has_more"]:
+                    return
+                query = dict(target, cursor=page["cursor"])
+        current = self.view("pipeline", dict(target, limit=1)).get("pipeline")
+        if not current:
+            self.refuse("PIPELINE_OFF", "This outcome has no pipeline")
+        if options.approver is None and not options.clear:
+            grant = current.get("move_approver")
+            if not grant:
+                self.out.plain("No move approver")
+                return
+            citation = (grant.get("approval") or {}).get("message_id")
+            self.out.plain("Move approver %s under grant event %d%s" % (
+                grant["approver_id"], grant["event"], " (%s)" % citation if citation else ""))
+            return
+        args = {"approver_id": options.approver}
+        if options.because is not None:
+            args["approval_message_id"] = options.because
+        result = self.command("pipeline.move_approver", target, args, {"pipeline_revision": current["version"]})
+        self.out.plain("Move approver %s (event %d)" % (result["approver_id"] or "cleared", result["event"]))
 
     def do_pipeline_on(self):
         options = self.options
@@ -439,6 +497,15 @@ class PipelineVerbs:
                 "`stages %s` lists them" % options.outcome)
         for position, stage in enumerate((answer.get("pipeline") or {}).get("stages", []), 1):
             self.out.plain("%d %s (%s, %s): %s" % (position, stage["name"], stage["stage_id"], stage["rounds"], stage["done_when"]))
+
+    def do_watch_checks(self):
+        options = self.options
+        receipt = self.command("pipeline.checks_watch", {"workspace_id": options.outcome}, {
+            "repo": options.repo, "run_id": options.run_id, "head": options.head,
+            "run_attempt": options.attempt, "timeout": options.timeout, "kind": "check" if options.check_run else "workflow",
+        }, {}, operation=self.operation_of())
+        status = receipt.get("conclusion") or "watching until " + _at(receipt["deadline_ms"])
+        self.out.plain(f"Checks run {receipt['run_id']} at {receipt['head']} · {status}")
 
     def do_audit_window(self):
         options = self.options

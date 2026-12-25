@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pencilKey } from '../web/pencil-keys.mjs';
+import { pencilKey, pencilShortcut } from '../web/pencil-keys.mjs';
 
 function fixture() {
   const calls = [], outside = { closest: () => null };
@@ -39,4 +39,17 @@ for(const shape of [{key:'Dead',code:'KeyN',keyCode:229},{key:'µ',code:'KeyM',k
 test('1032 Dead229 outside text opens the sheet before its dead key can follow focus',()=>{
  const f=fixture();f.doc.activeElement=f.outside;
  const {used,event}=f.press({key:'Dead',code:'KeyN',keyCode:229,altKey:true});assert.equal(used,true);assert.equal(event.defaultPrevented,true);assert.equal(f.composer.sheet.open,true);assert.equal(f.composer.kind,'note-card');
+});
+
+test('Command-N starts a dossier on the topic without taking the folder, note or outcome shortcuts', () => {
+  const f = fixture(), chord = { key: 'n', code: 'KeyN', metaKey: true };
+  f.doc.activeElement = f.outside;
+  const { used, event } = f.press(chord);
+  assert.equal(used, true);
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(f.calls, ['pop', 'message']);
+  assert.equal(pencilShortcut(chord, true), null);
+  for (const modifier of ['altKey', 'ctrlKey', 'shiftKey', 'isComposing'])
+    assert.equal(pencilShortcut({ ...chord, [modifier]: true }), null);
+  assert.equal(pencilShortcut({ code: 'KeyN', altKey: true }), 'note-card');
 });

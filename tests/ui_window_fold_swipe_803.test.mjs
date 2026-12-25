@@ -322,14 +322,14 @@ function setupWindowFixture(t) {
     const startEv = Object.assign(new Event('touchstart', { cancelable: true }), {
       touches: [{ identifier: 1, clientX: 20, clientY: 50 }],
     });
-    Object.defineProperty(startEv, 'target', { value: target });
+    Object.defineProperties(startEv, { target: { value: target }, timeStamp: { value: stamp += 16 } });
     for (const fn of index.body._listeners.get('touchstart') ?? []) fn(startEv);
 
     for (const [dx, dy] of moves) {
       const moveEv = Object.assign(new Event('touchmove', { cancelable: true }), {
         touches: [{ identifier: 1, clientX: 20 + dx, clientY: 50 + dy }],
       });
-      Object.defineProperty(moveEv, 'target', { value: target });
+      Object.defineProperties(moveEv, { target: { value: target }, timeStamp: { value: stamp += 16 } });
       for (const fn of index.body._listeners.get('touchmove') ?? []) fn(moveEv);
     }
 
@@ -338,7 +338,7 @@ function setupWindowFixture(t) {
       touches: [],
       changedTouches: [{ identifier: 1, clientX: 20 + endDx, clientY: 50 + endDy }],
     });
-    Object.defineProperty(endEv, 'target', { value: target });
+    Object.defineProperties(endEv, { target: { value: target }, timeStamp: { value: stamp += 16 } });
     for (const fn of index.body._listeners.get('touchend') ?? []) fn(endEv);
     return endEv.defaultPrevented;
   };
@@ -350,7 +350,7 @@ function setupWindowFixture(t) {
     setCollapsed: v => { collapsed = v; },
     setDragHook: fn => { dragHook = fn; },
     wheel, touch, touchTrace,
-    gap: () => { stamp += 300; },
+    gap: () => { stamp += 400; },
     waitMs: ms => { stamp += ms; },
   };
 }
@@ -367,14 +367,14 @@ test('803: trackpad wheel and touch right swipes fold only the message under the
   assert.deepEqual(f.foldedCalls, [{ id: 'm2', options: { focus: true } }]);
   assert.equal(f.index.folded, false, 'dossier/thread window itself stays open');
 
-  // After 250 ms gap, swiping right again runs the toggle to unfold m2.
+  // After 400 ms gap, swiping right again runs the toggle to unfold m2.
   f.gap();
   assert.equal(f.wheel(f.replyCard.preview, -85), true);
   assert.equal(f.foldedCalls.length, 2);
   assert.deepEqual(f.foldedCalls[1], { id: 'm2', options: { focus: true } });
 
   // Touch one-finger right swipe on root m1 folds m1 with focus: false (including at 39 px vertical boundary).
-  f.foldedCalls.length = 0;
+  f.gap(); f.foldedCalls.length = 0;
   assert.equal(f.touch(f.rootCard.preview, 95, 39), true);
   assert.deepEqual(f.foldedCalls, [{ id: 'm1', options: { focus: false } }]);
 
@@ -462,6 +462,7 @@ test('803: window header, controls, sideways scrollers, active selection, short/
   assert.equal(f.wheel(f.replyCard.preview, -90, 20, { dt: 250 }), true, '250 ms idle gap starts a fresh below-limit wheel swipe that folds');
   assert.deepEqual(f.foldedCalls, [{ id: 'm2', options: { focus: true } }]);
 
+  f.gap();
   assert.equal(f.touchTrace(f.rootCard.preview, [[95, 44]], [110, 39]), false);
   assert.equal(f.foldedCalls.length, 1);
   assert.equal(f.touchTrace(f.rootCard.preview, [[70, 20]], [110, 39]), true, 'new below-limit touch after lift folds cleanly');

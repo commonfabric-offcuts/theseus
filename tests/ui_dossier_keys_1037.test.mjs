@@ -64,6 +64,27 @@ test('952 Shift-Command-Right marks the dossier of the focused card done once', 
   assert.equal(f.press('child1', 'ArrowRight', { shiftKey: true, repeat: true }), true);
   assert.deepEqual(f.acts, [['mark-done', 'root1', 'child1']]);
 });
+test('1331 the selected dossier tab owns dossier commands', () => {
+  const f = fixture();
+  const tab = f.feed.state.sections.get('root1').querySelector('.stack-head');
+  f.feed.markDone = (stack, options) => f.acts.push(['mark-done', stack.id, options.focusId]);
+  f.feed.trashStack = stack => f.acts.push(['trash', stack.id]);
+  f.feed.fold = (entry, level) => { f.acts.push(['fold', entry.dataset.id, level]); return true; };
+  f.feed.keepDossier = stack => f.acts.push(['keep', stack.id]);
+  f.feed.dockShortcuts = true;
+  assert.equal(f.press(tab, 'ArrowRight', { shiftKey: true }), true);
+  assert.equal(f.press(tab, 'Backspace'), true);
+  assert.equal(f.press(tab, 'ArrowLeft', { metaKey: false }), true);
+  assert.equal(f.press(tab, 'ArrowRight', { metaKey: false }), true);
+  assert.equal(f.press(tab, 'ArrowRight'), true);
+  assert.equal(f.press(tab, 'z'), true);
+  assert.equal(f.press(tab, 'x', { metaKey: false }), false);
+  assert.deepEqual(f.acts, [
+    ['mark-done', 'root1', 'root1'], ['trash', 'root1'], ['fold', 'root1', 'fold'],
+    ['fold', 'root1', 'open'], ['keep', 'root1'], ['undo'],
+  ]);
+});
+
 test('327 a focused feed dossier with no confirmed position keeps Command-Backspace', () => {
   const f = fixture();
   const at = cardIn(f.feed.entryFor('root1'));
@@ -74,11 +95,26 @@ test('327 a focused feed dossier with no confirmed position keeps Command-Backsp
 test('1037 visible message legend and menu name the restored defaults', () => {
   const legend = new Map(MESSAGE_KEY_WORDS);
   assert.match(legend.get('⌘↓') ?? '', /down/); assert.doesNotMatch(legend.get('⌘↓') ?? '', /below More/);
-  assert.match(legend.get('⌘→') ?? '', /close a dossier into the Dock/i);
+  assert.match(legend.get('⌘→') ?? '', /close a dossier into Dossiers/i);
   const menu = stackMenuItems({ position: true, found: true, below: false }, () => {});
   assert.equal(menu.first.find(x => x.key === 'aside').keys, '⌘→');
   assert.equal(menu.last.find(x => x.key === 'move-down').keys, '⌘↓');
   const dock = stackMenuItems({ position: true, found: true, below: false, keepDossier: true, dockShortcuts: true }, () => {});
   assert.equal(dock.first.find(x => x.key === 'keep-dossier').keys, '⌘→');
   assert.equal(dock.first.find(x => x.key === 'aside').keys, '');
+});
+
+test('1599 a panel can mark its own off-page dossier done but cannot follow a moved reply', () => {
+  const { feed, acts } = fixture();
+  const reply = { id: 'outside', reply_to: 'omitted', stack_position: { root_id: 'omitted', aside_revision: 5 } };
+  feed.setAside = (stack, below, options) => {
+    const { item, position } = feed.rootOf(stack);
+    acts.push([item.id, position.aside_revision, below, options.done, options.focus, options.dossierTitle]);
+  };
+  feed.markPanelDone(reply, null, 'Trail');
+  assert.deepEqual(acts, [['omitted', 5, true, true, false, 'Trail']]);
+  assert.equal(feed.markPanelDone({ ...reply, id: 'child1' }), false, 'loaded in a different dossier');
+  assert.equal(feed.markPanelDone({ ...reply, stack_position: null }), false);
+  assert.equal(feed.markPanelDone({ ...reply, stack_position: { ...reply.stack_position, trashed: true } }), false);
+  assert.equal(acts.length, 1);
 });

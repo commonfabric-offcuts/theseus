@@ -1,4 +1,6 @@
+import { swipeLanding } from './after-paint.mjs';
 import { nameForId } from './actor-names.mjs';
+import { displayRead } from './read-notices.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
 // The Dock comes above Notebook on ordinary topic pages. Pull requests, Files,
 // Waiting for…, Previews and
@@ -62,8 +64,14 @@ export const SECTIONS = [
   ['notebook', 'Notebook'], ['prs', 'Pull requests'], ['images', 'Files'],
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
-const DOCK_SECTION = ['dossiers', 'Dock'];
-const KNOWLEDGE_SECTIONS = [['notebook', 'Pages'], ['images', 'FILES'], ['previews', 'Links']];
+const DOCK_SECTION = ['dossiers', 'Dossiers'];
+
+// Core scans up to 1,000 messages per window. Stop after four empty
+// windows per search so opening Knowledge never walks a whole long topic.
+const EMPTY_FILE_WINDOWS = 4;
+function knowledgeFileCount(count, exact) {
+  return { exact, count, label: exact ? String(count) : count ? `${count}+` : '' };
+}
 
 // A null cursor has reached the start. A null ID consumes the whole message.
 function olderFileCursor(cursor, previous) {
@@ -400,10 +408,7 @@ export class ThingsRail {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
       const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
-      if (key === 'dossiers') {
-        name.classList.add('dock-heading');
-        name.prepend(glyph('dossier', doc, 13));
-      }
+      if (key === 'dossiers') name.classList.add('dock-heading');
       const summary = element(doc, 'summary', {}, disclosure, name);
       if (key === 'images') name.append(' ', sum);
       else summary.append(sum);
@@ -617,7 +622,7 @@ export class ThingsRail {
   missingRow(key, previous, rows) {
     const openPrefix = 'section:dossiers|dossier:';
     const open = key?.startsWith(openPrefix);
-    const prefix = open ? openPrefix : 'archive:';
+    const prefix = open ? openPrefix : key?.startsWith('done:') ? 'done:' : 'archive:';
     if (!key?.startsWith(prefix)) return null;
     const at = previous.findIndex(row => row.key === key);
     if (at < 0) return null;
@@ -629,6 +634,16 @@ export class ThingsRail {
     return [...previous.slice(at + 1), ...previous.slice(0, at).reverse()]
       .filter(row => !open || row.key.startsWith(prefix)).map(row => present.get(row.key)).find(Boolean) ?? heading ?? null;
   }
+  sectionRowKey(key, el) {
+    // Several images can share their message's link; the attachment
+    // identity keeps each picture its own cursor place across refresh.
+    const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
+      el.dataset.snoozedDossier ? 'snoozed:' + el.dataset.snoozedDossier :
+      el.dataset.openDossierUnread ? 'dossier-unread:' + el.dataset.openDossierUnread :
+      el.dataset.railImage ? 'image:' + el.dataset.railImage :
+      el.dataset.railFile ? 'file:' + el.dataset.railFile : el.getAttribute('href') ?? el.textContent.trim();
+    return `section:${key}|${identity}`;
+  }
   // Each section shown, and under an open one what can be pressed in it.
   sectionRows(holder) {
     const rows = [];
@@ -639,13 +654,7 @@ export class ThingsRail {
       if (!part.details.open) continue;
       for (const el of part.body.querySelectorAll('a[href], button')) {
         if (Object.hasOwn(el.dataset, 'linkMenu')) continue;
-        // Several images can share their message's link; the attachment
-        // identity keeps each picture its own cursor place across refresh.
-        const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
-          el.dataset.openDossierUnread ? 'dossier-unread:' + el.dataset.openDossierUnread :
-          el.dataset.railImage ? 'image:' + el.dataset.railImage :
-          el.dataset.railFile ? 'file:' + el.dataset.railFile : el.getAttribute('href') ?? el.textContent.trim();
-        rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
+        rows.push({ el, level: 2, set: part.details, key: this.sectionRowKey(key, el), parent: summary });
       }
     }
     return rows;
@@ -658,21 +667,29 @@ export class ThingsRail {
     }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
-      for (const el of shelf.querySelectorAll('.shelf-dossier')) {
-        rows.push({ el, level: 1, set: shelf, key: 'archive:' + el.dataset.id, parent: null });
+      const trash = shelf.querySelector('.shelf-trash-toggle'), bin = shelf.querySelector('.archive-trash');
+      for (const [key, icon, prefix] of [['done', 'topics-done', 'done'], ['archived', 'archive', 'archive']]) {
+        const button = shelf.querySelector('.shelf-' + icon + '-toggle');
+        // A shelf without fold controls holds a single list of archived rows.
+        const panel = button ? shelf.querySelector('#' + button.getAttribute('aria-controls')) :
+          key === 'archived' && !shelf.querySelector('.archive-panel') ? shelf : null;
+        if (!panel || button?.hidden) continue;
+        if (button) rows.push({ el: button, level: 1, set: shelf, key, parent: null, expanded: !panel.hidden });
+        if (panel.hidden) continue;
+        for (const el of panel.querySelectorAll('.shelf-dossier')) {
+          rows.push({ el, level: 2, set: panel, key: prefix + ':' + el.dataset.id, parent: button });
+        }
+        const more = panel.querySelector(':scope > .archive-shelf-more');
+        if (more && !more.hidden) rows.push({ el: more, level: 2, set: panel, key: prefix + ':more', parent: button });
       }
-      const archiveMore = shelf.querySelector(':scope > .archive-shelf-more:not([hidden])');
-      if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
-      const trash = shelf.querySelector(':scope > .archive-trash');
-      if (trash) {
-        const summary = trash.querySelector(':scope > summary');
-        rows.push({ el: summary, level: 1, set: shelf, key: 'trash', parent: null, expanded: trash.open });
-        if (trash.open) {
-          for (const el of trash.querySelectorAll('.archive-trash-action:not(:disabled)')) {
-            rows.push({ el, level: 2, set: trash, key: 'trash:' + el.parentElement.dataset.id, parent: summary });
+      if (trash && !trash.hidden) {
+        rows.push({ el: trash, level: 1, set: shelf, key: 'trash', parent: null, expanded: !bin.hidden });
+        if (!bin.hidden) {
+          for (const el of bin.querySelectorAll('.archive-trash-action:not(:disabled)')) {
+            rows.push({ el, level: 2, set: bin, key: 'trash:' + el.parentElement.dataset.id, parent: trash });
           }
-          const more = trash.querySelector(':scope > .archive-shelf-more:not([hidden], :disabled)');
-          if (more) rows.push({ el: more, level: 2, set: trash, key: 'trash:more', parent: summary });
+          const more = bin.querySelector(':scope > .archive-shelf-more:not([hidden], :disabled)');
+          if (more) rows.push({ el: more, level: 2, set: bin, key: 'trash:more', parent: trash });
         }
       }
     }
@@ -693,6 +710,11 @@ export class ThingsRail {
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
+    if (row.key === 'done' || row.key === 'archived' || row.key === 'trash') {
+      if (action === 'right') return this.tree.stepIn(row, rows, each => each.el.click());
+      if ((action === 'open' && !row.expanded) || (action === 'fold' && row.expanded)) row.el.click();
+      if (action === 'open' || action === 'fold') return;
+    }
     if (action === 'right') { this.tree.stepIn(row, rows, each => { each.el.parentElement.open = true; }); return; }
     // ⌘Return: a new message in the page's place, the panel over the page put away first.
     if (action === 'write') { this.leave(); panes.write?.(null); return; }
@@ -737,27 +759,25 @@ export class ThingsRail {
   // The keys leave the rail (panes.mjs): open over the page, it closes first.
   leave() { this.close(false); }
   control() { return this.doc.getElementById('things-open'); }
-  knowledgeResourceExpansion() {
-    if (!this.knowledgeResources) return [];
-    return KNOWLEDGE_SECTIONS.map(([key]) => key)
-      .filter(key => this.sections.get(key).details.hasAttribute('data-resource-expanded'));
-  }
-  mountKnowledgeResources(host, status, expanded = []) {
+  knowledgeResourceExpansion() { return this.knowledgeShelf?.expanded; }
+  mountKnowledgeResources(knowledge, expanded = false, accessChanged) {
+    const { resources: host, resourceStatus: status } = knowledge;
     // A late Links update can repaint the last rail snapshot. The shelves
     // need their own read before they can show a whole Notebook count.
-    this.serial++;
+    this.retireReads();
     this.lastFound = null;
     // Knowledge ignores the Feed tag. A failed read must not reuse Links
     // from the other scope in either direction.
     if (this.handles?.pickedTag?.()) this.links.resetScope();
     this.knowledgeResources = host;
+    this.knowledgeAccessChanged = accessChanged;
     this.knowledgeResourceKeys = new AbortController();
     const signal = this.knowledgeResourceKeys.signal;
     this.dossierSelection.moveTo(host);
     const announcement = element(this.doc, 'span', { className: 'sr-only' });
     announcement.setAttribute('role', 'status');
     this.knowledgeSelectionTree = {
-      list: () => this.sectionRows(host).filter(({ el }) => el.getClientRects().length),
+      list: () => this.knowledgeShelf.selectionRows(),
       go: ({ el }) => { el.focus({ preventScroll: true }); revealSelection(el); },
       say: words => setWords(announcement, words),
     };
@@ -767,20 +787,7 @@ export class ThingsRail {
     host.addEventListener('keydown', event => {
       if (!this.tagShortcut(event)) this.dossierSelection.key(event);
     }, { capture: true, signal });
-    for (const [key, label] of KNOWLEDGE_SECTIONS) {
-      // The outcome owns a separately paged Notebook with its own write permission.
-      if (key === 'notebook' && this.handles?.topic?.kind === 'conversation') continue;
-      const part = this.sections.get(key);
-      part.name.firstChild.textContent = label;
-      part.summary.tabIndex = -1;
-      part.details.open = true;
-      part.details.hidden = true;
-      part.details.toggleAttribute('data-resource-expanded', expanded.includes(key));
-      part.drawn = null;
-      part.railSlot = this.doc.createComment(key);
-      part.details.replaceWith(part.railSlot);
-      host.append(part.details);
-    }
+    this.knowledgeShelf = knowledge.mountShelf(this, expanded);
     status.append(this.message, this.retry, announcement);
     this.stale = true;
     return this.reload('initial');
@@ -788,29 +795,22 @@ export class ThingsRail {
   unmountKnowledgeResources() {
     if (!this.knowledgeResources) return;
     this.knowledgeResourceKeys.abort();
+    this.knowledgeShelf.dispose();
+    this.knowledgeShelf = null;
     this.dossierSelection.moveTo(this.host);
     this.knowledgeSelectionTree = null;
     this.selectionBarOrigin.append(this.selectionBar);
     this.selectionBarOrigin = null;
     this.knowledgeResources = null;
+    this.knowledgeAccessChanged = null;
     this.imageMenus.reset();
     this.notebookMenus.reset();
     if (this.handles?.pickedTag?.()) this.links.resetScope();
     else this.links.close(false);
-    for (const [key] of KNOWLEDGE_SECTIONS) {
-      const part = this.sections.get(key);
-      if (!part.railSlot) continue;
-      // The same records need different rows and controls back in the rail.
-      part.drawn = null;
-      part.details.hidden = true;
-      part.railSlot.replaceWith(part.details);
-      part.railSlot = null;
-      part.name.firstChild.textContent = part.label;
-      part.summary.removeAttribute('tabindex');
-      delete part.details.dataset.resourceExpanded;
-    }
+    // A Feed read must repaint its own controls and rows after the shelf.
+    for (const part of this.sections.values()) part.drawn = null;
     this.host.append(this.message, this.retry);
-    this.serial++;
+    this.retireReads();
     this.lastFound = null;
     this.stale = true;
     if (!this.handles?.pickedTag?.()) for (const [key] of SECTIONS) this.sections.get(key).details.hidden = true;
@@ -819,6 +819,8 @@ export class ThingsRail {
   // A run starts: on a topic or a Conversation the rail shows, and the page's
   // header gets the button that opens it where it is not beside the page.
   begin(feed, route = null) {
+    this.host.querySelector('.person-tells')?.remove();
+    this.host.removeAttribute('data-person');
     this.notebookPage = null;
     this.unmountKnowledgeResources();
     this.close(false);
@@ -830,7 +832,7 @@ export class ThingsRail {
     this.notebookCreated?.clear(); this.newNotebookRows?.clear();
     this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE;
     this.filesWant = 24; this.filesFrom = null;
-    this.serial += 1;
+    this.retireReads();
     this.clear();
     if (!shown) { this.control()?.remove(); return; }
     const row = this.doc.querySelector('#main .eyebrow-row');
@@ -846,6 +848,13 @@ export class ThingsRail {
     }
   }
   ready(handles) {
+    if (handles.personPage) {
+      this.host.dataset.person = '';
+      this.host.hidden = false;
+      this.host.toggleAttribute('data-topic-dock', true);
+      this.host.append(handles.personPage.tells);
+      return;
+    }
     if (handles.route?.kind !== 'topic') { this.begin(false, handles.route); return; }
     if (!handles.topic) return;
     // Core sends media carrier changes only to human readers.
@@ -887,7 +896,7 @@ export class ThingsRail {
     const previous = this.resourceTagKey ?? null;
     this.resourceTagKey = tag?.key ?? null;
     if (reload && previous !== this.resourceTagKey) {
-      this.serial++;
+      this.retireReads();
       this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null;
       this.filesWant = 24; this.filesFrom = null;
       this.imageMenus?.reset(); this.imageReturn = null; this.links?.resetScope(); this.notebookMenus?.reset();
@@ -924,7 +933,7 @@ export class ThingsRail {
     const id = this.handles.topic?.id;
     if (this.handles.readable?.() === false) {
       if (id) this.kept.delete(id); else this.kept.clear();
-      this.serial += 1; this.clear();
+      this.retireReads(); this.clear();
     } else if (this.handles.openDossiers && this.sections.get('dossiers').details.hidden) {
       const dossiers = this.sections.get('dossiers');
       this.handles.openDossiers.mountRail(dossiers, this.folds.isOpen('dossiers'),
@@ -959,7 +968,7 @@ export class ThingsRail {
     if (id) this.kept.delete(id); else this.kept.clear();
     if (id && id !== this.topicId) return;
     this.keptKnowledgeFiles = null;
-    this.serial += 1;
+    this.retireReads();
     this.changed();
   }
   fileWorkspaceChanged(workspaceId) {
@@ -972,6 +981,7 @@ export class ThingsRail {
   // Nothing of the topic before stays on screen: every section goes,
   // with its words, until this one's read lands.
   clear() {
+    this.knowledgeShelf?.clear();
     this.tagChanged(false);
     this.dossierSelection?.clear(true);
     this.dossierSetMenu?.reset();
@@ -979,6 +989,7 @@ export class ThingsRail {
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
+    this.knowledgeAccessChanged?.();
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
     this.keptKnowledgeFiles = null;
@@ -988,29 +999,38 @@ export class ThingsRail {
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
+  retireReads() {
+    this.serial++;
+    // Clear notices and release a waiting load immediately on a scope change.
+    this.readScope?.abort();
+  }
   // Everything the sections show, read again, through the run that is up
   // (its reads still waiting when it goes are never sent). A read overtaken
   // by a newer one, or by a move, says nothing; one that fails keeps what was
   // shown and offers Try again.
   async load(openingTrigger = 'initial') {
+    const landing = swipeLanding(this.doc?.defaultView);
+    if (landing) await landing;
     const handles = this.handles;
     if (!handles) return true;
     const openingNotebook = this.openingNotebook;
     this.openingNotebook = null;
-    const serial = ++this.serial, workspace = handles.workspaceId, topicId = this.topicId;
+    this.retireReads();
+    const { signal } = this.readScope = new AbortController();
+    const serial = this.serial, workspace = handles.workspaceId, topicId = this.topicId;
     const current = () => serial === this.serial && handles === this.handles;
     // Give the visible rail a foreground turn, one read at a time per page.
     // Keep room for the feed and other clients, and skip reads overtaken by a move.
     let tail = Promise.resolve();
-    const view = (name, args) => {
+    const view = (name, args) => displayRead(handles.api, name, args, () => {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.readingVisible() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass, current, openingTrigger);
+        return handles.view(name, args, readClass, current, openingTrigger, signal);
       });
       tail = next.catch(() => {});
       return next;
-    };
+    }, { signal, whileBusy: current });
     this.stale = false;
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
@@ -1043,9 +1063,17 @@ export class ThingsRail {
         this.knowledgeResources && denied(found[0]?.error)) {
       this.kept.delete(topicId); this.clear(); return true;
     }
+    // A read already in progress at lift can also finish during the swipe.
+    // Clear revoked access immediately above, then hold ordinary paints.
+    const arriving = swipeLanding(this.doc?.defaultView);
+    if (arriving) {
+      await arriving;
+      if (!current() || !readable(topicId)) return true;
+    }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
     const images = found.flatMap(read => (read.value?.images ?? []).map(image => ({ ...image, place: read.value.place })));
-    this.paint({ topicId, tag, pipeline: pipe.value ?? (pipe.error ? undefined : null), notebook: notes.value === null ? null : notes.value?.items ?? (notes.error ? undefined : []),
+    this.paint({ topicId, tag, pipeline: pipe.value ?? (pipe.error ? undefined : null),
+      notebook: notes.value === null || denied(notes.error) ? null : notes.value?.items ?? (notes.error ? undefined : []),
       links: linksRead.value ?? (linksRead.error && denied(linksRead.error) ? null : undefined),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next ?? null,
       messages, images: found[0]?.error ? undefined : images,
@@ -1154,7 +1182,7 @@ export class ThingsRail {
         cursor === null && (!Number.isSafeInteger(count) || count < answer.items.length))
       throw Error('Could not confirm the Files page.');
     return { place, messages: [], images: answer.items, imagesNext: next,
-      filesCount: cursor === null ? { exact, count, label: exact ? String(count) : `${count}+` } : null };
+      filesCount: cursor === null ? knowledgeFileCount(count, exact) : null };
   }
   async readKnowledgeFileShelf(view, place, topicAccess, otherSections) {
     const serial = this.serial, kept = this.keptKnowledgeFiles;
@@ -1177,7 +1205,11 @@ export class ThingsRail {
       const accessError = (await topicAccess)?.error;
       if (denied(accessError)) throw accessError;
       if (!current()) throw Error('The Files read was superseded.');
-      const progress = this.knowledgeFilesProgress;
+      // Show all covers the whole exact result, including a restored or
+      // refreshed shelf. Keep this end boundary local to this read. A later
+      // approximate count must still use the bounded sparse search.
+      const progress = this.knowledgeShelf?.expanded && shelf.filesCount.exact
+        ? { through: null, advance: false } : this.knowledgeFilesProgress;
       const needsMore = cursor => cursor !== null && progress && (progress.advance
         ? !olderFileCursor(cursor, progress.through)
         : olderFileCursor(progress.through, cursor));
@@ -1185,7 +1217,11 @@ export class ThingsRail {
       const images = [...shelf.images];
       const ids = new Set(images.map(image => image.attachment.id));
       let { imagesNext, filesCount } = shelf;
-      while (needsMore(imagesNext)) {
+      // Replaying a saved boundary must not extend it. Only a new search
+      // or an explicit request for more can look past an empty window.
+      let emptyWindows = !progress && !images.length ? 1 : 0;
+      while (imagesNext !== null && (needsMore(imagesNext) || emptyWindows > 0 && emptyWindows < EMPTY_FILE_WINDOWS)) {
+        if (!current()) throw Error('The Files read was superseded.');
         const read = () => this.readKnowledgeFiles(view, place, imagesNext);
         const page = await read().catch(error => {
           if (!current() || readFailure(error).kind !== 'retry') throw error;
@@ -1198,6 +1234,8 @@ export class ThingsRail {
           images.push(image);
         }
         imagesNext = page.imagesNext;
+        emptyWindows = !page.images.length && (!progress || progress.advance) && !needsMore(imagesNext)
+          ? emptyWindows + 1 : 0;
       }
       if (!current()) throw Error('The Files read was superseded.');
       if (progress && !progress.advance && olderFileCursor(imagesNext, progress.through)) {
@@ -1216,7 +1254,7 @@ export class ThingsRail {
       if (!filesCount.exact) {
         const exact = imagesNext === null;
         const count = exact ? images.length : Math.max(filesCount.count, images.length);
-        filesCount = { exact, count, label: exact ? String(count) : `${count}+` };
+        filesCount = knowledgeFileCount(count, exact);
       }
       if (progress?.advance && this.knowledgeFilesProgress === progress)
         this.knowledgeFilesProgress = { through: imagesNext, advance: false };
@@ -1238,14 +1276,9 @@ export class ThingsRail {
     } finally {
       button.disabled = false;
     }
-    if (hadFocus && this.doc.activeElement === this.doc.body && this.knowledgeResources === host &&
-        this.handles === handles && handles.readable?.() !== false) {
-      const part = this.sections.get('images');
-      const expanded = part.details.hasAttribute('data-resource-expanded');
-      const target = !expanded ? null : button.isConnected ? button :
-        part.body.querySelectorAll('[data-rail-image], [data-rail-file]')[imageCount] ??
-        part.body.querySelector('.knowledge-files-next');
-      (target ?? part.body.querySelector('.knowledge-resource-more') ?? part.summary)?.focus({ preventScroll: true });
+    if (hadFocus && this.knowledgeResources === host && this.handles === handles && handles.readable?.() !== false &&
+        (this.doc.activeElement === this.doc.body || this.doc.activeElement === button && button.hidden)) {
+      this.knowledgeShelf.focusAfterFiles(imageCount);
     }
   }
   // The Notebook's pages from its first, as many as the person has asked for
@@ -1305,6 +1338,7 @@ export class ThingsRail {
 
   setNotebookPage(id) {
     this.notebookPage = id;
+    this.knowledgeShelf?.currentPage(id);
     for (const link of this.sections.get('notebook').body.querySelectorAll('a.row[data-page-id]')) {
       if (link.dataset.pageId === id) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
@@ -1364,21 +1398,27 @@ export class ThingsRail {
       ...row, title: row.topic_title ?? row.title, message: row, shared: row,
     }));
     const { previews, prs } = fromTopic ? {
-      previews: fromTopic.filter(row => row.kind !== 'PR'),
-      prs: found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+      previews: this.knowledgeResources ? fromTopic : fromTopic.filter(row => row.kind !== 'PR'),
+      prs: this.knowledgeResources || found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
     } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
     if (found.notebook !== undefined) for (const creator of this.creators.values()) creator.setAvailable(found.notebook !== null && found.notebookMayWrite);
+    if (this.knowledgeShelf) {
+      const focus = this.links.focusKey();
+      const links = this.links.section(previews, found.links);
+      this.knowledgeShelf.update(found, links?.rows ?? []);
+      this.knowledgeAccessChanged?.();
+      this.links.restoreFocus(focus);
+      return;
+    }
     const shown = {
       pipeline: found.pipeline === undefined ? undefined : this.pipelineSection(items, found, nowMs),
       waiting: items ? this.waitingSection(waitingFor({ reader, now: items.now, next: items.next, topic: found.topicId }), nowMs) : null,
-      notebook: found.notebook === undefined ? undefined : this.notebookSection(this.knowledgeResources && found.notebook
-        ? [...found.notebook].sort((a, b) => (b.seq ?? Number.MAX_SAFE_INTEGER) - (a.seq ?? Number.MAX_SAFE_INTEGER))
-        : found.notebook, found),
+      notebook: found.notebook === undefined ? undefined : this.notebookSection(found.notebook, found),
       previews: this.links ? this.links.section(found.tag ? [] : previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
-      images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext, found.filesCount),
+      images: found.images === undefined ? undefined : this.imageSection(found.images, reader, found.imagesNext),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
     const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
@@ -1397,13 +1437,6 @@ export class ThingsRail {
         section = { sum: '0', key: 'tag-empty:' + found.tag.key,
           node: () => element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };
       }
-      const resource = this.knowledgeResources?.contains(part.details);
-      if (resource && !section && section !== undefined && (key !== 'notebook' || found.notebook !== null) &&
-          (key !== 'previews' || found.links !== null)) {
-        const empty = { notebook: 'No pages yet', images: 'No files yet', previews: 'No links yet' };
-        section = { sum: '0', key: 'empty-knowledge:' + key,
-          node: () => element(this.doc, 'p', { className: 'things-quiet', textContent: empty[key] }) };
-      }
       if (section === undefined) {
         any ||= !part.details.hidden && part.drawn !== 'note-none';
         continue;
@@ -1418,13 +1451,12 @@ export class ThingsRail {
       }
       // An empty Notebook kept for its pencil is not something the place refers to.
       if (section.key !== 'note-none') any = true;
-      setWords(part.sum, resource ? key === 'images' ? found.filesCount?.label ?? '' : section.sum || '0' : section.sum);
+      setWords(part.sum, section.sum);
       if (part.drawn !== section.key) {
         part.drawn = section.key;
         part.body.replaceChildren(section.node());
-        if (resource) this.paintResourceMore(key, part, found);
       }
-      if (appears) part.details.open = resource || Boolean(found.tag) || this.folds.isOpen(key);
+      if (appears) part.details.open = Boolean(found.tag) || this.folds.isOpen(key);
     }
     // More pages and More topics, pressed with the focus on them, hand the focus to the first row they brought once they have gone.
     const brought = this.notebookFrom === null ? null : this.sections.get('notebook').body.querySelectorAll('.things-list a.row')[this.notebookFrom];
@@ -1452,31 +1484,6 @@ export class ThingsRail {
     if (this.knowledgeSelectionTree) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
     if (this.nothing.hidden !== any) this.nothing.hidden = any;
     setWords(this.nothing, 'This topic refers to nothing yet.');
-  }
-  paintResourceMore(key, part, found) {
-    const filesCount = key === 'images' ? found.filesCount : null;
-    const list = part.body.querySelector('.things-list, .things-thumbs');
-    if (!list || list.childElementCount <= 3 && !(filesCount && found.imagesNext !== null)) {
-      delete part.details.dataset.resourceExpanded;
-      return;
-    }
-    const more = element(this.doc, 'button', { type: 'button', className: 'things-more knowledge-resource-more' });
-    const label = filesCount && !filesCount.exact ? 'All files ›' : `All ${part.sum.textContent} ›`;
-    list.id = part.body.id + '-rows';
-    more.setAttribute('aria-controls', list.id);
-    const paint = () => {
-      const expanded = part.details.hasAttribute('data-resource-expanded');
-      more.textContent = expanded ? 'Show fewer' : label;
-      more.setAttribute('aria-expanded', String(expanded));
-    };
-    more.onclick = () => {
-      if (part.details.toggleAttribute('data-resource-expanded') && filesCount && !this.knowledgeFilesProgress)
-        this.knowledgeFilesProgress = { through: found.imagesNext, advance: false };
-      paint();
-      if (this.dossierSelection.ids.size) this.dossierSelection.sync(this.knowledgeSelectionTree.list());
-    };
-    paint();
-    part.body.append(more);
   }
   pipelineRows({ now, next, builds }, saved = []) {
     const titles = new Map((now.items ?? []).map(item => [item.number, item.title]));
@@ -1558,8 +1565,6 @@ export class ThingsRail {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
         const name = this.notebookName(item);
         const link = this.placeLink({ ...scope, page: item.id }, name);
-        const title = this.knowledgeResources ? element(doc, 'span', { className: 'knowledge-page-title' }, name) : link;
-        if (title !== link) link.replaceChildren(glyph('knowledge', doc, 14), title);
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
         if (this.newNotebookRows?.delete(item.id)) {
           link.classList.add('notebook-row-new');
@@ -1567,7 +1572,7 @@ export class ThingsRail {
         }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
-        paintChanged(title, item);
+        paintChanged(link, item);
         const words = openingWords(item.body, name);
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
         if (Array.isArray(item.tags)) {
@@ -1625,11 +1630,10 @@ export class ThingsRail {
     };
     return link;
   }
-  imageSection(images, reader, next = null, filesCount = null) {
+  imageSection(images, reader, next = null) {
     const doc = this.doc, handles = this.handles, { api, bootstrap, inTurn } = handles;
-    if (!images.length && (!filesCount || next === null)) return this.files?.available()
-      ? { sum: '', key: filesCount ? 'files-none-knowledge' : 'files-none',
-        node: () => element(doc, 'p', { className: 'things-quiet', textContent: filesCount ? 'No files yet' : 'No files yet.' }) }
+    if (!images.length) return this.files?.available()
+      ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
     const markFile = (link, image) => {
       if (bootstrap.actor_kind !== 'human') return link;
@@ -1645,7 +1649,7 @@ export class ThingsRail {
         const name = attachment.name;
         const link = paintFileTile(doc, element(doc, 'a', {
           href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
-        }), { name, kind: this.knowledgeResources ? '' : 'PDF', words: this.knowledgeResources ? name : name.replace(/\.pdf$/i, '') });
+        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, '') });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1667,7 +1671,7 @@ export class ThingsRail {
         const link = paintFileTile(doc, element(doc, 'a', {
           href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
         }),
-          { name, kind: this.knowledgeResources ? '' : 'FILE' });
+          { name, kind: 'FILE' });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1681,26 +1685,18 @@ export class ThingsRail {
       link.className = 'thumb'; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
       markFile(link, image);
-      bindImageTile(link, image);
+      bindImageTile(link, { ...image, pictures: [], files: false });
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
         undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });
-      if (this.knowledgeResources) link.append(element(doc, 'span', {
-        className: 'file-name', textContent: attachment.name ?? 'Image',
-      }));
       return link;
     }));
-    const key = JSON.stringify(['img', next, filesCount, images.map(image =>
+    const key = JSON.stringify(['img', next, images.map(image =>
       [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags ?? image.file_tag_labels])]);
     return { sum: `${images.length}${next === null ? '' : '+'}`, key, node: () => {
       const tiles = grid();
       if (next === null) return tiles;
       const more = element(doc, 'button', { type: 'button', className: 'things-more', textContent: 'Show more files' });
-      if (filesCount) {
-        more.classList.add('knowledge-files-next');
-        more.onclick = () => this.moreKnowledgeFiles(more, next, images.length);
-        return element(doc, 'div', {}, tiles, more);
-      }
       more.onclick = () => {
         this.filesWant = images.length + 24;
         this.filesFrom = this.doc.activeElement === more ? images.length : null;

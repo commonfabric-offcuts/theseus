@@ -10,7 +10,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, recordAnswerForWaitCount,
+import { ANSWER_UNCONFIRMED, answerWriting, answerFeedback, startAnswerFeedback, finishAnswerFeedback, recordAnswerForWaitCount,
   watchAnswerFeedback, answerRefusal, paintAnswerMark, paintAnswerStatus } from './answer-feedback.mjs';
 import { samePin } from './upload-state.mjs';
 
@@ -56,11 +56,19 @@ export const answerOf = (item, viewer) => reactionsOf(item).answers.find(answer 
 const reactionName = (reaction, nameOf) => reaction.actor_name ? actorName({ id: reaction.actor_id, name: reaction.actor_name }) : nameOf(reaction.actor_id);
 const thumbNames = (thumbs, viewer, nameOf) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : reactionName(thumb, nameOf));
 
-function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId } = {}) {
+export const dmReactionNumber = (doc, count) => node(doc, 'span', ' ' + count, 'dm-reaction-number');
+
+function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId, direct = false } = {}) {
   const mine = mayThumb(item, viewer) && thumbs.some(thumb => thumb.actor_id === viewer);
   const chip = node(doc, mine && repeat ? 'button' : 'span', undefined, 'reaction-count reaction-stale');
-  chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'), doc.createTextNode(' ' + thumbs.length));
+  chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'));
+  if (!direct) chip.append(doc.createTextNode(' ' + thumbs.length));
+  else if (thumbs.length > 1) chip.append(dmReactionNumber(doc, thumbs.length));
   chip.setAttribute('aria-label', 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer, nameOf).join(', '));
+  if (direct) {
+    chip.title = chip.getAttribute('aria-label');
+    chip.classList.toggle('mine', mine);
+  }
   if (mine) {
     chip.setAttribute('aria-pressed', 'false');
     if (repeat) {
@@ -86,16 +94,17 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, currentOnly = false, nameOf = nameForId } = {}) {
   const value = reactionsOf(item), goAhead = !thumbsOnly && !currentOnly && item.go_ahead === true;
   const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
+  const direct = card.classList.contains('dm-bubble');
+  const key = JSON.stringify([value.version, item.edited_ms, direct, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const strip = line?.querySelector(':scope > .message-emoji') ?? null;
-  const reply = line?.querySelector(':scope > .message-card-reply') ?? null;
+  const reply = line?.querySelector(':scope > .message-reply-slot') ?? line?.querySelector(':scope > .message-card-reply');
   const tools = line?.querySelector(':scope > .message-card-tools') ?? null;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
   const first = allowed && !item.removal && !current.length && !earlier.length;
   const empty = !first && !current.length && !earlier.length && !goAhead && pending === null;
-  if (empty && !strip && !tools) { line?.remove(); return; }
+  if (empty && !strip && !tools && !reply) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
   const active = doc.activeElement;
   const react = active?.dataset?.react;
@@ -103,16 +112,23 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key;
   for (const child of [...line.children]) if (child !== strip && child !== tools && child !== reply) child.remove();
-  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip ?? tools ?? reply); };
+  const before = line.children[0] ?? null;
+  const append = (...parts) => { for (const part of parts) line.insertBefore(part, before); };
   let count;
   if (current.length || first) {
     const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);
     count = node(doc, allowed ? 'button' : 'span', current.length ? '👍 ' : undefined, current.length ? 'reaction-count' : 'reaction-first');
     count.dataset.thumbChip = '';
     if (current.length) {
-      count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
       count.dataset.thumbNames = names;
-      if (current.length < 3) {
+      if (direct) {
+        count.textContent = '👍';
+        if (current.length > 1) count.append(dmReactionNumber(doc, current.length));
+        count.title = '👍 ' + names;
+      } else {
+        count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
+      }
+      if (!direct && current.length < 3) {
         count.dataset.thumbFew = '';
         count.querySelector('.reaction-who').textContent = current.map(t => t.actor_id === viewer ? 'You' : reactionName(t, nameOf)).join(', ');
       }
@@ -133,7 +149,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     count.classList.toggle('mine', mine);
     append(count);
   }
-  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf }) : null;
+  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf, direct }) : null;
   if (earlierChip) append(earlierChip);
   if (goAhead) append(...answerParts(doc, item, viewer, kind, { nameOf }));
   if (pending !== null) {
@@ -292,6 +308,7 @@ export class Reactions {
   constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, resolved = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
     Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
+    this.emojiPending = new Map();
   }
   async read(id, timing) {
     const landed = this.reading(id);
@@ -348,24 +365,73 @@ export class Reactions {
     if (on && earlierThumbs(item).some(thumb => thumb.actor_id === this.viewer)) expected.message_revision = revisionOf(item);
     return this.send('message.thumb', item, { thumbed: on }, expected, said, timing);
   }
-  react(item, emoji, reacted) {
+  emojiFeedback(item) {
+    const pending = this.emojiPending.get(item.id);
+    if (!pending) return [];
+    const revisions = reactionsOf(item).emoji_revisions ?? {};
+    for (const [key, change] of pending) {
+      if (!samePin(change.authority, this.authority()) || change.revision !== null && revisions[change.emoji] >= change.revision) {
+        pending.delete(key);
+      }
+    }
+    if (!pending.size) this.emojiPending.delete(item.id);
+    return [...pending.values()];
+  }
+  async react(item, emoji, reacted) {
     if (emoji === '👍') return this.thumb(item, reacted);
+    if (this.busy.has(item.id) || !this.current()) return null;
     const revisions = reactionsOf(item).emoji_revisions ?? {};
     const key = emoji.replaceAll('\ufe0f', '');
     const canonical = Object.keys(revisions).find(known => known.replaceAll('\ufe0f', '') === key);
-    return this.send('message.react', item, { emoji, reacted }, { emoji_revision: canonical ? revisions[canonical] : 0 });
+    const authority = this.authority();
+    const stillHere = () => this.current() && samePin(authority, this.authority());
+    if (!stillHere()) return null;
+    this.emojiFeedback(item);
+    const pending = this.emojiPending.get(item.id) ?? new Map();
+    const prior = pending.get(key);
+    const change = { emoji: canonical ?? emoji, reacted, authority, revision: null, slow: false };
+    this.emojiPending.set(item.id, pending);
+    pending.set(key, change);
+    this.changed(item.id);
+    const timer = setTimeout(() => {
+      if (!stillHere()) return;
+      change.slow = true;
+      this.changed(item.id);
+    }, 1000);
+    try {
+      const expected = Math.max(revisions[canonical] ?? 0, prior?.revision ?? 0);
+      const receipt = await this.send('message.react', item, { emoji, reacted }, { emoji_revision: expected });
+      if (receipt?.recorded && receipt.status === 'committed' && receipt.result?.message_id === item.id &&
+          receipt.result?.reacted === reacted && integer(receipt.result.emoji_revision)) {
+        change.emoji = receipt.result.emoji;
+        change.revision = receipt.result.emoji_revision;
+      }
+      return receipt;
+    } finally {
+      clearTimeout(timer);
+      change.slow = false;
+      // A committed chip stays in place until a view includes its revision,
+      // including when the immediate confirmation read was interrupted.
+      if (!stillHere()) pending.delete(key);
+      else if (change.revision === null) {
+        if (prior) pending.set(key, prior);
+        else pending.delete(key);
+      }
+      if (!pending.size && this.emojiPending.get(item.id) === pending) this.emojiPending.delete(item.id);
+      if (stillHere()) this.changed(item.id);
+    }
   }
   async suggestions() {
     const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
     return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
   }
-  answer(item, answer, said = null, authorize = null, origin = null) {
+  answer(item, answer, said = null, authorize = null, origin = null, writing = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
     const expected = { answer_revision: reactionsOf(item).answer_revision, message_revision: revisionOf(item) };
-    if (!this.doc?.defaultView) return this.send('message.answer', item, { answer }, expected, said);
-    return this.answerWithFeedback(item, answer, expected, authorize, origin);
+    if (!writing && !this.doc?.defaultView) return this.send('message.answer', item, { answer }, expected, said);
+    return this.answerWithFeedback(item, answer, expected, authorize, origin, writing);
   }
-  async answerWithFeedback(item, answer, expected, authorize, origin) {
+  async answerWithFeedback(item, answer, expected, authorize, origin, writing) {
     const prior = answerFeedback(this.doc, item.id, this.viewer, expected.message_revision);
     const { authority_id, authority_epoch } = this.authority();
     const authority = { authority_id, authority_epoch };
@@ -381,8 +447,10 @@ export class Reactions {
     if (uncertain && prior.selection !== answer) return null;
     const request = uncertain ? prior.request : {
       v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.answer',
-      target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer },
+      target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer, ...writing?.args },
     };
+    if (!uncertain && writing) answerWriting.set(request, writing);
+    const note = answerWriting.get(request);
     this.busy.add(item.id);
     const feedback = startAnswerFeedback(this.doc, item.id, this.viewer, expected.message_revision, answer, undefined, origin);
     feedback.request = request;
@@ -392,6 +460,7 @@ export class Reactions {
           if (current()) {
             const refusal = answerRefusal(error);
             feedback.canRetry = refusal.canRetry;
+            note?.refused(refusal.words);
             finishAnswerFeedback(feedback, 'refused', null, refusal.words);
           } else finishAnswerFeedback(feedback, 'clear');
           return null;
@@ -402,6 +471,16 @@ export class Reactions {
       try { receipt = await this.api.command(request); }
       catch (failure) { error = failure; receipt = attemptOf(failure)?.details; }
       if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      // A matching answer value may come from a different press. Only
+      // the receipt for this operation proves that this note was posted.
+      if (note && (!receipt?.operation_id || uncertain && !receipt.recorded)) {
+        try {
+          const saved = await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
+          if (saved?.instance_id === request.instance_id && saved.operation_id === request.operation_id &&
+              saved.kind === request.kind && saved.recorded === true) receipt = saved;
+        } catch { /* Retain the same request and draft if the read is uncertain. */ }
+        if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      }
       const exact = receipt?.instance_id === request.instance_id && receipt.operation_id === request.operation_id &&
         receipt.kind === request.kind;
       const result = exact && receipt.recorded === true && receipt.status === 'committed' ? receipt.result : null;
@@ -411,7 +490,7 @@ export class Reactions {
           const known = answerOf(value, this.viewer) === answer;
           const revision = value.reactions.answer_revision;
           const ownsFeedback = () => answerFeedback(this.doc, item.id, this.viewer, expected.message_revision) === feedback;
-          const confirmedByRead = ownsFeedback() && known && feedback.phase === 'uncertain' &&
+          const confirmedByRead = !note && ownsFeedback() && known && feedback.phase === 'uncertain' &&
             revision > request.expected.answer_revision;
           if (confirmedByRead) {
             feedback.answerRevision = revision;
@@ -429,7 +508,8 @@ export class Reactions {
         }, () => { /* Freshness retries an unavailable read. */ });
       };
       if (result?.message_id === item.id && result.answer === answer &&
-          integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || result.changed === false)) {
+          integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || !note && result.changed === false)) {
+        if (note) await note.committed();
         feedback.answerRevision = result.answer_revision;
         recordAnswerForWaitCount(feedback, result.reply_id, result.reply_commit_seq);
         finishAnswerFeedback(feedback, 'saved', result.reply_id);
@@ -444,10 +524,12 @@ export class Reactions {
       const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
       if (refused && receipt.recorded === true ||
           !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
-        const refusal = answerRefusal(receipt?.error, missed?.kind);
+        const refusal = answerRefusal(receipt?.error, missed?.kind, note);
         feedback.canRetry = refusal.canRetry;
+        note?.refused(refusal.words);
         finishAnswerFeedback(feedback, 'refused', null, refusal.words);
       } else {
+        note?.refused(ANSWER_UNCONFIRMED);
         finishAnswerFeedback(feedback, 'uncertain', null, ANSWER_UNCONFIRMED);
       }
       reconcile();

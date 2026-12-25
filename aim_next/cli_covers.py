@@ -7,13 +7,16 @@ from __future__ import annotations
 revision read now, and prints the cover as Core recorded it. Done is never an option: the outcome's owner gives it, by
 a 👍 on the payload's message or by their own reply to it, which the writer names with --done-by; Core refuses a
 --done-by that is not the owner's reply to that message. Times are absolute local times.
+`cover --parts` reads the visual parts registry from Core.
 """
 
+import json
 import shlex
 import time
 
 from .contract import StoreError
-from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words, write_cover_steps
+from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words
+from .cover_runs import RETRY_MS
 from .cover_values import COVER_NATURES, COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
@@ -56,8 +59,21 @@ def register(verb):
     day_cover.add_argument("--expected", type=int)
     day_cover.add_argument("--operation")
 
+    run = verb("action.run")
+    result = verb("action.result")
+    for command in (run, result):
+        command.add_argument("root")
+        command.add_argument("action_id")
+        command.add_argument("--operation")
+    run.add_argument("--expected", type=int, required=True)
+    result.add_argument("run_message_id")
+    result.add_argument("reply_message_id")
+    result.add_argument("outcome", choices=("done", "failed"))
+
     cover = verb("cover")
-    cover.add_argument("message")
+    choice = cover.add_mutually_exclusive_group(required=True)
+    choice.add_argument("message", nargs="?")
+    choice.add_argument("--parts", action="store_true", help="List the visual parts and examples from Core")
     cover.add_argument("--expected", type=int)
     cover.add_argument("--refresh", action="store_true")
     cover.add_argument("--operation")
@@ -78,8 +94,15 @@ def register(verb):
     cover.add_argument("--waits", action="append", default=[])
     cover.add_argument("--default", dest="defaults", action="append", default=[])
     cover.add_argument("--no-waits", dest="no_waits", action="store_true")
+    actions = cover.add_mutually_exclusive_group()
+    actions.add_argument("--actions", metavar="FILE", help="Replace cover actions with a JSON array of up to four definitions")
+    actions.add_argument("--no-actions", action="store_true", help="Clear all cover actions")
+    hero = cover.add_mutually_exclusive_group()
+    hero.add_argument("--hero-from", metavar="MESSAGE", help="Choose the first picture on this dossier message")
+    hero.add_argument("--no-hero", action="store_true", help="Clear the cover picture")
     # What the dossier produced, the message that delivered it, and its link and kind.
-    cover.add_argument("--payload")
+    # Keep the payload abbreviations that were available before --parts.
+    cover.add_argument("--payload", "--p", "--pa")
     cover.add_argument("--from", dest="payload_from")
     cover.add_argument("--link")
     cover.add_argument("--kind", choices=PAYLOAD_KINDS)
@@ -135,6 +158,22 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         if wait.get('reason'):
             details.append(wait['reason'])
         lines.append("  waits on %s: %s (%s)" % (wait.get('actor_id', owner), wait['text'], '; '.join(details)))
+    for action in cover.get("actions", ()):
+        lines.append("  action %s (%s): %s" % (action["id"], action["owner"], action["text"]))
+        if action.get("risky"):
+            lines.append("    warning: " + action["risky"])
+        if active := action.get("open"):
+            status = "Running" if int(time.time() * 1000) - active["at_ms"] < RETRY_MS else "No result yet, can retry"
+            lines.append("    %s · %s at %s · %s" % (status, active["by"], _at(active["at_ms"]), active["run_message_id"]))
+        for result in action.get("runs", ()):
+            if result["outcome"] in ("skipped", "no_result"):
+                reason = result.get("reason", "no reply within an hour")
+                lines.append("    %s at %s · %s" % (result["outcome"], _at(result["at_ms"]), reason))
+                continue
+            lines.append("    %s at %s · run %s · reply %s" %
+                         (result["outcome"], _at(result["at_ms"]), result["run_message_id"], result["reply_message_id"]))
+    if hero := cover.get("hero"):
+        lines.append("  hero: %s  [%s]" % (hero["image"]["name"], hero["message_id"]))
     payload = cover["payload"]
     if payload:
         lines.append("  payload%s: %s  [%s #%s]%s" % (" (%s)" % payload["kind"] if payload.get("kind") else "", payload["text"],
@@ -149,6 +188,20 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
 
 
 class CoverVerbs:
+    def do_action_run(self):
+        options = self.options
+        result = self.command("action.run", {"message_id": options.root}, {"action_id": options.action_id},
+                              {"cover_revision": options.expected}, operation=self.operation_of())
+        self.out.plain("Running %s · run %s · cover revision %d" %
+                       (result["action_id"], result["run_message_id"], result["cover_revision"]))
+
+    def do_action_result(self):
+        options = self.options
+        args = {key: getattr(options, key) for key in ("action_id", "run_message_id", "reply_message_id", "outcome")}
+        result = self.command("action.result", {"message_id": options.root}, args, operation=self.operation_of())
+        self.out.plain("Recorded %s · run %s · reply %s · cover revision %d" %
+                       (result["outcome"], result["run_message_id"], result["reply_message_id"], result["cover_revision"]))
+
     def do_cover_trial(self):
         options = self.options
         target = {"workspace_id": options.outcome, "actor_id": options.agent}
@@ -185,9 +238,14 @@ class CoverVerbs:
         status = any(line.lstrip().lower().startswith(("status:", "progress:", "progress update"))
                      or ("|" in line and "where it stands" in line.lower()) for line in body.splitlines())
         if status or next_words is None or (written and written < sending_at):
-            command = shlex.join(("aim-next", "cover", found["root_id"], "--expected",
-                                  str(found["cover_revision"]), "--now", "Current step", "--next", "Next step"))
-            self.out.plain("If these words change what is next, update the cover with " + command)
+            command = ["aim-next", "cover", found["root_id"], "--expected", str(found["cover_revision"]),
+                       "--now", "Current step", "--next", "Next step"]
+            if found["cover_revision"] == 0 or not (cover.get("stands") or "").strip():
+                command.extend(["--stands", "One plain-English sentence on where this stands"])
+            if found["cover_revision"] == 0 and not found.get("nature"):
+                self.out.plain("Choose the card kind for the first write. Tracking is an example.")
+                command.extend(["--nature", "Tracking"])
+            self.out.plain("If these words change what is next, update the cover with " + shlex.join(command))
 
     def birth_hint(self, found):
         hint = found.get("birth_it")
@@ -245,6 +303,18 @@ class CoverVerbs:
             args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
+        if options.actions is not None:
+            raw = self.read_file(options.actions, 65537)
+            if len(raw) > 65536:
+                self.refuse("INVALID_ARGUMENT", "The actions file must be at most 64 KiB")
+            try:
+                args["actions"] = json.loads(raw)
+            except (ValueError, RecursionError):
+                self.refuse("INVALID_ARGUMENT", "The actions file must contain a JSON array")
+        elif options.no_actions:
+            args["actions"] = []
+        if options.hero_from is not None or options.no_hero:
+            args["hero_from"] = options.hero_from
         if options.stands is not None:
             args["stands"] = options.stands
         sections = {key: getattr(options, key) for key in COVER_SECTIONS if getattr(options, key) is not None}
@@ -288,17 +358,22 @@ class CoverVerbs:
         self.out.plain(f"{root} (revision {selection['revision']})")
 
     def do_cover(self):
+        options = self.options
         args = self.cover_args()
-        found = self.view("dossier_cover", {"message_id": self.options.message})
-        now, next_step = self.options.now, self.options.next_step
+        now, next_step = options.now, options.next_step
         if now is not None or next_step is not None:
-            sections = args.setdefault("sections", {})
-            current = next((row["text"] for row in (found["cover"] or {}).get("sections", ())
-                            if row["key"] == "how"), "")
-            try:
-                sections["how"] = write_cover_steps(sections.get("how", current), now, next_step)
-            except ValueError as error:
-                self.refuse("INVALID_ARGUMENT", str(error))
+            args["steps"] = {key: words for key, words in (("now", now), ("next", next_step)) if words is not None}
+        if options.parts:
+            values = (options.expected, options.operation, options.release_chart, options.release_chart_since,
+                      options.payload_from, options.link, options.done_by)
+            if args or options.refresh or options.release_chart_on_change or any(value is not None for value in values):
+                self.refuse("INVALID_ARGUMENT", "--parts lists the registry on its own")
+            for part in self.view("visual_parts", {})["parts"]:
+                self.out.plain(part["title"])
+                self.out.plain("  " + part["when_to_use"])
+                self.out.plain("  " + part["example"])
+            return
+        found = self.view("dossier_cover", {"message_id": options.message})
         if self.options.release_chart_on_change and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.release_chart_since is not None and not self.options.release_chart:
@@ -365,7 +440,12 @@ class CoverVerbs:
         if not self.out.as_json:
             for line in cover_echo(cover, self.actor):
                 self.out.plain(line)
-            supplied = args.get("sections", {})
+            if result["changed"] and cover and not (cover.get("stands") or "").strip():
+                self.out.plain("  Tip · Add --stands 'One plain-English sentence for people' "
+                               "to give readers a clear cover headline.")
+            supplied = set(args.get("sections", {}))
+            if "steps" in args:
+                supplied.add("how")
             untouched = [section["key"].title() for section in (cover or {}).get("sections", ())
                          if section["key"] not in supplied]
             if untouched:

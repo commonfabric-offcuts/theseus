@@ -24,18 +24,39 @@ HOME_MEMBERSHIP = """
     FROM knowledge_wiki_pages member INDEXED BY knowledge_wiki_contents
     CROSS JOIN knowledge_pages p ON p.id=member.page_id
     {picture_join}
-    WHERE member.wiki_id=? AND member.position=0 AND p.workspace_id=?
+    WHERE member.wiki_id={wiki} AND member.position=0 AND p.workspace_id={workspace}
       AND p.kind='home' AND p.state='current'
     ORDER BY member.page_id LIMIT 1
 """
-HOME_PAGE = "SELECT p.id " + HOME_MEMBERSHIP.format(picture_join="")
+HOME_PAGE = "SELECT p.id " + HOME_MEMBERSHIP.format(wiki="?", workspace="?", picture_join="")
 HOME_PAGE_WITH_PICTURE = (
     "SELECT p.id,p.workspace_id,p.state,picture.config AS picture_config "
-    + HOME_MEMBERSHIP.format(picture_join="""
+    + HOME_MEMBERSHIP.format(wiki="?", workspace="?", picture_join="""
         LEFT JOIN knowledge_page_views picture
           ON picture.page_id=p.id AND picture.section='' AND picture.kind='picture'
     """)
 )
+
+# Count before pagination. Multiple current answers still fill just one slot.
+QUESTION_COUNTS = """
+    SELECT count(*) FILTER (WHERE EXISTS (
+        SELECT 1 FROM knowledge_links link INDEXED BY knowledge_link_target
+        CROSS JOIN knowledge_facts answer ON answer.id=link.fact_id
+        WHERE link.target_kind='fact' AND link.target_id=q.id AND link.rel='answers'
+          AND answer.workspace_id=w.workspace_id AND answer.kind<>'question' AND answer.state='current'
+    )), count(*)
+    FROM knowledge_wikis w
+    CROSS JOIN knowledge_facts q INDEXED BY knowledge_page_facts
+    WHERE w.id=:wiki AND w.mode='learns' AND w.state='current'
+      AND q.about=(SELECT p.id """ + HOME_MEMBERSHIP.format(wiki="w.id", workspace="w.workspace_id", picture_join="") + """)
+      AND q.state='current' AND q.section=:section AND q.workspace_id=w.workspace_id AND q.kind='question'
+"""
+
+
+def wiki_question_counts(db, wiki_id):
+    answered, total = db.execute(QUESTION_COUNTS, {"wiki": wiki_id, "section": QUESTION_SECTION}).fetchone()
+    return {"answered": answered, "total": total}
+
 
 QUESTION_WIKIS = """
     SELECT wiki.* FROM knowledge_pages p
@@ -422,10 +443,10 @@ class ResearchWikis:
             row = db.execute(WIKI_DIGEST, dict(params, researcher=researcher_id, topic=wiki["topic_id"])).fetchone()
             if row is not None:
                 digest = dict(row)
-        schedule = json.loads(wiki["cadence_schedule"] or "{}")
         return {"keeper_id": keeper_id, "cadence": wiki_cadence.effective_cadence(wiki),
                 "approve_first": bool(wiki["approve_first"]), "last_run_ms": wiki["last_run_ms"],
-                "next_due_ms": schedule.get("next_due_ms"), "paused_ms": schedule.get("paused_ms"),
+                **wiki_cadence.projection(wiki),
+                "question_counts": wiki_question_counts(db, wiki["id"]),
                 "recorded_last_week": recorded, "research_agent_id": researcher_id,
                 "research_agent_name": researcher["name"] if researcher else None, "digest": digest,
                 "keeper_tell": self._wiki_keeper_tell_projection(db, wiki)}

@@ -13,7 +13,7 @@ export class NotebookViews {
   get(id) {
     if (this.local.has(id)) return this.local.get(id);
     try { const mode = this.storage?.getItem(this.key(id)); if (valid(mode)) return mode; } catch {}
-    return 'cards';
+    return 'text';
   }
   set(id, mode) {
     if (!valid(mode)) return;

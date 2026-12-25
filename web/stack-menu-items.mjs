@@ -1,7 +1,7 @@
 // One descriptor list for a loaded stack and a dossier read from the rail.
 // Unknown arrangement is offered; its actual owner checks again after a choice.
 export const STARRED_FOLD_REASON = 'Starred messages stay in view; unstar it to fold.';
-export const CLOSE_IN_DOCK = 'Close · it stays in the Dock';
+export const CLOSE_IN_DOCK = 'Close · stays in Dossiers';
 export const PUT_AWAY = 'Put away';
 export const ARCHIVE_KEYS = '⌃⌘→';
 export const FILE_TO_WIKI_KEYS = '⌥K';
@@ -19,8 +19,11 @@ export function stackMenuItems(s, act) {
   const choice = (key, label, glyph, args = [], extra = {}) => ({ key, label, glyph, ...extra, act: () => act(key, ...args) });
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];
   const split = () => choice('split', 'Split back out', 'split');
-  if (s.messageOnly) {
-    if (s.joined) items.push(split());
+  const fold = () => s.folded ? choice('fold', 'Unfold', 'unfold', [false]) :
+    choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) });
+  if (s.reader || s.messageOnly) {
+    if (s.reader) items.push(fold());
+    else if (s.joined) items.push(split());
     return { first: items, last: [] };
   }
   if (s.cover) items.push({ ...s.cover, key: COVER_REQUEST_KEY });
@@ -31,13 +34,10 @@ export function stackMenuItems(s, act) {
   if (canMarkDone) items.push(markDoneMenuItem(() => act('mark-done')));
   if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes),
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
-    { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
-  if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: s.reader ? '' : '⌘⌫' }));
-  if (!s.single) {
-    if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
-    else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));
-  }
-  if (s.reader || !s.found) return { first: items, last: [] };
+    { keys: !s.below && !s.dockShortcuts ? '⌘→' : '', showLabel: closes || Boolean(canMarkDone && !s.below) }));
+  if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: '⌘⌫' }));
+  if (!s.single) items.push(fold());
+  if (!s.found) return { first: items, last: [] };
   if (!s.single && s.head && s.hasReplies) {
     const close = s.centerDossier ? 'Fold dossier' : s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
     items.push(choice('level', s.open ? close : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));

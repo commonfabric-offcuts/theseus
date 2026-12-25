@@ -13,6 +13,7 @@
 import { shippedUnwatched } from './fixtures/shipped_unwatched_865.mjs';
 
 export const GLYPH_OF = Object.freeze({
+  Snooze: 'clock',
   'Copy text':'copy', 'Copy selected text':'copy', 'Copy selected cards':'copy', 'Copy to…':'moveto', 'Copy link':'link', 'Set color':'palette',
   'Open as a full page':'openpage', Done:'pencil', 'Show as text':'text', 'Show as cards':'stack', 'Private Draft':'draft', 'Choose dossier…':'dossier', 'Add image…':'image', 'Side by side':'layout', Star:'star', Delete:'drop', 'Undo delete':'undo',
   'Star for me': 'star', Unstar: 'starred', Rename: 'pencil', 'Show all messages': 'all', 'Show latest and unread replies': 'latest',
@@ -20,6 +21,7 @@ export const GLYPH_OF = Object.freeze({
   // A dossier's title bar ⋯ on a phone (item 473): Reply to the first message takes the title bar's own Reply.
   'Reply to the first message': 'reply', 'Reply to the latest message':'reply',
   'Ask about this dossier': 'waits',
+  'Update cover': 'refresh', 'Requesting an update': 'refresh',
   'Ask for a cover': 'coverplus',
   'Open the cover request': 'link',
   'Copy Link': 'link', 'Show full message': 'full', Edit: 'pencil', 'Edit page': 'pencil', 'Mark unread': 'unread', 'Mark read': 'read',
@@ -36,7 +38,7 @@ export const GLYPH_OF = Object.freeze({
   'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
-const NAMED = [[/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
+const NAMED = [[/^Awaiting .+’s new cover$/, 'refresh'], [/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
 
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
@@ -47,6 +49,7 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
 const folderPlus = { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' };
 export const APPROVED = Object.freeze({
+  clock: { sw: '1.7', d: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6.5V12l4 2.5' },
   // Item 807's saved-answer tick, approved in #16679.
   'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
   // Item 605, four rounded 5×5 squares on the topic Agents control.
@@ -60,7 +63,10 @@ export const APPROVED = Object.freeze({
   // their final page in #6045.
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
+  activity: { d: 'M4 6h.01 M8 6h12 M4 12h.01 M8 12h12 M4 18h.01 M8 18h8' },
   add: { d: 'M12 5v14M5 12h14' },
+  // Item 1382's emoji picker magnifier, approved in #33164.
+  search: { d: 'M15.75 15.75 20 20 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z' },
   'person-add': { sw: '1.7', d: 'M10 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7 M3.5 20v-1.2c0-2.9 2.8-5.3 6.5-5.3 1.3 0 2.5.3 3.5.85 M18 13v7 M14.5 16.5h7' },
   'seat-done': { sw: '1.7', d: 'M5 12.5l4.5 4.5L19 7.5' },
   // Item 867: overlapping sheets for Copy text; a paint palette for Set color.
@@ -81,6 +87,8 @@ export const APPROVED = Object.freeze({
   stack: { vb: '3 15 56 39', sw: '1.6', d: 'M10.6 37.4 4 40 26 53 54 43 47.4 38.8 M13.4 31.7 6 35 29 47 56 35 50.1 31.9 M8 29 32 41 58 28 34 16Z M21.5 29.6 35 23.2 M26.5 32.2 36 27.6' },
   // Item 676's shipped drawing, independently rendered from its pinned module.
   unwatched: shippedUnwatched,
+  // Wheelhouse schedule chip, from the v5 heartbeat drawing.
+  heartbeat: { vb: '0 0 16 16', sw: '1.6', d: 'M1 8.5h3l1.6-3.5 2.4 7 2-5 1.2 1.5H15' },
   // Item 738's approved cover refresh drawing, frozen independently of its implementation.
   refresh: { d: 'M20 10a8 8 0 1 0-1.8 7 M20 4v6h-6' },
   'still-needed': { d: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M9 9a3 3 0 1 1 5.2 2c-1.2 1.3-2.2 1.4-2.2 3 M12 17.5h.01' },

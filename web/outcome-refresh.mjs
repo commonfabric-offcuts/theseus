@@ -9,7 +9,8 @@ export function outcomeInvalidation(workspace, actor) {
     const kind = item.resource_kind;
     if (kind === 'workspace_link') continue; // Links repaint through their rail's Live listener.
     if (kind === 'workspace') return outcomeReads();
-    if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
+    if (['outcome_pulse', 'outcome_pulse_cadence', 'outcome_pulse_refresh'].includes(kind)) add('wheelhouse');
+    else if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
     else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
     else if (kind === 'knowledge' || kind.startsWith('knowledge_')) add('knowledge');
@@ -30,6 +31,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'topic_order') add('topics');
     if (['acts', 'dossier_move', 'edit'].includes(kind)) add('stars', 'counts');
     if (kind === 'acts' || kind === 'dossier_move') add('tags');
+    if (['image_star', 'removal', 'file_carriers'].includes(kind)) add('stars');
     if (kind === 'memory_star') add('pages');
     if (kind === 'memory_read') add('references', 'pages');
     // Drafts, preparations and other private writing do not change these lists.

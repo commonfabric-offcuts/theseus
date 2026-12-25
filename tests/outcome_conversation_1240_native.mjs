@@ -199,7 +199,7 @@ try {
         await press(stack(initial).locator(':scope > .stack-tools [data-tool=menu]'));
         await press(page.getByRole('menu', { name: 'This message' }).locator('[data-menu-key=keep-dossier]'));
       } else {
-        await press(stack(initial).getByRole('button', { name: 'Close · it stays in the Dock', exact: true }));
+        await press(stack(initial).getByRole('button', { name: 'Close · stays in Dossiers', exact: true }));
       }
       await stack(initial).waitFor({ state: 'hidden' });
       await openDock();
@@ -286,7 +286,9 @@ try {
   assert.equal(await page.getByRole('tab', { name: 'Conversation', exact: true }).count(), 0);
   const dock = page.locator('#things .things-sec[data-key=dossiers]');
   await dock.getByRole('button', { name: 'One dossier at a time' }).click();
-  await page.locator('.one-dossier-caught-up').getByText(/Nothing new in An empty harbor/).waitFor();
+  const caught = page.locator('.one-dossier-caught-up');
+  await caught.getByRole('heading', { name: 'You’re all caught up' }).waitFor();
+  assert.deepEqual(await caught.locator(':scope > *').allTextContents(), ['You’re all caught up']);
   await dock.getByRole('button', { name: 'Every dossier in the feed' }).click();
   await page.locator('#messages[data-single-dossier-view]').waitFor({ state: 'detached' });
   await page.close();

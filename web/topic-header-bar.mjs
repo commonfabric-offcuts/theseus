@@ -66,11 +66,13 @@ export function oldestCoverWait(destinations, sourceTime) {
   return oldest;
 }
 
-export class TopicHeaderBar {
-  updateKnowledgeHref() {
-    if (this.knowledgeTab && this.knowledgeHref) this.knowledgeTab.href = this.knowledgeHref();
-  }
+function activateLinkTab(event) {
+  if (event.key !== ' ' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  if (!event.repeat) event.currentTarget.click();
+}
 
+export class TopicHeaderBar {
   constructor({ header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
     Object.assign(this, { header, title, people, team, reader, feed, agents, knowledge, knowledgeHref, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
@@ -79,6 +81,7 @@ export class TopicHeaderBar {
     this.desktopQuery = this.win.matchMedia('(min-width: 761px) and (pointer: fine)');
     this.active = false;
     this.available = true;
+    this.team.onkeydown = activateLinkTab;
     this.selected = 'feed';
     this.knowledgePeople = [];
     this.order = [];
@@ -119,9 +122,6 @@ export class TopicHeaderBar {
     const { people } = this;
     this.phoneControls = this.header.querySelector?.('.phone-header-controls');
     if (this.phoneControls) {
-      const pencil = this.doc.getElementById('new-message');
-      this.pencilHome = this.doc.createComment('Topic pencil');
-      pencil.before(this.pencilHome);
       this.doc.getElementById('phone-note').append(glyph('draft', this.doc, 22));
     }
     this.bar = this.make('div', 'topic-header-bar');
@@ -144,7 +144,8 @@ export class TopicHeaderBar {
     this.tabs.append(this.feedTab);
     if (this.knowledge) {
       this.knowledgeTab = this.make('a', 'topic-header-tab', 'Knowledge');
-      this.updateKnowledgeHref();
+      this.knowledgeTab.href = this.knowledgeHref;
+      this.knowledgeTab.onkeydown = activateLinkTab;
       this.knowledgeTab.onclick = event => followPlainLink(event, () => this.knowledge(this.knowledgeTab));
       this.knowledgeBadge = this.make('span', 'topic-knowledge-count');
       this.knowledgeBadge.hidden = true;
@@ -214,12 +215,6 @@ export class TopicHeaderBar {
       event.preventDefault(); event.stopPropagation(); this.closeMore(true);
     });
     this.tabs.addEventListener('keydown', event => {
-      if (event.target === this.knowledgeTab && event.key === ' ' && !event.defaultPrevented &&
-          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        event.preventDefault();
-        if (!event.repeat) this.knowledgeTab.click();
-        return;
-      }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const tabs = [...this.tabs.children];
@@ -297,20 +292,17 @@ export class TopicHeaderBar {
     if (!row || row.hidden === !phone) return;
     const left = this.doc.getElementById('rail-open');
     const right = this.doc.getElementById('things-open');
-    const pencil = this.doc.getElementById('new-message');
     row.hidden = !phone;
     if (phone) {
       row.prepend(left);
       const actions = row.lastElementChild;
-      actions.append(pencil);
       if (right) actions.append(right);
     } else {
       const eyebrow = this.doc.getElementById('workspace-name');
       eyebrow.before(left);
       if (right) eyebrow.after(right);
-      this.pencilHome.after(pencil);
     }
-    if ([left, right, pencil].includes(focused) && focused?.getClientRects().length) {
+    if ([left, right].includes(focused) && focused?.getClientRects().length) {
       focused.focus({ preventScroll: true });
     }
   }
@@ -453,7 +445,10 @@ export class TopicHeaderBar {
     this.knowledgeBadge.hidden = value == null;
   }
 
-  setAnswerCount(value) { this.answerCount = value; }
+  setAnswerCount(value, snoozed = false) {
+    this.answerCount = value;
+    this.hasSnoozed = snoozed;
+  }
 
   setKnowledgeUnread(value) {
     if (!this.knowledgeUnread) return;
@@ -492,8 +487,9 @@ export class TopicHeaderBar {
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
     const answers = this.answerCount ?? 0;
-    const answerWords = answerCountWords(answers, waiting);
-    const waitHidden = !waiting && !answers;
+    const snoozedOnly = !waiting && !answers && this.hasSnoozed;
+    const answerWords = snoozedOnly ? 'For you' : answerCountWords(answers, waiting);
+    const waitHidden = !waiting && !answers && !snoozedOnly;
     const waitingText = String(waiting);
     const waitWordsText = waiting ? `${waitingText} for you${answerWords}` : answerWords;
     const reviewHidden = topic.state !== 'review' || !canDone;
@@ -880,7 +876,6 @@ export class TopicHeaderBar {
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
-      this.pencilHome?.remove();
       this.pinEdge.remove();
       this.bar.remove();
     } else {

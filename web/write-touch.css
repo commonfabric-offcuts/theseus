@@ -4,7 +4,6 @@
    bar while reading, and gives the words the full width on a narrow page. */
 @media (pointer:coarse){
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer){--sheet-chip-h:2rem}
-  :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer) :is(textarea, input){font-size:1rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) :is(.plus-button, .taller-field, .card-reply-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) .compose-actions>.compose-send{height:2.5rem;padding:0 1rem;font-size:.9rem}
   .card-reply-composer .compose-actions>.compose-send{height:2.75rem}
@@ -46,27 +45,28 @@
       "design-options design-options design-options design-options design-options design-options";
     column-gap:.25rem;
 
-    & .who-chip {
+    /* Only the main chip needs an absolute caret. Hosted replies reserve it in flex. */
+    & > .compose-head > .who-chip {
       display:block;
       padding-inline-end:1.25rem;
     }
-    & .who-chip::before {
+    & > .compose-head > .who-chip::before {
       position:absolute;
       inset-inline-end:.5rem;
       inset-block-start:50%;
     }
-    & #inline-writing-to {
+    & .compose-head > .to-note {
       container:composer-audience / inline-size;
       min-width:0;
     }
-    & .save-status {inline-size:calc(.45rem + 2px)}
+    & .compose-head > .save-status {min-width:0;inline-size:calc(.45rem + 2px)}
     & .save-status > :is([data-save=saved],[data-save=saving]) {
       max-width:calc(.45rem + 2px);
       animation:none;
     }
     & .save-status > .save-time {display:none}
     /* A local-only copy or a problem still shows its words on a line of its own. */
-    & .save-status:has(>#inline-save-state:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
+    & .save-status:has(>[id$="-save-state"]:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
       display:contents;
       &::before {
         content:"";
@@ -77,17 +77,17 @@
         background:var(--muted);
       }
       &:has(>[data-save=attention])::before {background:var(--warn)}
-      & > #inline-save-state {
+      & > [id$="-save-state"] {
         grid-area:save-detail;
         white-space:normal;
       }
-      & > #inline-save-state::before {content:none}
+      & > [id$="-save-state"]::before {content:none}
     }
     & #inline-design-mobile {grid-area:design-preview}
     & #inline-design-options {grid-area:design-options}
     & .compose-actions {display:contents}
     & #inline-design {grid-area:design;margin-inline-end:.25rem}
-    & #inline-send {grid-area:send}
+    & .compose-actions > .compose-send {grid-area:send}
     & #inline-taller-field {
       grid-area:field;
       grid-column:send;
@@ -98,15 +98,43 @@
       padding-inline-end:3rem;
     }
   }
-  @container composer-audience (inline-size < 6ch) {
-    .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  /* An interrupted reply uses the full row below the audience. Keep
+     the field and the Design controls in their usual grid rows. */
+  #new-message-sheet[open] #inline-composer .compose-head:has(> .save-status > [data-retry-send=yes][data-save=attention]) {
+    > .save-status {
+      grid-area:review;
+      align-self:start;
+      justify-self:stretch;
+      justify-content:flex-start;
+      max-width:none;
+      padding-block:.2rem;
+    }
+    > .save-status > [data-retry-send=yes] {display:inline-flex;gap:.35rem}
+    > .review-chips {margin-block-start:1.5rem}
   }
   /* A short sheet can put a resize handle on the header's row. Keep its buttons reachable. */
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>button{
     position:relative;z-index:7
   }
-  dialog.composer-home:not(.notebook-mode) #inline-composer:has(#inline-kind-conversation:not([hidden])){
-    &>.pencil-destination{max-width:100%;flex-wrap:wrap;justify-content:flex-start}
-    &>.compose-head>.save-status{max-width:100%}
+}
+
+@container composer-audience (inline-size < 6ch) {
+  .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+
+/* Safari zooms into small fields on focus. Cover narrow windows and touch tablets,
+   including compact pickers and the Terminal look's important 13px text rule.
+   Keep larger inherited type and the Paper note size. The cover question
+   uses a hidden copy to measure the height of the same wrapped text. */
+@media (pointer: coarse), (max-width: 760px) {
+  :root body :is(
+    input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=hidden], [type=button], [type=submit], [type=reset]),
+    textarea, select, [contenteditable]:not([contenteditable=false i]), .cover-ask-size
+  ) {
+    font-size: max(16px, var(--writing-size, 1em)) !important;
+    &:is(input:not([type=file], [type=image]), .message-edit-field) { min-height: 44px; }
+    /* WebKit can paint a native single-line menu shorter than its min-height.
+       Override the compact chip height, leaving list boxes at their own size. */
+    &:is(select:not([multiple], [size]:not([size="1"]))) { height: 2.75rem !important; }
   }
 }

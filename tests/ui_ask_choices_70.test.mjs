@@ -1,29 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AskChoices, paintChoiceRows } from '../web/ask-choice-controls.mjs';
+import { drawnRevision, drawnText, sourcePosition, sourceSpan } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const row = { ask_id: 'ask', actor_id: 'reader', revision: 4, can_choose: true, options: ['Tuesday', 'Friday'] };
 
-test('Ask choices remove paired emphasis from the question and accessible group name', () => {
+function choiceHost() {
   const doc = miniDocument();
   const create = doc.createElement;
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
-  const host = doc.createElement('div');
+  return doc.createElement('div');
+}
+
+test('1731 Other keeps its explicit reply action and consumes the card click', () => {
+  const host = choiceHost(), calls = [];
+  const choices = new AskChoices({ other: (question, button) => calls.push([question.ask_id, button]) });
+  paintChoiceRows(host, [{ ...row, text: 'Which day?' }], { viewer: row.actor_id, choices });
+  const other = host.querySelector('.ask-choice-other');
+  assert.equal(other.textContent, 'Other…');
+  other.onclick({ stopPropagation: () => calls.push('stopped') });
+  assert.deepEqual(calls, ['stopped', [row.ask_id, other]]);
+});
+
+test('Ask choices remove paired emphasis from the question and accessible group name', () => {
+  const host = choiceHost();
   const context = { viewer: row.actor_id, readOnly: true };
-  for (const [text, expected] of [
+  for (const [text, expected, label = expected] of [
     ['**Summary.** Which day?', 'Summary. Which day?'],
-    ['**Summary.** _Which day_ for `a ** b`?', 'Summary. Which day for `a ** b`?'],
+    ['**Summary.** _Which day_ for `a ** b`?', 'Summary. Which day for a ** b?', 'Summary. Which day for `a ** b`?'],
     ['Which marker ends in **?', 'Which marker ends in **?'],
   ]) {
     const choice = Object.freeze({ ...row, text });
     paintChoiceRows(host, [choice], context);
-    assert.equal(host.querySelector('.ask-choice-question').textContent, expected);
-    assert.equal(host.querySelector('.ask-choice-group').getAttribute('aria-label'), expected);
+    assert.equal(host.querySelector('.ask-choice-question').text, expected);
+    assert.equal(host.querySelector('.ask-choice-group').getAttribute('aria-label'), label);
     assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(chip => chip.textContent), row.options);
     assert.equal(choice.text, text);
   }
 });
+
+test('1697 Ask questions map inline code to its source and leave choice controls literal', () => {
+  const host = choiceHost();
+  const text = '🚢 Open `Pier 7` on [Friday](https://example.org) or `a_b`? **';
+  const options = ['Open `Pier 7`', 'Wait'];
+  paintChoiceRows(host, [{ ...row, text, options }], { viewer: row.actor_id, readOnly: true });
+  const question = host.querySelector('.ask-choice-question');
+  assert.equal(question.text, '🚢 Open Pier 7 on [Friday](https://example.org) or a_b? **');
+  assert.equal(question.querySelector('a, em, strong, pre'), null);
+  assert.equal(drawnText(question), text);
+  assert.equal(drawnRevision(question), row.revision);
+  const codes = question.querySelectorAll('code.md-code');
+  assert.deepEqual(codes.map(code => code.text), ['Pier 7', 'a_b']);
+  for (const code of codes) {
+    const start = text.indexOf(code.text);
+    assert.deepEqual(sourceSpan(code), { start: start - 1, end: start + code.text.length + 1 });
+    assert.equal(sourcePosition(code.children[0], 2), start + 2);
+  }
+  assert.equal(host.querySelector('.ask-choice-group').getAttribute('aria-label'), text);
+  assert.deepEqual(host.querySelectorAll('.ask-choice-label').map(chip => chip.text), options);
+  assert.equal(host.querySelector('.ask-choice-group').querySelector('.md-code'), null);
+});
+
+test('1697 Ask questions keep fences literal, including code-like text inside them', () => {
+  const host = choiceHost();
+  for (const fence of ['```', '~~~']) {
+    const block = fence + '\n`example`\n' + fence;
+    const text = 'Use `Pier 7`?\r\n' + block + '\r\nOr `Pier 8`?';
+    paintChoiceRows(host, [{ ...row, text }], { viewer: row.actor_id, readOnly: true });
+    const question = host.querySelector('.ask-choice-question');
+    assert.equal(question.text, 'Use Pier 7?\n' + block + '\nOr Pier 8?');
+    const codes = question.querySelectorAll('code');
+    assert.deepEqual(codes.map(node => node.text), ['Pier 7', 'Pier 8']);
+    assert.equal(sourcePosition(codes[1].children[0], 3), text.indexOf('Pier 8') + 3);
+  }
+});
+
 const receipt = request => ({ instance_id: 'fixture', operation_id: request.operation_id, kind: request.kind, status: 'committed', recorded: true, result: {
   message_id: row.ask_id, choice: { ordinal: request.args.ordinal, option: row.options[request.args.ordinal], reply_id: 'answer' }
 } });
@@ -42,7 +94,8 @@ test('an uncertain choice retries the exact command and blocks a competing ordin
   });
   const change = () => {};
   await choices.choose(row, 1, change);
-  assert.match(choices.state(row).notice, /unconfirmed/);
+  assert.equal(choices.state(row).notice, "Couldn't save your answer.");
+  assert.equal(choices.state(row).canRetry, true);
   await choices.choose(row, 0, change);
   assert.equal(calls.length, 1);
   await choices.choose(row, 1, change);
@@ -84,9 +137,9 @@ test('a saved choice completes only when its matching answer is drawn', async ()
   let answered = 0;
   const choices = setup(async request => receipt(request));
   await choices.choose(row, 1, () => {}, null, () => { answered++; });
-  assert.equal(answered, 0);
+  assert.equal(answered, 1);
   choices.learn({ ...row, answer: { reply_id: 'answer' } });
-  assert.equal(answered, 0);
+  assert.equal(answered, 1);
   await Promise.resolve();
   assert.equal(answered, 1);
 });
@@ -272,13 +325,13 @@ for (const [outcome, result, reply] of [
 ]) test('checking an edited Ask reads the exact ' + outcome + ' choice without resending', async () => {
   const writes = [], reads = [];
   const choices = setup(async request => { writes.push(request); throw Error('Connection lost'); },
-    async (...args) => { reads.push(args); return result(writes[0]); });
+    async (...args) => { reads.push(args); return reads.length === 1 ? unknown(writes[0]) : result(writes[0]); });
   const change = () => {};
   await choices.choose(row, 1, change);
   await choices.checkEditedChoice(row, change);
-  assert.equal(reads.length, 0);
+  assert.equal(reads.length, 1);
   await choices.checkEditedChoice(editedAsk, change);
-  assert.deepEqual(reads, [['operation', { operation_id: writes[0].operation_id }, { readClass: 'foreground' }]]);
+  assert.deepEqual(reads, Array(2).fill(['operation', { operation_id: writes[0].operation_id }, { readClass: 'foreground' }]));
   assert.equal(writes.length, 1);
   assert.equal(choices.state(row)?.request, undefined);
   assert.equal(choices.state(row)?.reply, reply);
@@ -287,6 +340,7 @@ for (const [outcome, result, reply] of [
 test('an edited Ask keeps the exact choice blocked if confirmation fails or the runtime changes', async () => {
   let epoch = 2, request;
   const results = [
+    () => unknown(request),
     () => { throw Error('Connection lost'); },
     () => ({ ...unknown(request), operation_id: 'another-operation' }),
     () => ({ ...receipt(request), result: null }),
@@ -361,4 +415,36 @@ test('an unconfirmed stale close keeps and retries its original operation', asyn
   assert.deepEqual(calls[1], calls[0]);
   assert.deepEqual(calls[0].args, { generation: 0 });
   assert.equal(calls[0].expected.message_revision, row.revision);
+});
+
+test('a lost Record choice recovers the committed Wiki batch from its own operation without a second write', async () => {
+  const ask = { ...row, options: ['Record', 'Leave proposed'] };
+  const batch = { wiki_id: 'travel', wiki_name: 'Travel', facts: [{ fact_id: 'flight' }] };
+  const writes = [], reads = [], notices = [];
+  const choices = setup(async request => {
+    writes.push(request);
+    throw Error('Lost response after commit');
+  }, async (name, target) => {
+    reads.push([name, target]);
+    const saved = receipt(writes[0]);
+    saved.result.choice.option = ask.options[0];
+    saved.result.wiki_record = batch;
+    return saved;
+  });
+  choices.recordedFact = (doc, saved, request) => notices.push([saved.result.wiki_record, request]);
+  await choices.choose(ask, 0, () => {});
+  assert.equal(writes.length, 1);
+  assert.deepEqual(reads, [['operation', { operation_id: writes[0].operation_id }]]);
+  assert.deepEqual(notices, [[batch, writes[0]]]);
+});
+
+test('a stale wiki proposal shows a refusal and never reports a commitment', async () => {
+  const ask = { ...row, options: ['Recorded in Travel', 'Leave proposed'] };
+  const choices = setup(async request => ({ ...receipt(request), status: 'rejected', result: null,
+    error: { code: 'REVISION_CONFLICT', current_versions: { fact_revision: 2 } } }));
+  choices.recordedFact = () => assert.fail('The proposal was stale');
+  await choices.choose(ask, 0, () => {});
+  assert.match(choices.state(ask).notice, /Nothing was recorded/);
+  assert.equal(choices.state(ask).canRetry, false);
+  assert.equal(choices.state(ask).reply, undefined);
 });

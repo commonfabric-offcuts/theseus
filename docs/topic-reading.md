@@ -35,11 +35,13 @@ only, through indexes keyed by message. The first three come from
   changed, or the person left the topic) would leave the reply unsent and
   unmarked. A send is accepted when it made its message, which carries the
   send's operation id; a reply prepared again from a refused one, once
-  accepted, answers for it. `version` is the note's revision, every such
-  draft's and the count of replies from the message that were sent, added up:
-  each save, preparation and accepted send raises one of them and none is
-  ever lowered, so it grows with each, and a page keeps the newer of two
-  reads. The prepared replies are read by the page's messages
+  accepted, answers for it. The count adds the note revision, draft
+  revisions and number of accepted sends. Each change advances `version`
+  to at least that count and at least one beyond the last version announced
+  to this reader for this message. A page respects that last version even
+  when an older release counted updates to the retired Draft history.
+  This takes one indexed lookup per message and keeps an open tab from
+  ignoring the next save. The prepared replies are read by the page's messages
   (`editor_submissions`), never by the reader's whole send history, so a
   page costs the same however many replies they prepared from other messages,
   in this topic or another; so does a save's version
@@ -160,6 +162,10 @@ message in Core, docs/thumbs.md, clearing a mark on it, and taking it back
 leaves it read), and as unread while it is marked unread (`readNow`, `web/card-reading.mjs`). The read fill keeps a quarter of an agent's tint in
 light and less than a third in dark, so read and unread differ at a glance on a
 phone's screen as well as a laptop's.
+
+In floating windows and expanded pin panels, cards keep their full background
+when read or marked unread. The New and Unread pills still show reading
+state. The Grey setting for agent cards still applies.
 
 The dossier header shows one red **N for you** count for the unread
 messages shown in that dossier. It uses Core's unread facts and unread
@@ -452,10 +458,20 @@ builds nodes, never markup, so nothing in a message becomes HTML; only http
 and https addresses become links (docs/links.md). A backslash before any ASCII
 punctuation shows it as written, and before anything else stays.
 
-- **Tables.** A table with a dash row keeps its columns' alignment. A table an
-  agent writes as rows of bars with no dash row is a table too: three or more
-  cells a row, two or more rows of one width, at most one blank line between
-  them; a row of another width ends it. A table drawn in box lines, as a
+- **Tables.** A table with a dash row keeps its columns' alignment. When
+  every heading is empty, the body starts directly under the top rule. The
+  first row keeps its ordinary weight. A folded preview uses the first row
+  with words. A partly filled heading still renders as a heading.
+  The pipe-table model in `web/pipe-table.mjs` reads a table's Markdown span.
+  Its rows are the visible rows, including the first row when it is a header.
+  Turning the header off keeps that row as data and writes an empty heading
+  above the alignment marks. Turning it on promotes the first row if it has
+  content. A blank first row stays visible as data. Sorting keeps a visible
+  heading fixed and preserves the order of equal keys in either direction.
+  Column moves carry the alignment with them.
+  A table without a dash row needs at least three cells per row and at least
+  two rows of the same width, with at most one blank line between them.
+  A row of another width ends it. A table drawn in box lines, as a
   terminal prints one, is kept as drawn, in a monospace block. A wide table
   scrolls inside its own box under a finger or trackpad. At 760 px and wider,
   message tables in the feed and Reader fill the available width, with a
@@ -576,7 +592,10 @@ The people strip gives way to a single-line title button that sends you back to
 the top. The same bar height supplies the page's top scroll padding and the
 clearance used by message, dossier and sent-message landings. Record follow and
 the New below button keep the start of their on-screen arrival below the bar.
-The current phone header reserves no pinned-bar space.
+On phones the tab bar has an opaque background from the first frame of
+scrolling, even before the compact title appears. The page’s top scroll
+padding keeps Wheelhouse questions and answers below the bar when you
+scroll them into view.
 
 ## New arrivals above the reading place (785)
 
@@ -657,18 +676,24 @@ checkpoints bind the authenticated reader and authority. Core uses the same
 visibility, exposure and removal checks as the separate reads.
 
 `editor` is the topic composer's ordinary editor state with up to 20 unsent
-submissions, or null when it cannot fit. The complete projection has one
-128 KiB JSON limit. If the required views cannot fit, Core refuses the combined
+submissions, or null when it cannot fit. The bundled feed admits up to 32
+message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
+use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
 read and the browser uses the separate reads. Links that first resolve a
 message or Notebook page retain their own opening paths.
 
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the
 last admitted root's `[order_key, order_tie, seq]`. A page contains the root
-and up to two recent visible replies for each of at most eight selected dossiers. `items` are
-the existing message previews, oldest first. `dossiers` lists the admitted
-roots in page order, each with `root_id` and a `message_cursor` when more
-replies are available. `newest_seq` is the topic's latest visible message
+and up to two recent visible replies for each of at most eight selected dossiers.
+Within the page and opening limits, the page also includes up to six older replies
+per dossier, using up to 16 KiB of JSON per dossier for these additions. Open Asks that still wait on the reader get space first, followed by the
+oldest eligible unread replies. Both use the reader's current dossier membership
+and the same eligibility as the counts. `items` are the existing message previews,
+oldest first. `dossiers` lists the admitted roots in page order, each with `root_id`
+and a `message_cursor` when more replies are available. The cursor starts from the
+contiguous recent replies, so an older preview can appear again in an earlier page.
+Clients merge these pages by message ID. `newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
@@ -683,9 +708,13 @@ acts.
 
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
-`counts.archived` is the Archived total. `counts.open_dossiers` includes
-dossiers kept outside the feed. An archived dossier with a reader's star
-is kept, as is a dossier hidden by that reader's aside act with
+`counts.archived` includes every dossier on the reader's archive shelf.
+`counts.done` counts the subset marked Done, including zero. Subtract it
+from `counts.archived` to get the ordinary Archived total. The same counts
+on a tag-filtered Dock read cover only roots with that tag.
+`counts.open_dossiers` includes dossiers kept outside the feed. A star
+keeps a dossier in the Dock unless an Ask choice marked it Done. The Dock
+also keeps a dossier hidden by that reader's aside act with
 `keep: true`. When no dossiers are kept, the rail uses `counts.open`.
 For a person, a closed or archived dossier returns when a newer message from
 someone else names the reader or replies to one of their messages. Other
@@ -739,12 +768,26 @@ when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 
-`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?}` pages both the feed roots
+`topic_open_dossiers {topic_id, cursor?, limit?, include_notices?, include_moving?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
+The first page can also include `snoozed`, a separate list of personal
+dossier reminders in ascending wake order. Each row has `root_id`, title
+fields, `until_ms` and `aside_revision`. The right rail and phone drawer
+show these rows below the open list. Selecting one leaves the timer
+intact. These dossiers stay out of open and archived counts, Moving and
+One dossier advance until they return.
+
+If a dossier stays open after a snooze, with no other awake wait or
+pending check there, the row carries `snoozed_until_ms`, the earliest of
+that reader's active wake times. Its stage is `Snoozed` unless a live
+shipment takes precedence. The compact Moving list and tag views use the
+same rule. A timer on a settled Ask, archived or replaced topic, or closed
+outcome does not set this stage or wake time. A snooze does not add to
+the waiting count.
 With `include_notices: true`, an open public agent post that makes no ask
 and is the only visible message in its dossier carries
 `notice: {seq, aside_revision}`. This includes Theseus's runner notices.
@@ -753,6 +796,18 @@ were posted and archive through the same message it showed.
 The first page in the ordinary feed also returns `notice_count` and
 `notice_unread` for the whole Dock. The feed uses these counts with the
 first 40 rows. Opening Notices loads the remaining Dock pages when needed.
+On that first ordinary Feed page, `include_moving: true` with
+`include_notices: true` also supplies `moving` when the page has a continuation.
+Its `items` are up to 40 compact titles with `root_id`, `unread` and `stage`,
+in unread-first then Working order across the whole open list. Within
+each group Dossiers order applies. `total` counts all Moving dossiers and
+`more` counts other open dossiers. Both exclude kept rows and grouped
+notices. Question counts and actions still come from the reader’s topic
+summary and the named messages. The Dock cursor and page order do not change.
+On a named `topic_messages {topic_id, message_ids}` read, the Feed may set
+`include_dossier_title: true`. Each visible question then includes the Dock’s
+`dossier_title` for its reader-visible root, even when that root is outside
+the Dock page and Moving. This does not expand the named message list.
 For an unnamed, wordless picture opening, `title_from` carries the sender
 identity and label, `sent_ms`, and the picture count. The client formats the
 timestamp in the reader's time zone. A wordless file uses its filename as

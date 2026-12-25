@@ -9,6 +9,15 @@ after the revision observed by the request. A reply, delivery acknowledgement,
 owner's automatic Done revision, no-op write or elapsed time cannot complete it.
 The indicator means awaiting a cover, not that an agent is running.
 
+Right-click an open dossier or a kept dossier in the right rail and choose
+**Update cover** to make the same request. In the open dossier menu it starts
+the section with File to wiki and Tags. In the kept menu it comes just before
+Tags. While a request is sending or awaiting the writer, the row shows its
+status and cannot send a second request. An open dossier without a written
+cover keeps its **Ask for a cover** action. When someone withdraws the opening
+question, readers who can still see the dossier and its independent cover can
+continue to request updates to that cover.
+
 `stack.cover_refresh` targets the dossier's first `message_id`, takes empty
 `args`, and requires `expected.cover_revision`. CLI `cover MESSAGE --refresh`
 uses the same command as HTTP `/api/command`; `dossier_cover`, message acts and
@@ -18,6 +27,11 @@ for a root across actors and tabs. Once completed, an attempt on its older
 observed revision is refused rather than prompting again.
 The pending operation identity, requester, observed revision, recipient and request
 identity are durable in append-only act history. Nothing schedules another prompt on a timer.
+
+For several covers, [the selection read and batch command](reply-stacks.md)
+use the same eligibility, revision and delivery rules. One operation covers
+up to 100 distinct roots in one topic. A pending root is skipped. Any
+refusal prevents all new requests.
 
 Core records one request in the existing delivery queue, addressed only to its
 agent. It creates no reply, unread mark or subscription delivery. Current source

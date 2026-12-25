@@ -11,10 +11,10 @@ from test_agent_verbs import AgentVerbCase
 
 
 class WikiKeeperCLICase(AgentVerbCase):
-    def wiki(self, keeper="agent-a", *, topic="t1", name="Field journal", purpose="keeps"):
+    def wiki(self, keeper="agent-a", *, topic="t1", name="Field journal", purpose="keeps", approve_first=False):
         return self.committed(self.command("wiki.create", {
             "name": name, "keeper_id": keeper, "purpose": purpose, "keeps": "Read sourced field notes",
-            "cadence": "nightly",
+            "cadence": "nightly", "approve_first": approve_first,
         }, {"topic_id": topic}))["wiki_id"]
 
     def wiki_page(self, wiki):
@@ -54,6 +54,22 @@ class WikiKeeperCLICase(AgentVerbCase):
         result = self.committed(json.loads(output))
         self.assertEqual(result["fact_revision"], 1)
         return result
+
+    def test_retire_withdraws_own_offer_and_refreshes_the_other_wiki_topic(self):
+        self.topic("wiki-home")
+        wiki = self.wiki(topic="wiki-home", approve_first=True)
+        page = self.wiki_page(wiki)
+        fact = self.offered(wiki, "--page", page, "--field", "Route", "--section", "Travel",
+                            "--subject", "Station", "--words", "Union Station.")["fact_id"]
+        self.assertEqual(self.read("wiki", "proposed", wiki)["count"], 1)
+        before = self.sql("SELECT max(seq) FROM changes")[0][0]
+        result = self.committed(self.read("know", "retire", fact, "--expected", "1"))
+        self.assertEqual(result, {"fact_id": fact, "fact_revision": 2, "changed": True})
+        self.assertFalse(self.committed(self.read("know", "retire", fact, "--expected", "2"))["changed"])
+        queue = self.read("wiki", "proposed", wiki)
+        self.assertEqual((queue["count"], queue["groups"]), (0, []))
+        self.assertEqual(self.sql("SELECT scope_id FROM changes WHERE seq>? AND resource_kind='topic_knowledge' "
+                                  "ORDER BY scope_id", (before,)), [("t1",), ("wiki-home",)])
 
     def test_propose_date_without_a_task_or_placement(self):
         wiki = self.wiki()
@@ -167,7 +183,7 @@ class WikiKeeperCLICase(AgentVerbCase):
             self.assertLessEqual(used_steps(db), before + 100)
 
     def test_proposes_all_offer_shapes_and_reads_the_queues(self):
-        wiki = self.wiki()
+        wiki = self.wiki(approve_first=True)
         page = self.wiki_page(wiki)
         origin = self.committed(self.command("knowledge.add", {
             "subject": "Travel account", "words": "Active in Portland.", "sources": [],

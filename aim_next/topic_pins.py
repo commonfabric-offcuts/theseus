@@ -7,20 +7,39 @@ from collections import Counter
 
 from .contract import READABLE, Refusal, _identifier, _json
 from .delivery import _now_ms
-from .message_edit import words
+from .dossier_attachment_titles import IMAGE_TYPES
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from .message_edit import revision, words
+from .operation_records import NOT_RUN_NOTICE
 from .stacks import ARCHIVE_RETURN, StackRoots, dossier_members, dossier_unread_for_roots, dossier_unread_rows
 from .topic_preview import opening
 from .whispers import VISIBLE
+from .wiki_photos import HERO_AVAILABLE
+from .workspace_links import link_sequence, saved_link_groups
 
 MAX_PINS = 50
-KINDS = {"dossier", "cover", "message"}
-# _identifier limits characters. Allow the escaped form of 50 maximum-length IDs.
+MESSAGE_KINDS = {"dossier", "cover", "message"}
+ATTACHMENT_KINDS = {"picture", "file"}
+KINDS = MESSAGE_KINDS | ATTACHMENT_KINDS | {"page", "wiki_page", "link"}
+# Even 50 pairs of 200 four-byte characters plus their fields fit.
 MAX_BYTES = 96_000
 PREFIX = "topic_pins.v1:"
 
 
 def _key(actor, topic):
     return PREFIX + _json([actor, topic])
+
+
+def _identity(pin):
+    return pin["kind"], pin["id"], pin.get("attachment_id")
+
+
+def _save_pins(db, key, pins):
+    if pins:
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (key, _json(pins)))
+    else:
+        db.execute("DELETE FROM metadata WHERE key=?", (key,))
 
 
 def _saved(db, key):
@@ -36,11 +55,24 @@ def _saved(db, key):
             raise ValueError()
         identities = set()
         for pin in pins:
-            if (not isinstance(pin, dict) or set(pin) != {"kind", "id", "pinned_ms"}
-                    or not isinstance(pin["kind"], str) or pin["kind"] not in KINDS
-                    or type(pin["pinned_ms"]) is not int or pin["pinned_ms"] < 0):
+            if (not isinstance(pin, dict) or not isinstance(pin.get("kind"), str) or pin["kind"] not in KINDS
+                    or type(pin.get("pinned_ms")) is not int or pin["pinned_ms"] < 0):
                 raise ValueError()
-            identity = pin["kind"], _identifier(pin["id"], "pin target")
+            fields = {"kind", "id", "pinned_ms"}
+            if pin["kind"] in ATTACHMENT_KINDS:
+                fields.add("attachment_id")
+                _identifier(pin.get("attachment_id"), "attachment_id")
+                # Older pins have no baseline. They always show the chosen image.
+                if pin["kind"] == "picture" and "image_count_at_pin" in pin:
+                    fields.add("image_count_at_pin")
+                    if type(pin["image_count_at_pin"]) is not int or pin["image_count_at_pin"] < 1:
+                        raise ValueError()
+            if set(pin) != fields:
+                raise ValueError()
+            _identifier(pin["id"], "pin target")
+            if pin["kind"] == "link" and str(link_sequence(int(pin["id"]))) != pin["id"]:
+                raise ValueError()
+            identity = _identity(pin)
             if identity in identities:
                 raise ValueError()
             identities.add(identity)
@@ -65,6 +97,8 @@ def _targets(db, actor, topic, ids):
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.title END AS destination,"
         "CASE WHEN m.topic_id=:topic OR " + READABLE + " THEN t.workspace_id END AS destination_workspace,"
         "actors.name AS author_name,"
+        "(SELECT cw.actor_id FROM cover_writers cw JOIN actors writer ON writer.id=cw.actor_id "
+        "WHERE cw.message_id=m.id AND writer.kind='agent') AS agent_writer,"
         "json_extract(" + _act_value("name", "''") + ",'$.name') AS name,"
         "json_extract(" + _act_value("trash", ":actor") + ",'$.trashed') AS trashed,"
         "json_extract(" + _act_value("aside", ":actor") + ",'$.through') AS through_seq "
@@ -76,7 +110,58 @@ def _targets(db, actor, topic, ids):
         {"actor": actor, "topic": topic, "ids": _json(sorted(ids))})}
 
 
+def _attachments(db, actor, pins, *, keep_held=False):
+    """Check the exact pins and collect verified pictures in message order in one pass."""
+    targets = {_identity(p) for p in pins if p["kind"] in ATTACHMENT_KINDS}
+    if not targets:
+        return {}, {}
+    ids = {mid for _, mid, _ in targets}
+    # Editing temporarily hides a carrier in Files. Never evict it for that.
+    visible = VISIBLE if keep_held else FILE_CARRIER_VISIBLE
+    rows = db.execute(
+        "SELECT m.id,i.id,f.value FROM json_each(:ids) wanted "
+        "CROSS JOIN messages m ON m.id=wanted.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "CROSS JOIN json_each(m.attachments) f "
+        "CROSS JOIN media_intents i ON i.id=json_extract(f.value,'$.id') "
+        "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
+        "WHERE " + READABLE + " AND " + visible + " AND " + FILE_AVAILABLE +
+        " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id) "
+        "ORDER BY m.id,f.key",
+        {"ids": _json(sorted(ids)), "actor": actor})
+    attachments, pictures = {}, {}
+    for mid, aid, raw in rows:
+        file = json.loads(raw)
+        if ("file", mid, aid) in targets:
+            attachments["file", mid, aid] = file
+        if file.get("inline") is True and file.get("content_type") in IMAGE_TYPES:
+            pictures.setdefault(mid, {})[aid] = file
+            if ("picture", mid, aid) in targets:
+                attachments["picture", mid, aid] = file
+    return attachments, pictures
+
+
+def _picture_updates(db, ids):
+    """Only the update controls for already admitted local images. Never fetch message bodies."""
+    if not ids:
+        return {}
+    rows = db.execute(
+        "SELECT m.id,m.author_id," + revision() + " AS revision,a.revision AS act_revision,a.value "
+        "FROM json_each(?) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "JOIN actors author ON author.id=m.author_id AND author.kind='agent' "
+        "LEFT JOIN message_acts a ON a.message_id=m.id AND a.kind='message_refresh' AND a.owner='' "
+        "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=m.id "
+        "AND b.kind='message_refresh' AND b.owner='') "
+        "WHERE " + NOT_RUN_NOTICE.format(m="m"), (_json(sorted(ids)),))
+    return {mid: dict(id=mid, author_id=author, author_kind="agent", revision=rev,
+                      acts=dict(message_refresh=json.loads(value), message_refresh_revision=act_rev) if value else {})
+            for mid, author, rev, act_rev, value in rows}
+
+
 def _kept_ids(db, actor, ids):
+    if not ids:
+        return set()
     # A move or Trash may be reversible. Keep those identities even when the
     # destination is unreadable. Drop unsent messages and inaccessible whispers.
     return {row[0] for row in db.execute(
@@ -97,6 +182,7 @@ def _reply_counts(db, actor, branches, unread):
         _PIN_MEMBERS +
         ", unread(id,amount) AS MATERIALIZED (SELECT key,value FROM json_each(:unread)) "
         "SELECT p.branch,count(CASE WHEN m.id<>p.branch AND r.kind IS NOT 'unsent' THEN 1 END) AS replies,"
+        "max(CASE WHEN r.kind IS NOT 'unsent' THEN m.sent_ms END) AS last_ms,"
         "sum(CASE WHEN m.id<>p.branch AND r.kind IS NOT 'unsent' THEN coalesce(u.amount,0) ELSE 0 END) AS unread,"
         "max(CASE WHEN " + ARCHIVE_RETURN.replace(":through", "p.through")
         + " THEN 1 ELSE 0 END) AS reopened "
@@ -110,61 +196,203 @@ class TopicPins:
         if self._actor(db, actor)["kind"] != "human":
             raise Refusal("FORBIDDEN", "Only a signed-in person can keep topic pins")
         topic = self._topic(db, actor, topic_id)
-        if topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "Pin from a topic's feed")
-        return topic["id"]
+        if topic["kind"] not in ("topic", "conversation"):
+            raise Refusal("INVALID_ARGUMENT", "Pin from a topic or Conversation feed")
+        return topic
+
+    def _pin_workspace(self, db, actor, topic):
+        # A topic-only guest can still read that topic's Notebook.
+        try:
+            return self._workspace(db, actor, topic["workspace_id"])["id"]
+        except Refusal as error:
+            if error.code != "FORBIDDEN":
+                raise
+            return None
+
+    def _pin_wiki_pages(self, db, actor, topic, pins, *, summary=False):
+        ids = [p["id"] for p in pins if p["kind"] == "wiki_page"]
+        if not ids:
+            return {}
+        workspace = self._pin_workspace(db, actor, topic)
+        if workspace is None:
+            return {}
+        # Eligibility never depends on a photo. Only the summary reads media.
+        fields = "p.id AS page_id"
+        joins = ""
+        if summary:
+            fields += """,substr(p.name,1,513) AS title,p.kind AS page_kind,p.topic_id AS page_topic_id,
+                         r.item_id,r.revision,i.id,i.name,i.content_type,i.size_bytes,i.sha256,i.inline"""
+            # _pin_topic admits only people. The workspace check above covers
+            # Notes in this outcome alone, even if the linked item later moves.
+            joins = f"""
+                LEFT JOIN memory_items n ON p.photo_ref IS NOT NULL AND n.id=p.notes_page_id
+                    AND n.scope_kind='workspace' AND n.scope_id=:workspace
+                LEFT JOIN memory_revisions r ON r.item_id=n.id AND r.revision=n.current_revision
+                LEFT JOIN media_intents i ON i.id=p.photo_ref AND {HERO_AVAILABLE}
+            """
+        return {row["page_id"]: row for row in db.execute(
+            f"SELECT {fields} FROM json_each(:ids) wanted CROSS JOIN knowledge_pages p ON p.id=wanted.value "
+            f"{joins} WHERE p.workspace_id=:workspace AND p.state='current'",
+            {"ids": _json(ids), "workspace": workspace, "agent": False})}
+
+    def _pin_links(self, db, actor, topic, pins, *, summary=False):
+        """Resolve the original sequences to current, readable saves in one outcome pass."""
+        ids = {p["id"] for p in pins if p["kind"] == "link"}
+        if not ids:
+            return {}
+        workspace = self._pin_workspace(db, actor, topic)
+        if workspace is None:
+            return {}
+        groups = saved_link_groups(db, workspace, titles=summary)
+        return {str(row["seq"]): group[0] for group in groups.values() if not group[0]["removed"]
+                for row in group if str(row["seq"]) in ids}
+
+    def _pin_pages(self, db, actor, topic, pins):
+        ids = [p["id"] for p in pins if p["kind"] == "page"]
+        if not ids:
+            return {}
+        workspace = self._pin_workspace(db, actor, topic)
+        return {row["id"]: row for row in db.execute(
+            "SELECT i.id,i.scope_kind,i.scope_id,i.current_revision,substr(r.title,1,513) AS title,"
+            "substr(r.body,1,160) AS excerpt,o.recorded_ms AS edited_ms "
+            "FROM json_each(:ids) wanted CROSS JOIN memory_items i ON i.id=wanted.value "
+            "JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+            "LEFT JOIN operations o ON o.actor_id=r.author_id AND o.id=r.operation_id "
+            "WHERE r.deleted=0 AND ((i.scope_kind='topic' AND i.scope_id=:topic) "
+            "OR (i.scope_kind='workspace' AND i.scope_id=:workspace))",
+            {"ids": _json(ids), "topic": topic["id"], "workspace": workspace})}
+
+    def _check_new_pin(self, db, actor, topic, pin):
+        kind = pin["kind"]
+        if kind == "wiki_page":
+            if pin["id"] not in self._pin_wiki_pages(db, actor, topic, [pin]):
+                raise Refusal("FORBIDDEN", "No readable current wiki page in this outcome")
+            return
+        if kind == "page":
+            if pin["id"] not in self._pin_pages(db, actor, topic, [pin]):
+                raise Refusal("FORBIDDEN", "No readable Notebook page in this topic or outcome")
+            return
+        mid = pin["id"]
+        access = self._message_access(db, actor, mid)
+        if access["topic_id"] != topic["id"]:
+            raise Refusal("FORBIDDEN", "Pin a readable message in this topic")
+        root = StackRoots(db, actor).root(mid)
+        if kind in ATTACHMENT_KINDS:
+            attachments, pictures = _attachments(db, actor, [pin])
+            if _identity(pin) not in attachments:
+                raise Refusal("FORBIDDEN", f"No readable {kind}")
+            if kind == "picture":
+                pin["image_count_at_pin"] = len(pictures[mid])
+        elif kind in ("dossier", "cover") and mid != root:
+            raise Refusal("INVALID_ARGUMENT", "Pin a dossier or cover from its opening card")
+        if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+            raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
+
+    def _keep_pins(self, db, actor, topic, pins, links=None):
+        if links is None:
+            links = self._pin_links(db, actor, topic, pins)
+        messages = _kept_ids(db, actor, {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS})
+        attachments, _ = _attachments(db, actor, pins, keep_held=True)
+        pages = self._pin_pages(db, actor, topic, pins)
+        wiki_pages = self._pin_wiki_pages(db, actor, topic, pins)
+        return [p for p in pins if (p["kind"] in MESSAGE_KINDS and p["id"] in messages)
+                or _identity(p) in attachments
+                or (p["kind"] == "page" and p["id"] in pages)
+                or (p["kind"] == "wiki_page" and p["id"] in wiki_pages)
+                or (p["kind"] == "link" and p["id"] in links)]
+
+    def _add_pin(self, db, reader, topic, pin, *, first=False):
+        key = _key(reader, topic["id"])
+        pins = _saved(db, key)
+        links = None
+        if pin["kind"] == "link":
+            links = self._pin_links(db, reader, topic, pins + [pin])
+            current = links.get(pin["id"])
+            if current is None or str(current["seq"]) != pin["id"]:
+                raise Refusal("FORBIDDEN", "No readable saved Link with that sequence")
+            if any(p["kind"] == "link" and links.get(p["id"]) == current for p in pins):
+                return False
+        else:
+            identity = _identity(pin)
+            present = any(_identity(p) == identity for p in pins)
+            # Preserve the original no-op on message pins. An attachment or page
+            # can become unavailable while the containing topic remains readable.
+            if not present or pin["kind"] not in MESSAGE_KINDS:
+                self._check_new_pin(db, reader, topic, pin)
+            if present:
+                return False
+        if len(pins) >= MAX_PINS:
+            pins = self._keep_pins(db, reader, topic, pins, links)
+            if len(pins) >= MAX_PINS:
+                raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
+        if "pinned_ms" not in pin:
+            pin["pinned_ms"] = _now_ms()
+        pins.insert(0 if first else len(pins), pin)
+        _save_pins(db, key, pins)
+        return True
 
     def _command_topic_pin_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if (set(target) != {"topic_id", "message_id"} or set(args) != {"kind", "pinned"}
-                or not isinstance(args["kind"], str) or args["kind"] not in KINDS or type(args["pinned"]) is not bool):
-            raise Refusal("INVALID_ARGUMENT", "Choose a dossier, cover card or reply and set whether it is pinned")
+        kind, pinned = args.get("kind"), args.get("pinned")
+        if (set(args) != {"kind", "pinned"} or not isinstance(kind, str) or kind not in KINDS
+                or type(pinned) is not bool):
+            raise Refusal("INVALID_ARGUMENT", "Choose a pin kind and whether it is pinned")
+        field = {"page": "item_id", "wiki_page": "page_id", "link": "link_seq"}.get(kind, "message_id")
+        fields = {"topic_id", field}
+        if kind in ATTACHMENT_KINDS:
+            fields.add("attachment_id")
+        if set(target) != fields:
+            raise Refusal("INVALID_ARGUMENT", "Choose a target for this kind of pin")
         if "for_actor" in envelope:
             raise Refusal("FORBIDDEN", "Topic pins belong to the signed-in reader")
         topic = self._pin_topic(db, actor, target["topic_id"])
-        message, kind, pinned = _identifier(target["message_id"], "message_id"), args["kind"], args["pinned"]
-        key = _key(actor, topic)
-        pins = _saved(db, key)
-        present = any(p["id"] == message and p["kind"] == kind for p in pins)
-        if pinned != present:
-            if pinned:
-                access = self._message_access(db, actor, message)
-                if access["topic_id"] != topic:
-                    raise Refusal("FORBIDDEN", "Pin a readable message in this topic")
-                root = StackRoots(db, actor).root(message)
-                if (message == root) == (kind == "message"):
-                    raise Refusal("INVALID_ARGUMENT", "Pin the dossier opening or one of its replies")
-                if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
-                    raise Refusal("INVALID_ARGUMENT", "Restore this dossier before pinning it")
-                if len(pins) >= MAX_PINS:
-                    keep = _kept_ids(db, actor, {pin["id"] for pin in pins})
-                    pins = [pin for pin in pins if pin["id"] in keep]
-                    if len(pins) >= MAX_PINS:
-                        raise Refusal("PIN_LIMIT", "Unpin a row before adding another. This topic can hold 50 pins.")
-                pins.append({"id": message, "kind": kind, "pinned_ms": _now_ms()})
-            else:
-                pins = [p for p in pins if (p["id"], p["kind"]) != (message, kind)]
-            if pins:
-                db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                           (key, _json(pins)))
-            else:
-                db.execute("DELETE FROM metadata WHERE key=?", (key,))
-        return {"topic_id": topic, "message_id": message, "kind": kind, "pinned": pinned, "changed": pinned != present}, []
+        pin_id = str(link_sequence(target[field])) if kind == "link" else _identifier(target[field], field)
+        pin = {"kind": kind, "id": pin_id}
+        if kind in ATTACHMENT_KINDS:
+            pin["attachment_id"] = _identifier(target["attachment_id"], "attachment_id")
+        if pinned:
+            changed = self._add_pin(db, actor, topic, pin)
+        else:
+            key = _key(actor, topic["id"])
+            pins = _saved(db, key)
+            identity = _identity(pin)
+            kept = [p for p in pins if _identity(p) != identity]
+            # The strip can unpin by the original ID even after losing access.
+            # Knowledge offers Unpin on the current save, which may be an alias.
+            if kind == "link" and len(kept) == len(pins):
+                links = self._pin_links(db, actor, topic, pins)
+                kept = [p for p in pins if p["kind"] != "link" or p["id"] not in links
+                        or links[p["id"]]["seq"] != target["link_seq"]]
+            changed = len(kept) != len(pins)
+            if changed:
+                _save_pins(db, key, kept)
+        return dict(target, kind=kind, pinned=pinned, changed=changed), []
 
     def _view_topic_pins(self, db, actor, args):
-        topic = self._pin_topic(db, actor, args.get("topic_id"))
+        scope = self._pin_topic(db, actor, args.get("topic_id"))
+        topic = scope["id"]
         pins = _saved(db, _key(actor, topic))
         answer = {"instance_id": self.instance_id, "topic_id": topic, "pins": [], "has_trashed_pins": False}
         if not pins:
             return answer
-        targets = _targets(db, actor, topic, {pin["id"] for pin in pins})
-        local = {mid for mid, row in targets.items() if row["topic_id"] == topic}
+        pages = self._pin_pages(db, actor, scope, pins)
+        wiki_pages = self._pin_wiki_pages(db, actor, scope, pins, summary=True)
+        links = self._pin_links(db, actor, scope, pins, summary=True)
+        attachments, pictures = _attachments(db, actor, pins)
+        carriers = {mid for _, mid, _ in attachments}
+        messages = {p["id"] for p in pins if p["kind"] in MESSAGE_KINDS}
+        targets = _targets(db, actor, topic, messages | carriers)
+        picture_ids = {mid for kind, mid, _ in attachments if kind == "picture"}
+        updates = _picture_updates(db, {mid for mid in picture_ids if mid in targets and targets[mid]["topic_id"] == topic})
+        # Attachments share root resolution and Trash with message pins, but
+        # need no unread counts or branch traversal, even after a move.
+        local = {mid for mid in messages if mid in targets and targets[mid]["topic_id"] == topic}
         roots = StackRoots(db, actor)
         eligible = list(dossier_unread_rows(db, actor, topic, roots=roots)) if local else []
-        roots.prefetch(local | {row["id"] for row in eligible}, minimum=1)
-        root_ids = {mid: roots.root(mid) for mid in local}
-        root_rows = {**targets, **_targets(db, actor, topic, set(root_ids.values()) - local)}
-        wanted = set(root_ids.values()) & root_rows.keys()
+        roots.prefetch(local | carriers | {row["id"] for row in eligible}, minimum=1)
+        root_ids = {mid: roots.root(mid) for mid in local | carriers}
+        root_rows = {**targets, **_targets(db, actor, topic, set(root_ids.values()) - targets.keys())}
+        wanted = {root_ids[mid] for mid in local} & root_rows.keys()
         unread = dossier_unread_for_roots(db, actor, topic, roots, wanted, eligible=eligible)
         branches = {root: root_rows[root]["through_seq"] for root in wanted if root_rows[root]["through_seq"] is not None}
         branches.update({pin["id"]: branches.get(pin["id"]) for pin in pins if pin["kind"] == "message" and pin["id"] in local})
@@ -173,23 +401,68 @@ class TopicPins:
 
         for pin in pins:
             mid, kind = pin["id"], pin["kind"]
+            if kind == "link":
+                link = links.get(mid)
+                if link is None:
+                    answer["pins"].append(dict(kind=kind, id=mid, gone=True))
+                else:
+                    answer["pins"].append(dict(kind=kind, id=mid, link_seq=link["seq"],
+                                               url=link["url"], title=link["title"]))
+                continue
+            if kind == "wiki_page":
+                page = wiki_pages.get(mid)
+                if page is not None:
+                    photo = None
+                    if page["id"] is not None:
+                        photo = {"attachment": self._wiki_photo_attachment(page),
+                                 "source_ref": {"kind": "memory", "id": page["item_id"], "revision": page["revision"]}}
+                    answer["pins"].append(dict(pin, title=page["title"][:512], title_cut=len(page["title"]) > 512,
+                                               page_kind=page["page_kind"], photo=photo,
+                                               page_topic_id=page["page_topic_id"]))
+                continue
+            if kind == "page":
+                page = pages.get(mid)
+                if page is not None:
+                    answer["pins"].append(dict(pin, title=page["title"][:512], title_cut=len(page["title"]) > 512,
+                                               revision=page["current_revision"],
+                                               excerpt=page["excerpt"], edited_ms=page["edited_ms"],
+                                               scope_kind=page["scope_kind"], scope_id=page["scope_id"]))
+                continue
+            if kind in ATTACHMENT_KINDS and _identity(pin) not in attachments:
+                continue
             row = targets.get(mid)
             if row is None:
                 continue
             if row["trashed"]:
                 answer["has_trashed_pins"] = True
                 continue
-            if row["topic_id"] != topic:
+            moved = row["topic_id"] != topic
+            if not moved or kind in ATTACHMENT_KINDS:
+                root = root_ids[mid]
+                root_row = root_rows.get(root)
+                if root_row is None:
+                    continue
+                if root_row["trashed"]:
+                    answer["has_trashed_pins"] = True
+                    continue
+            if moved:
                 destination = ({"id": row["topic_id"], "title": row["destination"], "workspace_id": row["destination_workspace"]}
                                if row["destination_workspace"] is not None else None)
                 answer["pins"].append(dict(pin, moved=True, destination=destination))
                 continue
-            root = root_ids[mid]
-            root_row = root_rows.get(root)
-            if root_row is None:
-                continue
-            if root_row["trashed"]:
-                answer["has_trashed_pins"] = True
+            if kind in ATTACHMENT_KINDS:
+                file = attachments[_identity(pin)]
+                summary = dict(pin, root_id=root, title=file["name"], mime_type=file["content_type"],
+                               source_ref={"kind": "message", "id": mid}, attachment=file)
+                if kind == "file":
+                    summary["size_bytes"] = file.get("size_bytes")
+                else:
+                    images = pictures[mid]
+                    if mid in updates:
+                        summary["update_message"] = updates[mid]
+                    if "image_count_at_pin" in pin and len(images) > pin["image_count_at_pin"]:
+                        summary["latest_attachment"] = next(reversed(images.values()))
+                answer["pins"].append(summary)
                 continue
             source = row if kind == "message" else root_row
             if source["removal"]:
@@ -199,10 +472,13 @@ class TopicPins:
             elif kind != "message" and source["name"]:
                 title = source["name"]
             else:
-                title = opening(source["excerpt"] or "")[0] or ("Message" if kind == "message" else "Untitled dossier")
+                title = opening(source["excerpt"] or "", first_line=True)[0]
+                title = title or ("Message" if kind == "message" else "Untitled dossier")
             summary = dict(pin, root_id=root, title=title,
                            dimmed=root_row["through_seq"] is not None and not counts[root]["reopened"],
                            unread=counts[mid]["unread"] if kind == "message" else unread[root]["unread"])
+            if kind == "cover" and source["agent_writer"]:
+                summary["agent_writer"] = source["agent_writer"]
             if kind == "message":
                 summary.update(author_id=row["author_id"], author_name=row["author_name"], replies=counts[mid]["replies"])
             answer["pins"].append(summary)

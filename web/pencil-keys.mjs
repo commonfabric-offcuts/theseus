@@ -4,9 +4,11 @@ import { reach } from './arrow-reach.mjs';
 
 const textField = node => Boolean(node?.closest?.('input, textarea, select, [contenteditable]'));
 
-export function pencilShortcut(event, primary = 'message') {
+export function pencilShortcut(event, outcome = false) {
+  if (!outcome && event.code === 'KeyN' && event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !event.isComposing) return 'message';
   if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
-  return { KeyN: 'note-card', KeyD: primary, KeyM: primary, KeyS: 'search', KeyC: 'conversation' }[event.code] ?? null;
+  return { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] ?? null;
 }
 
 // Each main pencil field owns a short-lived input-method tail.
@@ -84,11 +86,34 @@ export function pencilModeTab(event, composer) {
   return true;
 }
 
+export function bindPencilReplyTab(host, composer) {
+  // An unselected @everyone closes on Tab without consuming it. Remember
+  // the picker before the field handles the key, but only act on bubble.
+  const pickerTabs = new WeakSet();
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && event.target.getAttribute('aria-expanded') === 'true') pickerTabs.add(event);
+  }, true);
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && !pickerTabs.has(event) && composer.dossierPencilOpen &&
+        composer.mode === 'dossier-reply' && event.target === composer.hostedReplyField)
+      pencilModeTab(event, composer);
+  });
+}
+
 // Called on the main writing field, after its mention and image pickers.
 export function pencilWritingKey(event, composer) {
   const { field, mode, kind, root } = composer;
   if (event.target !== field) return false;
-  if (event.key === 'Tab') return pencilModeTab(event, composer);
+  if (event.key === 'Tab') {
+    // While the receipt is present, expose its one action before cycling modes.
+    const link = composer.routedReceipt?.link;
+    if (!link?.isConnected || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.metaKey || event.ctrlKey || event.altKey) return pencilModeTab(event, composer);
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) link.focus({ preventScroll: true });
+    return true;
+  }
   const up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
   if (!(up || down) || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || field.readOnly || !composer.admits()) return false;
@@ -108,7 +133,7 @@ export function pencilWritingKey(event, composer) {
 
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
-  const kind = pencilShortcut(event, composer.outcome ? 'conversation' : 'message');
+  const kind = pencilShortcut(event, composer.outcome);
   const ownedText = node => root.contains(node) && textField(node);
   const consumed = Boolean(kind && (ownedText(event.target) || ownedText(doc.activeElement)));
   const ownsChord = Boolean(kind && (consumed || !(textField(event.target) || textField(doc.activeElement))));
@@ -137,7 +162,7 @@ export function pencilKey(event, composer) {
       doc.querySelector('dialog[open]:not(#new-message-sheet):not(.notebook-docked)')) return consumed;
   if (kind) {
     if (composer.pageBusy() || kind === 'note-card' && composer.callbacks.notebook?.mayWrite !== true ||
-        kind === 'search' && !composer.search || kind === 'conversation' && !composer.conversation) return consumed;
+        kind === 'search' && !composer.search) return consumed;
     if (!consumed) consume();
     if (!event.repeat) {
       // Preserve the existing selection on the ordinary pencil. The single
@@ -154,17 +179,25 @@ export function pencilKey(event, composer) {
     }
     return true;
   }
+  if (event.target?.closest?.('#inline-post-destination-open, #inline-earlier-post a')) return false;
+  // A floating pencil has one active editor, even with focus on a toolbar
+  // control or a tab. Search owns Command-Return for opening a result.
+  if (sheet?.open && composer.popped && !composer.agentDay && composer.mode !== 'search' &&
+      event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+      root.contains(doc.activeElement) && root.contains(event.target)) {
+    consume();
+    if (!event.repeat) composer.sendFromPencil();
+    return true;
+  }
   if (composer.mode === 'search' || composer.mode === 'dossier-reply' || event.target === composer.$?.('kind-search')) return false;
   if (composer.dossierPencilOpen && composer.$('kind').contains(event.target)) return false;
   if (composer.$?.('center-dossier-reply')?.contains?.(event.target)) return false;
-  if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
-      composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
   if (event.target?.closest?.('.sheet-close, .taller-field, .pencil-post-destination, .pencil-post-options')) return false;
   if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
   const noticeButton = event.target?.closest?.('button');
   if (noticeButton && composer.$?.('notice')?.contains?.(noticeButton)) return false;
-  const modePill = node => Boolean(node) && ['message', 'note-card', 'conversation'].some(kind => composer.$?.('kind-' + kind) === node);
+  const modePill = node => Boolean(node) && ['message', 'note-card'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||
       !root.contains(doc.activeElement) || !root.contains(event.target) ||

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchAgentsReport } from './topic_agents_timing.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, selected = '.', mode] = process.argv.slice(2);
@@ -71,7 +72,9 @@ try {
             await toggle.waitFor();
             assert.equal(await toggle.locator('.topic-header-agent-count').count(), 0, 'the Agents tab has no count');
             await page.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
-            for (let visit = 0; visit < 2; visit++) {
+            const visits = 2;
+            const finishRosterReport = watchAgentsReport(page, visits);
+            for (let visit = 0; visit < visits; visit++) {
               await press(toggle);
               await card('agent-a').waitFor();
               assert.equal(await page.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
@@ -92,19 +95,23 @@ try {
               await page.locator('#messages').waitFor();
             }
             const source = await fixture.control({ method: 'topic-author-post' });
+            await finishRosterReport();
             await page.waitForLoadState('networkidle');
             await page.goto(origin + '/?topic=t1&land=only&message=' + source.message);
             const message = page.locator(`#messages .message-card[data-id="${source.message}"]`);
             const author = message.locator('.author-name');
             await author.waitFor();
             await press(author);
+            const finishAuthorReport = watchAgentsReport(page);
+            await press(page.locator('.window-agent-card').getByRole('button', { name: 'Agent view ›', exact: true }));
             const day = page.locator('[data-agent-view=agent-a]');
             await day.waitFor();
             assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
             await toggle.and(page.locator(':focus')).waitFor();
             await press(feed);
-            await message.and(page.locator(':focus')).waitFor();
+            await author.and(page.locator(':focus')).waitFor();
 
+            await finishAuthorReport();
             await page.waitForLoadState('networkidle');
             await page.goto(origin + '/?conversation=w1&member=agent-a');
             await press(day.getByRole('button', { name: '‹ Team', exact: true }));
@@ -156,15 +163,15 @@ try {
           await card('visitor').waitFor();
           assert.equal(await card('relay').count(), 0, 'a waiting visitor is offered as a choice');
           assert.equal(await page.getByRole('radiogroup', { name: 'Agents shown' }).count(), 0);
-          const title = roster.locator('h2');
-          const count = await cardIds();
-          assert.equal(await title.textContent(), 'In this topic · ' + count.length);
+          const title = roster.locator('.topic-roster-here > h3');
+          const count = await roster.locator('.topic-roster-here [data-roster-actor]').count();
+          assert.equal(await title.textContent(), 'In this topic · ' + count);
           assert.match(await card('visitor').textContent(), /In this topic only · not on Release work's team/);
           assert.equal(await card('visitor').getByText('Its queue').count(), 0);
           await card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ }).waitFor();
-          const pillStyle = await add.evaluate(el => ({ height: el.getBoundingClientRect().height,
-            width: el.getBoundingClientRect().width, color: getComputedStyle(el).backgroundColor }));
-          assert.ok(pillStyle.height >= (phone ? 44 : 30) && (phone || pillStyle.height <= 32));
+          if (await roster.locator('.topic-roster-toggle[aria-expanded=false]').count()) await press(roster.locator('.topic-roster-toggle'));
+          const icon = await add.locator('.topic-pin-icon').boundingBox();
+          assert.equal(icon.width, phone ? 54 : 64);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
           await roster.evaluate(el => el.scrollIntoView({ block: 'start' }));
           await page.screenshot({ path: join(output, name + '-topic.png') });
@@ -177,14 +184,14 @@ try {
           await press(undo);
           await card('relay').waitFor({ state: 'hidden' });
           await add.waitFor();
-          assert.equal(await title.textContent(), 'In this topic · ' + count.length);
+          assert.equal(await title.textContent(), 'In this topic · ' + count);
 
-          const other = roster.getByRole('button', { name: /^Other agents · \d+ ›$/ });
+          const other = roster.getByRole('button', { name: /^Other agents · \d+/ });
           await press(other);
           const outside = roster.getByRole('button', { name: 'Add Additional agent', exact: true });
           await outside.waitFor();
-          const outline = await outside.evaluate(el => ({ width: el.getBoundingClientRect().width,
-            height: el.getBoundingClientRect().height, border: getComputedStyle(el).borderTopStyle }));
+          const outline = await outside.evaluate(el => ({ height: el.getBoundingClientRect().height,
+            border: getComputedStyle(el.querySelector('.topic-roster-picture')).borderTopStyle }));
           assert.equal(outline.border, 'dashed');
           assert.ok(!phone || outline.height >= 44);
           const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -257,12 +264,8 @@ try {
           assert.deepEqual(restrictedReads, []);
           assert.deepEqual(errors, []);
           report.count = count;
-          report.pillStyle = pillStyle;
+          report.icon = icon;
           report.passed = true;
-
-          function cardIds() {
-            return gallery.locator('[data-team-actor]').evaluateAll(cards => cards.map(card => card.dataset.teamActor));
-          }
 
           async function assertInView(target) {
             const box = await target.boundingBox();

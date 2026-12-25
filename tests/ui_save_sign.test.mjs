@@ -92,12 +92,15 @@ test('each saving state is drawn from a palette token', () => {
 // The topic composer marks its save status the same way, and leaves its mark
 // off while topic access is unconfirmed, since its words then are not the
 // save status.
-function composer(editor, sign, presentation, savedAt, status = statusNode()) {
+function composer(editor, sign, presentation, savedAt, status = statusNode(),
+  { direct = false, message = 'Saved to Theseus', review, postingSelected = false } = {}) {
   const nodes = new Map([['save-state', status]]);
   const node = () => ({ hidden: false, disabled: false, textContent: '', dataset: {}, replaceChildren() {} });
   const c = Object.assign(Object.create(InlineComposer.prototype), {
     presentation: { editors: { reply: editor }, ...presentation }, root: { inert: false }, field: { readOnly: false },
-    callbacks: { admits: () => true, status: () => 'Saved to Theseus', sign: () => sign, needsReview: () => false, renderPending() {}, ...(savedAt ? { savedAt } : {}) },
+    direct, postingSelected,
+    callbacks: { admits: () => true, status: () => message, sign: () => sign, reviewState: () => review,
+      needsReview: () => false, renderPending() {}, ...(savedAt ? { savedAt } : {}) },
     kind: 'message', notebookJobs: new WeakMap(), paintKind() {}, paintImages() {}, paintChoice() {},
   });
   c.$ = name => { if (!nodes.has(name)) nodes.set(name, node()); return nodes.get(name); };
@@ -123,7 +126,7 @@ test('the saving sign gives each state of the writing its own mark', () => {
   const sign = change => { const held = editor(); change(held); return registry.saveSign(held); };
   assert.deepEqual(sign(() => {}), { state: 'saved', text: 'Saved to Theseus' });
   assert.deepEqual(sign(held => { held.unavailable = true; }), { state: 'device', text: 'Source or destination unavailable — writing kept on this device' });
-  assert.deepEqual(sign(held => { held.conflict = { error: { code: 'CONFLICT' } }; }), { state: 'attention', text: 'Not saved — another version needs review' });
+  assert.deepEqual(sign(held => { held.conflict = { error: { code: 'CONFLICT' } }; }), { state: 'attention', text: 'Could not save — writing kept on this device' });
   assert.deepEqual(sign(held => { held.authorityRecovery = { phase: 'ready' }; }), { state: 'attention', text: 'Runtime changed — review saved version' });
   assert.deepEqual(sign(held => { held.journalError = 'Quota'; }), { state: 'attention', text: 'Recovery copy unavailable — keep this page open' });
   assert.deepEqual(sign(held => { held.edit({ body: 'Changed' }); }), { state: 'device', text: 'Saved on this device — not yet saved to Theseus' });
@@ -233,4 +236,44 @@ test('the time is when this page saw the save the saving sign speaks of', async 
   const other = new Editor({ ...context, sourceRef: { kind: 'message', id: 'm2' } }, { id: 'd2', revision: 1, generation: 'g1', body: 'Other' });
   assert.notEqual(other.key, held.key);
   assert.equal(registry.savedTime(other), null, "one writing's save is not another's");
+});
+
+test('a docked DM clears routine save words, announcement, dot and time while the topic composer keeps them', () => {
+  const savedAt = () => at(2026, 10, 5, 4, 40);
+  const held = editor();
+  for (const [sign, message] of [
+    ['saving', 'Saving on this device…'], ['saving', 'Saved on this device — saving to Theseus…'],
+    ['device', 'Saved on this device'], ['device', 'Saved on this device — not yet saved to Theseus'],
+    ['saved', 'Saved to Theseus'],
+  ]) {
+    const status = composer(held, sign, {}, savedAt, undefined, { message });
+    assert.deepEqual([status.textContent, status.dataset.save], [message, sign]);
+    assert.equal(shownBeside(status).length, 1);
+    status.ariaLabel = message;
+    composer(held, sign, {}, savedAt, status, { direct: true, message });
+    assert.deepEqual([status.textContent, status.ariaLabel, status.dataset.save, shownBeside(status)], ['', null, '', []], message);
+  }
+});
+
+test('DM attention, access, review and send states take priority over quiet draft feedback', () => {
+  const held = editor();
+  const paint = (sign, options, presentation) => composer(held, sign, presentation, () => 123, undefined,
+    { direct: true, ...options });
+  for (const message of ["Didn't send. Send again.", 'Could not save — writing kept on this device',
+    'Recovery copy unavailable — keep this page open', 'Runtime changed — review saved version']) {
+    const status = paint('attention', { message });
+    assert.deepEqual([status.textContent, status.dataset.save, shownBeside(status)], [message, 'attention', []]);
+  }
+  const review = { hidden: false, warning: 'Saved writing needs review' };
+  for (const sign of ['saving', 'saved', 'device']) {
+    const warning = paint(sign, { review });
+    assert.deepEqual([warning.textContent, warning.dataset.save], [review.warning, 'attention']);
+    assert.equal(paint(sign, { review }, { availabilityUnconfirmed: true }).textContent,
+      'Topic access unconfirmed — writing kept on this device');
+    assert.equal(paint(sign, { postingSelected: true }).textContent, 'Sending…');
+  }
+  held.unavailable = true;
+  const message = 'Source or destination unavailable — writing kept on this device';
+  const unavailable = paint('device', { message });
+  assert.deepEqual([unavailable.textContent, shownBeside(unavailable)], [message, []]);
 });

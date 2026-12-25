@@ -178,10 +178,12 @@ export class RecoveryCleanup {
         if (!this.partitioned && this.activeRead) await deadline.bound(this.activeRead.catch(() => {}));
         if (deadline.passed) throw deadline.failure();
         ++inFlight;
-        const transport = Promise.resolve().then(() => operation({ signal: deadline.signal }));
+        const transport = Promise.resolve().then(() => operation({ signal: deadline.signal, reader: true }));
         const done = () => { --inFlight; releaseCount(); };
         transport.then(done, done);
-        return deadline.bound(transport);
+        const finished = this.api?.readNotices?.watchForeground?.();
+        try { return await deadline.bound(transport); }
+        finally { finished?.(); }
       },
       release: () => { released = true; releaseCount(); },
     };
@@ -240,7 +242,7 @@ export class RecoveryCleanup {
     };
   }
   report(session, error) {
-    session.editor.cleanupError = error ? 'Saved; recovery-copy cleanup could not finish. Retry from Review versions.' : null;
+    session.editor.cleanupError = error ? 'Saved; recovery-copy cleanup could not finish. Try Check recovery.' : null;
     this.changed(session.editor);
   }
   async retireOwn(session, read = operation => this.read(operation, true)) {
@@ -354,8 +356,16 @@ export class RecoveryCleanup {
           expected: { [note ? 'note_revision' : 'draft_revision']: ticket.draft.revision, authority },
           args: { source_ref: ticket.sourceRef, ...writing(ticket.draft, note),
             ...(note ? {} : { topic_id: context.topicId, generation: ticket.draft.generation }) } };
-        const result = note ? { note_id: ticket.draft.id, note_revision: ticket.draft.revision + 1 }
-          : { draft_id: ticket.draft.id, draft_revision: ticket.draft.revision + 1, generation: ticket.draft.generation };
+        if (!note && ticket.draft.revision === 0 && Number.isSafeInteger(ticket.draft.reply_through) &&
+            Object.hasOwn(e.expected, 'reply_through')) envelope.expected.reply_through = ticket.draft.reply_through;
+        // Concurrent saves can advance by more than one revision. Verify
+        // the exact receipt below and the final slot against editor_state.
+        const revision = r.result?.[note ? 'note_revision' : 'draft_revision'];
+        if (!Number.isSafeInteger(revision) || revision <= ticket.draft.revision) return false;
+        const first = ticket.draft.revision === 0;
+        const result = note ? { note_id: first ? s.draft.id : ticket.draft.id, note_revision: revision }
+          : { draft_id: first ? s.draft.id : ticket.draft.id, draft_revision: revision,
+            generation: first && ticket.draft.id !== s.draft.id ? r.result.generation : ticket.draft.generation };
         if (ticket.key !== s.key || !same(ticket.sourceRef, s.sourceRef) || !same(e, envelope) || !same(r.result, result)) return false;
       } else if (e.kind === 'submission.keep_discarded_reply') {
         if (!visible || !e.operation_id.startsWith(`discarded:${r.result?.submission_id}:`) ||
@@ -384,6 +394,8 @@ export class RecoveryCleanup {
         expected.reply_through = item.snapshot.reply_through;
         if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
         prepareEnvelope.args.visible_reply = { source_ref: item.sourceRef, ...writing(item.snapshot) };
+      } else if (prepare?.envelope.args.saved_reply) {
+        prepareEnvelope.args.saved_reply = { source_ref: item.sourceRef, ...writing(item.snapshot), generation: item.snapshot.generation };
       }
       const sendEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.sendOperationId,
         kind: 'message.send', target: { topic_id: context.topicId },
@@ -395,7 +407,8 @@ export class RecoveryCleanup {
           preparation?.submission_id !== item.id || preparation.send_operation_id !== item.sendOperationId ||
           (visibleItem ? !visible || preparation.next_draft?.reply_through !== preparation.seq ||
             preparation.seq <= item.snapshot.reply_through || typeof preparation.draft_generation !== 'string'
-            : preparation.draft_id !== item.snapshot.id || preparation.draft_revision !== item.snapshot.revision) ||
+            : preparation.draft_id !== item.snapshot.id || !Number.isSafeInteger(preparation.draft_revision) ||
+              preparation.draft_revision < item.snapshot.revision) ||
           preparation.next_draft?.id !== preparation.draft_id ||
           preparation.next_draft.revision !== preparation.draft_revision + (visibleDossier ? 0 : 1) ||
           typeof preparation.next_draft.generation !== 'string' || item.receipt.result?.submission_id !== item.id) return false;
@@ -412,7 +425,7 @@ export class RecoveryCleanup {
     // A locally allocated empty B is acknowledged only by its exact preparation
     // receipt, or a later exact save. Equality of version counters is not proof.
     if (s.attempts.length && !s.attempts.some(({ ticket, receipt }) => ticket && ticket.localVersion === s.ackVersion &&
-        ticket.draft.id === s.draft.id && (note || ticket.draft.generation === s.draft.generation) &&
+        receipt.result?.[note ? 'note_id' : 'draft_id'] === s.draft.id && (note || receipt.result.generation === s.draft.generation) &&
         receipt.result?.[note ? 'note_revision' : 'draft_revision'] === s.draft.revision &&
         same(withoutCaret(writing(ticket.draft, note)), withoutCaret(writing(s.draft, note)))) &&
         !s.submissions.some(item => same(item.receipt.result.next_draft ?? item.prepareReceipt.result.next_draft,

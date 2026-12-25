@@ -26,7 +26,7 @@ export function mentionChoices(members, filter) {
 function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveBroadcast) {
   const fallback = !allowOpaqueId && opaquePersonId(id) || reserveBroadcast && broadcastName(id) ? null : id;
   if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.') ||
-      reserveBroadcast && broadcastName(name)) return fallback;
+      !allowOpaqueId && opaquePersonId(name) || reserveBroadcast && broadcastName(name)) return fallback;
   const enabled = members.filter(person => person.enabled !== false);
   const key = name.toLowerCase();
   // Shared names must be chosen in To when there is no public handle.
@@ -35,13 +35,19 @@ function mentionToken({ id, name, preferName }, members, allowOpaqueId, reserveB
 }
 
 export class MentionPick {
-  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false}) {
-    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId});
+  constructor({field, members, admits, insert, broadcast, allowOpaqueId = false, onQueryChange}) {
+    Object.assign(this, {field, members, admits, insert, broadcast, allowOpaqueId, onQueryChange});
     this.active = 0; this.query = null; this.list = null; this.listeners = [];
     const on = (type, handler, capture = false) => {
       field.addEventListener(type, handler, capture); this.listeners.push([type, handler, capture]);
     };
     on('click', () => this.update());
+    // Composers also need to restore the warning when the caret moves
+    // without a click or keyup. Leave standalone pickers alone.
+    if (onQueryChange) on('selectionchange', () => {
+      if (this.open && (field.selectionStart !== field.selectionEnd ||
+          field.selectionStart !== this.query.start + 1 + this.query.filter.length)) this.update();
+    });
     on('keyup', event => { if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) this.update(); });
     on('blur', event => { if (!this.list?.contains(event.relatedTarget)) this.close(); });
     on('compositionstart', () => { this.composing = true; this.close(); });
@@ -54,15 +60,23 @@ export class MentionPick {
     return !this.composing && this.admits() && !this.field.disabled
       ? mentionQuery(this.field.value, this.field.selectionStart, this.field.selectionEnd) : null;
   }
-  update() {
+  update(selectedId) {
     const query = this.current();
     if (!query) { this.close(); return; }
     if (!this.query || this.query.start !== query.start || this.query.filter !== query.filter) {
       this.active = 0;
       this.chosenByArrow = false;
+      selectedId = undefined;
     }
     this.query = query;
-    this.paint();
+    this.paint(selectedId);
+  }
+  refresh() {
+    // An empty query result can become a match when the team arrives.
+    // Blur, Escape and composition dismiss the query, even while hidden.
+    if (!this.query) return;
+    if (this.open) this.update(this.list.children[this.active]?.dataset.actorId);
+    else if (this.field.ownerDocument.activeElement === this.field) this.update();
   }
   ensureList() {
     if (this.list) return;
@@ -87,11 +101,16 @@ export class MentionPick {
     const choices = mentionChoices(members, this.query.filter)
       .map(person => ({ person, token: mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) })).filter(({ token }) => token);
     const broadcast = this.broadcastMatch(this.query);
-    if (!choices.length && !broadcast) { this.close(); return; }
+    if (!choices.length && !broadcast) {
+      if (selectedId !== undefined) this.active = -1;
+      this.hide();
+      return;
+    }
     this.ensureList();
     if (broadcast) choices.push({ person: { id: '' }, token: 'everyone' });
     const selected = choices.findIndex(({ person }) => person.id === selectedId);
-    this.active = selected >= 0 ? selected : Math.max(0, Math.min(this.active, choices.length - 1));
+    // Never transfer a lost highlight to a different recipient on refresh.
+    this.active = selectedId !== undefined ? selected : Math.min(this.active, choices.length - 1);
     if (broadcast && choices.length === 1 && !this.query.filter && !this.chosenByArrow) this.active = -1;
     const rows = choices.map(({ person, token }, index) => {
       const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
@@ -123,17 +142,33 @@ export class MentionPick {
     this.field.setAttribute('aria-autocomplete', 'list');
     if (this.active >= 0) this.field.setAttribute('aria-activedescendant', `${this.list.id}-${this.active}`);
     else this.field.removeAttribute('aria-activedescendant');
+    this.onQueryChange?.();
     rows[this.active]?.scrollIntoView?.({block:'nearest'});
   }
   close() {
     this.query = null;
+    this.hide();
+  }
+  hide() {
     this.chosenByArrow = false;
     if (!this.list) return;
     this.list.hidden = true; this.list.replaceChildren();
+    this.onQueryChange?.();
     if (this.field.getAttribute('aria-controls') === this.list.id) {
       for (const attribute of ['aria-controls','aria-activedescendant','aria-autocomplete']) this.field.removeAttribute(attribute);
       this.field.setAttribute('aria-expanded', 'false');
     }
+  }
+  replace(start, end, text) {
+    this.close();
+    this.field.focus({preventScroll:true});
+    // Keep the caret at the query for Undo in a rendered field.
+    if (this.field.applyRangeEdit) this.field.applyRangeEdit(text, start, end);
+    else {
+      this.field.setSelectionRange(start, end);
+      this.insert(text);
+    }
+    this.close();
   }
   pick(row) {
     const query = this.current();
@@ -144,10 +179,8 @@ export class MentionPick {
       if (!this.broadcastMatch(query)) { this.paint(); return; }
       const tail = this.field.value.slice(0, query.start) + this.field.value.slice(query.end);
       const body = broadcasts(tail) ? tail : tail ? '@everyone\n\n' + tail : '@everyone ';
-      this.close(); this.field.focus({ preventScroll: true });
-      this.field.setSelectionRange(0, this.field.value.length);
-      this.insert(body);
-      this.close(); return;
+      this.replace(0, this.field.value.length, body);
+      return;
     }
     const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
     if (!person || mentionToken(person, members, this.allowOpaqueId, Boolean(this.broadcast)) !== token || (person.choiceLabel?.() ?? token) !== label) {
@@ -158,11 +191,10 @@ export class MentionPick {
     }
     const tail = this.field.value.slice(query.end);
     const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
-    this.close(); this.field.focus({preventScroll:true});
-    this.field.setSelectionRange(query.start, query.end); this.insert(text);
-    this.close();
+    this.replace(query.start, query.end, text);
   }
   key(event) {
+    if (!this.open && event.key === 'Escape') this.close();
     if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
     if (!this.current()) { this.close(); return false; }
     if (event.key === 'Escape') this.close();

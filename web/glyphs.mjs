@@ -14,11 +14,14 @@
 // with the button's name as its tooltip. Archive uses the Reader's own tray
 // everywhere, including the title bar and its phone menu (item 601).
 const DRAWN = {
+  activity: { d: 'M4 6h.01 M8 6h12 M4 12h.01 M8 12h12 M4 18h.01 M8 18h8' },
+  clock: { sw: '1.7', d: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6.5V12l4 2.5' },
   agents: { vb: '0 0 16 16', sw: '1.5',
     d: 'M3 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M10 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M3 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z M10 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z' },
   feed: { d: 'M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M5 14h14a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z' },
   knowledge: { sw: '1.5', d: 'M12 6a7 7 0 0 0-5-2H3v14h4a7 7 0 0 1 5 2 7 7 0 0 1 5-2h4V4h-4a7 7 0 0 0-5 2v14' },
   add: { d: 'M12 5v14M5 12h14' },
+  search: { d: 'M15.75 15.75 20 20 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z' },
   'person-add': { sw: '1.7', d: 'M10 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7 M3.5 20v-1.2c0-2.9 2.8-5.3 6.5-5.3 1.3 0 2.5.3 3.5.85 M18 13v7 M14.5 16.5h7' },
   'seat-done': { sw: '1.7', d: 'M5 12.5l4.5 4.5L19 7.5' },
   copy: { d: 'M8 8h13v13H8Z M4 16H3V3h13v1' },
@@ -38,6 +41,7 @@ const DRAWN = {
   // No agent was notified of this message. It says nothing about read access.
   unwatched: { d: 'M3 3l18 18 M10 5.2a10 10 0 0 1 11 6.8 15 15 0 0 1-3.2 4.4 M6.3 6.3A16 16 0 0 0 3 12s3 7 9 7a9 9 0 0 0 4-.9 M9.2 9.2a4 4 0 0 0 5.6 5.6' },
   // Ask for a new cover; the same drawing turns while Core awaits it.
+  heartbeat: { vb: '0 0 16 16', sw: '1.6', d: 'M1 8.5h3l1.6-3.5 2.4 7 2-5 1.2 1.5H15' },
   refresh: { d: 'M20 10a8 8 0 1 0-1.8 7 M20 4v6h-6' },
   'still-needed': { d: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M9 9a3 3 0 1 1 5.2 2c-1.2 1.3-2.2 1.4-2.2 3 M12 17.5h.01' },
   // Ask for a first cover: a sheet, with a plus at its upper-right corner.

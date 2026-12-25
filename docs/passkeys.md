@@ -75,6 +75,12 @@ The people listener compares the actor from the verified session with the
 Mac listener's configured actor. Core rechecks the active session in each
 transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
 
+The operator opens **Settings → People** or follows `?people`. Search
+finds **Passkeys**, **Add a person** and loaded card titles without
+requesting a directory. Closing the dialog clears the list and any setup
+link. Other readers see no People entry or search result. A direct People
+link opens Health for them.
+
 On a topic, **People settings** in a person's pill menu opens People at
 that person's card and focuses the name. A link with `?people&person=<id>`
 opens the same card for the operator. The People link in Health opens the list.
@@ -111,9 +117,12 @@ the session ends, the page clears its People list and any displayed link.
 People commands take the normal authority fence and operation ID.
 Credential keys, token digests, and setup secrets stay out of all list and
 operation reads. The view cursors use the last returned item's ID.
-Reopening an unconfirmed Add checks the original operation receipt. If the
-operation is still unknown, the form keeps the original name and operation
-ID for a retry.
+Cancel and Escape dismiss Settings during a People command or its directory
+update. Switching topics in this tab keeps unconfirmed actions for the
+same login. Signing out clears them. Reopening the action checks the original
+receipt. If the result is still unknown, a retry keeps the original
+operation ID and arguments, including the name for Add. A setup address
+that arrived after dismissal stays private. Make a new link if needed.
 
 Signing out ends the current device's session. The local operator can use
 `aim-next-admin passkey-list --profile /absolute/operator.json --person ID`

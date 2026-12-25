@@ -7,6 +7,7 @@ from unittest import mock
 from aim_next.cli import _ask_wait_text
 
 import reader_fixture as fixtures
+from tests.historical_fixture import legacy_open_ask
 
 
 class AskChoiceCase(fixtures.ReaderCase):
@@ -69,6 +70,10 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertNotIn("error", page, page)
         return [row["message_id"] for row in page["items"]]
 
+    def position(self, root):
+        page = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        return page["items"][0]["stack_position"]
+
     def test_mark_done_archives_only_for_the_chooser_and_can_be_undone(self):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
@@ -78,13 +83,17 @@ class AskChoiceCase(fixtures.ReaderCase):
         ask = self.ask(parent=root, options=("Looks right · Mark done", "Something's off"), closes=0)
         self.committed(self.command("message.mark", {"marked": True}, {"message_id": root}, {"mark_revision": 0}))
         old_state = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"]
-        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
-        order_key = positions["items"][0]["stack_position"]["order_key"]
+        self.committed(self.command("stack.place", {"key": 42.25}, {"message_id": root}, {"place_revision": 0}))
+        order_key = self.position(root)["order_key"]
+        self.assertEqual(order_key, 42.25)
         answered = self.choose(ask, 0, op="choose-and-close")
         receipt = self.committed(answered)
         reply = receipt["choice"]["reply_id"]
         through = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
-        self.assertEqual(receipt.get("archived"), {"root_id": root, "through": through, "aside_revision": 1})
+        archived = receipt["archived"]
+        self.assertEqual(archived, {"root_id": root, "through": through, "aside_revision": 1,
+                                    "before": {"below": False, "order_key": order_key}})
+        self.assertIs(archived["before"]["below"], False)
         self.assertEqual(answered, self.choose(ask, 0, op="choose-and-close"))
         self.assertEqual(self.archive_roots(), [root])
         self.assertEqual(self.archive_roots("other-reader"), [])
@@ -109,13 +118,45 @@ class AskChoiceCase(fixtures.ReaderCase):
 
         self.rejected(self.command("stack.aside", {"through": None}, {"message_id": root},
                                    {"aside_revision": 0}), "REVISION_CONFLICT")
-        self.committed(self.command("stack.aside", {"through": None, "key": order_key},
-                                    {"message_id": root}, {"aside_revision": 1}))
+        self.committed(self.command("stack.aside", {"through": None, "key": archived["before"]["order_key"]},
+                                    {"message_id": archived["root_id"]}, {"aside_revision": archived["aside_revision"]}))
         self.assertEqual(self.archive_roots(), [])
-        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
-        self.assertNotIn("aside_done", positions["items"][0]["stack_position"])
+        restored = self.position(root)
+        self.assertNotIn("aside_done", restored)
+        self.assertFalse(restored["below"])
+        self.assertEqual(restored["order_key"], order_key)
         active, link = self.link(ask)
         self.assertEqual((active, link["choice"]), (0, receipt["choice"]))
+
+    def test_closing_an_archived_ask_preserves_its_prior_position_on_replay(self):
+        ask = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)
+        target = {"message_id": ask}
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, target, {"aside_revision": 0}))
+        before = self.position(ask)
+        self.assertTrue(before["below"])
+        answered = self.choose(ask, 0, op="already-archived")
+        archived = self.committed(answered)["archived"]
+        self.assertIs(archived["before"]["below"], True)
+        self.assertEqual(archived["before"]["order_key"], before["order_key"])
+        self.assertEqual(archived["aside_revision"], 2)
+        self.assertEqual(self.archive_roots(), [ask])
+        self.committed(self.command("stack.aside", {"through": None}, target, {"aside_revision": 2}))
+        self.assertNotEqual(self.position(ask)["order_key"], before["order_key"])
+        self.assertEqual(self.choose(ask, 0, op="already-archived"), answered)
+        self.assertEqual(self.archive_roots(), [])
+
+    def test_closing_a_returned_dossier_uses_the_live_position_despite_the_old_aside(self):
+        root = self.ask()
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": root}, {"aside_revision": 0}))
+        ask = self.ask(parent=root, options=("Looks right · Mark done", "Keep open"), closes=0)
+        before = self.position(root)
+        self.assertEqual(before["through"], through)
+        self.assertFalse(before["below"])
+        archived = self.committed(self.choose(ask, 0))["archived"]
+        self.assertEqual(archived["before"], {"below": False, "order_key": before["order_key"]})
+        self.assertEqual(self.archive_roots(), [root])
 
     def test_direct_mark_done_preserves_the_question_and_other_readers(self):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
@@ -242,6 +283,10 @@ class AskChoiceCase(fixtures.ReaderCase):
         archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
         self.assertTrue(archive["items"][0]["starred"])
         self.assertEqual(archive["items"][0]["aside_done"]["ask_id"], ask)
+        self.assertEqual((dock["counts"]["archived"], dock["counts"]["done"]), (1, 1))
+        for fold, expected in (("done", [ask]), ("archived", [])):
+            page = self.store.view("owner", "dossier_archive", {"topic_id": "t1", "fold": fold})
+            self.assertEqual([item["message_id"] for item in page["items"]], expected)
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         self.assertNotIn(ask, [item["root_id"] for item in feed["dossiers"]])
 
@@ -493,7 +538,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.committed(self.choose(ask, revision=2))
 
     def test_ineligible_questions_and_already_written_answer(self):
-        no_choices = self.ask(options=())
+        with legacy_open_ask(self.store):
+            no_choices = self.ask(options=())
         self.rejected(self.choose(no_choices, ordinal=0), "INVALID_ARGUMENT")
         formal = self.ask(go_ahead=True)
         self.rejected(self.choose(formal), "QUESTION_NOT_WAITING")

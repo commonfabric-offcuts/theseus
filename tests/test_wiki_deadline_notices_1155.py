@@ -49,6 +49,16 @@ class WikiDeadlineNotices(ReaderCase):
         with patch("aim_next.for_you_wiki_deadlines._now_ms", return_value=at):
             return self.committed(self.command("for_you.wiki_deadline_ack", {}, {"notice_id": notice}, actor=actor))
 
+    def test_comment_clock_time_keeps_reminder_and_expiry_at_day_boundaries(self):
+        day = TODAY + 12 * DAY_MS
+        self.place(self.create_fact(), day + 930 * 60_000)
+        [notice] = self.notices()
+        self.acknowledge(notice["id"])
+        self.assertEqual(self.notices(at=day - 7 * DAY_MS - 1), [])
+        [reminder] = self.notices(at=day - 7 * DAY_MS)
+        self.assertEqual(self.notices(at=day + DAY_MS - 1), [reminder])
+        self.assertEqual(self.notices(at=day + DAY_MS), [])
+
     def test_two_notices_keep_their_timing_and_individual_acknowledgments(self):
         fact = self.create_fact()
         self.place(fact, None)
@@ -59,6 +69,11 @@ class WikiDeadlineNotices(ReaderCase):
         self.assertEqual(first, {"id": first["id"], "page_id": self.page, "wiki_id": self.wiki,
                                  "date_ms": date, "fact_id": fact,
                                  "words": "Send comments to the fictional harbor office."})
+        included = self.for_you(workspace_ids=["w2", "w1"])
+        self.assertEqual((included["wiki_deadline_count"], included["counts"]), (1, {"w1": 0, "w2": 0}))
+        outside = self.for_you(workspace_ids=["w2"])
+        self.assertEqual((outside["items"], outside["wiki_deadline_count"], outside["elsewhere_deadlines"]),
+                         ([], 0, 1))
         self.assertEqual(self.notices("other-reader"), [first])
         self.assertEqual(self.notices("agent-a"), [])
         self.assertEqual(self.notices(release_only=True, wiki_deadlines=False), [])

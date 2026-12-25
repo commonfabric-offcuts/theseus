@@ -5,6 +5,7 @@ import { flashAttention } from './reveal.mjs';
 const DOSSIER_SELECTION_LIMIT = 100;
 const ROWS = [
   ['button[data-open-dossier]', 'openDossier', 'open'],
+  ['#done-panel .shelf-dossier', 'id', 'done'],
   ['.archive-shelf-row .shelf-dossier', 'id', 'archived'],
   ['a[data-page-id]', 'pageId', 'notebook'],
   ['a[data-rail-image]', 'railImage', 'images'],
@@ -14,7 +15,8 @@ const ROWS = [
 const ROW = ROWS.map(([selector]) => selector).join(', ');
 const COUNTERS = {
   open: '.things-sec[data-key=dossiers] .sum',
-  archived: '.archive-shelf-head .archive-shelf-count',
+  done: '.shelf-topics-done-toggle .archive-shelf-count',
+  archived: '.shelf-archive-toggle .archive-shelf-count',
   notebook: '.things-sec[data-key=notebook] .sum',
   images: '.things-sec[data-key=images] .sum',
   previews: '.things-sec[data-key=previews] .sum',
@@ -314,7 +316,8 @@ export class DossierSelection {
       const selected = String(this.ids.has(itemFor(el).id));
       if (el.getAttribute('aria-selected') !== selected) el.setAttribute('aria-selected', selected);
     }
-    const counter = this.host.querySelector(COUNTERS[this.section]);
+    const counter = this.host.querySelector(COUNTERS[this.section]) ??
+      this.host.closest?.('.knowledge-materials')?.querySelector('.knowledge-resource-count');
     if (this.counter !== counter) {
       this.counter?.removeAttribute('data-dossier-selection-count');
       this.counter = counter;

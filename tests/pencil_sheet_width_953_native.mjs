@@ -103,7 +103,7 @@ try {
         continue;
       }
       let previous = initial;
-      for (const mode of ['Note', 'Search', 'Conversation', 'Dossier']) {
+      for (const mode of ['Note', 'Search', 'Dossier']) {
         await press(tab(mode));
         const current = await size();
         neverNarrower(previous.sheet.width, current.sheet.width, key + ' ' + mode);

@@ -186,6 +186,15 @@ test('the unread lookup gives the saved outline order priority over Build', asyn
   assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),ordinary);
   assert.deepEqual(calls,[false]);
 });
+test('unread Done follows completion order even when the viewer placed another topic first', async () => {
+  const recent = { id: 'recent', title: 'Just finished', workspace_id: 'w1', list_position: 1, state: 'done', state_ms: 30, unread: 1 };
+  const old = { ...recent, id: 'old', list_position: 2, state_ms: 20 };
+  const read = async (name, args) => ({
+    instance_id: 'instance', items: args.done ? [recent, old] : [], next_cursor: null,
+    conversation_topic: null, groups: { done: 2, archived: 0 }, order: { ids: [old.id, recent.id], revision: 1 },
+  });
+  assert.deepEqual(await nav.readOutcomeUnread(read, 'instance', 'w1', () => true), recent);
+});
 test('the unread lookup reaches Done when active topics are quiet', async ()=>{
   const done={id:'done',title:'Done topic',workspace_id:'w1',list_position:1,state:'done',unread:1};
   const flags=[];
@@ -227,6 +236,75 @@ test('outcome error and empty recovery leave focus on visible choices',async t=>
   assert.equal(f.host.hidden,true);assert.equal(document.activeElement,f.retry);
   f.queue.push(f.answer([]));await f.retry.onclick();assert.equal(f.empty.hidden,false);assert.equal(document.activeElement,f.empty);
 });
+const supersededRead = () => Promise.reject(Object.assign(Error('The page moved on before this was read.'), {
+  code: 'READ_SUPERSEDED',
+}));
+
+test('superseded full and More reads preserve the rail and let a queued refresh run', async t => {
+  const paintings = [];
+  const f = railFixture(t, {painted: items => paintings.push(items?.map(item => item.id) ?? null)});
+  f.retry.hidden = f.message.hidden = true;
+
+  f.queue.push(supersededRead);
+  assert.equal(await f.rail.load(), true);
+  assert.deepEqual(paintings, []);
+  assert.equal(f.message.hidden, true);
+  assert.equal(f.retry.hidden, true);
+
+  f.queue.push(f.answer(['a'], 'a'));
+  assert.equal(await f.rail.load(), true);
+  const first = f.host.children[0];
+  f.more.focus();
+  f.queue.push(supersededRead);
+  assert.equal(await f.rail.load(true), true);
+  assert.equal(f.host.children[0], first);
+  assert.equal(f.rail.pages.next, 'a');
+  assert.equal(document.activeElement, f.more);
+  assert.equal(f.more.getAttribute('aria-disabled'), null);
+  assert.equal(f.retry.getAttribute('aria-disabled'), null);
+  assert.equal(f.message.hidden, true);
+  assert.equal(f.retry.hidden, true);
+  assert.deepEqual(paintings, [['a']]);
+
+  f.queue.push(supersededRead, f.answer(['new']));
+  const abandoned = f.rail.load(true);
+  const refreshed = f.rail.load();
+  assert.equal(await abandoned, true);
+  assert.equal(await refreshed, true);
+  assert.deepEqual(paintings, [['a'], ['new']]);
+  assert.deepEqual(f.calls.slice(-2), [{limit:20,cursor:'a'}, {limit:20}]);
+});
+
+test('superseded folded reads clear their loading text and preserve any visible rows', async t => {
+  const f = railFixture(t);
+  f.queue.push({...f.answer(['a']), ended_count:1, reached_count:1});
+  await f.rail.load();
+
+  for (const fold of [f.rail.ended, f.rail.reached]) {
+    const list = fold.children[1];
+    const readOnOpen = async result => {
+      fold.open = false;
+      fold.ontoggle();
+      f.queue.push(result);
+      fold.open = true;
+      fold.ontoggle();
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    await readOnOpen(supersededRead);
+    assert.equal(list.textContent, '');
+
+    const item = {id:'b', title:'Earlier outcome', end:{state:'archived', by:'tony', ms:Date.UTC(2026,10,15)}};
+    await readOnOpen({items:[item]});
+    const row = list.children[0];
+    assert.match(row.textContent, /Earlier outcome/);
+
+    await readOnOpen(supersededRead);
+    assert.equal(list.children[0], row);
+    await readOnOpen(() => Promise.reject(Error('Offline')));
+    assert.equal(list.textContent, 'Offline');
+  }
+});
+
 test('a refreshed outcome link names its current title in the departure choice',async t=>{
   const f=railFixture(t);f.queue.push(f.answer(['a']));await f.rail.load();
   const first=f.host.children[0], renamed=f.answer(['a']);renamed.items[0].title='Renamed outcome';

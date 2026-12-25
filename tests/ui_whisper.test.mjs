@@ -5,7 +5,7 @@ import test from 'node:test';
 import { undecidedWhisper704 } from './whisper_outline_native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { defaultChoice, choiceOf, chosen, naming, unnamed, sending, audienceWords, paintChoice, clearChoice, paintWhisperAuthor } from '../web/whisper-choice.mjs';
+import { replyChoiceContext, defaultChoice, choiceOf, chosen, naming, unnamed, sending, audienceWords, paintChoice, clearChoice, paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { cardClass } from '../web/author-colors.mjs';
 import { carriesNode } from '../web/marks.mjs';
 import { Freshness } from '../web/freshness.mjs';
@@ -46,7 +46,7 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   assert.equal(f.radios().tell.checked, true);
   const ask = f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask');
   assert.equal(ask.textContent, 'Ask fable back (keeps the question open)');
-  for (const text of ['Could you check the first route?', '**Could you** check the first route', 'A later time?']) {
+  for (const text of ['Could you check the first route?', 'A later time?']) {
     assert.equal(choiceOf({ body: text }, names, kindOf, reply).choice, 'ask');
   }
   const question = 'can you wait until Friday?';
@@ -60,6 +60,47 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   assert.equal(choiceOf({ body }, ['warp'], kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, names, kindOf, { replyDefault: true }).choice, 'ask');
   assert.deepEqual(sending({ body }, names, kindOf, reply), { whisper: false, intent: 'reply_default' });
+});
+
+test('default answers and questions preview the intent Core will record for a waiting asker', t => {
+  const f = painted(t);
+  for (const author of ['cynthia', 'fable']) {
+    const source = { source_ref: { kind: 'message' }, author, topic_id: 't1', question: { can_answer_by_reply: true } };
+    const reply = replyChoiceContext(source, 't1'), names = [author];
+    for (const body of ['Friday works', 'I want Friday', 'I need to check first', 'Please use the blue one',
+      '**Could you** check the first route', '> **Which day?**\n\n@cynthia, **I want Friday**', 'Can we do Saturday?']) {
+      f.paint({ body }, names, reply);
+      const expected = body === 'Can we do Saturday?' ? 'ask' : 'tell';
+      assert.equal(f.radios()[expected].checked, true, body);
+      assert.equal(sending({ body }, names, kindOf, reply).intent, 'reply_default');
+    }
+    // Confirm the inferred Ask, then remove the question mark.
+    f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask').onclick();
+    assert.equal(f.chosenBy.pop(), 'ask');
+    const explicit = { body: 'Friday works', ...chosen('ask') };
+    assert.equal(choiceOf(explicit, names, kindOf, reply).choice, 'ask');
+    assert.equal(sending(explicit, names, kindOf, reply).intent, 'ask');
+  }
+});
+
+test('a human recipient alone does not infer a default reply', () => {
+  const source = { source_ref: { kind: 'message' }, author: 'cynthia', topic_id: 't1' };
+  const ask = { ...source, question: { can_answer_by_reply: true } };
+  for (const options of [replyChoiceContext(source, 't1'), replyChoiceContext(ask, 't2'),
+    replyChoiceContext({ ...ask, removal: {} }, 't1'), { replyDefault: true, answeringAsk: 'fable' }]) {
+    assert.equal(sending({ body: 'Friday works' }, ['cynthia'], kindOf, options).intent, 'ask');
+  }
+});
+
+test('a direct reply defaults to Tell even for a question, with explicit Ask still available', t => {
+  const f = painted(t), names = ['cynthia'];
+  const source = { source_ref: { kind: 'message' }, author: 'cynthia', topic_id: 'dm', question: { can_answer_by_reply: true } };
+  const context = replyChoiceContext(source, 'dm', true);
+  const draft = { body: 'Can we do Saturday?' };
+  f.paint(draft, names, context);
+  assert.equal(f.radios().tell.checked, true);
+  assert.equal(sending(draft, names, kindOf, context).intent, 'tell');
+  assert.equal(sending({ ...draft, ...chosen('ask') }, names, kindOf, context).intent, 'ask');
 });
 
 function painted(t) {
@@ -159,6 +200,47 @@ test('Whisper greys out unless exactly one known recipient is named, and Ask whi
   f.paint({ intent: 'tell' }, ['cynthia']);
   key('tell', 'ArrowRight');
   assert.deepEqual(f.chosenBy.at(-1), 'whisper', 'the arrow can choose Whisper for a person');
+});
+
+test('repainting the Wiki keeper prompt keeps the People audience private and clears stale labels', t => {
+  const f = painted(t), chip = f.document.createElement('button'), to = f.document.createElement('div');
+  const recipientPrompt = 'No keeper; choose who to tell';
+  const tell = chosen('tell');
+  f.paint(tell, [], { chip, to, recipientPrompt });
+  assert.equal(chip.textContent, recipientPrompt);
+  assert.equal(to.hidden, true);
+  f.paint(tell, [], { chip, to, privateTo: 'Avery' });
+  assert.equal(chip.textContent, 'To Avery · private');
+  assert.equal(chip.title, chip.textContent);
+  assert.equal(chip.classList.contains('recipient-prompt'), false);
+  assert.equal(to.hidden, false);
+  f.paint(tell, ['fable'], { chip, to, recipientPrompt });
+  assert.equal(chip.textContent, 'Tell fable · everyone here');
+  assert.equal(to.hidden, false);
+});
+
+test('Pencil and Reader keep the whole recipient in the title when their label shrinks or changes', t => {
+  const f = painted(t), chip = f.document.createElement('button');
+  const label = f.document.createElement('span');
+  label.className = 'who-chip-label';
+  label.append(...['action', 'name', 'audience'].map(() => f.document.createElement('span')));
+  chip.append(label);
+  chip.firstElementChild = label; // The small DOM only exposes children.
+  const long = 'CoordinationNotes'.repeat(17);
+  for (const [intent, name] of [['ask', long], ['tell', 'Rowan'], ['whisper', long]]) {
+    f.paint(chosen(intent), ['fable'], { chip, nameOf: () => name });
+    const verb = { ask: 'Ask', tell: 'Tell', whisper: 'Whisper to' }[intent];
+    const audience = intent === 'whisper' ? 'only you two' : 'everyone here';
+    assert.equal(label.children[1].textContent.trim(), name);
+    assert.equal(chip.title, `${verb} ${name} · ${audience}`);
+    assert.equal(label.text, chip.title);
+  }
+  f.paint(chosen('ask'), ['fable'], { chip, wake: { agents: ['warp'] } });
+  assert.equal(chip.title, 'Ask fable');
+  assert.equal(chip.getAttribute('aria-label'), 'Ask fable · and one agent in this dossier');
+  f.paint({}, [], { chip });
+  assert.equal(chip.title, 'Everyone here');
+  assert.equal(label.children[1].textContent, '');
 });
 
 test('the who chip says in words what Send does and who sees it, in the short form of the line the panel shows, and a whisper\'s chip is dashed', t => {

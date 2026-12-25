@@ -617,7 +617,7 @@ export class WikiDiscussions {
         if (!editor.unavailable) await writer.resumeHeld();
         ui.paintStatus();
       },
-      renderPending: (host, editor) => this.controls.pending(host, editor, owner),
+      renderPending: () => {},
       send: (editor, presentation, _archive, _design, _agent, whisperAddressee) => {
         const cycle = editor.clientCycleId;
         const sending = writer.send(editor, { presentation, stay: true, whisperAddressee });
@@ -633,7 +633,6 @@ export class WikiDiscussions {
       },
     }, { root, prefix, cardReply: true });
     const stopRecipients = callbacks.followRecipients?.(ui);
-    const owner = { registry: writer, journal, surface: ui };
     const sourceRef = { kind: active.subject.kind, id: active.subject.ref };
     return {
       registry: writer,

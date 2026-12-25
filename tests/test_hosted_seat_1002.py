@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import concurrent.futures
+from contextlib import closing
 import json
 import sqlite3
 import unittest
 from unittest import mock
 
 import test_store as fixture
+from aim_next.store import _connect
 
 
 class HostedSeatCore(unittest.TestCase):
@@ -44,6 +46,22 @@ class HostedSeatCore(unittest.TestCase):
         self.assertEqual(answer.get('status'), 'committed', answer)
         return answer['result']
 
+    def test_first_new_seat_after_explicit_clear_coordinates_in_the_same_act(self):
+        target = {"workspace_id": "w1"}
+        version = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        cleared = self.command("workspace.coordinator_set", {"actor_id": None}, target, {"workspace_revision": version})
+        revision = cleared["result"]["version"]
+        self.assertEqual(self.add(revision=version)["error"]["code"], "REVISION_CONFLICT")
+        first = self.added(revision=revision)
+        self.assertEqual(first["version"], revision + 1)
+        agent = first["agent"]["id"]
+        conversation = self.store.view("owner", "conversation", target)["conversation"]
+        self.assertEqual(conversation["coordinator"]["actor_id"], agent)
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_participants WHERE topic_id=? AND active=1 ORDER BY actor_id",
+                                  (conversation["topic_id"],)), [("owner",), (agent,)])
+        self.added(name="Another agent")
+        self.assertEqual(self.store.view("owner", "workspace_team", target)["coordinator_id"], agent)
+
     def test_member_projection_matches_agent_setup_when_a_seat_is_ending(self):
         self.added()
         workspace = {'workspace_id': 'w1'}
@@ -60,6 +78,25 @@ class HostedSeatCore(unittest.TestCase):
         self.assertFalse(permission('agent-b'))
         self.sql("UPDATE hosted_seats SET end_state='ending' WHERE agent_id=?", (agent_id,))
         self.assertFalse(permission('owner'))
+
+    def test_startup_source_pins_include_a_seat_before_its_first_profile_write(self):
+        self.added()
+        with self.store.runner_guard('fixture-host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            seat = self.store.hosted_seat_claim(guard, token)['seat']
+            directory = self.path.parent / 'hosted-runner'
+            plan = dict(cli='/runner-sources/' + 'a' * 40 + '/bin/aim-next', codex_home='/home',
+                        config=str(directory / 'seats' / seat['id'] / 'route.json'),
+                        profile='/profile', cwd='/work', codex_executable='/agent')
+            self.store.hosted_seat_step(guard, token, seat['id'], seat['version'], 'profile', {'plan': plan})
+            self.assertNotIn('source_pins', self.store.runner_schedule([]))
+            self.assertIsNone(self.store.runner_schedule([], source_directory=directory / 'moved')['source_pins'])
+            expected = {'revisions': ['a' * 40], 'seats': [seat['id']]}
+            for state in ('preparing', 'refused', 'pending', 'ready'):
+                self.sql("UPDATE hosted_seats SET state=? WHERE id=?", (state, seat['id']))
+                self.assertEqual(self.store.runner_schedule([], source_directory=directory)['source_pins'], expected)
+            self.sql("UPDATE hosted_seats SET end_state='ended' WHERE id=?", (seat['id'],))
+            self.assertEqual(self.store.runner_schedule([], source_directory=directory)['source_pins'], {'revisions': [], 'seats': []})
 
     def test_one_recorded_act_invites_with_exact_role_and_waits_for_host(self):
         role = 'Read Δ evidence.\n\nRetain trailing spaces.  '
@@ -223,6 +260,38 @@ class HostedSeatCore(unittest.TestCase):
         original = self.add()
         self.assertEqual(original['result']['seat_request_id'], result['seat_request_id'])
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])
+
+    def test_pending_first_delivery_reaches_ready_after_runner_restart(self):
+        added = self.added()
+        with self.store.runner_guard('host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            pending = self.to_stage(guard, token, 'delivery')
+            self.assertIsNone(pending['first_message_id'])
+            self.store.stop_runner(guard, token)
+        with self.store.runner_guard('host') as guard:
+            successor = self.store.acquire_runner(guard)['runner_token']
+            resumed = self.claim(guard, successor)
+            self.assertEqual((resumed['id'], resumed['stage']), (added['seat_request_id'], 'delivery'))
+            ready = self.step(guard, successor, resumed, 'ready')
+            self.assertEqual(ready['state'], 'ready')
+            self.assertEqual(self.store.hosted_seat_route(guard, successor, 0)['seat']['id'], ready['id'])
+            self.assertEqual(self.store.renew_runner(guard, successor)['status'], 'renewed')
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='release-scribe'"),
+                         [(ready['first_message_id'],)])
+
+    def test_only_internal_posts_can_omit_expected(self):
+        conversation = self.store.view('owner', 'conversation', {'workspace_id': 'w1'})['conversation']
+        post = {'operation_id': 'first-task', 'target': {'topic_id': conversation['topic_id']},
+                'args': {'body': 'Keep release evidence.', 'intent': 'tell', 'addressees': ['agent-b'],
+                         'divergence_reason': 'First task for the new seat.'}}
+        public = self.store.command('owner', dict(post, v=1, instance_id='test-instance', kind='message.post'))
+        self.assertEqual(public['error']['code'], 'INVALID_ARGUMENT', public)
+        self.assertFalse(public['recorded'])
+        with closing(_connect(self.path, write=True)[0]) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            result, _ = self.store._command_message_post(db, 'owner', post)
+        self.assertEqual(self.sql("SELECT message_id FROM deliveries WHERE recipient_id='agent-b'"),
+                         [(result['message_id'],)])
 
     def test_unadoptable_ready_route_is_refused_per_seat_and_retry_reuses_its_first_task(self):
         self.added()

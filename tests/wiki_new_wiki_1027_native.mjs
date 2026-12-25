@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
+import { watchWikiPageErrors } from './wiki_navigation_errors.mjs';
 
 const output = process.argv[2], engine = process.env.AIM_ENGINE ?? 'chromium';
 const { chromium, webkit } = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
@@ -12,7 +13,7 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--wiki-new-wiki-fixture']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), engine,
-  checks: [], pageErrors: [], navigationReadCancellations: [] };
+  checks: [], pageErrors: [], navigationReadCancellations: [], shelfNotices: [] };
 let browser;
 async function waitForStorage(check, message) {
   const deadline = Date.now() + 12000;
@@ -32,14 +33,11 @@ try {
   await page.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   const reads = [], modules = [], wikiCreates = [];
   let leaving = false;
-  const cancelLine = `Fetch API cannot load ${origin}/api/view due to access control checks.`;
-  const trackErrors = browserPage => browserPage.on('pageerror', error => {
-    const detail = error.stack ?? error.message;
-    if (engine === 'webkit' && leaving && detail.split('\n')[0] === cancelLine) {
-      report.navigationReadCancellations.push(detail);
-    } else report.pageErrors.push(detail);
+  const trackErrors = target => watchWikiPageErrors(target, {
+    engine, origin, leaving: () => leaving, errors: report.pageErrors,
+    cancelledReads: report.navigationReadCancellations, shelfNotices: report.shelfNotices,
   });
-  trackErrors(page);
+  await trackErrors(page);
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/api/view') reads.push(request.postDataJSON().name);
@@ -60,13 +58,17 @@ try {
       await target.locator('body[data-ready=true]').waitFor();
     });
     await target.getByRole('tab', { name: /^Knowledge/ }).click();
-    await target.getByRole('button', { name: '＋ New wiki…' }).waitFor();
+    await target.getByRole('button', { name: /New wiki/ }).waitFor();
   };
   page.setDefaultTimeout(12000);
   await site();
-  assert.equal(reads.includes('knowledge_wiki_setup'), false);
+  // Knowledge preloads the researcher for the topic bar. Opening the sheet
+  // should read current settings once more and still load its module lazily.
+  const setupReads = () => reads.filter(name => name === 'knowledge_wiki_setup').length;
+  await waitForStorage(() => setupReads() > 0, 'Expected the topic bar setup read.');
+  assert.equal(setupReads(), 1);
   assert.deepEqual(modules, []);
-  const open = page.getByRole('button', { name: '＋ New wiki…' });
+  const open = page.getByRole('button', { name: /New wiki/ });
   const dialog = page.getByRole('dialog', { name: 'New wiki' });
   const create = dialog.getByRole('button', { name: 'Create wiki' });
   const frame = page.locator('.wiki-page-frame');
@@ -76,7 +78,7 @@ try {
   await open.click();
   await dialog.waitFor();
   assert.equal(modules.length, 1);
-  assert.equal(reads.filter(name => name === 'knowledge_wiki_setup').length, 1);
+  assert.equal(setupReads(), 2);
   assert.equal(await dialog.getByLabel('Name').evaluate(input => input === input.ownerDocument.activeElement), true);
   assert.equal(await dialog.getByRole('status').evaluate(el => getComputedStyle(el).display), 'block');
   assert.equal(await dialog.getByLabel('Who keeps it').inputValue(), '');
@@ -144,7 +146,7 @@ try {
   await dialog.getByLabel(/^Tell .* what to look into/).press('Escape');
   await discard.waitFor();
   await page.screenshot({ path: join(output, 'learns-draft-undo.png') });
-  await blockingPage.getByRole('button', { name: '＋ New wiki…' }).click();
+  await blockingPage.getByRole('button', { name: /New wiki/ }).click();
   await blockingPage.getByRole('dialog', { name: 'New wiki' }).waitFor();
   await page.bringToFront();
   await restoreDraft();
@@ -239,9 +241,9 @@ try {
   }, staleDraft.key), 'Expected the previous tab to release the editor lock.');
 
   const secondTab = await desktop.newPage();
-  trackErrors(secondTab);
+  await trackErrors(secondTab);
   await site(secondTab);
-  await secondTab.getByRole('button', { name: '＋ New wiki…' }).click();
+  await secondTab.getByRole('button', { name: /New wiki/ }).click();
   const otherRetry = secondTab.getByRole('region', { name: 'Unsaved starting questions' });
   await otherRetry.getByLabel('Question 2', { exact: true }).fill('At which tide is the boardwalk covered?');
   await waitForStorage(() => secondTab.evaluate(key => sessionStorage.getItem(key) === null, staleDraft.key),
@@ -254,7 +256,7 @@ try {
   assert.equal(await correctedQuestion.inputValue(), 'At which tide is the boardwalk covered?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Tidal habitats', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Tidal habitats$/ }).waitFor();
   assert.equal(creations.length, 1);
   assert.equal(questionOps.length, 2);
   assert.notEqual(questionOps[0], questionOps[1]);
@@ -262,7 +264,9 @@ try {
   assert.equal((await list()).filter(wiki => wiki.name === research.name).length, 1);
   const researchSettings = (await view('knowledge_wiki', { wiki_id: research.id })).wiki;
   assert.equal(researchSettings.keeper_id, setup.research_agent.id);
-  assert.equal(researchSettings.cadence, 'nightly');
+  assert.equal(researchSettings.cadence, 'daily');
+  assert.equal(researchSettings.schedule.at, '03:00');
+  assert.equal(researchSettings.schedule.aim, 'start');
   assert.equal(researchSettings.approve_first, true);
   assert.equal(researchSettings.keeps, 'Start with last year’s survey.');
   const answers = await view('knowledge_research', { wiki_id: research.id, section: 'open_questions' });
@@ -281,17 +285,17 @@ try {
   const createFailure = dialog.getByRole('status').filter({ hasText: 'The confirmation was interrupted.' });
   await createFailure.waitFor();
   const failureBounds = await createFailure.boundingBox();
-  const retryActionBounds = await dialog.getByRole('button', { name: 'Try Create again' }).boundingBox();
+  const retryActionBounds = await dialog.getByRole('button', { name: 'Check wiki' }).boundingBox();
   assert.ok(failureBounds.y + failureBounds.height <= retryActionBounds.y);
   assert.ok(failureBounds.y >= (await dialog.locator('footer').boundingBox()).y - 48);
   await site();
   await open.click();
-  await dialog.getByRole('button', { name: 'Try Create again' }).click();
+  await dialog.getByRole('button', { name: 'Check wiki' }).click();
   await retry.getByText('The wiki is made. Check whether the questions saved.').waitFor();
   assert.equal(await retry.getByLabel('Question 1', { exact: true }).isDisabled(), true);
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Estuary seasons', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Estuary seasons$/ }).waitFor();
   assert.equal(creations.length, 3);
   assert.equal(creations[1], creations[2]);
   assert.equal(questionOps.length, 4);
@@ -319,7 +323,7 @@ try {
   await editable.fill('Which footbridges flood during winter?');
   await retry.getByRole('button', { name: 'Try again' }).click();
   await retry.waitFor({ state: 'hidden' });
-  await frame.getByRole('heading', { name: 'Marsh crossings', exact: true }).waitFor();
+  await frame.locator('.wiki-page-title').filter({ hasText: /^Marsh crossings$/ }).waitFor();
   assert.equal(creations.length, 4);
   assert.equal(questionOps.length, 6);
   assert.notEqual(questionOps[4], questionOps[5]);
@@ -331,14 +335,14 @@ try {
 
   await leave(() => page.close());
   const phone = await browser.newPage({ viewport: { width: 390, height: 750 }, hasTouch: true, reducedMotion: 'reduce' });
-  trackErrors(phone);
+  await trackErrors(phone);
   await phone.addInitScript(() => localStorage.setItem('theseus-look', 'black'));
   await leave(async () => {
     await phone.goto(origin + '/?topic=t1');
     await phone.locator('body[data-ready=true]').waitFor();
   });
   await phone.getByRole('tab', { name: /^Knowledge/ }).click();
-  await phone.getByRole('button', { name: '＋ New wiki…' }).click();
+  await phone.getByRole('button', { name: /New wiki/ }).click();
   const phoneDialog = phone.getByRole('dialog', { name: 'New wiki' });
   await phoneDialog.getByRole('radio', { name: /Learns a subject/ }).check();
   await phoneDialog.getByLabel('Name').fill('Tidal habitats');
@@ -352,13 +356,14 @@ try {
   report.checks.push('The phone sheet fills the viewport with sticky actions and closes with Escape');
   const paper = await browser.newPage({ viewport: { width: 900, height: 700 }, colorScheme: 'dark' });
   await paper.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
-  trackErrors(paper);
+  await trackErrors(paper);
   await site(paper);
-  await paper.getByRole('button', { name: '＋ New wiki…' }).click();
+  await paper.getByRole('button', { name: /New wiki/ }).click();
   const paperDialog = paper.getByRole('dialog', { name: 'New wiki' });
   assert.equal(await paperDialog.evaluate(el => getComputedStyle(el).colorScheme), 'light');
   await paper.screenshot({ path: join(output, 'keeps-paper-900.png') });
   report.checks.push('The Paper sheet keeps its light controls with a dark system appearance');
+  assert.ok(report.shelfNotices.length <= 1, JSON.stringify(report.shelfNotices));
   assert.deepEqual(report.pageErrors, []);
   report.passed = true;
 } catch (error) {

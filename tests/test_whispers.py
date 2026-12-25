@@ -1034,6 +1034,8 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "id_links": "the prefix query selects IDs only. A unique message goes through _message_access before returning any link or title",
+    "cover_review": "topic access and reader Feed visibility, then active public roots only. No message or cover words.",
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
     "role_stations": "outcome membership before eligible Team holder IDs and hosted flags, with no message or whisper references",
     "search": "FTS matches are admitted through topic reach and VISIBLE before snippets, grouping and totals; active Edit words are withheld from agents",
@@ -1068,6 +1070,8 @@ VIEW_PATHS = {
     "deliveries": "the reader's own deliveries; a whisper is delivered to its one other person",
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
+    "outcome_pulse": "workspace readers only, public moves, own questions, reader-visible Course and recipient-only whisper activity",
+    "topic_pulse": "public shared moves, reader-only open asks, reader-visible Course and recipient-only whispers in live activity",
     "topic_unread": "the reader's own deliveries",
     "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",
     "marks": "visible() before a mark; the reader's own marks",
@@ -1075,6 +1079,11 @@ VIEW_PATHS = {
     "topic": "summaries, waits and participation are untouched by a whisper; the message that reopened or started it through redact_topic",
     "workspace_topics": "summaries, activity, order and waits are untouched by a whisper; each topic's reopening and source through redact_topic; latest_message reads only the public summary message with private_to IS NULL",
     "workspaces": "per-reader delivery counts",
+    "people": "shared people, the reader's own private topics, visible waits and their own pending deliveries",
+    "person": "bounded author windows that project only currently readable topics and visible messages and roots; "
+              "open Ask sources and the reader's own unread marks, with other people's Snooze timers omitted",
+    "person_shared": "bounded reader-visible author windows and public writing, excluding private topics; "
+                     "only the reader's own counts and readable shared places and dossier roots",
     "outcome_light": "reads asks and summaries, which a whisper never writes",
     "source_topics": "_message_access applies visible()",
     "reactions": "visible() on the message before its reactions",
@@ -1097,6 +1106,8 @@ VIEW_PATHS = {
     "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
     "dossier_cover_revision": "uses the same root and visibility checks as the list and returns only the words of those cover acts",
     "cover_trial": "the outcome owner or coordinator reads aggregate counts for an agent on that team; only public replies are counted and no message words or references are returned",
+    "image_stars": "the reader's private index, checked against _topic and visible() for each message before paging",
+    "outline_star_pages": "batches the same scoped dossier, notebook and picture star views for the reader",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1128,7 +1139,26 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/reminder_proposals.py": ("due index limited to public roots in the bound topic, then rechecked "
+                                       "by _action_context for the original human setter", 1),
+    "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
+                                      "then check the setter's dossier root before triggering", 2),
+    "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
+                           "IDs and the scan boundary; message rows require READABLE and VISIBLE, previews use "
+                           "those admitted IDs and VISIBLE again for their visible roots, and unread probes use "
+                           "only admitted page IDs. Shared topics use VISIBLE for author rows, READABLE for their "
+                           "topics and a public, available reader-writing probe.", 7),
+    "aim_next/image_stars.py": ("_topic admits the reader, then visible() checks each current message before its "
+                                "picture, removal or star can be returned or changed", 1),
+    "aim_next/pulse_cadence.py": ("the last sequence is an internal watermark only. A refresh requires a public, "
+                                  "active message outside its hold. No message or watermark is projected", 2),
+    "aim_next/outcome_pulse.py": ("an indexed tail seek only selects candidate topics before per-reader filtering. "
+                                  "For you asks are reader-scoped and project no private text", 2),
+    "aim_next/topic_pulse.py": ("VISIBLE and recipient check before the activity cap, visible effective parents "
+                                "for births, no projection of the old cutoff row, visible Course messages and parents. "
+                                "A legacy notice collision check selects no content", 5),
     "aim_next/team.py": ("card topic reads recheck topic access and choose public, visible posts before the page limit; excerpts use only selected sequence IDs; last-writing and delivery holds use readable public messages; captured delivery range fences private or unreadable hosted turns", 7),
+    "aim_next/media.py": ("reattachment needs a readable, visible and unheld carrier in the destination outcome", 1),
     "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 8),
     "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; "
                                "a Conversation checks reopening only within the root's visible membership; "
@@ -1170,6 +1200,11 @@ MESSAGE_READS = {
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),
+    "aim_next/health_watchers.py": ("public post watches and public answer links checked for reader access, "
+                                    "refresh and edit watch metadata, and public reply identity after linked answer "
+                                    "removal, with no private message words returned", 17),
+    "aim_next/operation_records.py": ("generated Run identity, addressees and parent only, after the caller checked "
+                                      "message access for an edit, update or answer link, or visible reply context in Conversation", 1),
     "aim_next/message_edit.py": ("one message's words, a revision of them or every revision, and its attachments, each read for a message "
                                  "the caller reached through _message_access; the horizon the version 41 step sets, a number; the stored "
                                  "quotes of messages whose marked words an answer already carries, read only to record what was handed; "
@@ -1185,6 +1220,8 @@ MESSAGE_READS = {
                               "exact replies by the addressed actor on the record or by whisper to the asker, earlier public writing within the compatibility boundary, and the actor's next public ask; "
                               "answer existence is used only for wait state and returns no private message id or words; "
                               "an explicit acknowledgement reads the one public ambiguous Ask joined by its exact marker, then checks its addressed agent and topic before clearing its wait; suggestions count only public messages in a topic the reader may read", 11),
+    "aim_next/snoozes.py": ("reader timer IDs for topic cleanup, public Ask metadata checked against readable waits at wake, "
+                            "and Snoozed previews under READABLE, VISIBLE and ACTIVE", 3),
     "aim_next/blocking.py": ("the message just posted, and asks that name what they block, which only an ask can and a whisper never is", 3),
     "aim_next/store.py": ("the latest message on the record from topic_summaries; the exposure boundary additionally reads ids/revisions only for bounded content identities actually returned by admitted projections, after unsent refusal and excluding held ids; no new words or identities are projected by this read", 2),
     "aim_next/topic_preview.py": ("only the returned topics' public summary messages, additionally private_to IS NULL and removal.VISIBLE; current words use the edit/hold helper and final opening words mark their exact revision", 1),
@@ -1229,10 +1266,16 @@ MESSAGE_READS = {
     "aim_next/covers.py": ("a cover's payload message, read under VISIBLE as its writer reads it, then refused as a whisper unless the "
                            "dossier is a whisper between the same two people; the owner's reply a payload names as done_by, read under "
                            "VISIBLE as its writer reads it, refused as DONE_BY_OWNER otherwise, so no refusal names a whisper; and a "
-                           "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624)", 3),
+                           "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
+                           "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
+                           "the reader's Feed sample to active public roots before projecting cover metadata. The scoped payload "
+                           "fallback seeks opening sequences only in owned topics, then admits active public roots.", 19),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
+    "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
+                                    "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
+                                    "The reply probe checks only the reader's own active reply, without returning its words", 4),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),

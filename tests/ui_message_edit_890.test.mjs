@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageMenu } from '../web/message-menu.mjs';
+import { TopicPins } from '../web/topic-pins.mjs';
 import { mayEdit } from '../web/message-edit-writing.mjs';
 import { miniDocument, matches } from './fixtures/mini_dom.mjs';
 
@@ -17,11 +18,6 @@ function fixture({ author = 'person890', kind = 'human', unavailable = false, re
     return n;
   };
   doc.body = doc.createElement('body'); doc.body.root = true;
-  // A unique marked source proves that glyph() borrows New message's SVG.
-  // Shape inventory is held by the existing shared glyph tests, not copied here.
-  doc.getElementById = id => id === 'new-message' ? { querySelector: () => ({ cloneNode(deep) {
-    assert.equal(deep, true); const clone = doc.createElement('svg'); clone.setAttribute('data-source', 'new-message-890'); return clone;
-  } }) } : null;
   const host = doc.createElement('section'), card = doc.createElement('div');
   card.className = 'message-card'; card.dataset.id = 'm890'; host.append(card); doc.body.append(host);
   const query = card.querySelector.bind(card);
@@ -42,45 +38,205 @@ const pressTab = (menu, shiftKey = false) => {
   const e = { key: 'Tab', shiftKey, preventDefault() { this.prevented = true; } }; menu.tab(e); return e;
 };
 
-test('663 own editable bar starts with the shared pencil and offers More', () => {
-  const f = fixture(); assert.deepEqual(visible(f.menu), ['edit', 'more']);
-  const pencil = f.menu.buttons.edit;
-  assert.equal(pencil.title, '');
-  assert.equal(pencil.getAttribute('aria-label'), 'Edit');
-  assert.equal(pencil.children[0].getAttribute('data-glyph'), 'pencil');
-  assert.equal(pencil.children[0].getAttribute('data-source'), 'new-message-890');
-  assert.equal(pencil.children[0].getAttribute('aria-hidden'), 'true');
+test('1460 the bar leaves Edit, thumb and Reply to the card and keeps More when pinning is unavailable', () => {
+  const f = fixture();
+  assert.deepEqual(visible(f.menu), ['more']);
+  assert.deepEqual(Object.keys(f.menu.buttons), ['yes', 'no', 'update', 'full', 'pin', 'more', 'keep']);
+  assert.ok(f.menu.editChoice(f.item, f.card));
+  f.menu.act('reply');
+  assert.equal(f.calls.at(-1)[0], 'reply');
 });
-test('890 Edit precedes every other offered bar control in DOM and keyboard order', () => {
-  const f = fixture(); f.doc.activeElement = f.card;
+test('1554 only clipped readable cards offer Show full message between Update and Pin', async () => {
+  const { card, doc, item, menu } = fixture();
+  let clipped = true;
+  menu.clipped = () => clipped;
+  menu.updateChoice = () => ({ state: () => ({}), label: 'Ask for update', glyph: 'refresh' });
+  menu.pinChoices = () => [{ key: 'pin-message', glyph: 'pin' }];
+  menu.paintBar();
+  assert.deepEqual(visible(menu), ['update', 'full', 'pin', 'more']);
+  const { full, update } = menu.buttons;
+  assert.equal(full.children[0].getAttribute('data-glyph'), 'full');
+  assert.equal(full.getAttribute('aria-label'), 'Show full message');
+  for (const unavailable of ['withheld', 'removal', 'withdrawal']) {
+    item[unavailable] = true;
+    menu.paintBar();
+    assert.equal(full.hidden, true);
+    delete item[unavailable];
+  }
+  card.hidden = true;
+  menu.paintBar();
+  assert.equal(full.hidden, true);
+  card.hidden = false;
+  menu.paintBar();
+  update.focus();
+  pressTab(menu);
+  assert.equal(doc.activeElement?.dataset.act, 'full');
+  menu.showFull = (target, message) => {
+    assert.equal(target, card);
+    assert.equal(message, item);
+    clipped = false;
+  };
+  full.onclick();
+  await Promise.resolve();
+  assert.deepEqual(visible(menu), ['update', 'pin', 'more']);
+  assert.equal(doc.activeElement?.dataset.act, 'more');
+  clipped = true;
+  menu.paintBar();
+  assert.equal(full.hidden, false);
+});
+
+test('1554 clipped card toolbar evicts Show full message without losing focus and restores it on resize', () => {
+  const { menu, doc } = fixture();
+  menu.clipped = () => true;
+  menu.pinChoices = () => [{ key: 'pin-message', glyph: 'pin' }];
+  menu.paintBar();
+  menu.bar.getBoundingClientRect = () => ({ width: visible(menu).length * 44 });
+  menu.fitBar(320);
+  assert.deepEqual(visible(menu), ['full', 'pin', 'more']);
+  menu.buttons.full.focus();
+  menu.fitBar(390, 90);
+  assert.deepEqual(visible(menu), ['pin', 'more']);
+  assert.equal(doc.activeElement?.dataset.act, 'more');
+  menu.paintBar();
+  assert.equal(menu.buttons.full.hidden, true);
+  menu.fitBar(390);
+  assert.deepEqual(visible(menu), ['full', 'pin', 'more']);
+});
+
+test('1460 Pin precedes More in both DOM and keyboard order and uses the current act', () => {
+  const f = fixture(), calls = [];
+  const pins = glyph => [{ key: 'pin-message', glyph, act: () => calls.push(glyph) }];
+  f.menu.pinChoices = () => pins('pin');
+  f.menu.paintBar();
+  assert.deepEqual(visible(f.menu), ['pin', 'more']);
+  const pin = f.menu.buttons.pin;
+  assert.equal(pin.children[0].getAttribute('data-glyph'), 'pin');
+  assert.equal(pin.getAttribute('aria-label'), 'Pin to top');
+  assert.equal(pin.getAttribute('aria-pressed'), 'false');
+  f.doc.activeElement = f.card;
   assert.equal(pressTab(f.menu).prevented, true);
-  assert.equal(f.doc.activeElement.dataset.act, 'edit');
+  assert.equal(f.doc.activeElement.dataset.act, 'pin');
   pressTab(f.menu); assert.equal(f.doc.activeElement.dataset.act, 'more');
-  pressTab(f.menu, true); assert.equal(f.doc.activeElement.dataset.act, 'edit');
+  pressTab(f.menu, true); assert.equal(f.doc.activeElement.dataset.act, 'pin');
   pressTab(f.menu, true); assert.equal(f.doc.activeElement === f.card, true);
+  pin.onclick();
+  f.menu.pinChoices = () => pins('unpin');
+  f.menu.paintBar();
+  assert.equal(pin.getAttribute('aria-pressed'), 'true');
+  assert.equal(pin.getAttribute('aria-label'), 'Unpin');
+  pin.onclick();
+  f.menu.pinChoices = () => [];
+  pin.focus();
+  pin.onclick();
+  assert.ok(pin.hidden);
+  assert.equal(f.doc.activeElement === f.menu.buttons.more, true);
+  assert.deepEqual(calls, ['pin', 'unpin']);
+});
+test('1460 the same pin choices disappear on unavailable, withdrawn, removed and outside cards', () => {
+  const f = fixture();
+  const source = { ...f.item, stack_position: { root_id: 'opening' } };
+  const pins = Object.assign(Object.create(TopicPins.prototype), {
+    topicId: source.topic_id, current: () => true, rows: new Map(), abort: new AbortController(),
+  });
+  f.menu.pinChoices = item => pins.menuItems(item);
+  for (const change of [{ withheld: true }, { withdrawal: {} }, { removal: {} }, { topic_id: 'other' },
+    { acts: { trashed: true } }, { stack_position: null }]) {
+    f.menu.item = () => source;
+    f.menu.paintBar();
+    assert.deepEqual(visible(f.menu), ['pin', 'more']);
+    f.menu.item = () => ({ ...source, ...change });
+    f.menu.paintBar();
+    assert.deepEqual(visible(f.menu), ['more']);
+  }
+  f.menu.item = () => source;
+  pins.current = () => false;
+  f.menu.paintBar();
+  assert.deepEqual(visible(f.menu), ['more']);
+});
+test('1460 Close is an opening shortcut and rechecks eligibility on a stale press', () => {
+  const f = fixture(), calls = [];
+  let head = false;
+  f.menu.keepChoice = () => ({ head, act: () => calls.push('close') });
+  f.menu.pinChoices = () => [{ key: 'pin-dossier', glyph: 'pin' }, { key: 'pin-cover', glyph: 'unpin' }];
+  f.menu.paintBar();
+  assert.deepEqual(visible(f.menu), ['pin', 'more']);
+  assert.equal(f.menu.buttons.pin.getAttribute('aria-pressed'), 'true');
+  assert.equal(f.menu.buttons.pin.getAttribute('aria-haspopup'), 'menu');
+  head = true;
+  f.menu.paintBar();
+  assert.deepEqual(visible(f.menu), ['pin', 'more', 'keep']);
+  f.menu.buttons.keep.onclick();
+  head = false;
+  f.menu.buttons.keep.onclick();
+  assert.deepEqual(calls, ['close']);
+});
+test('1460 narrow bars keep go-ahead and More, return optional controls when there is room', () => {
+  const f = fixture(), { menu } = f;
+  f.item.author_id = 'other';
+  f.item.go_ahead = true;
+  f.item.addressees = ['person890'];
+  menu.pinChoices = () => [{ key: 'pin-message', glyph: 'pin' }];
+  menu.keepChoice = () => ({ head: true });
+  menu.updateChoice = () => ({ state: () => ({}), label: 'Ask for update', glyph: 'refresh' });
+  menu.paintBar();
+  menu.bar.getBoundingClientRect = () => ({ width: visible(menu).length * 44 });
+  menu.fitBar(320);
+  assert.deepEqual(visible(menu), ['yes', 'no', 'pin', 'more']);
+  f.doc.activeElement = menu.buttons.pin;
+  menu.fitBar(390, 144);
+  assert.deepEqual(visible(menu), ['yes', 'no', 'more']);
+  assert.equal(f.doc.activeElement.dataset.act, 'more');
+  menu.fitBar(390);
+  assert.deepEqual(visible(menu), ['yes', 'no', 'update', 'pin', 'more', 'keep']);
 });
 for (const [label, options] of [['other author', { author: 'other890' }], ['agent reader', { kind: 'agent' }], ['unavailable', { unavailable: true }], ['reached', { reached: true }]]) {
   test('890 Edit is absent for ' + label, () => {
     const f = fixture(options); assert.equal(visible(f.menu).includes('edit'), false); f.menu.act('edit');
-    assert.equal(visible(f.menu).includes('reply'), true);
+    assert.equal(visible(f.menu).includes('reply'), false);
     assert.deepEqual(f.calls.filter(([name]) => name === 'edit'), []);
   });
 }
-test('890 pencil invokes the supplied shared Edit action with its current item and card', () => {
-  const f = fixture(); assert.equal(typeof f.menu.buttons.edit?.onclick, 'function');
-  f.menu.buttons.edit.onclick();
+test('890 Edit shortcut invokes the supplied shared Edit action with its current item and card', () => {
+  const f = fixture(); f.menu.act('edit');
   assert.equal(f.calls.filter(([name]) => name === 'edit').length, 1);
   assert.equal(f.calls.at(-1)[1], 'm890'); assert.equal(f.calls.at(-1)[2] === f.card, true);
 });
-test('890 a stale pencil rechecks shared availability and current author at activation', () => {
+test('890 a stale Edit shortcut rechecks shared availability and current author at activation', () => {
   for (const change of ['menu removed Edit', 'author changed', 'access lost', 'outcome reached']) {
-    const f = fixture(); assert.equal(typeof f.menu.buttons.edit?.onclick, 'function');
-    const stale = f.menu.buttons.edit.onclick;
+    const f = fixture(); assert.ok(f.menu.editChoice(f.item, f.card));
+    const stale = () => f.menu.act('edit');
     if (change === 'menu removed Edit') f.offer(false);
     if (change === 'author changed') f.item.author_id = 'other890';
     if (change === 'access lost') f.rights.unavailable = true;
     if (change === 'outcome reached') f.rights.reached = true;
     stale(); assert.deepEqual(f.calls.filter(([name]) => name === 'edit'), [], change);
-    assert.equal(visible(f.menu).includes('edit'), false, change + ': the stale press itself repaints');
+    assert.equal(f.menu.editChoice(f.item, f.card), null);
   }
+});
+
+test('1550 the glyph dips on a pin press, never on an unpin, repaint or reduced motion press', () => {
+  const f = fixture(), motions = [], writes = [];
+  let reduce = false, pinned = false;
+  f.doc.defaultView = { matchMedia: query => {
+    assert.equal(query, '(prefers-reduced-motion: reduce)');
+    return { matches: reduce };
+  } };
+  const button = f.menu.buttons.pin;
+  button.querySelector('svg').animate = (frames, options) => { motions.push({ frames, options }); };
+  f.menu.pinChoices = () => [{ key: 'pin-message', glyph: pinned ? 'unpin' : 'pin', act: () => writes.push(!pinned) }];
+  f.menu.paintBar();
+  button.onclick();
+  assert.equal(motions.length, 1);
+  assert.equal(motions[0].options.duration, 200);
+  assert.deepEqual(motions[0].frames.map(step => step.transform),
+    ['translateY(0)', 'translateY(3px)', 'translateY(-1px)', 'translateY(0)']);
+  pinned = true;
+  f.menu.paintBar();
+  button.onclick();
+  pinned = false;
+  reduce = true;
+  f.menu.paintBar();
+  button.onclick();
+  assert.deepEqual(writes, [true, false, true]);
+  assert.equal(motions.length, 1);
 });

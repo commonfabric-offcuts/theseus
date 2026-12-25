@@ -31,8 +31,16 @@ rows. Retry revalidates the earlier pages and publishes them together with
 the requested continuation once both reads have succeeded.
 The commit feed still refreshes affected titles. If an affected row is outside
 the view, its refresh waits until it scrolls back into view. A forbidden read
-removes its titles. Another read failure keeps the last confirmed titles and
-offers Retry under that parent. Busy reads keep existing titles and controls,
+removes its titles. A transient failure keeps the last confirmed titles.
+Lost contact waits for a newer answer. For other transient first-page
+failures, one clock retries visible topics after 2, 8 and 30 seconds.
+If those attempts fail, one “Starred items didn't load · Retry” line appears
+below the open topic list. Retry reads visible failures together in the
+foreground. Background retries continue every minute until success. If
+you press Retry during a background read, one foreground batch follows
+for visible topics that still report a transient failure.
+Hidden rows wait for their return. A failed More has its own “Couldn't
+load more · Retry” at the original cursor. Busy reads keep existing titles and controls,
 with aria-busy. A new page or actor starts with no cached titles from the
 previous one.
 
@@ -67,7 +75,7 @@ and its destination. No schema or migration changes are needed.
 `tests/outline_stars_native.mjs` runs only under the `item 715` family of
 `native-rail` and `native-webkit-rail`. Each state is checked at 320, 375, 390
 and 1280, light and dark: available (long, equal and empty names), empty,
-live rename/star/unstar, reading/busy, transient error with Retry, refused
+live rename/star/unstar, reading/busy, automatic transient recovery, refused
 read with Retry, keyboard, read-only outcome, folded parent, unloaded parent,
 same-topic unsaved writing kept per source, cross-topic unsaved writing that
 refuses leaving until saved (then reaches the actual destination), and actor isolation with real denied
@@ -80,7 +88,7 @@ There is no saving state: this element performs reads and guarded navigation,
 never a new write. Existing star/name writes remain on their existing surface.
 The busy state here is a read in flight, not a promised star/name save. Empty
 adds no visible row. Denied membership removes titles; a transient read error
-keeps confirmed titles, names the problem and offers Retry. Core checks also
+keeps confirmed titles and retries automatically. Core checks also
 exercise whispers, private notes, removed membership, joined roots and paging;
 Node checks fence stale reads and preserve distinct real IDs across pages.
 
@@ -104,3 +112,22 @@ prefix, the exact continuation confirms which outcome Notebook rows may be
 restored. Current titles follow
 revisions, and deletion removes the projection without erasing any reader's
 star. See [Notebook page actions](notebook-pages.md).
+
+## Pictures (1416)
+
+A picture star belongs to one reader, topic, message and attachment. The
+`image.star` command takes those last three IDs in the target, a boolean
+`starred` and the expected `star_revision` for that picture. A message
+`source` with pictures includes the reader's `image_stars` states. Undo is a
+second fenced change. Only the reader gets the `image_star` change for the
+topic. The ordered index and revision fences use private keyed metadata. Each reader
+can keep up to 1,024 active stars per topic. Inaccessible entries yield their
+space when the index is full.
+
+The first five pictures share the existing `outline_star_pages` request.
+`image_stars` takes a topic ID, optional exclusive cursor and page limit.
+It verifies the current topic, whisper audience and attachment before showing
+a name. A removed message leaves only a removal placeholder. The list follows
+dossiers and Notebook pages. A click opens the picture page. Option-click
+opens or raises the picture window without changing pages on a wide screen.
+On phones, hold the row for its menu.

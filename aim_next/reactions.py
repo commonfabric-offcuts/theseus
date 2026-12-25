@@ -43,6 +43,7 @@ import json
 
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _json, _prefix, _revision
+from .operation_records import NOT_RUN_NOTICE, spent_confirmation
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -89,6 +90,52 @@ def reaction_row(db, actor, message_id, kind):
     return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
                       (actor, message_id, kind)).fetchone()
 
+
+# Both a single wait and a page of timed questions use this evidence. Keep
+# the legacy writing rule separate because linked Asks require exact replies.
+_DIRECT_ANSWER = (
+    "SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to={ask} AND author_id=:actor "
+    "AND seq<{end} AND (private_to IS NULL OR private_to={author}) "
+    "{excluded}AND " + NOT_RUN_NOTICE.format(m="m") + " "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+    "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=:back||m.id)) "
+    "AND (m.seq<:start OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
+    "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
+    "UNION ALL SELECT 1 FROM metadata WHERE key={receipt} LIMIT 1"
+)
+_LEGACY_ANSWER = (
+    "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id={topic} AND seq>{seq} AND seq<:start "
+    "AND author_id=:actor AND private_to IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1"
+)
+
+
+def answered_timer_ids(db, actor, asks):
+    """Batch the thumb and answered_since rules for non-Conversation Asks."""
+    from .outside_agents import PREFIX
+    from .questions import QUESTION_BACK, exact_reply_start
+    if not asks:
+        return set()
+    direct = _DIRECT_ANSWER.format(ask="a.id", author="a.author_id", excluded="", receipt="s.value",
+                                   end="CASE WHEN reader.kind='human' AND a.go_ahead THEN :start ELSE 9223372036854775807 END")
+    legacy = _LEGACY_ANSWER.format(topic="a.topic_id", seq="a.seq")
+    receipts = {mid: receipt_key(mid, actor) for mid in asks}
+    # An outside agent's writing cannot settle a decision. A recorded
+    # thumb answer still has the same precedence as in ask_waits.
+    return {mid for mid, in db.execute(
+        "SELECT a.id FROM actors reader CROSS JOIN json_each(:receipts) s CROSS JOIN messages a ON a.id=s.key "
+        "WHERE reader.id=:actor AND ("
+        "EXISTS (SELECT 1 FROM message_reactions r WHERE r.actor_id=:actor AND r.message_id=a.id "
+        "AND ((r.kind='thumb' AND r.value='yes') OR (reader.kind='human' AND a.go_ahead AND r.kind='answer' AND r.value IS NOT NULL))) "
+        "OR (NOT (EXISTS (SELECT 1 FROM metadata WHERE key=:outside) AND (a.go_ahead OR EXISTS ("
+        "SELECT 1 FROM ask_cover_links l "
+        "WHERE l.ask_id=a.id AND l.actor_id=:actor AND l.active=1 AND json_array_length(l.value,'$.options')>0))) "
+        "AND (EXISTS (" + direct + ") OR (a.seq<:start AND NOT EXISTS "
+        "(SELECT 1 FROM ask_cover_links l WHERE l.ask_id=a.id AND l.actor_id=:actor) AND EXISTS (" + legacy + ")))))",
+        dict(receipts=_json(receipts), actor=actor, start=exact_reply_start(db), back=QUESTION_BACK,
+             outside=PREFIX + actor))}
+
+
 def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
     from .outside_agents import cannot_settle_decision
@@ -106,26 +153,19 @@ def answered_since(db, topic, actor, message, *, excluding=None):
         answer = reaction_row(db, actor, message["id"], "answer")
         if answer is not None and answer["value"] is not None:
             return True
-    excluded = "AND m.id<>? " if excluding is not None else ""
-    excluded_arg = (excluding,) if excluding is not None else ()
-    if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
-                  "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                  + excluded +
-                  "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-                  "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||m.id)) "
-                  "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
-                  "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
-                  "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
-                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"]) +
-                  excluded_arg + (QUESTION_BACK, start, receipt_key(message["id"], actor))).fetchone():
+    excluded = "AND m.id<>:excluded " if excluding is not None else ""
+    direct = _DIRECT_ANSWER.format(ask=":ask", end=":end", author=":author", excluded=excluded, receipt=":receipt")
+    if db.execute(direct, dict(ask=message["id"], actor=actor, end=start if decision else 9223372036854775807,
+                               author=message["author_id"], excluded=excluding, back=QUESTION_BACK, start=start,
+                               receipt=receipt_key(message["id"], actor))).fetchone():
         return True
     if is_conversation(topic) or message["seq"] >= start:
         return False
     linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
     return not linked and db.execute(
-        "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
-        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
-        (topic["id"], message["seq"], start, actor)).fetchone() is not None
+        _LEGACY_ANSWER.format(topic=":topic", seq=":seq"),
+        dict(topic=topic["id"], seq=message["seq"], start=start, actor=actor)).fetchone() is not None
+
 
 class Reactions:
     _reaction_row = staticmethod(reaction_row)
@@ -157,6 +197,9 @@ class Reactions:
                              (message["id"], actor)).fetchone()
         if pending is not None:
             self._acknowledge(db, actor, pending)
+        if reads:
+            from . import action_notices
+            action_notices.read_through(self, db, actor, message["topic_id"], message["seq"], message["seq"])
         cleared = self._clear_mark(db, actor, message) if reads else None
         version = self._publish_reactions(db, message, actor)
         # Whether this act read the message for the reactor: a page places its New line afresh only then.
@@ -280,6 +323,7 @@ class Reactions:
         self._sync_blocked_piece_for_message(db, message["id"], now=now)
         if value == 'yes':
             self._record_answer_receipt(db, actor, message, 'thumb', current + 1, value)
+            self._clear_answered_preview_timer(db, actor, message["id"])
         # A thumb reads/answers the message, leaving the person's fold choice
         # alone (1244). Replies still use Stacks._fold_answered.
         # The owner's 👍 on a cover's payload makes it Done, and taking it back takes Done back (Covers._cover_settle).
@@ -372,6 +416,10 @@ class Reactions:
             # Unless their writing has answered the ask since, the 👍 answers it, and taking the 👍 back unanswers it.
             answered = not self._answered_since(db, topic, actor, message)
             changed = answered and (self._topic_ask_answered if thumbed else self._topic_ask_unthumbed)(db, topic, actor, message)
+        if thumbed and answered and link is None:
+            # Human-authored Asks may have no linked cover to release.
+            from . import snoozes
+            changed = snoozes.clear(db, actor, message["id"]) or changed
         self._sync_linked_attention(db, topic, actor)
         affected = covered
         if changed or covered:
@@ -392,7 +440,7 @@ class Reactions:
         from .stale_asks import silence_closed
 
         if (message["intent"] != "ask" or self._question_closed(db, message["id"]) is not None or self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None or message["go_ahead"] or actor not in json.loads(message["addressees"])
-                or silence_closed(db, message["id"], actor)
+                or silence_closed(db, message["id"], actor) or spent_confirmation(db, message["id"])
                 or self._actor(db, actor)["kind"] != "human"):
             return None
         topic = db.execute("SELECT t.*,w.owner_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND t.replaced_by IS NULL "
@@ -474,15 +522,19 @@ class Reactions:
 
     def _command_message_answer(self, db, actor, envelope):
         target, args, expected = envelope["target"], envelope["args"], envelope["expected"]
-        if set(args) != {"answer"} or args["answer"] not in ANSWERS:
+        if (args.keys() - {"answer", "note", "attachments"} or
+                not isinstance(args.get("answer"), str) or args["answer"] not in ANSWERS):
             raise Refusal("INVALID_ARGUMENT", "Name one message and answer yes (go ahead) or no (don't)")
         fenced = "message_revision" in expected
         message = self._reacted_message(db, actor, target, with_revision=fenced)
         if not message["go_ahead"]:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
+        move = self._move_ask(db, actor, message["id"])
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
-            raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
-        from .ask_cover import is_closed_as_stale
+            # The only exception is an addressed approver on an exact move Ask.
+            if not move:
+                raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
+        from .ask_cover import answer_writing, is_closed_as_stale
         from .stale_asks import silence_closed
         if is_closed_as_stale(db, message["id"], actor):
             raise Refusal("QUESTION_NOT_WAITING", "Reopen the stale Ask before answering")
@@ -500,14 +552,21 @@ class Reactions:
         answer = args["answer"]
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"], "answer": answer}
         if row is not None and row["value"] == answer:
+            if "note" in args or "attachments" in args:
+                raise Refusal("INVALID_ARGUMENT", "That answer is already saved. Send your note in a reply.")
             return dict(result, answer_revision=current, changed=False), []
         version, _settled, cleared = self._react(db, actor, message, "answer", answer, current + 1, _now_ms(), True)
         # The asker is told as a reply is: a short message from the person to
         # the agent, answering the ask, which also clears the topic's wait.
         body = ANSWERS[answer] + (" (I changed my answer)" if row is not None and row["value"] is not None else "")
+        if move:
+            result["move_approval"] = move[0]
         said, affected = self._publish(db, actor, envelope["operation_id"], message["topic_id"], {
-            "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
-            "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
+            **answer_writing(args, body), "quotes": [], "addressees": [message["author_id"]],
+            **({"reply_passage": move[1]} if move else {}),
+            "reply_to": message["id"], "intent": "tell"}, decision_reply=True, own_attachments_only=True)
+        if move:
+            result["reply_basis"] = said["reply_basis"]
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
         return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"],
                                   reply_commit_seq=self._commit_seq(db) + 1, changed=True), affected + [

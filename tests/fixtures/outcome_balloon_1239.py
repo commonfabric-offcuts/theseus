@@ -63,6 +63,12 @@ class BalloonFixture(OutsideFixture):
         if method == "ready":
             return {"origin": self.server.origin, "title": LONG_TITLE,
                     "conversation": self.conversation, "empty_conversation": self.empty_conversation}
+        if method == "wide_membership":
+            target = {"workspace_id": "wide"}
+            version = self.store().view(AGENT, "workspace", target)["workspace"]["version"]
+            return self.command("workspace.member_set", f"team-{version}",
+                                {"actor_id": OWNER, "present": request["present"]}, target,
+                                {"workspace_revision": version}, sender=AGENT)
         if method == "global_waits":
             return self.store().view(OWNER, "for_you", {"window": True, "releases": True})["count"]
         if method == "while_hidden":
@@ -77,8 +83,7 @@ class BalloonFixture(OutsideFixture):
                 "body": question, "intent": "ask", "addressees": [OWNER],
                 "divergence_reason": "No stand-in other than the author",
                 "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                    "actor_id": OWNER, "text": question, "options": [], "default": None,
-                    "reason": "The coordinator is the only agent.",
+                    "actor_id": OWNER, "text": question, "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                 }]},
             }, {"topic_id": self.short_conversation}, sender=AGENT)
             return {}
@@ -98,8 +103,7 @@ class BalloonFixture(OutsideFixture):
                     "body": body, "intent": "ask", "addressees": [OWNER],
                     "divergence_reason": "Separate fixture question",
                     "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                        "actor_id": OWNER, "text": body, "options": [], "default": None,
-                        "reason": "An open-ended fixture question.",
+                        "actor_id": OWNER, "text": body, "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                     }]},
                 }, {"topic_id": topic}, sender=AGENT)
             return {}

@@ -1,9 +1,12 @@
+import { FolderMoveRecovery, isMove } from './folder-move-recovery.mjs';
 import { attemptOf } from './api.mjs';
-import { shortNoticeTitle, showDossierUndo } from './dossier-undo-notice.mjs';
+import { shortNoticeTitle, showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
+import { book, levelScope, orderOf } from './outline-order.mjs';
 import { onMac } from './writing-input.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
+import { railRenameOverlay } from './rail-rename.mjs';
 
 const rowSelector = 'a.nav-item[data-topic-id]';
 const folderSelector = 'button.ol-folder-name';
@@ -12,7 +15,7 @@ const aliasesForTopics = 'Aliases are for topics.';
 const UNDO_MS = 6000;
 const keptKey = 'aim-next.folder-action.v1:';
 const kindOf = mode => ({
-  create: 'folder.create', move: 'folder.place', alias: 'folder.place',
+  create: 'folder.create', move: 'folder.place', 'move-folder': 'folder.move', alias: 'folder.place',
   unalias: 'folder.place', undo: 'folder.place_undo', rename: 'folder.rename',
 })[mode];
 const topicWords = count => count === 1 ? '1 topic' : `${count} topics`;
@@ -23,8 +26,8 @@ export function placementWords(topics, folders) {
 }
 
 const keptKind = mode => mode === 'inside' ? 'folder.create' : kindOf(mode);
-const keptAction = ({ outcome, envelope, mode, name, creationId, anchors }) => ({
-  workspaceId: outcome.id, envelope, mode, name, creationId, anchors,
+const keptAction = ({ outcome, envelope, mode, name, creationId, anchors, orderScope }) => ({
+  workspaceId: outcome.id, envelope, mode, name, creationId, anchors, orderScope,
 });
 
 function restoredAction(saved, bootstrap) {
@@ -38,9 +41,14 @@ function restoredAction(saved, bootstrap) {
   if (kind === 'folder.rename' && (typeof envelope.target.folder_id !== 'string' ||
       typeof envelope.args?.name !== 'string' || !envelope.args.name.trim() ||
       !Number.isSafeInteger(envelope.expected.folder_revision))) return null;
+  if (isMove(saved) && (typeof saved.name !== 'string' || !envelope.args ||
+      (saved.mode === 'move-folder' && !Number.isSafeInteger(envelope.expected.folder_revision)))) return null;
+  if (kind === 'folder.place' && envelope.args?.mode !== saved.mode) return null;
   const anchors = saved.mode === 'create' && Array.isArray(saved.anchors)
     ? saved.anchors.slice(0, 500).filter(key => typeof key === 'string' && /^(folder|topic):.+$/s.test(key)) : [];
-  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId, anchors, restored: true };
+  const orderScope = typeof saved.orderScope === 'string' ? saved.orderScope : undefined;
+  return { outcome: { id: saved.workspaceId }, envelope, mode: saved.mode, name: saved.name, creationId: saved.creationId,
+    anchors, orderScope, restored: true };
 }
 
 export function leavesPlacement({ before, after }, dest, scope) {
@@ -54,6 +62,7 @@ export class FolderSelection {
     this.doc = outline.doc;
     this.mac = onMac(this.doc.defaultView.navigator);
     this.surface = null;
+    this.moves = new FolderMoveRecovery(this);
     this.deferredRenames = [];
     this.ids = new Set();
     this.folderIds = new Set();
@@ -90,6 +99,13 @@ export class FolderSelection {
       this.bar.parentElement?.style.setProperty('--folder-selection-height', `${height}px`);
     }).observe(this.bar);
     outline.list.setAttribute('aria-multiselectable', 'true');
+    for (const type of ['click', 'dblclick', 'dragstart', 'contextmenu']) {
+      outline.list.addEventListener(type, event => {
+        if (!this.moves.attention(event.target.closest?.('[data-move-pending]'))) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+    }
     this.doc.addEventListener('keydown', event => {
       const create = event.code === 'KeyN' && event.shiftKey && !event.altKey &&
         (this.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
@@ -105,10 +121,15 @@ export class FolderSelection {
       } else this.clear();
     }, true);
     this.doc.defaultView.addEventListener?.('pageshow', event => {
-      if (!event.persisted || !this.identity || this.busy) return;
-      this.pending?.dismissForm?.();
-      for (const { action } of this.deferredRenames) action.dismissForm?.();
-      this.restore();
+      if (!event.persisted || !this.identity) return;
+      this.moves.reset();
+      if (!this.busy) {
+        this.pending?.dismissForm?.();
+        for (const { action } of this.deferredRenames) action.dismissForm?.();
+      }
+      this.restore({ movesOnly: this.busy });
+      this.moves.bind(this.outline.handles);
+      if (this.busy) return;
       this.mountCurrent();
       this.paint();
       this.presentUndo();
@@ -128,6 +149,7 @@ export class FolderSelection {
     const identity = authority ? JSON.stringify([instance_id, actor, authority.authority_id, authority.authority_epoch]) : null;
     if (this.identity !== identity) {
       this.pending?.complete?.(null);
+      this.moves.reset();
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       for (const rename of this.deferredRenames.splice(0)) rename.resolve?.();
@@ -137,6 +159,7 @@ export class FolderSelection {
       if (identity) this.restore();
     }
     if (!identity) return;
+    this.moves.bind(handles);
     this.mountCurrent();
     this.paint();
     this.presentUndo();
@@ -150,6 +173,7 @@ export class FolderSelection {
 
   resumeCompleted() {
     const handles = this.outline.handles;
+    this.moves.resume();
     if (!this.completed || !this.admits(handles)) return;
     const { action, answer, handles: sentFrom } = this.completed;
     this.completed = null;
@@ -157,14 +181,20 @@ export class FolderSelection {
     void this.finish(action, answer, !action.restored && handles === sentFrom);
   }
 
-  restore() {
+  restore({ movesOnly = false } = {}) {
     const bootstrap = this.outline.handles?.bootstrap;
     if (!bootstrap?.authority || this.outline.sessionFenced() || !this.outline.tabStorage) return;
     let saved;
     try {
       saved = JSON.parse(this.outline.tabStorage.getItem(keptKey + this.identity));
     } catch { return; }
-    this.pending = restoredAction(saved?.pending, bootstrap);
+    const pending = restoredAction(saved?.pending, bootstrap);
+    // Tabs saved before move recovery used the selection bar's single slot.
+    if (isMove(pending)) this.moves.restore(pending);
+    for (const move of Array.isArray(saved?.moves) ? saved.moves : [])
+      this.moves.restore(restoredAction(move, bootstrap));
+    if (movesOnly) return;
+    this.pending = isMove(pending) ? null : pending;
     this.undoNotice = null;
     this.recovering = Boolean(this.pending);
     for (const rename of this.deferredRenames.splice(0)) rename.resolve?.();
@@ -176,7 +206,8 @@ export class FolderSelection {
     const undo = saved?.undo;
     if (typeof undo?.workspaceId === 'string' && typeof undo.operationId === 'string' &&
         typeof undo.words === 'string' && undo.expires > Date.now()) {
-      const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId };
+      const change = { outcome: { id: undo.workspaceId }, operationId: undo.operationId,
+        orderScope: typeof undo.orderScope === 'string' ? undo.orderScope : undefined };
       this.undoNotice = { words: undo.words, expires: undo.expires, change };
     }
   }
@@ -187,12 +218,16 @@ export class FolderSelection {
     const key = keptKey + this.identity;
     const action = this.pending, notice = this.undoNotice;
     const pending = action && typeof keptKind(action.mode) === 'string' && keptAction(action);
+    const moves = this.moves.actions().map(keptAction);
     const renames = this.deferredRenames.map(({ action }) => keptAction(action));
     const undo = notice?.change?.operationId && notice.expires > Date.now() && {
       workspaceId: notice.change.outcome.id, operationId: notice.change.operationId, words: notice.words, expires: notice.expires,
+      orderScope: notice.change.orderScope,
     };
     try {
-      if (pending || undo || renames.length) storage.setItem(key, JSON.stringify({ pending, undo, ...(renames.length ? { renames } : {}) }));
+      if (pending || undo || renames.length || moves.length) storage.setItem(key, JSON.stringify({
+        pending, undo, ...(renames.length ? { renames } : {}), ...(moves.length ? { moves } : {}),
+      }));
       else storage.removeItem(key);
       return true;
     } catch { return false; }
@@ -244,6 +279,7 @@ export class FolderSelection {
   }
 
   selectForDrag(outcome, item, link) {
+    if (this.moves?.attention(link, outcome.id)) return null;
     if (this.folderIds.size && this.outcome === outcome && this.hasRow(link)) return null;
     if (!this.admits(this.outline.handles) || this.pending || this.busy || !hasPlacement(item)) return null;
     if (this.surface || this.outcome !== outcome || !this.ids.has(item.id)) {
@@ -254,12 +290,31 @@ export class FolderSelection {
       this.anchor = { outcome, link };
       this.paint();
     }
-    return { outcome, ids: [...this.ids] };
+    const ids = [...this.ids];
+    const homes = new Map([[item.id, item.home]]);
+    // A selection spanning lists cannot be reordered in just one of them.
+    // Count each selected topic once, even if it also appears as an alias.
+    if (ids.length > 1) {
+      const local = new Set();
+      for (const row of this.marked) {
+        const id = row.dataset.topicId;
+        if (row.parentElement === link.parentElement) local.add(id);
+        if (!this.ids.has(id) || homes.has(id)) continue;
+        const shown = this.outline.loadedTopic(row);
+        if (hasPlacement(shown)) homes.set(id, shown.home);
+      }
+      return { outcome, ids, homes, mixed: ids.some(id => !local.has(id)) };
+    }
+    return { outcome, ids, homes };
   }
 
   click(outcome, item, link, event, { surface = null, touch = false, hold = false, folder = false } = {}) {
     if (event && (event.button !== 0 || event.altKey)) return false;
     if (!this.identity || !this.admits(this.outline.handles)) return false;
+    if (this.moves?.attention(link, outcome.id)) {
+      event?.preventDefault();
+      return true;
+    }
     const sameSurface = this.surface === surface && this.outcome === outcome;
     const toggle = hold || touch && sameSurface && this.size > 0 || (this.mac ? event?.metaKey : event?.ctrlKey);
     const range = event?.shiftKey;
@@ -288,7 +343,7 @@ export class FolderSelection {
     if (!Number.isSafeInteger(max)) return true;
     const selected = new Set(this.ids), folders = new Set(this.folderIds);
     if (range) {
-      const rows = this.rows(outcome, surface).filter(row => row.getClientRects().length &&
+      const rows = this.rows(outcome, surface).filter(row => !this.moves?.pending(row, outcome.id) && row.getClientRects().length &&
         (folderIdOf(row) || hasPlacement(surface ? surface.items.get(row.dataset.topicId) : this.outline.loadedTopic(row))));
       const target = rows.indexOf(link);
       if (target < 0) return true;
@@ -316,10 +371,8 @@ export class FolderSelection {
   }
 
   unconfirmedWords() {
-    const { mode, name, envelope } = this.pending;
-    const verb = { alias: 'Alias in', move: 'Move to' }[mode];
-    let action = 'Your folder change';
-    if (verb && name) action = envelope.args.dest ? `${verb} “${name}”` : `${verb} ${name}`;
+    const { mode, name } = this.pending;
+    const action = mode === 'alias' && name ? `Alias in “${name}”` : 'Your folder change';
     return `${action} didn't confirm. Check again sends the same change, so nothing happens twice.`;
   }
 
@@ -495,17 +548,25 @@ export class FolderSelection {
       kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } };
   }
 
-  place(mode, dest, name, selection = null) {
+  place(mode, dest, name, selection = null, position = null) {
     const handles = this.outline.handles, outcome = selection?.outcome ?? this.outcome;
     const topic_ids = selection?.ids ?? [...this.ids];
     const folder_ids = selection ? selection.folderIds ?? [] : [...this.folderIds];
     if (!outcome || !(topic_ids.length || folder_ids.length) || !this.ready(handles) ||
         mode === 'alias' && folder_ids.length) return;
+    const orderScope = position ? levelScope(outcome.id, dest) : undefined;
+    if (position && (book.isSaving(orderScope) || book.entry(orderScope).revision !== position.revision)) {
+      showDossierUndo(this.doc, 'Wait for the current order to save, then try the drop again.');
+      return;
+    }
     const entries = folder_ids.length ? { topic_ids, folder_ids } : { topic_ids };
+    const expected = position ? { order_revision: position.revision } : {};
+    if (selection?.folderRevision !== undefined) expected.folder_revision = selection.folderRevision;
     const envelope = this.envelope(handles, kindOf(mode), { workspace_id: outcome.id },
-      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries });
+      mode === 'create' ? { name: 'New folder', ...entries } : { mode, dest, ...entries, ...position?.args },
+      expected);
     const anchors = mode === 'create' ? this.outline.creationAnchors(outcome, selection?.source ?? this.anchor?.link) : undefined;
-    void this.submit({ outcome, envelope, mode, name, anchors });
+    void this.submit({ outcome, envelope, mode, name, anchors, orderScope });
   }
 
   ready(handles) {
@@ -536,29 +597,40 @@ export class FolderSelection {
       handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
   }
 
-  async receipt(handles, envelope, checking, automatic = false) {
+  async receipt(handles, envelope, { checking, automatic, move } = {}) {
     const exact = result => result?.instance_id === envelope.instance_id && result.operation_id === envelope.operation_id &&
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
-        const answer = await handles.api.command(envelope,
-          { whileBusy: () => this.outline.handles === handles && this.admits(handles) });
+        const answer = await handles.api.command(envelope, {
+          whileBusy: () => this.outline.handles === handles && this.admits(handles) && (!move || move.current()),
+          ...(move ? { journaledSend: true, signal: move.signal } : {
+            checkAgain: () => {
+              if (this.pending?.envelope === envelope) void this.submit(this.pending);
+            },
+          }),
+        });
         if (exact(answer) || answer?.error && answer.error.code !== 'REQUEST_UNCONFIRMED') return answer;
       } catch (error) {
         const answer = attemptOf(error)?.details;
         if (exact(answer) || answer?.error && answer.error.code !== 'REQUEST_UNCONFIRMED') return answer;
       }
+      // Current-page moves check once at reconnect/backoff. The move owns
+      // resending, so neither the transport nor the shared bar can replay it.
+      if (move) return null;
     }
     try {
       const answer = await handles.view('operation', { operation_id: envelope.operation_id }, 'foreground');
       if (exact(answer)) return answer;
-      // Opening a new document checks the original receipt. Only a deliberate
-      // Check again may retry an operation the service says it has never seen.
+      // Only retry if the same service explicitly disclaims this operation.
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
-          this.admits(handles)) return this.receipt(handles, envelope, false);
-    } catch {
-      // Keep the original operation available to check from the bar.
+          this.admits(handles) && (!move || move.current())) return this.receipt(handles, envelope, { move });
+    } catch (error) {
+      // The outline's checkedView throws for a recorded rejection too.
+      // Retire the same operation as the page notice and release the bar.
+      if (exact(error?.details) && error.details.status === 'rejected') return error.details;
+      // Keep the original operation available for a deliberate retry.
     }
     return null;
   }
@@ -596,6 +668,7 @@ export class FolderSelection {
       if (this.pending !== action) action?.complete?.(null);
       return;
     }
+    if (isMove(action)) return this.moves.start(action);
     const checking = this.pending === action;
     this.pending = action;
     const kept = this.keep();
@@ -607,7 +680,9 @@ export class FolderSelection {
     this.busy = true;
     this.paint();
     this.say(checking ? 'Checking the folder change…' : 'Saving…');
-    const answer = await this.receipt(handles, action.envelope, checking, automatic);
+    if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
+    const answer = await this.receipt(handles, action.envelope, { checking, automatic });
+    if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
     this.pending = answer ? null : action;
@@ -640,21 +715,32 @@ export class FolderSelection {
     const { outcome, mode, name, parentId, creationId, settleRename, undoCreation } = action;
     const handles = this.outline.handles;
     if (!this.admits(handles)) return;
-    this.say('');
+    if (!isMove(action)) this.say('');
     if (undoCreation) {
       this.undo(undoCreation);
       return;
     }
+    if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
       this.keep();
       if (handledByForm) return;
       const words = answer.error?.message || 'The folder change was refused.';
-      if (this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
+      if (isMove(action) || this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
       return;
     }
     const result = answer.result;
+    const order = result.order && orderOf(result, true);
+    const orderScope = order?.level ? levelScope(outcome.id, result.dest) : undefined;
+    if (orderScope && book.entry(orderScope).revision <= order.revision) {
+      book.forgetScope(orderScope);
+      book.learn(orderScope, order);
+    }
+    if (isMove(action) && (!sameRun || mode === 'move' && action.recovered)) {
+      await this.refresh(outcome, mode === 'move' ? result : undefined);
+      return;
+    }
     if (mode === 'move-folder' || mode === 'undo-folder-move') {
       await this.outline.folderMoves.finish(action, result, sameRun);
       return;
@@ -674,9 +760,9 @@ export class FolderSelection {
         topics_moved && topicWords(topics_moved),
         children_moved && `${children_moved} ${children_moved === 1 ? 'folder' : 'folders'}`
       ].filter(Boolean).join(' and ');
-      const deleted = `Deleted folder “${shortNoticeTitle(folder_name)}”`;
-      const words = lifted ? `${deleted}: ${lifted} moved up` : deleted;
-      this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
+      const ungrouped = `Ungrouped “${shortNoticeTitle(folder_name)}”`;
+      const words = lifted ? `${ungrouped} · ${lifted} moved up` : ungrouped;
+      this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }), { onNotice: wrapRailArchive });
       await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
         (outcome.folders.rows.get(result.parent_id)?.button ?? outcome.name).focus({ preventScroll: true });
@@ -715,9 +801,9 @@ export class FolderSelection {
     }
     if (mode === 'undo') {
       this.keep();
-      const restoredFolders = result.folder_changes?.length > 0;
-      const restored = restoredFolders || result.changes.length > 0;
-      const restoredWords = restoredFolders ? 'Restored the original placements.' : 'Restored the original topic placements.';
+      const restored = result.folder_changes?.length > 0 || result.changes.length > 0 || !!result.order;
+      const restoredWords = result.order ? 'Restored the original placement and order.'
+        : result.folder_changes?.length ? 'Restored the original placements.' : 'Restored the original topic placements.';
       this.outline.tree.say(restored ? restoredWords : 'Removed the new folder.');
       await this.refresh(outcome, result);
       if (!restored && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
@@ -726,20 +812,21 @@ export class FolderSelection {
       return;
     }
     const inside = mode === 'inside';
-    if (!inside) {
+    if (!inside && mode !== 'move') {
       this.clear();
       const returnTo = this.surface ? this.anchor?.link : outcome.name;
       if (sameRun && (focused === this.doc.body || this.bar.contains(focused))) returnTo?.focus({ preventScroll: true });
     }
     const placed = placementWords(result.changes?.length, result.folder_changes?.length);
-    if (!placed && !inside) {
+    if (!placed && !inside && !result.order) {
       this.keep();
       this.outline.tree.say(action.envelope.args.folder_ids?.length ? 'The selection is already there.' : 'The topics are already there.');
       return;
     }
-    const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder };
+    const change = { outcome, operationId: result.undo?.operation_id, folder: result.folder, orderScope };
     const words = mode === 'create' ? `Made folder “${result.folder.name}” with ${placed}`
       : inside ? `Made a folder inside “${name}”`
+      : !placed ? `Reordered items in ${name}`
       : mode === 'move' ? `Moved ${placed} to ${name}`
       : mode === 'unalias' ? `Removed alias from ${name}` : `Aliased ${placed} in ${name}`;
     this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
@@ -758,8 +845,8 @@ export class FolderSelection {
     }
   }
 
-  offerUndo(words, undo, { preserveFocus } = {}) {
-    this.undoNotice = { words, undo, preserveFocus, expires: Date.now() + UNDO_MS };
+  offerUndo(words, undo, { preserveFocus, onNotice } = {}) {
+    this.undoNotice = { words, undo, preserveFocus, onNotice, expires: Date.now() + UNDO_MS };
     this.keep();
     this.presentUndo();
   }
@@ -785,7 +872,7 @@ export class FolderSelection {
         this.keep();
       }
     },
-      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus });
+      undefined, 'Undo', { duration, preserveFocus: notice.preserveFocus, onNotice: notice.onNotice });
   }
 
   async refresh(outcome, receipt) {
@@ -796,9 +883,13 @@ export class FolderSelection {
   }
 
   undo(change) {
-    const { outcome, operationId, edit } = change;
+    const { outcome, operationId, edit, orderScope } = change;
     const handles = this.outline.handles;
     if (!operationId || !this.admits(handles)) return false;
+    if (orderScope && book.isSaving(orderScope)) {
+      this.say('Wait for the current order to save.');
+      return false;
+    }
     if (this.pending) {
       if (this.pending.creationId !== operationId) return false;
       this.pending.undoCreation = change;
@@ -808,11 +899,21 @@ export class FolderSelection {
     this.cancelRename?.();
     const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});
-    void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id });
+    void this.submit({ outcome, envelope, mode: edit ? 'edit-undo' : 'undo', parentId: change.folder?.parent_id, orderScope });
+  }
+
+  closeIdleRename() {
+    if (this.renameHasWriting?.()) return false;
+    this.cancelRename?.(false);
+    return true;
   }
 
   startRename({ handles, outcome, folder, operationId: creationId,
     inlineButton = this.surface ? null : outcome.folders.rows.get(folder.id)?.button }) {
+    if (this.outline.topicRename?.closeIdle() === false) {
+      this.outline.tree.say('Finish the topic name you are editing first.');
+      return;
+    }
     const button = inlineButton?.getClientRects().length ? inlineButton : null;
     this.cancelRename?.();
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
@@ -820,31 +921,31 @@ export class FolderSelection {
     input.type = 'text'; input.value = folder.name;
     input.setAttribute('aria-label', 'Folder name');
     form.append(input);
-    if (button) {
-      button.hidden = true;
-      button.after(form);
-    } else {
+    const overlay = button?.parentElement
+      ? railRenameOverlay(button.parentElement, button, '.ol-folder-title', form) : null;
+    if (!overlay) {
       this.inlineRename = form;
       this.bar.append(form);
       this.paint();
     }
     const close = (restoreFocus = true) => {
       stop();
-      this.cancelRename = null;
-      if (button) button.hidden = false;
-      else { this.inlineRename = null; this.paint(); }
+      this.cancelRename = this.renameHasWriting = null;
+      if (!overlay) { this.inlineRename = null; this.paint(); }
       if (restoreFocus && form.contains(this.doc.activeElement)) (button ?? (this.surface ? this.anchor?.link : outcome.name))?.focus({ preventScroll: true });
+      overlay?.close();
       form.remove();
       this.outline.tree.soon();
     };
     this.cancelRename = close;
     input.onkeydown = event => {
-      if (event.key !== 'Escape') return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       close();
     };
     let action, inBackground;
+    this.renameHasWriting = () => Boolean(action) || input.value !== folder.name;
     const settleRename = answer => {
       if (this.cancelRename !== close) return false;
       if (answer.status === 'committed') close(!inBackground);

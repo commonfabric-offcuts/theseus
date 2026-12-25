@@ -42,11 +42,17 @@ still applies. Its delivery is settled for that person and the archive
 boundary advances in the same transaction. A later Ask, a different
 author, or a reply to other writing follows the ordinary return rules.
 
-The choice receipt includes `archived: {root_id, through, aside_revision}`
-when it archives the dossier. Done is recorded on the chooser’s archive
-entry. The shelf shows ✓ Done. Undo uses `stack.aside` with
-`through: null` at that revision and restores the pre-choice order key
-([dossier-order.md](dossier-order.md)). If an acknowledgement advances the
+When the choice archives the dossier, the receipt includes
+`archived: {root_id, through, aside_revision, before}`. Core captures
+`before` for the chooser in the same transaction, just before archiving.
+`before.below` is true if the dossier was still archived. A newer directed
+reply or Ask can already have returned it to the feed. `before.order_key`
+is the original numeric [order key](dossier-order.md), including any fraction.
+Replay returns the stored receipt, so older receipts can lack `before`.
+
+The shelf shows ✓ Done. Offer Undo only when `before.below` is false.
+Undo sends `stack.aside` for `root_id` with `through: null` and
+`key: before.order_key` at the returned `aside_revision`. If an acknowledgement advances the
 revision, Undo can retry while the archived entry still names the same Ask
 and choice reply. The answer stays recorded.
 
@@ -63,14 +69,15 @@ CLI post and reply supply a question from the agent's last authored line
 ending in `?`, or the first nonempty authored line if there is none. They skip
 quote lines and strip leading @names. An Ask with no remaining line uses
 "Please respond to this message." Give `--option` choices and a `--default`,
-use `--go-ahead` for permission, or use `--open-answer REASON` when the
-person needs to write their own answer. A bare agent Ask to a person gets
-`CHOICES_NEEDED` before uploads. Replies read the actual dossier root and cover
+or use `--go-ahead` for permission. A person can press **Other…** and write
+their own answer. A bare agent Ask to a person gets `CHOICES_NEEDED`
+before uploads. Replies read the actual dossier root and cover
 revision. Explicit `--ask-wait JSON`
 metadata is preserved. A saved operation reuses its original metadata, so a
 repeat does not pick up a newer cover revision; changed writing or addressing
 under that identity still refuses. Raw CLI commands and HTTP require the
-complete Core object, including an explicit reason for an open answer.
+complete Core object, with choices for each person or Go ahead. Recorded
+open-answer Asks keep their existing answers and receipts.
 
 `post` and `reply` also accept `--decide PERSON` for a decision by an addressed
 person. The body starts with its question. Supply `--option` labels or
@@ -144,13 +151,33 @@ choice revision. For older edits whose choice revision is still stale, the
 card and cover show the options as muted text and offer Other… to write an
 answer.
 Other… opens a reply headed “Answering [asker]'s question.” A default reply
-to the asker whose words leave intent unclear goes as a Tell and settles the
-writer's wait. The cover briefly shows “✓ You answered” with the time.
-A clear request or an explicit “Ask [asker] back” leaves the original
-question open. A go-ahead or a record-owned decision keeps its settlement path.
+to the asker goes as a Tell and settles the writer’s wait. The cover briefly
+shows “✓ You answered” with the time. A question mark in the writer’s own
+words or choosing “Ask [asker] back” leaves the original question open.
+Question marks in quoted passages do not count. A go-ahead or a record-owned
+decision keeps its settlement path.
 
-Core publishes the stored option verbatim as the person's public reply to the
-Ask, using ordinary reply delivery and exact settlement. The result names the
+On a dossier cover, choosing an option sends the words and files in that
+cover’s Ask field with the answer. The field says “Your note goes with the
+option you pick.” The Ask button and ⌘↵ still send a separate question to the
+keeper. If the keeper becomes unavailable, the reader can still edit the
+note and remove files before answering. Reply… and Other… move the writing
+into the reply to the selected Ask. If an older question links to a newer
+message and only Reply… is available, the composer opens on that message
+without quoting the old question. An occupied reply composer keeps its own
+draft, and the cover keeps the note.
+
+`message.choose` and `message.answer` accept optional `args.note` and
+`args.attachments`. Supplying either requires words after trimming or at
+least one ready attachment that belongs to the sender. Core publishes the
+choice label or go-ahead answer, then a blank line and the trimmed note
+when present, with the files on that same public reply. The cover waits
+for uploads and clears its saved draft only after the exact operation commits.
+A refusal keeps the writing. An uncertain retry uses the original payload,
+and a late receipt leaves newer writing alone. `message.close_stale` accepts
+neither field.
+
+The note and files leave the recorded decision unchanged. The result names the
 Ask and topic in `message_id` and `topic_id` and includes
 `choice: {reply_id, option, ordinal}`. The existing link's JSON stores that
 same `choice` in the same transaction. A wording edit preserves that answer's
@@ -198,6 +225,35 @@ identity when retried.
 After any choice has been written, roll back the choice command while retaining
 the preceding compatibility change. It clears settled choice metadata when a
 wait reopens and excludes it from the active waiting cover.
+
+## No reply needed on a plain Ask
+
+A person asked directly by another person can close their own public wait
+with `message.no_response`. Send the Ask as `target.message_id`, its displayed
+`expected.message_revision`, the usual authority pin and empty args. The
+question exposes `can_close_no_response` while this is available. Go-ahead
+and linked questions keep their existing actions.
+
+Core writes one public Tell in the same stack with no addressees, so the
+asker can see it without a Signal. Other recipients keep their waits.
+The receipt identifies the Ask, topic and generated `reply_id`. The closer
+and asker see `no_response` with `reply_id`, `by` and `at_ms`, and
+`can_reopen` while that reply can still be withdrawn. For multiple closers
+the asker also sees each entry with its own eligibility in `no_responses`.
+A hand-written cover wait naming that Ask exposes the action to its
+recipient. After closure, `cover.no_responses` carries the matching
+`ask_id` and closing entry so Reopen stays reachable on the cover.
+
+Use `message.reopen_stale` with that Ask and exact `args.reply_id` to retract
+the generated reply and restore its author's wait. An edit or another answer
+prevents this. Core identifies the closing operation from the reply's author
+and operation ID. Copying its words grants no authority. Keep the operation
+ID and original request on retry for both actions.
+
+When a wait returns, `no_response_retracted_through` gives the latest
+retracted close's `reply_commit_seq`. Lists can clear saved feedback up to
+that commit even if they missed the removal event in another tab. A delayed
+read cannot clear a newer close or a request still in flight.
 
 ## Read the active questions and recorded choices
 

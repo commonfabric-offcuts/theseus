@@ -1,3 +1,4 @@
+import { sendFailureDetail, sendFailureReason } from './send-failure.mjs';
 import { actorName } from './actor-names.mjs';
 import { delegatePill, delegationLabel, messageWriter } from './message-attribution.mjs';
 import { editChangeMark } from './message-changes.mjs';
@@ -16,13 +17,13 @@ import { paintAddress, visitingAddressTip } from './people.mjs';
 import { appendOutside, paintOutsideWriting } from './outside-agent.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
-import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
+import { recipientChoices, writingState, pasteImageError, pasteImages, imagesReadyForSend, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
-import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { copyDrawnPassage, drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, needsSourceCopy, inlineNodes } from './message-format.mjs';
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
@@ -32,6 +33,7 @@ import { addressedTo, broadcasts, excludeMention, pickedMention, proseNames } fr
 import { broadcastChoice, broadcastWriting, wakeAudience, wakeScope } from './dossier-wake.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
+import { revealFieldCaret } from './notebook-caret.mjs';
 import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from './message-menu.mjs';
 import { paintWithdrawal } from './question-withdrawal.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -44,6 +46,15 @@ import { pointerLight, observePointerLight } from './pointer-light.mjs';
 
 const STEP_WAITS = 'Another message is still opening. Your writing is kept; images and sending wait until it opens.';
 const CLOSING = 'This reply is closing, so the image was not added.';
+function waitingImageSend(reader) {
+  const send = reader.imageSend;
+  return Boolean(send && reader.mode === 'reply' && reader.editor === send.editor &&
+    reader.presentation === send.presentation && reader.viewToken === send.token && reader.dialog.open &&
+    send.work.unchanged?.() !== false && send.version === writingVersion(send.editor));
+}
+// Each image association makes one edit. Count all other edits, including
+// changing and then restoring the recipients, to invalidate a pending Send.
+function writingVersion(editor) { return editor.localVersion - editor.draft.attachments.length; }
 const QUOTE_STOPS = 'button,a,input,select,summary,[role="separator"]';
 const DESIGNED_PASSAGE = 'reader-designed-passage';
 const READER_PASSAGE = 'reader-lit-passage';
@@ -293,7 +304,10 @@ export class Reader {
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.writes(),
       members:()=>this.members(),mentions:()=>this.mode==='reply',
       broadcast:()=>broadcastChoice(this),
-      beforeEdit:()=>this.disarm(),changed: editor => {
+      beforeEdit: () => {
+        this.imageSend = null;
+        if (!this.hoverWhileWriting() || !this.pointer) this.disarm();
+      }, changed: editor => {
         if (!this.quoting) this.notice('');
         this.callbacks.edit(editor); this.paintStatus();
         if (this.mode === 'reply' && this.compose.panel === 'who') this.paintRecipients();
@@ -318,9 +332,7 @@ export class Reader {
       if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
     });
     this.sourceBody.addEventListener('code-copy', () => {
-      const here = this.pointer;
-      this.disarm();
-      this.pointer = here;
+      this.disarm({ keepPointer: true });
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -356,7 +368,10 @@ export class Reader {
       if (!this.returnQuotes()) this.disarm();
     });
     this.sourceBody.addEventListener('pointermove', event => this.point(event));
-    this.sourceBody.addEventListener('pointerleave', () => { this.pointer = null; });
+    this.sourceBody.addEventListener('pointerleave', () => {
+      this.pointer = null;
+      if (document.activeElement === this.field && this.hover) this.disarm();
+    });
     this.dialog.addEventListener('keydown', event => {
       if (this.card && event.target.closest('dialog') === this.dialog && event.key === 'Escape' && !event.isComposing) {
         // A nonmodal inline reply gets no native dialog cancel event. Let
@@ -370,11 +385,7 @@ export class Reader {
   }
 
   async paste(event) {
-    const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
-    if (!items.length) return; // Text-only paste belongs to the native editor.
-    event.preventDefault();
-    // Capture clipboard files before any asynchronous work.
-    return this.addImages(items.map(item => item.getAsFile()));
+    return pasteImages(event, files => this.addImages(files));
   }
 
   // An image picked from the #img list: the #img words, which the list has
@@ -394,6 +405,7 @@ export class Reader {
   // Images pasted, picked or read from the clipboard, each through the same
   // admission and byte owner as Add image.
   async addImages(files) {
+    this.imageSend = null;
     try {
       const editor = this.editor, presentation = this.presentation;
       const refusal = pasteImageError(editor, this.mode, this.writingReadOnly());
@@ -401,10 +413,9 @@ export class Reader {
       if (!this.admits(editor, presentation)) throw Error(this.callbacks.closing?.(presentation) ? CLOSING : STEP_WAITS);
       const uploads = this.callbacks.uploads?.(editor);
       if (!uploads) throw Error('Images are not available in this reply yet.');
-      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
       const choices = files.map(file => {
         try {
-          return uploads.choose(uploads.reserve(presentation), namedPastedImage(file));
+          return uploads.choose(uploads.reserve(presentation), file && namedPastedImage(file), { pasted: true });
         } catch (error) { return Promise.reject(error); }
       });
       const errors = (await Promise.allSettled(choices)).filter(result => result.status === 'rejected');
@@ -439,6 +450,7 @@ export class Reader {
     this.sourceBody.classList.remove('notebook-reading-source', 'retracted-message');
     this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));
     this.paintTone(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     this.sourcePictures.replaceChildren();
     this.drawSource(source.body ?? '');
     this.dialog.showModal();
@@ -467,6 +479,7 @@ export class Reader {
     if (!same) this.callbacks.clearStarredFold?.();
     if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
       this.temporaryWide = false;
+      this.keeperlessReply = null;
       this.compose?.root?.removeAttribute('data-choice-quote');
     }
     const left = this.dialog.open && this.sessions && !same && holdsWriting(this.sessions.reply.draft);
@@ -722,18 +735,27 @@ export class Reader {
   }
 
   point(event) {
-    if (event.pointerType === 'touch' || event.buttons || !this.source || event.target.closest?.('a,button')) return;
+    if (event.pointerType === 'touch' || event.buttons || !this.source) return;
+    const writing = this.hoverWhileWriting();
+    if (event.target.closest?.('a,button')) {
+      if (writing && this.hover) this.disarm();
+      return;
+    }
     // Nothing lights to promise a quote that Return would not make.
-    if (!this.returnQuotes()) return;
+    if (!writing && !this.returnQuotes()) return;
     const current = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(current.x - this.pointer.x, current.y - this.pointer.y) < 2) return;
     this.pointer = current;
     this.light(event.target, event.shiftKey, false, event);
   }
 
-  // Return quotes from anywhere in the reader except the writing and its
-  // controls, where it makes a new line or presses the control; key() decides
-  // by the same rule.
+  hoverWhileWriting(at = document.activeElement) {
+    return at === this.field && !this.card && this.mode === 'reply' && !this.editing &&
+      !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed && !this.writingReadOnly();
+  }
+
+  // Outside the writing, Return quotes except on controls. Inside the
+  // writing, only a fresh hover arms Return.
   returnQuotes(at = document.activeElement) {
     return !!at && this.dialog.contains(at) && at !== this.field && !at.closest(QUOTE_STOPS);
   }
@@ -755,7 +777,10 @@ export class Reader {
     const hit = !whole && point && passageAt(words, words.ownerDocument, point.clientX, point.clientY, target, spansAt);
     const bounds = whole && words.contains(whole)
       ? { start: Number(whole.dataset.start), end: Number(whole.dataset.end) } : hit?.span;
-    if (!bounds) return;
+    if (!bounds) {
+      if (this.hover && this.hoverWhileWriting()) this.disarm();
+      return;
+    }
     if (extend) this.adoptSelection(designWords);
     const before = this.hover, previous = extend && before?.designWords === designWords ? before : null;
     const anchor = previous?.anchor ?? bounds;
@@ -862,9 +887,9 @@ export class Reader {
     return mapped ?? Number(end ? span.dataset.end : span.dataset.start);
   }
 
-  disarm() {
+  disarm({ keepPointer = false } = {}) {
     this.hover = null;
-    this.pointer = null;
+    if (!keepPointer) this.pointer = null;
     clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
     this.passageField = null;
     globalThis.CSS?.highlights?.delete(READER_PASSAGE);
@@ -892,6 +917,7 @@ export class Reader {
     this.lastTop = now;
     if (now === before || now < before && now >= body.scrollHeight - body.clientHeight - 1) return;
     this.kept = null;
+    if (this.hover && this.hoverWhileWriting()) this.disarm({ keepPointer: true });
   }
   room() {
     const box = this.sourceBody.getBoundingClientRect(), style = getComputedStyle(this.sourceBody);
@@ -915,16 +941,15 @@ export class Reader {
   copySelection(event) {
     if (event.defaultPrevented || !this.dialog.open || this.source?.source_ref?.kind !== 'message' ||
         this.editing || this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed ||
-        (!hasTextDisplayRules(this.sourceBody) && !this.sourceBody.dataset?.designed) ||
         document.activeElement?.closest('input,textarea,select,[contenteditable]')) return;
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     if (!this.sourceBody.contains(range.startContainer) || !this.sourceBody.contains(range.endContainer)) return;
-    // This is the selection branch of the existing quote projection, with no
-    // trim or hover/whole-message fallback. Native Copy keeps its selection.
-    const excerpt = this.selectedPassage();
-    if (excerpt) {
+    if (!this.sourceBody.dataset?.designed && !needsSourceCopy(this.sourceBody, range)) return;
+    // Use the selected source range without trimming. Native Copy keeps its selection.
+    const excerpt = this.copiedPassage();
+    if (excerpt !== null) {
       if (!copySelectedText(event, excerpt)) this.notice(SELECTION_COPY_REFUSED);
     } else if (this.designFrameIn(range)) {
       event.preventDefault();
@@ -937,14 +962,21 @@ export class Reader {
     return frame && range.intersectsNode(frame) ? frame : null;
   }
 
+  copiedPassage() {
+    if (!this.source) return null;
+    if (this.card) return this.callbacks.cardCopySelection?.(this.card) ?? null;
+    const range = this.selectedRange();
+    return range ? copyDrawnPassage(this.sourceBody, range.start, range.end) : null;
+  }
+
   // The source's own words a selection covers, never what the page shows for
   // them: a link showing a topic's name is quoted as the words it stands for.
-  selectedPassage() {
+  selectedPassage(hoverOnly = false) {
     if (this.card) return this.callbacks.cardSelection?.(this.card)?.text ?? '';
-    const range=this.selectedRange();return range?this.source.body.slice(range.start,range.end):'';
+    const range=this.selectedRange(hoverOnly);return range?this.source.body.slice(range.start,range.end):'';
   }
-  selectedRange() {
-    const selection = window.getSelection();
+  selectedRange(hoverOnly = false) {
+    const selection = hoverOnly ? null : window.getSelection();
     if (selection?.rangeCount && !selection.isCollapsed) {
       const range = selection.getRangeAt(0);
       if (this.sourceBody.contains(range.startContainer) && this.sourceBody.contains(range.endContainer)) {
@@ -976,34 +1008,42 @@ export class Reader {
 
   // given: words chosen on the message's card (quoteFrom), quoted as they are,
   // and named as of revision, the revision of the message the card shows.
-  quote(given = '', revision = undefined) {
+  quote(given = '', revision = undefined, { atCaret = false } = {}) {
     if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) { this.notice('Source availability needs to be checked before quoting.'); return; }
     const held = this.held; this.held = null;
     const cardWords = this.card ? this.callbacks.cardSelection?.(this.card) : null;
-    const excerpt = given || this.selectedPassage() || held?.excerpt;
+    const excerpt = given || this.selectedPassage(atCaret) || (!atCaret && held?.excerpt);
     if (!excerpt || !this.sessions) return;
-    const place = this.quotedPlace() ?? held?.place;
+    const place = this.quotedPlace(atCaret) ?? held?.place;
     // A quote is writing on, so the last notice goes as it starts; what the
     // quote itself does (leaving a note cancels a step that waits) is said
     // after, and its own writing does not take that away.
     this.notice('');
     this.quoting = true;
-    try { this.quoteInto(this.passageParts(excerpt, given?null:this.selectedRange()??held?.range), place, given ? revision : cardWords?.revision ?? held?.revision); } finally { this.quoting = false; }
+    try {
+      const range = given ? null : this.selectedRange(atCaret) ?? held?.range;
+      this.quoteInto(this.passageParts(excerpt, range), place, given ? revision : cardWords?.revision ?? held?.revision, { atCaret });
+    } finally { this.quoting = false; }
   }
 
-  quoteInto(excerpt, place, revision = undefined, { cite = true, question = false } = {}) {
+  quoteInto(excerpt, place, revision = undefined, { cite = true, question = false, atCaret = false } = {}) {
     if (this.mode === 'note') this.switchMode('reply');
     const editor = this.sessions.reply;
     if (!this.writes(editor)) return;
     if (editor.adopting) { this.notice('Review saved image copies before changing this reply.'); return; }
+    const start = atCaret ? this.field.selectionStart : this.field.value.length;
+    const replacedEnd = atCaret ? this.field.selectionEnd : start;
+    const before = atCaret ? this.field.value.slice(0, start) : editor.draft.body;
+    const after = this.field.value.slice(replacedEnd);
     // Quoting on a laptop opens room to reply; a phone has only its stacked layout.
     if (!this.card && !this.narrow.matches && this.layout.mode !== 'wide' && !this.temporaryWide) {
       this.temporaryWide = true; this.applyLayout();
     }
-    const prefix = editor.draft.body ? (editor.draft.body.endsWith('\n\n') ? '' : editor.draft.body.endsWith('\n') ? '\n' : '\n\n') : '';
+    const prefix = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const suffix = after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
     const excerpts = Array.isArray(excerpt) ? excerpt : [excerpt];
     if (!excerpts.length) return;
-    const addition = prefix + excerpts.join('').split('\n').map(line => `> ${line}`).join('\n') + '\n\n';
+    const quoted = excerpts.join('').split('\n').map(line => `> ${line}`).join('\n');
     // The quote is writing like any other, so it goes through the editor's
     // edit, which brings in the author a reply is offered to.
     const showQuestion = question && this.narrow.matches && !editor.draft.body;
@@ -1013,19 +1053,25 @@ export class Reader {
     // clearing it then leaves no caret drawn until the window is refocused.
     window.getSelection()?.removeAllRanges();
     this.field.focus({ preventScroll: true });
-    this.field.setSelectionRange(this.field.value.length, this.field.value.length);
-    this.insertText(addition);
+    this.field.setSelectionRange(start, replacedEnd);
+    this.insertText(prefix + quoted + suffix);
     if (question) this.compose?.root?.setAttribute('data-choice-quote', '');
     // The cursor sits after the quote and its blank line, ready to type, and
     // the field shows it however tall the writing has grown: an engine may
     // leave the caret drawn before a trailing newline, or short of the
     // field's bottom padding.
-    const end = this.field.value.length;
+    const end = Math.min(start + prefix.length + quoted.length + 2, this.field.value.length);
     this.compose?.fit();
     this.field.setSelectionRange(end, end);
-    this.field.scrollTop = this.field.scrollHeight;
+    if (atCaret && after) {
+      editor.draft.caret = this.caret();
+      revealFieldCaret(this.field);
+    } else {
+      this.field.scrollTop = this.field.scrollHeight;
+    }
     if (showQuestion) this.field.scrollTop = 0;
-    this.disarm();
+    // The browser can report the same pointer again as the reply lays out.
+    this.disarm({ keepPointer: atCaret });
     this.keepAbove(place);
   }
 
@@ -1047,13 +1093,22 @@ export class Reader {
     return true;
   }
 
-  quoteChoiceQuestion(id, text) {
+  quoteChoiceQuestion(id, text, keeper) {
     if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) return;
     if (!this.reply({ kind: 'message', id })) return;
+    // A Wiki may change keepers while its previous Ask is still open.
+    // Offer the current keeper on an empty reply. Preserve saved recipients.
+    const editor = this.sessions.reply;
+    const offer = keeper !== undefined && !holdsWriting(editor.draft);
+    if (offer) editor.offerAddressees(keeper ? [keeper] : []);
     // Question metadata can use different words from the Ask's message body.
     // Keep those exact words in the anchored reply without claiming a passage
     // that the message never contained.
     this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
+    if (offer && !keeper) {
+      this.keeperlessReply = editor.draft;
+      this.paintChoice();
+    }
   }
 
   async sendCoverChoices(ref, body, submission) {
@@ -1067,7 +1122,7 @@ export class Reader {
       return item;
     }
     if (editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
-      this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
+      this.notice('A reply is still sending.');
       return;
     }
     if (holdsWriting(editor.draft) || editor.draft.intent != null || editor.draft.whisper != null) {
@@ -1084,9 +1139,10 @@ export class Reader {
   // does), held as heights from the top of the passage they end in, which
   // scrolls with them. A passage can be taller than the screen: a log in a
   // code block, a long table.
-  quotedPlace() {
+  quotedPlace(hoverOnly = false) {
     if (!this.compose) return null;
-    const selection = window.getSelection(), lit = [...this.sourceBody.querySelectorAll('.hover-quote,.light-table-row')];
+    const selection = hoverOnly ? null : window.getSelection();
+    const lit = [...this.sourceBody.querySelectorAll('.hover-quote,.light-table-row')];
     let passage = null, words = null;
     let measure = null;
     if (selection?.rangeCount && !selection.isCollapsed) {
@@ -1156,11 +1212,15 @@ export class Reader {
     for (const chip of this.$('reply-destination').querySelectorAll('button[data-destination]')) chip.setAttribute('aria-pressed', String(chip.dataset.destination === at));
   }
 
+  paintReplyTarget() {
+    this.callbacks.paintReplyTarget?.(this.$('reply-target'), this.mode === 'note' ? null : this.sessions?.reply, this.presentation);
+  }
+
   drawEditor() {
     this.input?.mentions?.close();
     const note = this.mode === 'note';
     this.images?.close();
-    this.callbacks.paintReplyTarget?.(this.$('reply-target'), note ? null : this.sessions?.reply, this.presentation);
+    this.paintReplyTarget();
     this.$('writing-label').textContent = note ? 'Private note' : 'Reply';
     this.paintNoteToggle();
     this.$('destination-label').hidden = note || (this.source.source_ref.kind === 'message' && !this.offered);
@@ -1203,7 +1263,10 @@ export class Reader {
     if (writing) root.dataset.hasWriting = '';
     else {
       delete root.dataset.hasWriting;
-      if (!note) root.removeAttribute('data-choice-quote');
+      if (!note) {
+        this.keeperlessReply = null;
+        root.removeAttribute('data-choice-quote');
+      }
     }
     this.$('draft-tag').hidden = !writing || this.compose?.state !== 'line';
   }
@@ -1304,7 +1367,8 @@ export class Reader {
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
   answering() {
-    return replyChoiceContext(this.source, this.sessions?.reply?.context?.topicId);
+    const topicId = this.sessions?.reply?.context?.topicId;
+    return replyChoiceContext(this.source, topicId, this.callbacks.directTopic?.(topicId));
   }
   // Where the reply is posted when that is not the message's own topic, or
   // null: { name: "the conversation", note: what going there means }. The who
@@ -1327,8 +1391,8 @@ export class Reader {
       this.paintLine();
       return;
     }
-    const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
-      matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
+    const names = this.names(editor, (problem, start) => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
+      matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); }), start));
     const privateMessage = whisperDraft(editor.draft, Boolean(this.source?.whisper));
     const wake = privateMessage ? null : wakeAudience(this, editor, this.source, editor.draft, names);
     const outside = this.callbacks.outsideAudience?.(editor.context?.topicId) ?? [];
@@ -1343,6 +1407,7 @@ export class Reader {
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),
       place: place?.name ?? null, to: this.$('writing-to'),
+      recipientPrompt: this.keeperlessReply === editor.draft ? 'No keeper; choose who to tell' : null,
       recipientTip: id => visitingAddressTip(id, this.callbacks.reach?.(id, editor.context.topicId), this.callbacks.actorLabel),
       onChoose: choice => this.choose(choice) });
     this.paintLine();
@@ -1404,14 +1469,19 @@ export class Reader {
     if (!this.editor) return;
     if (this.editor.restoredVersion === this.editor.localVersion && this.field?.value !== this.editor.draft.body) this.drawEditor();
     const editor = this.editor;
-    const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note', status: this.callbacks.status, sign: this.callbacks.sign });
-    const barrier = this.mode === 'note' ? null : imageBarrier(editor), send = this.$('send-reply');
-    this.$('save-state').textContent = barrier ? shortBarrier(barrier) : state.message; this.$('save-state').dataset.save = state.sign;
+    const waiting = waitingImageSend(this);
+    const uploading = this.mode === 'reply' && this.callbacks.uploads?.(editor)?.selectionWork?.();
+    const state = writingState(editor, { active: this.admits(editor), writable: this.writes(editor), note: this.mode === 'note',
+      imageWork: Boolean(uploading), status: this.callbacks.status, sign: uploading || waiting ? null : this.callbacks.sign });
+    const barrier = this.mode === 'note' || uploading || waiting ? null : imageBarrier(editor), send = this.$('send-reply');
+    this.$('save-state').textContent = waiting ? 'Sending…' : uploading ? 'Uploading images…' : barrier ? shortBarrier(barrier) : state.message;
+    this.$('save-state').dataset.save = state.sign;
+    this.$('save-state').dataset.retrySend = editor.retryNotice && !barrier ? 'yes' : '';
     if (barrier) this.$('save-state').dataset.blocked = ''; else delete this.$('save-state').dataset.blocked;
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), state.sign ? this.callbacks.savedAt(editor) : null);
     // A blocked image dims Send rather than disabling it: a press says why
     // and opens that image's choices (send).
-    send.disabled = editor.peopleSignedOut === true || state.sendDisabled && !barrier;
+    send.disabled = waiting || editor.peopleSignedOut === true || state.sendDisabled && !barrier;
     send.ariaDisabled = barrier || editor.peopleSignedOut ? 'true' : null;
     const change = sourceChange(editor, this.source.source_ref);
     this.$('source-update').textContent = change;
@@ -1489,7 +1559,8 @@ export class Reader {
     const host = this.$('reader-cover'), line = this.$('reader-cover-line');
     const dossier = found?.rootId ?? null;
     if (dossier !== (this.coverDossier ?? null)) { host.open = false; this.coverDossier = dossier; }
-    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier, namer: found.namer,
+    const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier,
+      namer: found.namer, dossierName: found.dossierName || this.callbacks.dossierName?.(source),
       privateRoot: found.privateRoot || source.source_ref.id === dossier && source.whisper === true,
       // An unchanged cover can keep its buttons when Reader moves within the
       // dossier. Capture the presentation at the press, not at this paint.
@@ -1508,12 +1579,13 @@ export class Reader {
     words.classList.add('reader-cover-words');
     const criterion = cover.birth?.done_when;
     const criterionWords = criterion?.trim() ? inlineNodes(criterion, { doc: document }).map(node => node.textContent).join('') : null;
-    const waitingOn = [...new Set(cover.waiting.map(wait => wait.actor_id ?? cover.owner))]
+    const waiting = cover.waiting.filter(wait => !wait.snoozed?.length);
+    const waitingOn = [...new Set(waiting.map(wait => wait.actor_id ?? cover.owner))]
       .map(id => id === shown.viewer ? 'you' : shown.nameOf(id)).join(', ');
-    const waitSummary = cover.waiting.length
-      ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
+    const waitSummary = waiting.length
+      ? `${waiting.length === 1 ? 'Something waits' : `${waiting.length} things wait`} on ${waitingOn}`
       : null;
-    if (!lead) words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
+    if (!lead) words.textContent = coverSummary(cover, document, shown) ?? criterionWords ?? waitSummary ?? 'View cover';
     const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
     line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
@@ -1570,6 +1642,7 @@ export class Reader {
     if (question) this.$('reader-origin').append(' ', question);
     paintAnswerLinks(this.$('reader-origin'), source);
     this.paintAskChoices?.(source);
+    this.callbacks.paintReceipt?.(this.sourceBody, source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
@@ -1593,7 +1666,8 @@ export class Reader {
     paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
       answering: () => this.callbacks.answerCompletion?.(this.presentation),
       reviewReply: ask => this.reply({ kind: 'message', id: ask.id }) },
-    { ask: source && { ...source, id: source.source_ref.id }, checks });
+    { showQuestion: !(source?.wiki_done?.scheduled && rows.length === 1 && rows[0].text === source.body),
+      ask: source && { ...source, id: source.source_ref.id, question }, checks });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
@@ -1608,6 +1682,7 @@ export class Reader {
     this.expandReply();
     this.disarm(); this.sourcePictures?.replaceChildren(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
     this.paintAskChoices(null);
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
     this.paintStatus();
@@ -1615,26 +1690,16 @@ export class Reader {
 
   paintPending() {
     const host = this.$('pending-submissions');
-    if (this.callbacks.renderPending) { this.callbacks.renderPending(host, this.sessions.reply); this.paintStatus(); return; }
-    host.replaceChildren();
-    const names = { preparing: 'Preparing — writing kept here', prepared: 'Confirmation unknown', confirmed: 'Sent to AIM', refused: 'Not sent — writing kept' };
-    for (const item of this.sessions.reply.submissions) {
-      const card = node('details', undefined, 'pending-card');
-      card.open = item.status !== 'confirmed';
-      card.append(node('summary', names[item.status] ?? 'Confirmation unknown'));
-      card.append(node('pre', item.snapshot.body));
-      if (item.receipt?.error?.message) card.append(node('p', item.receipt.error.message, 'muted'));
-      if (['preparing', 'prepared'].includes(item.status)) {
-        const retry = node('button', 'Check confirmation'); retry.type = 'button';
-        retry.onclick = async () => { retry.disabled = true; try { await this.callbacks.reconcile(this.sessions.reply, item); } finally { if (retry.isConnected) retry.disabled = false; } };
-        card.append(retry);
+    if (this.callbacks.renderPending) this.callbacks.renderPending(host, this.sessions.reply);
+    else {
+      host.replaceChildren();
+      for (const item of this.sessions.reply.submissions) {
+        if (item.status !== 'refused' || item.detached || item.restoredWriting || !item.receipt?.error) continue;
+        const reason = sendFailureReason(item.receipt.error, { body: item.snapshot.body });
+        host.append(node('pre', item.snapshot.body), node('p', reason, 'muted'));
+        const detail = sendFailureDetail(item.receipt.error, reason);
+        if (detail) host.append(node('p', detail, 'muted'));
       }
-      if (item.status === 'refused' && this.callbacks.recover) {
-        const recover = node('button', 'Recover writing'); recover.type = 'button';
-        recover.onclick = () => this.callbacks.recover(this.sessions.reply, item);
-        card.append(recover);
-      }
-      host.append(card);
     }
     this.paintStatus();
   }
@@ -1648,6 +1713,7 @@ export class Reader {
     this.drawSource(this.source.body ?? '');
     if (!this.card) void this.callbacks.readDesign?.(this.sourceBody, this.source, this.presentation);
     this.paintOrigin(this.source);
+    this.paintReplyTarget();
     this.restoreVisiblePlace(place);
     this.callbacks.sourceRedrawn?.();
   }
@@ -1701,10 +1767,26 @@ export class Reader {
   }
 
   async send(stay) {
-    if (this.sessions?.reply?.peopleSignedOut) return;
+    if (this.callbacks.sendPaused?.(this.$('reader-notice'))) return;
+    this.input?.mentions?.close();
+    if (this.sessions?.reply?.peopleSignedOut || waitingImageSend(this)) return;
     if (!this.admits(this.sessions?.reply)) { if (this.writes(this.sessions?.reply)) this.notice(STEP_WAITS); return; }
     this.disarm();
     const editor = this.sessions.reply;
+    const work = this.callbacks.uploads?.(editor)?.selectionWork?.();
+    if (work) {
+      const send = this.imageSend = { editor, work, version: writingVersion(editor), presentation: this.presentation, token: this.viewToken };
+      this.paintStatus();
+      try {
+        if (!await imagesReadyForSend(editor, work) || this.imageSend !== send || !waitingImageSend(this) ||
+            !this.admits(editor, send.presentation) || editor.peopleSignedOut || editor.unavailable) return;
+      } finally {
+        if (this.imageSend === send) {
+          this.imageSend = null;
+          if (this.editor === editor && this.dialog.open) this.paintStatus();
+        }
+      }
+    }
     // A blocked image: the whole sentence, and that image's choices open.
     const barrier = imageBarrier(editor);
     if (barrier) {
@@ -1772,6 +1854,7 @@ export class Reader {
   }
 
   async close(reason = 'close', answer) {
+    this.imageSend = null;
     if (this.pendingSource) { this.callbacks.cancelOpen?.(); this.finishClose(); return; }
     const token = this.viewToken;
     this.rememberPlace();
@@ -1801,6 +1884,7 @@ export class Reader {
     this.dialog.close();
     this.sourcePictures?.replaceChildren();
     this.sourcePictures?.remove();
+    this.callbacks.paintReceipt?.(this.sourceBody, null);
     this.placeReply(null);
     this.disarm();
     // An opener the open itself hid (Read it, once the last mark clears)
@@ -1815,7 +1899,7 @@ export class Reader {
     this.callbacks.noticeSurface?.(this.dialog);
   }
 
-  async step(direction) { this.rememberPlace(); await this.callbacks.step(direction); }
+  async step(direction) { this.imageSend = null; this.rememberPlace(); await this.callbacks.step(direction); }
   // Steps to the message above or below the open one, as the page shows them.
   stepTo(where) { if (this.editing) return; return this.step(neighborAt(where) === 'next' ? 1 : -1); }
   // Escape with no panel of the reply open (compose-bar.mjs heard takes it
@@ -1838,7 +1922,7 @@ export class Reader {
   }
 
   key(event) {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const target = event.target;
     if (event.key === 'Tab') {
       if (this.card) return; // An inline reply is part of the page's tab order.
@@ -1899,15 +1983,27 @@ export class Reader {
     }
     if (this.pendingSource || target === this.field && this.writingReadOnly()) return;
     if (target === this.field && this.terminalKey(event)) return;
+    if (event.key === 'Escape' && this.hover && this.hoverWhileWriting(target)) {
+      // Keep the writing's selection. The dialog's cancel path clears the
+      // window selection, which can also clear the textarea caret in WebKit.
+      event.preventDefault();
+      this.disarm({ keepPointer: true });
+      return;
+    }
     if (target !== this.field && target.closest(QUOTE_STOPS)) {
       if (event.key === 'Enter' && event.repeat) event.preventDefault();
       return;
     }
     const inEditor = target === this.field;
     // ⌘C with a passage lit and no words selected copies the passage's words,
-    // as Return would quote them, as on the topic page (message-menu.mjs).
+    // as on the topic page (message-menu.mjs).
     if (!inEditor && copyKey(event, this.mac) && this.hover && window.getSelection()?.isCollapsed !== false && this.source) {
-      event.preventDefault(); copyText(this.tableLight?.copied() ?? this.passageParts(this.selectedPassage()).join('').trimEnd()).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;
+      event.preventDefault();
+      const words = this.tableLight?.copied() ?? this.copiedPassage()?.trimEnd();
+      if (words) copyText(words).then(copied => {
+        if (!copied) this.notice(COPY_REFUSED);
+      });
+      return;
     }
     if (!inEditor && event.metaKey && event.shiftKey && event.code === 'KeyC' && this.source?.source_ref.kind === 'message') {
       event.preventDefault(); copyText(this.source.body).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;
@@ -1917,9 +2013,11 @@ export class Reader {
       event.preventDefault(); if (this.source.source_ref.kind === 'message') this.stepTo(where); return;
     }
     const reply = this.sessions.reply.draft;
+    const quoteArmed = (!inEditor || (this.hoverWhileWriting(target) && this.pointer && this.hover)) &&
+      Boolean(this.selectedPassage(inEditor));
     const action = keyAction(event, { context: this.mode === 'note' && event.metaKey ? 'note' : inEditor ? this.mode : 'reader',
-      quoteArmed: !!this.selectedPassage(), writingEmpty: !written(reply) });
-    if (action === 'quote') { event.preventDefault(); this.quote(); }
+      quoteArmed, writingEmpty: !written(reply) });
+    if (action === 'quote') { event.preventDefault(); this.quote('', undefined, { atCaret: inEditor }); }
     else if (action === 'send-return' || action === 'send-stay') { event.preventDefault(); this.send(action === 'send-stay'); }
     else if (action === 'save-note') { event.preventDefault(); this.saveNote(); }
     else if (action === 'return-gallery') { event.preventDefault(); this.close('gallery'); }

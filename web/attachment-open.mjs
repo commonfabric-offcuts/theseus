@@ -5,14 +5,18 @@ import { isPictureAttachment } from './api.mjs';
 import { placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { messagePictures } from './image-window-links.mjs';
 
 export function removedAttachmentText(attachment) {
   return `Removed: ${attachment.name} (${attachment.content_type}, ${attachment.size_bytes} bytes)`;
 }
 
 const model = new WeakMap();
-let messageAttachmentActions = null, menuRevision = 0;
-export const configureAttachmentMenus = actions => { messageAttachmentActions = actions; };
+let messageAttachmentActions = null, picturePins = null, menuRevision = 0;
+export function configureAttachmentMenus(actions, pinItems) {
+  messageAttachmentActions = actions;
+  picturePins = pinItems;
+}
 
 export function bindAttachmentMenu(control, actions) {
   const bound = model.has(control);
@@ -38,7 +42,7 @@ export function bindAttachmentMenu(control, actions) {
       doc.removeEventListener('pointerdown', cancel, true);
     }
     if (!current()) return;
-    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
+    const items = [...(selected.pinItems?.() ?? []), ...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
     openMessageMenu({ anchor, at, label: selected.label, items, sheet: true,
       requirePress: true, doc, win: doc.defaultView });
   }, { clearSecondarySelection: true });
@@ -59,10 +63,12 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
   const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
   const additional = source?.kind === 'message' && topicId && messageAttachmentActions
     ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
-  return { inline, label, current, notice, address, read, additional };
+  const pinItems = source?.kind === 'message' && topicId
+    ? () => picturePins?.({ attachment, source_ref: source, topic_id: topicId, inline }) : null;
+  return { inline, label, current, notice, address, read, additional, pinItems };
 }
 
-export function wireFileOpen(control, options) {
+export function fileOpenActions(control, options) {
   const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
   let observedDownloads;
@@ -77,8 +83,13 @@ export function wireFileOpen(control, options) {
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
       read: async () => (await actions.read()).blob, current, notice, downloads: observedDownloads });
   };
-  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };
+}
+
+export function wireFileOpen(control, options) {
+  const actions = fileOpenActions(control, options);
+  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return actions.open(); };
+  return actions;
 }
 
 export function sentFileTile(control, options) {
@@ -97,6 +108,7 @@ export function sentFileTile(control, options) {
 export function paintSentAttachmentTiles(strip, attachments, options) {
   const doc = strip.ownerDocument;
   const { source, api, instanceId, current } = options;
+  const pictures = messagePictures(options.pictureAttachments ?? attachments, source, options.topicId);
   for (const attachment of attachments) {
     if (attachment.removal) {
       const removed = doc.createElement('span');
@@ -110,7 +122,8 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
         if (!current()) return null;
         const media = await api.media(instanceId, attachment, source, { messagePicture: true });
         return current() && media.inline ? media.blob : null;
-      }, undefined, { alt: attachment.name, later: options.later, imageSource: { attachment, source_ref: source, topic_id: options.topicId } });
+      }, undefined, { alt: attachment.name, later: options.later,
+        imageSource: { attachment, source_ref: source, topic_id: options.topicId, pictures } });
       bindAttachmentMenu(host, { ...attachmentActions({ ...options, attachment, inline: true }),
         anchor: () => host.querySelector('img') });
     } else {

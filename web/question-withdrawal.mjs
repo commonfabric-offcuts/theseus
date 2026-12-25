@@ -11,7 +11,9 @@ export function withdrawalItem(item, rights, withdraw) {
 export function paintWithdrawal(line, item, doc = line.ownerDocument, first = false) {
   let mark = line.querySelector('.question-withdrawn');
   if (!item?.withdrawal) { mark?.remove(); return; }
-  if (!mark) { mark = doc.createElement('span'); mark.className = 'question-withdrawn'; mark.textContent = first ? 'Question withdrawn · ' : ' · Question withdrawn'; if (first) line.prepend(mark); else line.append(mark); }
+  if (!mark) { mark = doc.createElement('span'); mark.className = 'question-withdrawn'; if (first) line.prepend(mark); else line.append(mark); }
+  const label = item.withdrawal.note ?? 'Question withdrawn';
+  mark.textContent = first ? label + ' · ' : ' · ' + label;
 }
 // Withdrawal is permanent: an earlier read never puts the ask back.
 export function learnWithdrawal(item, value) {
@@ -32,12 +34,12 @@ export class Withdrawals {
         target: { message_id: item.id }, expected: { authority: { authority_id, authority_epoch } }, args: {} };
       this.pending.set(item.id, request);
     }
-    this.busy.add(item.id); this.say('Withdrawing question…', item);
+    this.busy.add(item.id); this.say('Withdrawing question…', item, 'progress');
     try {
       const receipt = await this.api.command(request);
       if (receipt?.status === 'committed' && receipt.result?.message_id === item.id && receipt.result.withdrawal) {
         this.pending.delete(item.id);
-        if (this.current()) { this.learned(receipt.result); this.say('Question withdrawn.', item); this.recorded(receipt); }
+        if (this.current()) { this.learned(receipt.result); this.say('Question withdrawn.', item, 'withdrawn'); this.recorded(receipt); }
         return receipt;
       }
       if (receipt?.recorded === true) this.pending.delete(item.id);

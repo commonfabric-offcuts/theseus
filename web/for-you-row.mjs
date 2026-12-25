@@ -1,9 +1,9 @@
-import { linkNode } from './links.mjs';
-import { inlineLinkNodes, inlineNodes } from './message-format.mjs';
+import { linkNode, writtenLink } from './links.mjs';
+import { askNodes, inlineLinkNodes, wireCodeWords } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 
-export const waitExcerptCharacters = 280;
+const waitExcerptCharacters = 280;
 
 function element(doc, tag, className, text = '') {
   const node = doc.createElement(tag);
@@ -12,20 +12,25 @@ function element(doc, tag, className, text = '') {
   return node;
 }
 
+function shortAddress(url) {
+  const address = [...url.replace(/^https?:\/\//iu, '')];
+  return address.length > 29 ? address.slice(0, 29).join('') + '…' : address.join('');
+}
+
 function pillLink(doc, label, link, mark) {
   // A bare topic ID stays as words. Web addresses and authored route links open their own tab.
   if (link.bare) return mark(doc.createTextNode(label));
   if (!link.href) return linkNode(doc, label, link, mark);
-  if (!link.written) {
-    const address = [...label.replace(/^https?:\/\//iu, '')];
-    label = address.length > 29 ? address.slice(0, 29).join('') + '…' : address.join('');
-  }
+  return mark(linkPill(doc, link.written ? label : shortAddress(label), link.href));
+}
+
+function linkPill(doc, label, href) {
   const pill = element(doc, 'a', 'for-you-link', label);
-  pill.href = link.href;
+  pill.href = href;
   pill.target = '_blank';
   pill.rel = 'noopener noreferrer';
   pill.addEventListener('click', event => event.stopPropagation());
-  return mark(pill);
+  return pill;
 }
 
 function labelPill(link) {
@@ -34,14 +39,40 @@ function labelPill(link) {
   link.append(label);
 }
 
-export function forYouWords(doc, text, { partial = false } = {}) {
+export function forYouWords(doc, text, { partial = false, partialFences = partial } = {}) {
   const content = doc.createElement('span');
-  content.append(...inlineNodes(text, { doc, partial, renderLink: pillLink }));
+  content.append(...askNodes(text, { doc, partial, partialFences, renderLink: pillLink, linkLabelRanges: true }));
   for (const link of content.querySelectorAll('.for-you-link')) labelPill(link);
   return [...content.childNodes];
 }
 
-export function forYouQuestionLinks(doc, text) {
+// Only merge matching words and destinations after accounting for what
+// the reader can copy. A plain caption can borrow the marked opening.
+// Keep both versions when they offer different code or a different link.
+export function mergeQuestionCode(heading, opening, { wire = false } = {}) {
+  if (opening.querySelector('.md-fence')) return false;
+  const codes = el => [...el.querySelectorAll('.md-code')].map(code => code.textContent);
+  const incoming = codes(opening);
+  if (!incoming.length) return true;
+  const existing = codes(heading);
+  if (existing.length) return JSON.stringify(existing) === JSON.stringify(incoming);
+  if (heading.querySelector('.md-fence') || heading.querySelector('a')) return false;
+  heading.replaceChildren(...opening.childNodes);
+  if (wire) wireCodeWords(heading);
+  return true;
+}
+
+export function forYouPayloadLink(doc, url) {
+  const link = url && writtenLink(url);
+  if (!link) return null;
+  const label = link.route?.message ? 'Open dossier' : link.route?.page || link.route?.wikiPage ? 'Open page'
+    : link.route?.kind === 'topic' ? 'Open topic' : shortAddress(url);
+  const pill = linkPill(doc, label, link.href);
+  labelPill(pill);
+  return pill;
+}
+
+export function forYouSourceLinks(doc, text) {
   if (!/https?:\/\/|\]\(<?\/?\?/iu.test(text)) return [];
   const links = inlineLinkNodes(text, { doc, limit: 3, renderLink: pillLink });
   for (const link of links) labelPill(link);
@@ -60,9 +91,11 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
     words.append(...forYouWords(doc, wait.text, { partial }));
   }
   else {
-    words.append(...inlineNodes(wait.text, { doc }));
-    // The agent card wraps its words in one button.
+    words.append(...askNodes(wait.text, { doc, linkLabelRanges: true }));
+    // The agent card opens the question. For you separates links below
+    // the question and wires the assembled card after that move.
     for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+    wireCodeWords(words, { doc });
   }
   const meta = element(doc, 'span', 'agent-card-wait-meta');
   if (place) meta.append(place);
@@ -78,8 +111,17 @@ export function forYouRow(doc, wait, open, place = null, dossierLink = null) {
     const button = element(doc, 'button', 'agent-card-wait-open');
     button.type = 'button';
     button.onclick = open;
-    button.append(words, meta);
-    row.append(button);
+    if (words.querySelector('.inline-code-copy, .fence-copy')) {
+      // The Open button already covers the row. Keep Copy outside it.
+      const label = element(doc, 'span', 'agent-card-wait-label');
+      button.setAttribute('aria-label', words.textContent);
+      button.append(meta);
+      label.append(words, button);
+      row.append(label);
+    } else {
+      button.append(words, meta);
+      row.append(button);
+    }
   }
   return row;
 }

@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { MessageMenu } from '../web/message-menu.mjs';
+import { paintReplyPill } from '../web/reply-pill.mjs';
+
+function fixture() {
+  const doc = miniDocument(), section = doc.byId('center');
+  section.dataset.centerDossier = '';
+  section.dataset.dossier = 'sent';
+  const card = doc.createElement('article');
+  card.dataset.id = 'sent';
+  section.append(card);
+  const calls = [], item = { id: 'sent', author_id: 'me' };
+  const menu = Object.assign(Object.create(MessageMenu.prototype), {
+    doc, lit: card, host: section, item: () => item, acted() {},
+    editChoice: () => ({ act: () => calls.push('edit') }),
+    inlineReply: (id, anchor) => { assert.equal(anchor, card); calls.push('reply ' + id); },
+  });
+  return { menu, calls, card, section, doc };
+}
+
+test('1425 Edit on the sent card rechecks the shared choice. R and a stale pencil reply', () => {
+  const { menu, calls } = fixture();
+  menu.act('edit-pill');
+  menu.act('reply');
+  menu.editChoice = () => null;
+  menu.act('edit-pill');
+  assert.deepEqual(calls, ['edit', 'reply sent', 'reply sent']);
+});
+
+test('1425 a centered opening can still reach its reply during a refresh gap, never a detached or different card', () => {
+  const { menu, calls, card, section } = fixture();
+  menu.item = () => null;
+  menu.act('edit-pill');
+  menu.act('reply');
+  section.dataset.dossier = 'different';
+  menu.act('reply');
+  section.dataset.dossier = 'sent';
+  card.remove();
+  menu.act('edit-pill');
+  assert.deepEqual(calls, ['reply sent', 'reply sent']);
+});
+
+test('1425 the pill holds its action under the pointer and restores the draft and R semantics on leave', () => {
+  const { doc, card } = fixture();
+  doc.getElementById = () => ({ querySelector: () => ({ cloneNode: () => doc.createElement('svg') }) });
+  const foot = doc.createElement('div'), slot = doc.createElement('span'), pill = doc.createElement('button');
+  foot.className = 'message-reactions';
+  slot.className = 'message-reply-slot';
+  slot.firstElementChild = pill;
+  card.append(foot); foot.append(slot); slot.append(pill);
+  card.hasAttribute = key => card.getAttribute(key) !== null;
+  const label = doc.createElement('span'), key = doc.createElement('kbd');
+  label.className = 'message-reply-label';
+  pill.append(doc.createElement('svg'), label, key);
+  pill.dataset.author = 'Me';
+  pill.ownerDocument = doc;
+  pill.hasAttribute = key => pill.getAttribute(key) !== null;
+  pill.matches = () => false;
+  paintReplyPill(card, true);
+  assert.equal(label.textContent, 'Edit');
+  assert.equal(pill.querySelector('svg').getAttribute('data-glyph'), 'pencil');
+  assert.equal(key.hidden, true);
+  assert.equal(pill.getAttribute('aria-keyshortcuts'), null);
+  assert.equal(pill.getAttribute('aria-expanded'), null);
+  doc.defaultView = { matchMedia: () => ({ matches: true }) };
+  pill.matches = selector => selector === ':hover';
+  card.setAttribute('data-reply-draft', '');
+  paintReplyPill(card, false);
+  assert.equal(label.textContent, 'Edit');
+  pill.matches = () => false;
+  pill.onpointerleave();
+  assert.equal(label.textContent, 'Draft');
+  assert.equal(pill.querySelector('svg').getAttribute('data-glyph'), 'reply');
+  assert.equal(key.hidden, false);
+  assert.equal(pill.getAttribute('aria-keyshortcuts'), 'R');
+  assert.equal(pill.getAttribute('aria-label'), 'Draft reply to Me');
+});

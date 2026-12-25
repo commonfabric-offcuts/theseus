@@ -110,13 +110,16 @@ the pane's gap under the header in each of its states, and the message keeps
 its own room after its end, under ↑ Previous · ↓ Next. A laptop's header, and
 a phone's of one row, keep their room as before.
 
-The Reader's ⋯ uses the dossier palette (1307). Reply, the message icons
-and Open in refer to the displayed message. Close (⌘→), Mark done (⇧⌘→),
-Archive (⌃⌘→), Move to Trash (⌘⌫), File to wiki (⌥K), Tags (⌥T) and Move
-dossier to belong to its dossier. These shortcuts leave text fields alone.
-Pin to top offers the whole dossier or cover card. A reply can also be pinned
-on its own with This message. Topic completion and archive stay in the topic
-header after the Reader closes. A Notebook page keeps its page menu.
+The Reader’s ⋯ acts on the displayed message. Reply, the message icons,
+Open in, Pin to top and Quote in use that message. Use **This message** to pin
+the opening card or a reply separately. As on a message card, ⌥K opens
+File to wiki… on an opening and File its dossier to wiki… on a reply.
+Both file the public dossier. The shortcut leaves writing alone. Wide and
+Stacked appear on desktop. A Notebook page keeps its own menu.
+
+Close the Reader with Esc to use the dossier’s ⋯ for Close, Mark done,
+Archive, Trash, Tags, moving and pinning the dossier or its cover.
+Dossier shortcuts stay outside the Reader.
 
 The footer follows the header arrows, close and reply. Fold on a starred
 message explains why it stays open and offers Unstar. Joined | Broken out
@@ -179,7 +182,10 @@ A press or Tab into the field makes it the composer:
   written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
-  never moves as the status changes. An image
+  never moves as the status changes. While an image uploads, Send or
+  Cmd-Return shows “Sending…” and sends the reply once all selected images
+  are ready. Editing the reply, changing the selection, switching to a note,
+  stepping to another message or closing the Reader cancels that send. An image
   that still needs a choice is named there ("Finish IMG_3307.heic first")
   and Send is dimmed but still pressable: a press says the whole sentence in
   the notice above the composer and opens that image's choices.
@@ -219,9 +225,13 @@ In, adopting a saved version, its access checked) is no move: the composer,
 an open panel, the focus and the place in the message stay as they were, so
 a phone's keyboard or panel stays up. Writing left in one message's reply is
 kept when the Reader moves to the next, and the notice says "Your reply to
-the last one is kept". Quoting keeps your place: the quote lands at the
-end of the reply with the cursor after it, as it always has, and the message
-does not move, so the words quoted stay where they were on screen and the
+the last one is kept". With the reply focused, hovering over a source
+passage lights it while you type. Plain Return quotes the lit passage at
+the caret, replacing any selected writing. The light clears after quoting,
+when you scroll the message, when the pointer leaves it, or when you press
+Escape. Shift-Return adds a new line. With focus outside the reply, quotes
+append at the end.
+Quoting keeps your place so the words stay where they were on screen and the
 topic page behind the Reader stays where it was. What is kept in sight is the
 words quoted, as much of them as showed, not the whole passage they are in: a
 code block, a table, a quote or a list item is one passage, and an agent's
@@ -318,16 +328,25 @@ unavailable and the post is refused.
 The `search` view accepts `{query, post_destinations: true, current_topic_id?, limit?}`.
 It returns `destinations` with `{kind, topicId, workspaceId, outcome, topic}` and
 a `partial` flag. The picker matches titles from the first letter, without
-searching message bodies. The current topic leads. Active topics and
+searching message bodies. The picker skips unfollowed outcomes except for
+the current topic, which still leads when its title matches and you can post there.
+Active topics and
 Conversations come before Build and done topics. Within each group a word
 start beats a match inside a word, then recent activity wins. An outcome
 match names its Conversation. The pencil keeps the chosen reference in its
 topic draft as `pencil_destination`.
 
-In the one-dossier pencil, choosing a destination from Reply moves the text
-to Dossier, removes the # word and leaves the caret there. Escape dismisses
-the list. If Dossier already holds a draft, or the reply is private or has
-a quote or attachment, the pencil explains why both drafts stay in place.
+Changing the destination keeps the writing and attachments. If the new
+place cannot take a Whisper, quote, Wiki subject or someone on the To line,
+one notice names what was removed. Undo on that notice returns the draft
+to its previous destination and keeps any words typed since the move.
+A move that carries everything stays quiet.
+
+In the one-dossier pencil, choosing a destination from Reply moves the
+writing to Dossier, removes the # word and leaves the caret there. Escape
+dismisses the list. If Dossier already holds a draft, the pencil leaves both
+drafts in place. It waits for uploads and saves the copy in Dossier before
+clearing Reply.
 
 Shorter still, as on a 320-point phone with the keyboard up and an image
 whose Send was refused (its notice, the image's choices to Attach as
@@ -429,7 +448,10 @@ several members share a display name, choose the person in To. Handles
 and names match without regard to case. An @word can contain letters,
 digits, underscores, periods and hyphens. A final period ends the mention.
 Mentions in inline code, fenced code and quoted lines leave To as it was.
-The composer can help resolve an unmatched or ambiguous leading @word.
+While the picker offers matches for a leading @word under the caret, the
+composer holds back the unmatched-name warning. If the word is unresolved,
+the warning returns when you leave it, dismiss the picker or press Send.
+A shared name still prompts you to choose the person in To.
 
 With someone named, the composer offers Ask by default. A reply keeps its
 usual way of choosing Ask, Tell or Whisper (docs/whispers.md).
@@ -447,7 +469,9 @@ apply the same rule. If the selected agent becomes unavailable before
 preparation, the send is refused and the draft remains available.
 
 Choosing a person in the @ picker inserts their registered one-word name
-when it uniquely names them and the team and topic membership are current.
+when it uniquely names them among known participants and team members.
+You can keep typing while the team loads. Suggestions update when it arrives,
+and sending checks the recipients again.
 Choose in To when people share a name or their names cannot be entered as
 one @word. The To picker uses the directory’s colors for people with the
 same name. If a selected suggestion changes during a roster refresh, choose

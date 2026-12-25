@@ -39,8 +39,6 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   assert.equal(await sheet.evaluate(node => node.open), true);
   assert.equal(await query.evaluate(node => document.activeElement === node), true);
   await query.press('Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
-  await field.press('Tab');
   assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
   assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
     [draft, 3, 8, 'backward'], 'Option-S preserves a selection in the resting composer');
@@ -72,14 +70,10 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   await capture('Search results');
 
   await query.press('Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
-  await field.press('Tab');
   assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
   assert.equal(await field.evaluate(node => document.activeElement === node), true);
   assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
     [draft, 3, 8, 'backward']);
-  await field.press('Shift+Tab');
-  assert.equal(await tab('Conversation').getAttribute('aria-selected'), 'true');
   await field.press('Shift+Tab');
   assert.equal(await query.inputValue(), jump);
   await query.press('Shift+Tab');

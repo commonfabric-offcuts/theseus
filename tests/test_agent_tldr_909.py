@@ -47,6 +47,7 @@ class AgentTldrCase(unittest.TestCase):
         self.create_topic()
         for body in ("a" * 400, "a" * 500, f"@owner **It shipped.**\n\n{LONG}",
                      f"@owner, @agent-b: **Checks passed!**\n{LONG}",
+                     f"**“完成了！”**\n{LONG}",
                      f"**Dr. Lee verified the U.S. deployment in v1.2.**\n{LONG}",
                      f"**Release No. 723 passed its checks.**\n{LONG}",
                      f"**The U.S. market starts tomorrow.**\n{LONG}",
@@ -64,6 +65,7 @@ class AgentTldrCase(unittest.TestCase):
     def test_ambiguous_initialism_boundary_does_not_increase_missing_count(self):
         self.create_topic()
         for lead in ("The rollout reached the U.S. Canada starts tomorrow.",
+                     "The build ended at 5 p.m. Deployment resumed at 6 p.m.",
                      "The U.S. Treasury opens tomorrow."):
             with self.subTest(lead=lead):
                 result = self.committed(self.post(f"**{lead}**\n{LONG}"))
@@ -155,6 +157,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(next(each for each in receipts if each.get("kind") == "message.post")["result"]["no_tldr"], REASON)
 
     def test_decision_question_can_follow_a_summary(self):
+        self.committed(self.command("person.prose_set", {"mode": "detailed"}))
         body = "**The carry is ready.**\n\nShould we ship today?\n\n" + LONG
         out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message",
                                 "--decide", "owner", "--option", "Ship", "--option", "Hold", "--default", "Hold", body)
@@ -165,6 +168,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(json.loads(row[0][0])["text"], "Should we ship today?")
 
     def test_ambiguous_summary_keeps_the_ask_question_and_prints_its_advisory(self):
+        self.committed(self.command("person.prose_set", {"mode": "detailed"}))
         body = "**The U.S. Treasury opens tomorrow.**\n\nShould we go today?\n\n" + LONG
         out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message",
                                 "--decide", "owner", "--option", "Go", "--option", "Wait", "--default", "Wait", body)
@@ -183,10 +187,10 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
     def test_target_ask_returns_its_warning_and_preserves_an_exception(self):
         self.run_cli("target", "w1", "The current target.")
         wait = json.dumps({"root_id": None, "cover_revision": 0, "questions": [
-            {"actor_id": "owner", "text": "Use the new words?", "options": [], "default": None,
-             "reason": "The owner can answer in their own words."}]})
+            {"actor_id": "owner", "text": "Use the new words?", "options": ["Proceed", "Wait"], "default": "Wait",
+             "reason": None}]})
         topic = self.quiet_topic("Target Ask")
-        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, LONG)
+        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, "--long", REASON, LONG)
         self.assertIn("TLDR_MISSING", err)
         receipts = [json.loads(line) for line in out.splitlines()]
         receipt = next(each for each in receipts if each.get("kind") == "target.propose")
@@ -196,12 +200,13 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         self.assertEqual(self.store.view("agent-a", "operation", {"operation_id": receipt["operation_id"]}), receipt)
         topic = self.quiet_topic("Second target Ask")
         out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic,
-                                "--ask-wait", wait, "--no-tldr", REASON, LONG)
+                                "--ask-wait", wait, "--no-tldr", REASON, "--long", REASON, LONG)
         self.assertNotIn("TLDR_MISSING", err)
         receipts = [json.loads(line) for line in out.splitlines()]
         result = next(each for each in receipts if each.get("kind") == "target.propose")["result"]
         self.assertEqual(result["no_tldr"], REASON)
         self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 1)
+        self.assertEqual(self.store.view("owner", "health", {})["agent_prose_override"]["count"], 2)
 
     def test_new_state_wait_retains_the_advisory_for_its_ask(self):
         with patch("aim_next.owner_signal.wait_recipients", return_value=["owner"]):

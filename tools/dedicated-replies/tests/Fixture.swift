@@ -1,0 +1,44 @@
+import Darwin
+import Foundation
+import SQLite3
+
+// Test build only. Deny even preparing a body read on a metadata-only pass.
+func installSyntheticGuard(_ db: OpaquePointer) throws {
+    guard getenv("METADATA_ONLY") != nil else { return }
+    let code = sqlite3_set_authorizer(db, { _, action, table, column, _, _ in
+        if action == SQLITE_READ, let table, let column, String(cString: table) == "message",
+           ["text", "attributedbody"].contains(String(cString: column).lowercased()) {
+            return SQLITE_DENY
+        }
+        return SQLITE_OK
+    }, nil)
+    try require(code == SQLITE_OK, .database)
+}
+
+@main struct Fixture {
+    static func main() {
+        umask(0o077)
+        let cwd = FileManager.default.currentDirectoryPath
+        guard CommandLine.arguments.count == 2,
+              URL(fileURLWithPath: cwd).lastPathComponent.hasPrefix("theseus-synthetic-") else { exit(EX_USAGE) }
+        let locations = Locations(home: cwd + "/fake-login", spool: cwd + "/fake-share",
+                                  admin: getuid(), host: getuid(), group: getgid())
+        let argument = CommandLine.arguments[1]
+        if validGUID(argument) {
+            // Hold the first tick just after publication. The next WAL write
+            // must wake the reader even though its serial queue is occupied.
+            let first = locations.spool + "/replies/" + argument + ".json"
+            var held = false
+            Service(Reader(locations, clock: {
+                if !held && FileManager.default.fileExists(atPath: first) {
+                    held = true
+                    guard readLine() == "resume" else { exit(EX_USAGE) }
+                }
+                return Int64(Date().timeIntervalSince1970 * 1000)
+            }, validateGroup: {})).run()
+        }
+        guard let now = Int64(argument), now > 1_000_000_000_000, now < 2_000_000_000_000 else { exit(EX_USAGE) }
+        let reader = Reader(locations, clock: { now }, validateGroup: {})
+        print(reader.tick().rawValue)
+    }
+}

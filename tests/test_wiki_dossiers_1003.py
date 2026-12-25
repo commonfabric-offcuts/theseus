@@ -76,6 +76,58 @@ class WikiDossiersCase(ReaderCase):
         }, {"topic_id": "t1"}))["message_id"]
         self.rejected(self.command("wiki.file_dossier", target={**target, "message_id": whisper}), "FORBIDDEN")
 
+    def batch_done(self, *roots, op="batch-done", stale=False):
+        selected = self.store.view("owner", "dossier_selection", {"topic_id": "t1", "message_ids": list(roots)})
+        targets = [dict(message_id=item["message_id"], revision=item["aside_revision"], through=item["through"])
+                   for item in selected["items"]]
+        if stale:
+            targets[-1]["revision"] += 1
+        return self.envelope("stack.batch", {"topic_id": "t1"},
+                             {"act": "stack.aside", "done": True, "targets": targets}, op=op)
+
+    def test_batch_done_offers_are_root_specific_and_replay_safe(self):
+        self.mode("nightly")
+        self.participation("agent-b", True)
+        other = self.committed(self.command("message.post", {"body": "Another record."},
+                                             {"topic_id": "t1"}))["message_id"]
+        private = self.committed(self.command("message.post", {
+            "body": "Private.", "addressees": ["agent-b"], "whisper": True,
+        }, {"topic_id": "t1"}))["message_id"]
+        request = self.batch_done(self.root, other, private)
+        receipt = self.store.command("owner", request)
+        offers = self.committed(receipt)["wiki_offers"]
+        self.assertEqual(set(offers), {self.root, other})
+        self.assertEqual(self.store.command("owner", request), receipt)
+        self.assertEqual(set(self.sql("SELECT about_id,id FROM messages WHERE about_id IS NOT NULL")),
+                         {(root, offer["notice_id"]) for root, offer in offers.items()})
+        for root, offer in offers.items():
+            self.assertEqual(self.offer(root)["expires_ms"], offer["expires_ms"])
+        repeated = self.batch_done(self.root, other, op="again")
+        self.assertNotIn("wiki_offers", self.committed(self.store.command("owner", repeated)))
+        self.committed(self.command("stack.batch_undo", {}, {"topic_id": "t1", "operation_id": "batch-done"}))
+        for root in offers:
+            self.assertIsNone(self.offer(root)["expires_ms"])
+
+    def test_batch_done_refusal_off_and_undo_before_publication_leave_no_notices(self):
+        self.mode("live")
+        other = self.committed(self.command("message.post", {"body": "Second record."},
+                                             {"topic_id": "t1"}))["message_id"]
+        stale = self.batch_done(self.root, other, stale=True, op="bad")
+        self.rejected(self.store.command("owner", stale, defer_wiki_notice=True), "BATCH_REFUSED")
+        pending = lambda: self.sql("SELECT key FROM metadata WHERE key LIKE 'wiki_done_notice:%'")
+        self.assertFalse(pending())
+        request = self.batch_done(self.root, other)
+        self.committed(self.store.command("owner", request, defer_wiki_notice=True))
+        self.assertEqual(len(pending()), 2)
+        self.committed(self.command("stack.batch_undo", {}, {"topic_id": "t1", "operation_id": "batch-done"}))
+        self.committed(self.store.command("owner", request))
+        self.assertFalse(pending())
+        self.assertFalse(self.sql("SELECT id FROM messages WHERE about_id IS NOT NULL"))
+        self.mode("off")
+        off = self.batch_done(self.root, other, op="off")
+        self.assertNotIn("wiki_offers", self.committed(self.store.command("owner", off, defer_wiki_notice=True)))
+        self.assertFalse(pending())
+
     def test_done_in_off_topic_has_no_keeper_notice(self):
         self.mode("off")
         done = self.committed(self.done())
@@ -183,6 +235,9 @@ class WikiDossiersCase(ReaderCase):
         self.rejected(self.dossier_proposals(dossier_id=whisper), "FORBIDDEN")
 
     def test_nightly_proposed_and_dossier_offer_count_the_same_new_page(self):
+        wiki = self.store.view("owner", "knowledge_wiki", {"wiki_id": self.wiki})
+        self.committed(self.command("wiki.update", {"approve_first": True}, {"wiki_id": self.wiki},
+                                    {"topic_revision": wiki["topic_revision"]}))
         self.mode("nightly")
         for name in ("River trail", "river  trail"):
             self.propose(self.root, placement={

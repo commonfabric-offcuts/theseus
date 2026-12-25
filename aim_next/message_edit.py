@@ -41,6 +41,7 @@ import re
 import uuid
 
 from .contract import Refusal, _body, _identifier, _revision
+from .operation_records import confirmation_notice, run_notice
 
 
 # Version 40: each later revision of a message's words, and each delivery's
@@ -210,12 +211,15 @@ def withheld(message_id):
     return current is not None and current.agent and message_id in current.held
 
 
-def mark(message_id, revision, text):
-    """text, marked as the words of message_id at revision when an agent view hands it out; unchanged otherwise."""
+def mark(message_id, revision, text, *, for_all_readers=False):
+    """Mark agent words, or a snippet whose human exposure has no structural ID.
+
+    The boundary only records markers in the final page, after clipping.
+    """
     current = reading.get()
     if current is not None and PLAIN_PROBE and isinstance(text, str):
         text = text.replace(PROBE, "")
-    if current is None or not current.agent or not current.marking or not text:
+    if current is None or not current.marking or not text or not (current.agent or for_all_readers):
         return text
     number = len(current.marks)
     current.marks[number] = (message_id, revision)
@@ -773,7 +777,8 @@ EDIT_NUDGE_POSTS = 64
 class MessageEdit:
     def _view_post_edit_hint(self, db, actor, args):
         """Give the agent an edit fence using only message metadata."""
-        if set(args) not in ({"message_id"}, {"topic_id", "reply_to"}):
+        check_ask = set(args) == {"message_id", "include_open_ask"} and args["include_open_ask"] is True
+        if not check_ask and set(args) not in ({"message_id"}, {"topic_id", "reply_to"}):
             raise Refusal("INVALID_ARGUMENT", "Name the posted message or the topic and public message you are replying to")
         result = {"instance_id": self.instance_id, "edit": None}
         if self._actor(db, actor)["kind"] != "agent":
@@ -789,6 +794,9 @@ class MessageEdit:
 
         if "message_id" in args:
             result["edit"] = editable(_identifier(args["message_id"], "message_id"))
+            if check_ask and result["edit"]:
+                question = self._question_value(db, actor, args["message_id"])
+                result["open_ask"] = bool(question and question["state"] == "waiting")
             return result
 
         from .delivery import _now_ms
@@ -829,39 +837,61 @@ class MessageEdit:
             # An edit writes only actor-scoped changes, which the guard passes: refused here in an outcome kept to
             # read, reached, archived or completed (item 404).
             self._refuse_if_closed(db, actor, db.execute("SELECT workspace_id FROM topics WHERE id=?", (message["topic_id"],)).fetchone()[0])
+        if run_notice(db, message_id):
+            raise Refusal("FORBIDDEN", "A cover Run notice cannot be edited or removed")
         from .release_cards import editing, message_key
         if not editing.get() and db.execute("SELECT 1 FROM metadata WHERE key=?", (message_key(message["id"]),)).fetchone():
             raise Refusal("TYPED_CARD_UPDATE_REQUIRED", "Update this release through its typed release-card writer")
         return message
 
-    def _command_message_edit(self, db, actor, envelope):
+    def _command_message_edit(self, db, actor, envelope, *, completion_question=None):
+        from . import agent_prose, ask_guidance
+        from .health import HEALTH_ACTOR
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks"}:
+        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments", "asks", "long_reason"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
+        override = agent_prose.reason(args["long_reason"]) if "long_reason" in args else None
         # 2-4. Reach, the author (a person or an agent, item 614), an outcome not reached.
         message = self._editable(db, actor, target["message_id"], people=False)
+        if confirmation_notice(db, message["id"]):
+            raise Refusal("FORBIDDEN", "A scheduled confirmation cannot be edited")
         # 5. Fenced on the revision the editor started from.
         now_words, current, _ = current_words(db, message["id"], plain=True)
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
         protected = keep_on_edit(db, message["id"], body)
+        authored = body[protected:]
         if body != now_words:
             body = self._checked_edited_links(db, actor, message, body, protected)
         # 6-7. Words or an attachment, and words that differ.
-        attachments = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message["id"],)).fetchone()[0])
-        added_images = self._edit_images(db, actor, args["attachments"], attachments) if "attachments" in args else []
+        stored, workspace_id, addressed, intent = db.execute(
+            "SELECT m.attachments,t.workspace_id,m.addressees,m.intent FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+            (message["id"],)).fetchone()
+        attachments = json.loads(stored)
+        added_images = (self._edit_images(db, actor, args["attachments"], attachments, workspace_id)
+                        if "attachments" in args else [])
         if not body.strip() and not (attachments or added_images):
             raise Refusal("EMPTY_MESSAGE", EMPTY)
+        # Two scheduled runs can have identical wall times. The new counted
+        # receipt and its choices still need their own revision fence.
         if body == now_words:
-            if not added_images:
+            if not added_images and completion_question is None:
                 raise Refusal("INVALID_ARGUMENT", UNCHANGED)
         asked = self._asked_by_edit(db, actor, message, now_words, body, args["asks"]) if "asks" in args else []
         if added_images:
             self._append_message_images(db, message, attachments, added_images)
         from . import delivery
         number, edited_ms = current + 1, delivery._now_ms()
+        # Only the author can edit. A person editing a previous delegated send
+        # writes as themselves, independently of the original agent writer.
+        if actor != HEALTH_ACTOR and self._actor_kind(db, actor) == "agent":
+            private = message["private_to"]
+            recipients = [private] if private else json.loads(addressed)
+            if private is None and intent == "tell" and authored != now_words[protected:]:
+                ask_guidance.check_tell_question(self, db, actor, recipients, authored)
+            agent_prose.enforce(db, recipients, authored, override, edited_ms)
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
@@ -870,7 +900,7 @@ class MessageEdit:
         if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
-        linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
+        linked_cover = self._revise_linked_ask(db, actor, message["id"], number, completion_question)
         # The holder's Save ends the edit session and releases the hold before any correction is queued, so released
         # deliveries are pending again when the corrections run. Any other Save leaves the session as it is.
         session = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()
@@ -891,6 +921,9 @@ class MessageEdit:
         # of a message that counts as handed with no record (a person's at or below the horizon, before exposures were
         # kept; an agent's from before agents' messages were recorded, item 614).
         sent = db.execute("SELECT m.seq,a.kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message["id"],)).fetchone()
+        if sent["kind"] == "agent":
+            from . import action_notices
+            action_notices.edited(db, message, sent["seq"])
         below = _counted_handed(sent["kind"], sent["seq"],
                                 db.execute("SELECT coalesce(max(seq),0) FROM message_edit_horizon").fetchone()[0], _agent_from(db))
         exposed = [agent for agent in reader_agents if below or db.execute(

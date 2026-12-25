@@ -196,7 +196,7 @@ try {
             if (!phone) assert.ok(await page.locator('#main').evaluate(el => innerWidth - el.getBoundingClientRect().right <= 20));
             await page.getByRole('button', { name: /^All facts/ }).waitFor();
             const boxes = await page.locator('.topic-knowledge').evaluate(host => {
-              const selectors = ['.knowledge-home-search', '.topic-wiki-grid', '.knowledge-all-facts', '.knowledge-materials'];
+              const selectors = ['.knowledge-home-search', '.topic-wiki-grid', '.knowledge-materials', '.knowledge-all-facts'];
               const tops = selectors.map(selector => host.querySelector(selector).getBoundingClientRect().top);
               const cards = [...host.querySelectorAll('.knowledge-resources > details')].map(el => {
                 const { top, left } = el.getBoundingClientRect();
@@ -320,6 +320,7 @@ try {
               });
             }
             await pagedFiles.getByText('2+', { exact: true }).waitFor();
+            await pagedFiles.getByText('Older messages may have more files.', { exact: true }).waitFor();
             assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 2);
             const pagedPages = pagedShelf.locator('[data-key=notebook]');
             const pagedLinks = pagedShelf.locator('[data-key=previews]');
@@ -330,8 +331,7 @@ try {
             const allFiles = pagedFiles.getByRole('button', { name: 'All files ›', exact: true });
             const showMore = pagedFiles.getByRole('button', { name: 'Show more files', exact: true });
             await allFiles.click();
-            await showMore.click(); // The next 1,000 messages have no files.
-            await showMore.click();
+            await showMore.click(); // Skip the empty 1,000-message window in this same request for more.
             await pagedFiles.locator('a.thumb:visible').nth(24).waitFor();
             assert.equal(await pagedFiles.locator('a.thumb:visible').count(), 25);
             await pagedFiles.getByText('25+', { exact: true }).waitFor();

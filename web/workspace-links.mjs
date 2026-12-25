@@ -10,6 +10,21 @@ import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
 const node = (doc, tag, props = {}, ...children) => {
   const el = Object.assign(doc.createElement(tag), props); el.append(...children); return el;
 };
+export function linkFavicon(doc, url) {
+  const image = node(doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy',
+    referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', url).href });
+  image.onerror = () => image.remove();
+  return image;
+}
+
+// Private shares and removed pins never request a site icon.
+export function linkBrowser(doc, url) {
+  const icon = node(doc, 'span', { className: 'link-browser' },
+    node(doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
+  if (url) icon.append(linkFavicon(doc, url));
+  return icon;
+}
+
 export function linkURL(raw) {
   if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\]/u.test(raw)) throw Error('Use an HTTP or HTTPS address without spaces.');
   let url; try { url = new URL(raw); } catch { throw Error('Enter the whole HTTP or HTTPS address.'); }
@@ -67,7 +82,7 @@ export class WorkspaceLinks {
     // Consume that release's click; the next deliberate press resets it.
     doc.addEventListener('pointerdown', event => {
       this.cancelDoor();
-      this.holdOpened = false; this.touchDown = event.pointerType === 'touch' && part.body.contains(event.target);
+      this.holdOpened = false; this.touchDown = event.pointerType === 'touch' && this.rowsHost().contains(event.target);
     }, true);
     doc.addEventListener('pointerup', () => { this.touchDown = false; }, true);
     doc.addEventListener('pointercancel', () => { this.cancelDoor(); this.touchDown = false; this.holdOpened = false; }, true);
@@ -128,6 +143,7 @@ export class WorkspaceLinks {
   }
   resetScope() {
     this.records = []; this.mayWrite = false; this.pencil.hidden = true;
+    this.previewURLs = this.pasting = this.pinning = this.confirmed = null;
     this.cancelDoor(); this.openMenu?.close(false); this.close(false); this.url.value = this.title.value = '';
     this.touchDown = this.holdOpened = false; this.removedFocus = null;
     this.feedback.hidden = true;
@@ -160,47 +176,38 @@ export class WorkspaceLinks {
     } while (this.current(handles));
     return { items: [], reader_may_write: false };
   }
+  rowsHost() { return this.rail.knowledgeResources ?? this.rail.sections.get('previews').body; }
   section(previews, answer) {
     if (answer !== undefined) { this.records = answer?.items ?? []; this.mayWrite = answer?.reader_may_write === true; }
+    // Shared previews can repaint a snapshot from before a Link write or
+    // Undo. Keep the confirmed revision until a fresh shelf read catches up.
+    if (answer && this.confirmed?.size && this.mayWrite && this.rail.knowledgeResources) {
+      const rows = new Map(this.records.map(row => [row.url, row]));
+      for (const [url, link] of this.confirmed) {
+        if (rows.get(url)?.revision >= link.revision) this.confirmed.delete(url);
+        else rows.set(url, link);
+      }
+      this.records = [...rows.values()];
+    }
     this.pencil.hidden = !this.mayWrite;
     if (!this.mayWrite && !this.form.hidden) this.close(false);
-    const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
+    const rows = outcomeLinks(previews, this.records);
     if (this.rail.knowledgeResources) {
-      const time = row => row.ms ?? row.shared?.sent_ms ?? row.message?.sent_ms ?? 0;
-      rows.sort((a, b) => time(b) - time(a) || (b.seq ?? 0) - (a.seq ?? 0));
+      this.previewURLs = new Set(rows.filter(row => row.revision === 0).map(row => row.url));
     }
+    if (this.rail.knowledgeShelf) return { rows };
     if (!rows.length && !this.mayWrite) return null;
     return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet',
-        textContent: this.rail.knowledgeResources ? 'No links yet' : 'No links yet.' });
+        textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
-        const icon = node(this.doc, 'span', { className: 'link-browser' }, node(this.doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
         const privateShare = row.shared?.whisper || row.shared?.topic_title_whisper;
-        if (!privateShare) {
-          const image = node(this.doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', row.url).href });
-          image.onerror = () => image.remove(); icon.append(image);
-        }
-        const target = row.shared && sharedLinkTarget(row.shared);
-        const anchor = linkNode(this.doc, '', target?.route ? target : { href: row.url });
+        const icon = linkBrowser(this.doc, privateShare ? null : row.url);
+        const anchor = this.anchor(row);
         anchor.className = 'outcome-link';
-        anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
-        if (this.rail.knowledgeResources) anchor.append(node(this.doc, 'span', {
-          className: 'knowledge-link-site', textContent: new URL(row.url).hostname,
-        }));
-        anchor.setAttribute('aria-label', row.title);
-        if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
-        if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
-          const tags = row.tags ?? [];
-          anchor.railTagResource = { target: { workspace_id: handles.workspaceId, link_seq: row.seq },
-            title: row.title, tags, writable: this.mayWrite };
-          paintRailTileTags(anchor, tags);
-        }
-        anchor.addEventListener('click', event => {
-          if (!this.current(handles)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
-          if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false);
-        }, true);
+        anchor.prepend(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
         const more = node(this.doc, 'button', { type: 'button', className: 'link-menu', textContent: '⋯' });
         more.dataset.linkMenu = ''; more.setAttribute('aria-label', `Menu for ${row.title}`);
         more.onclick = event => { event.preventDefault(); event.stopPropagation(); this.menu(anchor); };
@@ -211,10 +218,29 @@ export class WorkspaceLinks {
       return grid;
     } };
   }
+  anchor(row) {
+    const handles = this.rail.handles;
+    const privateShare = row.shared?.whisper || row.shared?.topic_title_whisper;
+    const target = row.shared && sharedLinkTarget(row.shared);
+    const anchor = linkNode(this.doc, '', target?.route ? (this.rail.knowledgeShelf ? { ...target, written: true } : target) : { href: row.url });
+    anchor.setAttribute('aria-label', row.title);
+    if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
+    if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
+      const tags = row.tags ?? [];
+      anchor.railTagResource = { target: { workspace_id: handles.workspaceId, link_seq: row.seq },
+        title: row.title, tags, writable: this.mayWrite };
+      if (!this.rail.knowledgeShelf) paintRailTileTags(anchor, tags);
+    }
+    anchor.addEventListener('click', event => {
+      if (!this.current(handles)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false);
+    }, true);
+    return anchor;
+  }
   focusKey() { return this.doc.activeElement?.closest?.('a[data-outcome-link]')?.dataset.outcomeLink ?? null; }
   restoreFocus(url) {
     if (!url || this.doc.activeElement !== this.doc.body) return;
-    const anchors = [...this.rail.sections.get('previews').body.querySelectorAll('a[data-outcome-link]')];
+    const anchors = [...this.rowsHost().querySelectorAll('a[data-outcome-link]')];
     const target = this.removedFocus?.url === url ? this.removedFocus.next : url; this.removedFocus = null;
     (anchors.find(el => el.dataset.outcomeLink === target) ?? anchors[0] ?? this.pencil).focus({ preventScroll: true });
   }
@@ -244,7 +270,34 @@ export class WorkspaceLinks {
       expected: { authority: { authority_id, authority_epoch }, link_revision: row.revision ?? saved?.revision ?? 0 },
       args: { url, title: row.title, removed } });
     if (receipt.result?.workspace_id !== handles.workspaceId || receipt.result?.link?.url !== url) throw Error('The saved Link could not be confirmed.');
-    return receipt.result.link;
+    const link = receipt.result.link;
+    if (this.rail?.knowledgeResources && this.current(handles) &&
+        !this.records.some(row => row.url === url && row.revision >= link.revision)) {
+      // The write receipt omits reader tags. Match the shelf read so that
+      // an unchanged tile keeps its open Remove menu when the read lands.
+      const shown = { ...link, tags: link.tags ?? saved?.tags ?? [] };
+      (this.confirmed ??= new Map()).set(url, shown);
+      this.records = [...this.records.filter(row => row.url !== url), shown];
+    }
+    return link;
+  }
+  async paste(handles, url) {
+    if (!this.current(handles) || !this.mayWrite) throw Error('Links are unavailable.');
+    const saved = keptLinks(this.records).get(url);
+    // Pasting an existing link must never rename it or offer to remove it.
+    if (saved ? !saved.removed : this.previewURLs?.has(url)) return null;
+    const pending = this.pasting ??= new Map();
+    if (pending.has(url)) {
+      await pending.get(url);
+      return null;
+    }
+    const revision = saved?.revision ?? 0;
+    pending.set(url, this.write(handles, { url: saved?.url ?? url, title: new URL(url).hostname, revision }));
+    try {
+      const link = await pending.get(url);
+      if (link.revision !== revision + 1 || link.removed) throw Error('The added link could not be confirmed.');
+      return link;
+    } finally { pending.delete(url); }
   }
   async submit() {
     if (this.busy || !this.mayWrite || this.form.hidden) return;
@@ -259,6 +312,33 @@ export class WorkspaceLinks {
     } catch (error) { if (current()) this.message(error.message); }
     finally { if (current()) { this.busy = false; this.save.disabled = false; this.url.readOnly = Boolean(this.record); this.title.readOnly = false; } }
   }
+  pinItems(handles, link, act) {
+    if (!link || !handles.topic?.id || !handles.linkPinItems) return [];
+    const preview = link.revision === 0;
+    if (preview && !this.mayWrite) return [];
+    const save = async () => {
+      const saved = await this.write(handles, link);
+      if (!this.current(handles)) return;
+      if (saved.removed || !Number.isSafeInteger(saved.seq) || saved.seq <= 0)
+        throw Error('The saved Link could not be confirmed.');
+      this.rail.changed();
+      return saved.seq;
+    };
+    const choices = handles.linkPinItems(preview ? null : link.seq, preview ? save : null);
+    return choices.map(choice => ({ ...choice, act: act(async (_attached, row) => {
+      if (row.seq !== link.seq || row.revision !== link.revision || preview && (!this.mayWrite || row.title !== link.title))
+        throw Error('This Link has changed. Open its menu again.');
+      if (!preview) return choice.act();
+      // Before the save returns there is no pin sequence to deduplicate on.
+      const pending = this.pinning ??= new Set();
+      const url = linkURL(row.url);
+      if (pending.has(url)) return;
+      pending.add(url);
+      try { await choice.act(); }
+      finally { pending.delete(url); }
+    }) }));
+  }
+
   menu(anchor, at = null) {
     if (!anchor?.isConnected || !this.current(this.rail.handles)) return;
     this.feedbackMessage('');
@@ -267,32 +347,45 @@ export class WorkspaceLinks {
       const request = new this.rail.win.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
       if (!anchor.dispatchEvent(request)) return;
     }
-    const handles = this.rail.handles, url = anchor.dataset.outcomeLink;
+    const handles = this.rail.handles, url = anchor.dataset.outcomeLink, shelf = this.rail.knowledgeShelf;
+    // Private shares can open locally. They have no public Link identity,
+    // so never pass their title or address into a workspace action.
+    if (shelf && !anchor.linkRecord) {
+      this.openMenu = openMessageMenu({ anchor, at, doc: this.doc, win: this.rail.win, sheet: true,
+        label: 'Link', heading: anchor.title, markExpanded: false,
+        items: [{ label: 'Open in window', glyph: 'openpage', act: anchor.openResource }] });
+      return;
+    }
     const act = task => async () => {
       if (!this.current(handles)) return;
-      const attached = [...this.rail.sections.get('previews').body.querySelectorAll('a[data-outcome-link]')]
+      const attached = [...this.rowsHost().querySelectorAll('a[data-outcome-link]')]
         .find(el => el.isConnected && el.dataset.outcomeLink === url);
       if (!attached) { this.feedbackMessage('This link is no longer here.'); return; }
       try { await task(attached, attached.linkRecord); }
       catch (error) { if (this.current(handles)) this.feedbackMessage(error.message); }
     };
-    this.openMenu = openMessageMenu({ anchor, at, doc: this.doc, win: this.rail.win, sheet: true, label: 'Link', items: [
-      { label: 'Open', glyph: 'openpage', act: act(attached => attached.click()) },
+    this.openMenu = openMessageMenu({ anchor, at, doc: this.doc, win: this.rail.win, sheet: true, label: 'Link',
+      ...(anchor.openResource && { heading: anchor.title, markExpanded: false }), items: [
+      { label: anchor.openResource ? 'Open in window' : 'Open', glyph: 'openpage', act: act(attached => attached.openResource ? attached.openResource() : attached.click()) },
       { label: 'Copy link', glyph: 'copy', act: act(async (_attached, row) => {
         if (!await copyText(row.url, this.rail.win.navigator)) throw Error('Could not copy this link.');
         if (this.current(handles)) this.feedbackMessage('Link copied.');
       }) },
+      ...this.pinItems(handles, anchor.linkRecord, act),
       ...railTileTagChoice(anchor, act((attached, row) => {
         if (row.seq !== anchor.linkRecord.seq || !attached.railTagResource?.writable)
           throw Error('This saved Link has changed. Open its menu again.');
         handles.tagRailResource?.(attached);
       })),
       { label: 'Rename', glyph: 'pencil', disabled: !this.mayWrite, act: act((attached, row) => this.edit(row, attached)) },
-      { label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (_attached, row) => {
-        const urls = [...this.rail.sections.get('previews').body.querySelectorAll('a[data-outcome-link]')].map(el => el.dataset.outcomeLink), index = urls.indexOf(row.url);
+      ...(!shelf || this.mayWrite ? [{ label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (attached, row) => {
+        if (!this.mayWrite || shelf !== this.rail.knowledgeShelf || (shelf && attached !== anchor))
+          throw Error('This link has changed. Open its menu again.');
+        if (shelf) return this.rail.dossierSetMenu.removeLinks(handles, [{ url, revision: row.revision }]);
+        const urls = [...this.rowsHost().querySelectorAll('a[data-outcome-link]')].map(el => el.dataset.outcomeLink), index = urls.indexOf(row.url);
         await this.write(handles, row, true);
         if (this.current(handles)) { this.removedFocus = { url: row.url, next: urls[index + 1] ?? urls[index - 1] ?? null }; this.rail.changed(); }
-      }) },
+      }) }] : []),
     ] });
     // The rail can itself be an overlay, as for its existing image menu.
     if (this.openMenu) this.openMenu.root.style.zIndex = String(Math.max(

@@ -15,7 +15,8 @@ from threading import Thread, get_ident
 import time
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+# Run the identical coordinator scenario against either checkout's Core and Web.
+ROOT = Path.cwd() if "--coordinator-cards" in sys.argv or "--agents-shelf" in sys.argv else Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next import delegation, media_removal, reply_passages, stale_asks
@@ -24,6 +25,7 @@ from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from aim_next.web_build import load as load_web_build
+from tests.historical_fixture import legacy_open_ask
 from test_build_topics import BuildTopicsCase
 from test_pipeline_steering import PipelineCase
 from test_workspace_team_278 import TeamCase, THREAD
@@ -56,16 +58,15 @@ class TeamPreview(TeamCase):
         with patch("aim_next.conversation._now_ms", return_value=ms):
             return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
 
-    def for_you_resources(self):
-        now = int(time.time() * 1000)
+    def for_you_files(self, prefix, filename="workshop.txt", pictures=5):
         picture = b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
         )
-        files = [(f"preview-{index}.png", "image/png", picture) for index in range(1, 6)]
-        files.append(("workshop.txt", "text/plain", b"Fixture workshop notes"))
+        files = [(f"preview-{index}.png", "image/png", picture) for index in range(1, pictures + 1)]
+        files.append((filename, "text/plain", b"Fixture workshop notes"))
         attachments = []
-        for name, content_type, data in files:
-            media_id = "for-you-" + name
+        for index, (name, content_type, data) in enumerate(files):
+            media_id = f"for-you-{prefix}-{index}"
             publish = "publish-" + media_id
             self.committed(self.command("media.begin", {
                 "name": name, "content_type": content_type, "size_bytes": len(data),
@@ -77,6 +78,36 @@ class TeamPreview(TeamCase):
                 "expected": {"media_revision": 1, "authority": self.pin},
             }, BytesIO(data)))
             attachments.append({"id": media_id})
+        return attachments
+
+    def for_you_deliveries(self):
+        now = int(time.time() * 1000)
+        rows = {}
+        for index, kind in enumerate(("message", "decision", "answer", "page", "preview")):
+            root = self.post("Original request for " + kind + " https://example.test/root", ms=now + index * 2)
+            filename = "x" * 296 + ".txt" if kind == "decision" else kind + ".txt"
+            files = self.for_you_files(kind, filename, 5 if kind == "preview" else 1)
+            link = "https://example.test/report" if kind == "answer" else "?topic=t1&message=" + root
+            body = "See [Map](https://example.test/map) [Notes](https://example.test/notes) " \
+                   f"[Original]({link}) [More](https://example.test/more)"
+            source = self.post(body, ms=now + index * 2 + 1, actor="agent-a", reply_to=root,
+                               reply_without_quote="All of the original request.", intent="tell",
+                               addressees=["owner"], attachments=files)
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": root})
+            if kind == "message":
+                fields = {"waiting": [{"text": "Read [Context](https://example.test/context)",
+                                       "default": "Wait", "message_id": source}]}
+            else:
+                fields = {"payload": {"kind": kind, "message_id": source, "link": link,
+                                      "text": "Last night at a glance" if kind == "preview" else kind.title()}}
+            self.committed(self.command("stack.cover", {"nature": "Build", **fields}, {"message_id": root},
+                                        {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+            rows[kind] = {"root": root, "source": source, "link": link, "filename": filename, "file": files[-1]["id"]}
+        return rows
+
+    def for_you_resources(self):
+        now = int(time.time() * 1000)
+        attachments = self.for_you_files("ask")
 
         def ask(text, body, offset, files=(), root=None, **extra):
             return self.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
@@ -203,11 +234,12 @@ class TeamPreview(TeamCase):
         for index in range(8):
             self.post(f"Earlier agent card message {index + 1}.", ms=now - 10_000 - index * 1000, actor="agent-a")
         first_words = "Could you check the first update?"
-        first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
-                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                              "actor_id": "owner", "text": first_words, "options": [], "default": None,
-                              "reason": "A written reply is needed.",
-                          }]})
+        with legacy_open_ask(self.store):
+            first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
+                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                  "actor_id": "owner", "text": first_words, "options": [], "default": None,
+                                  "reason": "A written reply is needed.",
+                              }]})
         preview = self.post("Draft proof for the carry", ms=now - 5500, actor="agent-a")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
         self.committed(self.command("stack.cover", {"payload": {
@@ -262,6 +294,9 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--single-dossier" in sys.argv:
+                case.committed(case.command("dossier_order.set", {"enabled": True},
+                                            {}, {"order_revision": 0}, actor="owner"))
             if "--topic-pill-actions" in sys.argv or "--topic-pill-menu" in sys.argv:
                 case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
                 case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
@@ -277,6 +312,12 @@ def main():
                     case.member(helper, f"Helper {index:02d}")
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
+            if "--coordinator-cards" in sys.argv:
+                # Two matching names, one saved color and one default.
+                case.sql("UPDATE actors SET name='Alex' WHERE id IN ('agent-a','agent-b')")
+                # A pre-Conversation outcome exercises the standalone Team route.
+                case.sql("INSERT INTO workspaces VALUES ('legacy','owner','Editorial team','',NULL,1)")
+                case.sql("INSERT INTO workspace_members SELECT 'legacy',actor_id FROM workspace_members WHERE workspace_id='w1'")
             if "--topic-pill-settings" in sys.argv:
                 case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
                 case.sql("INSERT INTO actors(id,kind,name) VALUES "
@@ -305,8 +346,34 @@ def main():
                               ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                                   {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
                                    "default": "Later", "reason": None}]})
+            if "--topic-agent-tiles" in sys.argv:
+                case.sql("UPDATE topics SET title='Workshop coordination' WHERE id='t1'")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
+                members = [row for row in case.team().values() if row.get("seat_state") != "ended"]
+                for index in range(12 - len(members)):
+                    actor = f"tile-agent-{index:02d}"
+                    name = "Coordination" * 25 if index == 0 else f"Tile Agent {index:02d}"
+                    case.member(actor, name)
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
+                team = case.store.view("owner", "workspace_team", {**workspace, "directory_count": True})
+                elsewhere = team["directory_agents"] - sum(row["kind"] != "person" and row.get("seat_state") != "ended" for row in team["items"]) - 1
+                for index in range(21 - elsewhere):
+                    case.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)",
+                             (f"tile-extra-{index:02d}", f"Other agent {index:02d}"))
+                case.topic("tiles-full", "Everyone is here", actor="owner")
+                for actor, row in case.team().items():
+                    if actor not in ("owner", "agent-a") and row.get("seat_state") != "ended":
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                    {"topic_id": "tiles-full"}))
+                case.committed(case.command("workspace.create", {"id": "tiles-one", "title": "One-person team"}))
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
+        if "--host-attention" in sys.argv:
+            case.store.register_actor("tony-hands", "agent", "Fixture host")
         profile = case.path.parent / "team-owner.json"
         reader = "owner"
         if "--setup-topics-reader" in sys.argv:
@@ -345,6 +412,8 @@ def main():
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
                     if observer is not None:
                         answer["observer"] = observer.origin
+                elif request["method"] == "host-attention" and "--host-attention" in sys.argv:
+                    answer = case.committed(case.command("health.attention", {"text": request["text"]}, actor="tony-hands"))
                 elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
                     workspace = {"workspace_id": "w1"}
                     version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
@@ -525,8 +594,7 @@ def main():
                               addressees=["visitor-person"], intent="ask",
                               reply_without_quote="This question concerns the fixture.",
                               ask_wait={"root_id": working, "cover_revision": updated["cover_revision"], "questions": [{
-                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": [],
-                                  "default": None, "reason": "The recipient needs to inspect the fixture.",
+                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                               }]})
                     case.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
                              "VALUES ('t-agent-other','w1','Other coordination','owner',1)")
@@ -535,8 +603,7 @@ def main():
                         reply_to=distant, addressees=["owner"], intent="ask",
                         reply_without_quote="This question concerns the other dossier.",
                         ask_wait={"root_id": distant, "cover_revision": 0, "questions": [{
-                            "actor_id": "owner", "text": "Can you check the other topic?", "options": [], "default": None,
-                            "reason": "Read the record there and send the result.",
+                            "actor_id": "owner", "text": "Can you check the other topic?", "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                         }]})
                     answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
                 elif request["method"] == "agent-day-joined":
@@ -857,6 +924,8 @@ def main():
                     answer = {"preview": preview}
                 elif request["method"] == "for-you-resources":
                     answer = case.for_you_resources()
+                elif request["method"] == "for-you-deliveries":
+                    answer = case.for_you_deliveries()
                 elif request["method"] == "for-you-resource-edit":
                     ref = {"kind": "message", "id": request["source"]}
                     source = case.store.view("agent-a", "source", {"source_ref": ref})
@@ -904,7 +973,7 @@ def main():
                         case.committed(case.command("stack.cover",
                             {"waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}]},
                             {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
-                        answer[kind] = {"id": source, "url": url}
+                        answer[kind] = {"id": source, "url": url, "excerpt": " ".join(body[:280].split())}
                 elif request["method"] == "for-you-link-edit":
                     answer = case.committed(case.command("message.edit", {"body": "Read   " + request["url"]},
                         {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
@@ -1092,6 +1161,18 @@ def main():
                                        reply_without_quote="This reply is to the whole message.")
                 elif request["method"] == "agent-day-refresh":
                     answer = case.post("Refresh the agent page", ms=int(time.time() * 1000), actor="agent-a")
+                elif request["method"] == "creation-seat-state":
+                    # Model a host transition, then wake Team with a single commit.
+                    seat = request["seat"]
+                    if request["state"] == "ready":
+                        case.sql("UPDATE hosted_seats SET state='ready',stage='ready',version=version+1,"
+                                 "thread_id='fixture-creation-thread' WHERE id=?", (seat,))
+                    elif request["state"] == "refused":
+                        case.sql("UPDATE hosted_seats SET state='refused',stage='profile',reason='host_not_configured',"
+                                 "version=version+1 WHERE id=?", (seat,))
+                    else:
+                        raise ValueError("Unknown seat transition")
+                    answer = case.post("Seat state changed", ms=int(time.time() * 1000))
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",
@@ -1186,6 +1267,14 @@ def main():
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
+                elif request["method"] == "team-coordinator" and "--coordinator-cards" in sys.argv:
+                    workspace = {"workspace_id": request["workspace"]}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    if request.get("reset"):
+                        version = case.committed(case.command("workspace.member_set", {"actor_id": "visitor", "present": False},
+                                                             workspace, {"workspace_revision": version}))["version"]
+                    answer = case.committed(case.command("workspace.coordinator_set", {"actor_id": request["actor"]},
+                                                         workspace, {"workspace_revision": version}))
                 elif request["method"] == "creation-coordinator":
                     workspace = {"workspace_id": "health-work"}
                     version = case.store.view("agent-a", "workspace", workspace)["workspace"]["version"]

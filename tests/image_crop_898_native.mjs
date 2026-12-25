@@ -16,6 +16,7 @@ const family = (kind, crop) => design('design-' + kind, `<div class="design-fami
 const edition = (kind, crop) => design('designed-edition designed-' + kind,
   `<div class="design-${kind}-copy">Edition</div><figure class="designed-edition-photo">${card}</figure>`, crop);
 const crops = {
+  notebook: `<div class="notebook-image"><span class="notebook-image-thumb">${img}</span></div>`,
   message: card,
   writing: `<div class="image-strip"><div class="image-choice">${img}</div></div>`,
   broadsheet: broadsheet('photo'),
@@ -25,17 +26,16 @@ const crops = {
   edition: edition('night', 'photo'),
   'swiss-photo': edition('swiss', 'photo'),
   'swiss-whole': edition('swiss', 'whole'),
-  cover: `<span class="cover-payload-image">${img}</span>`,
   things: `<div class="things-thumbs"><a class="thumb">${img}</a></div>`,
   'agent-output': '<div class="agent-output-grid"><a class="file-tile agent-output-photo"><img class="agent-output-image" alt=""><span class="file-name">Image</span></a></div>',
 };
 const whole = {
+  cover: `<span class="cover-payload-image">${img}</span>`,
   'broadsheet-whole': broadsheet('whole'),
   'poster-whole': family('poster', 'whole'),
   'clipping-whole': family('clipping', 'whole'),
   'expanded-message': card.replace('class="card-image"', 'class="card-image" data-image-expanded style="--inline-image-ratio: .45"'),
   deck: `<div class="deck-image">${img}</div>`,
-  notebook: `<div class="notebook-image">${img}</div>`,
   'notebook-page': `<div class="page-image">${img}</div>`,
   attachment: `<div class="attachment-control">${img}</div>`,
   reader: `<div class="reader-picture" style="--inline-image-ratio: .45">${img}</div>`,

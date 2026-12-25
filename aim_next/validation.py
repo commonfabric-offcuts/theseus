@@ -56,6 +56,7 @@ COMMANDS = {
     "knowledge.task_done_set": "_command_knowledge_task_done_set",
     "knowledge.place": "_command_knowledge_place",
     "wiki.create": "_command_wiki_create",
+    "wiki.build": "_command_wiki_build",
     "wiki.update": "_command_wiki_update",
     "wiki.archive": "_command_wiki_archive",
     "wiki.restore": "_command_wiki_restore",
@@ -86,6 +87,7 @@ COMMANDS = {
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
     "pipeline.day_cover_refresh": "_command_pipeline_day_cover_refresh",
     "pipeline.audit_window_set": "_command_pipeline_audit_window_set",
+    "pipeline.checks_watch": "_command_pipeline_checks_watch",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
@@ -114,15 +116,18 @@ COMMANDS = {
     "note.save": "_command_note_save",
     "submission.prepare": "_command_submission_prepare",
     "submission.keep_discarded_reply": "_command_submission_keep_discarded_reply",
+    "submission.resolve": "_command_submission_resolve",
     "submission.set_aside": "_command_submission_set_aside",
     "reply_draft_history.clear": "_command_reply_draft_history_clear",
     "reply_draft_history.restore": "_command_reply_draft_history_restore",
+    "dm.open": "_command_dm_open",
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
     "message.withdraw": "_command_message_withdraw", "message.keep_ask": "_command_message_keep_ask",
     "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
+    "ask.snooze": "_command_ask_snooze", "ask.unsnooze": "_command_ask_unsnooze",
     "message.edit": "_command_message_edit",
     "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
@@ -131,6 +136,13 @@ COMMANDS = {
     "topic.read_through": "_command_topic_read_through",
     "participation.set": "_command_participation_set",
     "topic.update": "_command_topic_update",
+    "topic.pulse": "_command_topic_pulse",
+    "topic.pulse_refresh": "_command_topic_pulse_refresh",
+    "topic.pulse_cadence": "_command_topic_pulse_cadence",
+    "outcome.pulse": "_command_outcome_pulse",
+    "outcome.pulse_refresh": "_command_outcome_pulse_refresh",
+    "outcome.pulse_cadence": "_command_outcome_pulse_cadence",
+    "image.star": "_command_image_star",
     "topic_pin.set": "_command_topic_pin_set",
     "delivery.ack": "_command_delivery_ack",
     "memory.create": "_command_memory_create", "memory.revise": "_command_memory_revise",
@@ -145,13 +157,16 @@ COMMANDS = {
     "message.thumb": "_command_message_thumb", "message.answer": "_command_message_answer",
     "message.react": "_command_message_react",
     "message.choose": "_command_message_choose",
+    "message.no_response": "_command_message_no_response",
     "message.close_stale": "_command_message_close_stale",
     "message.reopen_stale": "_command_message_reopen_stale",
     "message.answered_in": "_command_message_answered_in",
+    "health.attention": "_command_health_attention",
     "color.set": "_command_color_set", "outcome.color_set": "_command_outcome_color_set",
     "responsibility.set": "_command_responsibility_set",
     "workspace.coordinator_set": "_command_workspace_coordinator_set",
     "pipeline.configure": "_command_pipeline_configure",
+    "pipeline.move_approver": "_command_pipeline_move_approver",
     "pipeline.stages_set": "_command_pipeline_stages_set",
     "pipeline.item_add": "_command_pipeline_item_add",
     "pipeline.source_add": "_command_pipeline_source_add",
@@ -184,6 +199,7 @@ COMMANDS = {
     "outline.order_set": "_command_outline_order_set",
     "rail.dimming_set": "_command_rail_dimming_set",
     "outcome.unfollow_set": "_command_outcome_unfollow_set",
+    "person.prose_set": "_command_person_prose_set",
     "dossier_order.set": "_command_dossier_order_set",
     "stack.clear_new": "_command_stack_clear_new",
     "message.star": "_command_message_star", "message.deal": "_command_message_deal", "message.fold": "_command_message_fold",
@@ -192,6 +208,9 @@ COMMANDS = {
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
     "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag", "stack.batch": "_command_stack_batch",
     "stack.batch_undo": "_command_stack_batch_undo", "stack.hide": "_command_stack_hide",
+    "action.notice_seen": "_command_action_notice_seen",
+    "action.schedule": "_command_action_schedule",
+    "action.run": "_command_action_run", "action.result": "_command_action_result",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "cover_trial.set": "_command_cover_trial_set",
     "dossier_wake.set": "_command_dossier_wake_set",
@@ -199,10 +218,11 @@ COMMANDS = {
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
-EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
-            "note.save": {"note_revision"}, "topic_pin.set": set(), "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
-            "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
+EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision", "reply_through"},
+            "note.save": {"note_revision"}, "topic_pin.set": set(), "image.star": {"star_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
+            "submission.resolve": set(), "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
+            "dm.open": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
             "message.post": {"open_destination", "pencil_draft"}, "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
@@ -225,10 +245,13 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "message.mark": {"mark_revision"}, "color.set": {"color_revision"}, "outcome.color_set": {"color_revision"},
             "message.react": {"emoji_revision"},
             "message.thumb": {"thumb_revision", "message_revision"}, "message.answer": {"answer_revision", "message_revision"},
-            "message.choose": {"message_revision"}, "message.close_stale": {"message_revision"}, "message.reopen_stale": set(),
+            "message.choose": {"message_revision"}, "message.no_response": {"message_revision"},
+            "message.close_stale": {"message_revision"}, "message.reopen_stale": set(),
             "message.answered_in": set(),
+            "health.attention": set(),
             "responsibility.set": {"responsibility_revision"}, "workspace.coordinator_set": {"workspace_revision"},
             "pipeline.configure": {"pipeline_revision"},
+            "pipeline.move_approver": {"pipeline_revision"},
             "pipeline.stages_set": {"pipeline_revision"},
             "pipeline.item_add": set(),
             "pipeline.source_add": {"item_revision"},
@@ -261,6 +284,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "outline.order_set": {"order_revision"},
             "rail.dimming_set": {"dim_revision"},
             "outcome.unfollow_set": {"unfollow_revision"},
+            "person.prose_set": set(),
             "dossier_order.set": {"order_revision"},
             "stack.clear_new": set(),
             "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision", "place_revision"},
@@ -268,13 +292,14 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
             "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"}, "stack.batch": set(),
             "stack.batch_undo": set(), "stack.hide": set(),
+            "action.notice_seen": set(), "action.schedule": {"cover_revision"}, "action.run": {"cover_revision"}, "action.result": set(),
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
             "tool.use": set(), "tool.link": set(), "tool.record": set()}
 REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.update": "rule_revision","workspace.link_set": "link_revision","agent.execution": "execution_revision", "draft.save": "draft_revision", "note.save": "note_revision",
                      "submission.prepare": "draft_revision", "submission.keep_discarded_reply": "reply_through", "participation.set": "topic_revision",
-                     "memory.create": "item_revision", "memory.revise": "item_revision", "memory.star": "star_revision", "memory.delete": "item_revision",
+                     "memory.create": "item_revision", "memory.revise": "item_revision", "image.star": "star_revision", "memory.star": "star_revision", "memory.delete": "item_revision",
                      "memory.move": "item_revision", "memory.copy": "item_revision", "memory.transfer.undo": "item_revision",
                      "media.begin": "media_revision", "media.publish": "media_revision",
                      "workspace.member_set": "workspace_revision", "workspace.owner_set": "workspace_revision",
@@ -291,7 +316,8 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision", "message.design": "design_revision",
                      "message.edit_draft": "session_revision",
                      "message.react": "emoji_revision", "message.thumb": "thumb_revision", "message.answer": "answer_revision",
-                     "message.choose": "message_revision", "message.close_stale": "message_revision", "stack.archive_for": "request_revision",
+                     "message.choose": "message_revision", "message.no_response": "message_revision",
+                     "message.close_stale": "message_revision", "stack.archive_for": "request_revision",
                      "responsibility.set": "responsibility_revision", "workspace.coordinator_set": "workspace_revision",
                      "outline.order_set": "order_revision",
                      "rail.dimming_set": "dim_revision",
@@ -306,9 +332,22 @@ EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
+EXPECTED["pipeline.checks_watch"] = set()
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
+EXPECTED["topic.pulse"] = {"pulse_revision"}
+EXPECTED["topic.pulse_refresh"] = {"pulse_revision"}
+EXPECTED["topic.pulse_cadence"] = {"cadence_revision"}
+REQUIRED_EXPECTED["topic.pulse_cadence"] = "cadence_revision"
+REQUIRED_EXPECTED["topic.pulse"] = "pulse_revision"
+EXPECTED["outcome.pulse"] = {"pulse_revision"}
+EXPECTED["outcome.pulse_refresh"] = {"pulse_revision"}
+EXPECTED["outcome.pulse_cadence"] = {"cadence_revision"}
+REQUIRED_EXPECTED["outcome.pulse_cadence"] = "cadence_revision"
+REQUIRED_EXPECTED["outcome.pulse"] = "pulse_revision"
+EXPECTED["ask.snooze"] = set()
+EXPECTED["ask.unsnooze"] = set()
 EXPECTED["for_you.check"] = set()
 EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["message.keep_ask"] = set()
@@ -319,9 +358,11 @@ EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 EXPECTED["outside_agent.revoke"] = set()
 for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
+EXPECTED["folder.place"] = {"folder_revision", "order_revision"}
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
+EXPECTED["wiki.build"] = set()
 EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.tell_keeper"] = EXPECTED["wiki.file_dossier"] = set()
 for kind in ("wiki.update", "wiki.archive", "wiki.restore", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
@@ -364,6 +405,7 @@ REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
+REQUIRED_EXPECTED["action.schedule"] = REQUIRED_EXPECTED["action.run"] = "cover_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
@@ -406,6 +448,7 @@ VIEWS = {
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},
+    "wiki_totals": {"wiki_id"},
     "knowledge_wiki_check": {"wiki_id"},
     "knowledge_wiki_setup": {"topic_id"},
     "knowledge_wiki_suggestions": {"wiki_id", "cursor"},
@@ -421,8 +464,8 @@ VIEWS = {
     "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "wiki_id", "all_wikis", "everywhere", "kinds", "limit", "more",
-               "include_set_aside", "post_destinations", "current_topic_id", "outcome_knowledge"},
-    "agent_prompt": {"actor_id", "version"},
+               "include_set_aside", "include_unfollowed", "post_destinations", "current_topic_id", "outcome_knowledge"},
+    "agent_prompt": {"actor_id", "version", "because_message_id"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
     "release_card": {"message_id", "workspace_id", "release"},
@@ -435,6 +478,7 @@ VIEWS = {
     "pipeline_report": {"workspace_id", "day", "window"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "internal_link": {"kind", "id", "revision", "topic_id", "wiki_id"},
+    "id_links": {"ids"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "topic_mention_recipients": {"topic_id", "tokens", "excluded"},
     "rail_dimming": {"candidate", "version"},
@@ -449,16 +493,23 @@ VIEWS = {
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
+    "people": set(),
+    "person": {"person_id", "part", "cursor"},
+    "person_shared": {"person_id"},
     "workspace_counts": {"workspace_ids", "folder_counts"},
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
-    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id", "order_scope"},
+    "coming_up": {"scope", "limit"},
+    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id",
+                         "order_scope", "selected_topic_id"},
     "topic": {"topic_id"},
     "topic_pins": {"topic_id"},
+    "topic_pulse": {"topic_id"},
+    "outcome_pulse": {"workspace_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id", "dismissed_answers"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "include_dossier_title", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit", "dismissed_answers"}, "topic_dossier_counts": {"topic_id", "window", "dismissed_answers"},
-    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices"},
+    "topic_open_dossiers": {"topic_id", "cursor", "limit", "one_dossier", "include_notices", "include_moving"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
     "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
@@ -467,6 +518,7 @@ VIEWS = {
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
+    "image_stars": {"topic_id", "cursor", "limit"},
     "outline_star_pages": {"topic_ids"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},
@@ -483,8 +535,9 @@ VIEWS = {
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_card_messages": {"workspace_id", "actor_ids", "topic_id", "allow_missing", "include_overflow", "limit"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only",
-                "answer_topic_id", "dismissed_answers", "answer_cursor", "wiki_deadlines", "deadline_time_zone"},
+    "for_you": {"workspace_id", "workspace_ids", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root",
+                "dismissed", "window", "releases", "release_only", "answer_topic_id", "dismissed_answers",
+                "answer_cursor", "wiki_deadlines", "deadline_time_zone"},
     "workspace_team_agent_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
@@ -506,7 +559,7 @@ VIEWS = {
     "releases": {"cursor", "limit", "order", "before_deployed_ms"},
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges", "waiting_now_limit", "chart_forecast_at_ms"},
-    "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
+    "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after", "include_move_approvals"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id", "include_design"},
@@ -518,21 +571,23 @@ VIEWS = {
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "cover_trial": {"workspace_id", "actor_id"},
+    "visual_parts": {"workspace_id", "actor_id"},
+    "cover_review": {"topic_id"},
     "dossier_wake": {"workspace_id"},
     "dossier_wake_audience": {"topic_id", "reply_to", "addressees"},
     "old_asks": {"recipients"},
-    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions", "message_ids"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
-    "post_edit_hint": {"message_id", "topic_id", "reply_to"},
+    "post_edit_hint": {"message_id", "topic_id", "reply_to", "include_open_ask"},
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
-    "dossier_archive": {"topic_id", "cursor", "limit"},
+    "dossier_archive": {"topic_id", "cursor", "limit", "fold"},
     "dossier_selection": {"topic_id", "message_ids", "tag_name"},
     "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor", "include_applied"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
     "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit", "one_dossier"},
-    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit", "fold"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -613,6 +668,30 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "for_you" and "workspace_ids" in args:
+        ids = args["workspace_ids"]
+        if args.keys() & {"workspace_id", "exclude_workspace_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Choose only one outcome filter")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 64:
+            raise Refusal("INVALID_ARGUMENT", "Give a list of 1 to 64 outcomes")
+        if len({_identifier(value, "workspace_id") for value in ids}) != len(ids):
+            raise Refusal("INVALID_ARGUMENT", "Give each outcome only once")
+    if name == "id_links":
+        # Collapse duplicates before Store opens the read transaction.
+        ids = args.get("ids")
+        if not isinstance(ids, list):
+            raise Refusal("INVALID_ARGUMENT", "Give a list of Theseus IDs")
+        distinct = {}
+        for ident in ids:
+            if not isinstance(ident, str):
+                raise Refusal("INVALID_ARGUMENT", "Each Theseus ID must be a string")
+            distinct[ident] = None
+            if len(distinct) > LIMITS["id_links"]:
+                raise Refusal("INVALID_ARGUMENT", f'Give at most {LIMITS["id_links"]} distinct IDs')
+        args = {"ids": list(distinct)}
+    if (name in ("dossier_archive", "dossier_archive_by_tag") and "fold" in args
+            and args["fold"] not in ("done", "archived")):
+        raise Refusal("INVALID_ARGUMENT", "Archive fold must be done or archived")
     if name == "topic_open_timings" and "reader" in args:
         _identifier(args["reader"], "reader")
         if "workspace_id" in args:
@@ -654,6 +733,12 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
     if "one_dossier" in args and type(args["one_dossier"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "one_dossier is true or false")
+    if "include_dossier_title" in args and (type(args["include_dossier_title"]) is not bool or
+            args.get("message_ids") is None):
+        raise Refusal("INVALID_ARGUMENT", "include_dossier_title is a boolean for named messages")
+    if "include_moving" in args and (type(args["include_moving"]) is not bool or
+            args["include_moving"] and ("cursor" in args or args.get("one_dossier") or not args.get("include_notices"))):
+        raise Refusal("INVALID_ARGUMENT", "include_moving is for the first Feed page with notices")
     if "include_notices" in args and type(args["include_notices"]) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_notices is true or false")
     if name == "topic_messages" and "dossier_branch" in args:
@@ -744,8 +829,10 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
-        elif name == "for_you" and args.get("releases") is True:
-            kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
+        elif name == "for_you" and (args.get("releases") is True or isinstance(cursor, list)):
+            kinds = (0,)
+            if args.get("releases") is True:
+                kinds = (0, 1, 2) if args.get("wiki_deadlines") is True else (0, 1)
             if (not isinstance(cursor, list) or len(cursor) != 3
                     or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
                     or cursor[0] > 0 or cursor[1] not in kinds or cursor[2] >= 0):
@@ -808,7 +895,12 @@ def _view_arguments(name, args):
         elif name in ("knowledge_page_note_facts", "knowledge_page_linked_from"):
             _identifier(cursor, "fact cursor")
         elif name == "knowledge_page_photos":
-            _identifier(cursor, "photo cursor")
+            if isinstance(cursor, list):
+                if len(cursor) != 2 or type(cursor[0]) is not int or not 0 < cursor[0] < 2**63:
+                    raise Refusal("INVALID_ARGUMENT", "Use the cursor from the preceding Wiki photos response")
+                _identifier(cursor[1], "photo cursor")
+            else:
+                _identifier(cursor, "photo cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

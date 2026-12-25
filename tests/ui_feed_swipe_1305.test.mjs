@@ -44,13 +44,17 @@ function feedSwipe({ starred = false, dock = true, below = false, whole = true }
   Object.defineProperty(feed, 'state', { value: {
     stacks: [stack], sections: new Map([['a', section]]), starred: new Set(starred ? ['a'] : []), recordRows: new Set(),
   } });
+  let stamp = 0;
   const wheel = (deltaX, metaKey = false, shiftKey = false) => feed.wheeled({
-    target: section, timeStamp: performance.now(), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
+    target: section, timeStamp: (stamp += 16), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
   });
   touchSwipe(list, () => feed.prepareDossierSwipe(gesture));
   const touch = (type, x, metaKey = false, shiftKey = false) => {
     const points = [{ identifier: 1, clientX: x, clientY: 40 }];
-    list.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+    stamp += type === 'touchstart' ? 400 : 16;
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'timeStamp', { value: stamp });
+    list.dispatchEvent(Object.assign(event, {
       touches: type === 'touchend' ? [] : points, changedTouches: points, metaKey, shiftKey,
     }));
   };
@@ -63,7 +67,7 @@ for (const [meta, shift, expected] of [[false, false, 'Dock'], [false, true, 'Do
     for (const options of [{}, { starred: true }, { starred: true, whole: false }]) {
       const f = feedSwipe(options);
       f.wheel(-50, meta, shift);
-      assert.equal(f.label(), expected);
+      assert.equal(f.label(), expected === 'Dock' ? 'Close' : expected);
       f.wheel(-31, meta, shift);
       f.wheel(-100, !meta, !shift);
       assert.deepEqual(f.actions, [expected]);
@@ -97,7 +101,7 @@ test('1305 a missing Dock, pending write or stale gesture never falls back to Ar
     if (reason === 'pending') f.feed.pending.set('a', [{ aside: 9 }]);
     if (reason === 'trashed') f.position.trashed = true;
     f.wheel(-60);
-    assert.equal(f.label(), "Can't dock this one");
+    assert.equal(f.label(), "Can't close this one");
     f.wheel(-28);
     f.feed.swipeAct(f.section, true);
     assert.equal(f.label(), null);

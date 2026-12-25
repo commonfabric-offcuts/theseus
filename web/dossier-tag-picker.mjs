@@ -1,5 +1,5 @@
 import { reach, WAYS } from './arrow-reach.mjs';
-import { placeMessageOverlay } from './message-menu.mjs';
+import { mountMessageMenu, placeMessageOverlay } from './message-menu.mjs';
 import { tagMark } from './glyphs.mjs';
 
 const visibleWords = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
@@ -392,7 +392,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     }
   }
 
-  (anchor.closest('dialog[open]') ?? doc.body).append(root);
+  mountMessageMenu(doc, anchor, root);
   trigger?.setAttribute('aria-expanded', 'true');
   placed();
   focus(field);

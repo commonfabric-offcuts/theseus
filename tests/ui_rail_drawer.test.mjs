@@ -8,12 +8,14 @@ import { railDrawer } from '../web/rail-drawer.mjs';
 
 // Only the selectors the drawer uses; any other is a mistake in the check.
 const SIMPLE = {
+  'a[data-href]': e => e.tag === 'a' && 'data-href' in e.attrs,
   'a[href]': e => e.tag === 'a' && 'href' in e.attrs,
   '.nav-item': e => e.classes.includes('nav-item'),
   '#new-topic': e => e.id === 'new-topic',
   'a[aria-current="page"]': e => e.tag === 'a' && e.attrs['aria-current'] === 'page',
   'button:not([disabled])': e => e.tag === 'button' && !e.disabled,
   '#rail-open': e => e.id === 'rail-open',
+  '#rail-close': e => e.id === 'rail-close',
   '[data-opens-rail]': e => 'data-opens-rail' in e.attrs,
   '[inert]': e => e.inert,
 };
@@ -72,6 +74,34 @@ function page({ current = 't2', place = null } = {}) {
   return { doc, drawer, rail, control, press, byId, El, elsewhereLine, backdrop, main, topics, wordmark, home, heading, newTopic, topicLine, moreTopics, retryTopics, done, notebookPage, phone, state, tap, key };
 }
 const OPEN = { open: true, backdrop: true, inert: true, expanded: 'true' }, SHUT = { open: false, backdrop: false, inert: false, expanded: 'false' };
+
+test('an outstanding action belongs to one opening even when the drawer keeps the same controls', () => {
+  const p = page();
+  assert.equal(p.drawer.opening, null);
+  p.press(p.control);
+  const first = p.drawer.opening;
+  assert.ok(first);
+  p.drawer.open();
+  assert.equal(p.drawer.opening, first, 'opening an already open drawer is a no-op');
+  p.key('Escape');
+  assert.equal(p.drawer.opening, null);
+  p.press(p.control);
+  const second = p.drawer.opening;
+  assert.ok(second && second !== first);
+  p.drawer.close();
+  p.drawer.resume(p.topics[0], 17);
+  assert.ok(p.drawer.opening && p.drawer.opening !== second);
+});
+
+test('1543 restoring a phone drawer cannot cover the page after a resize to desktop', () => {
+  const p = page();
+  p.drawer.open(true);
+  assert.deepEqual(p.state(), OPEN);
+  p.drawer.close();
+  p.phone.matches = false;
+  p.drawer.open(true);
+  assert.deepEqual(p.state(), SHUT);
+});
 
 test('the drawer starts closed, and "☰ Topics" opens it over the topic, on the open topic in its middle', () => {
   const p = page();
@@ -164,6 +194,22 @@ test('a tap on what opens in the drawer itself (New topic, More topics, Retry, D
     p.tap(target);
     assert.deepEqual(p.state(), OPEN, name + ' leaves the drawer open');
     assert.equal(p.doc.activeElement, focused, name + ': the focus stays where the tap put it');
+  }
+});
+
+test('Close restores the opener after a tap takes focus away, including after replacing the button', () => {
+  const p = page();
+  for (let i = 0; i < 2; i++) {
+    const close = new p.El('button', { id: 'rail-close' }).add(new p.El('span'));
+    p.rail.children[0].add(close);
+    p.press(p.control);
+    assert.equal(p.doc.activeElement, p.topics[1]);
+    p.doc.activeElement = null;
+    p.tap(i ? close.children[0] : close);
+    assert.deepEqual(p.state(), SHUT);
+    assert.equal(p.doc.activeElement, p.control);
+    assert.deepEqual(p.control.focusedWith, { preventScroll: true });
+    p.rail.children[0].children.pop();
   }
 });
 

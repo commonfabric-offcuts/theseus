@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import copy
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ import uuid
 from typing import Any
 
 
-from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, manages_topic, organises, topic_management_roles, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .data_subjects import register_answer_words
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
@@ -23,9 +22,9 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization, request_trace, runner_faults
+from . import agent_prose, ask_guidance, initialization, request_trace, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
-from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
+from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, operation_fingerprint, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
 from .memory_transfer import MEMORY_TRANSFER_SCHEMA
 from .media import Media, MEDIA_SCHEMA
@@ -62,9 +61,14 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
-from .unfollow import Routes, Unfollow
+from .unfollow import Unfollow
+from .rail_counts import RailCounts
+from . import coming_up
 from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .topic_pins import TopicPins
+from .image_stars import ImageStars
+from .topic_pulse import PULSE_UP, TopicPulse
+from .outcome_pulse import OUTCOME_PULSE_UP, OutcomePulse
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .cover_trial import CoverTrial, CheckStopped, stopped as cover_check_stopped
@@ -121,12 +125,13 @@ from .wiki_records import WikiRecords
 from .wiki_recording import command_actor as wiki_recording_actor
 from .wiki_suggestions import WikiSuggestions
 from .wiki_frame import WikiFrameViews
+from .wiki_build import WikiBuild
 from .wiki_views import WikiViews
 from .wiki_pictures import WikiPictures
 from .wiki_dossiers import WikiDossiers
 from .knowledge_wiki_later import WIKI_LATER_UP
 from .data_subjects import DataSubjectMessages
-SCHEMA_VERSION = "105"
+SCHEMA_VERSION = "108"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -237,7 +242,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
                               DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP + KNOWLEDGE_HISTORY_UP +
-                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP):
+                              WIKI_UP + WIKI_LATER_UP + WIKI_PLACEMENT_INDEX_UP + PULSE_UP + OUTCOME_PULSE_UP + PEOPLE_SCHEMA):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -281,10 +286,11 @@ from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
 from .team_calendar import TeamCalendar
 from .team import Team
+from .people import PEOPLE_SCHEMA, PEOPLE_WORKSPACE, People, reader_title
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews):
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, OutsideAgents, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Unfollow, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, TopicPins, ImageStars, TopicPulse, OutcomePulse, Covers, CoverTrial, DossierWakes, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements, TopicFolders, Knowledge, WikiPages, WikiRecords, WikiDossiers, WikiProposals, WikiSuggestions, WikiViews, WikiPictures, DataSubjectMessages, ResearchWikis, WikiFrameViews, WikiBuild):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -352,6 +358,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if db.execute("SELECT 1 FROM actors WHERE id=?", (actor_id,)).fetchone():
             raise Refusal("ACTOR_EXISTS", "This actor ID is already registered")
         db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (actor_id, kind, name))
+        if kind == "human":
+            set_steady_order(db, actor_id, True, 1)
         self._actor_directory_change(db)
         return {"id": actor_id, "kind": kind, "name": name, "enabled": True}
 
@@ -433,8 +441,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if self._person_access is not None and not allow_person_session:
             raise Refusal("FORBIDDEN", "This action requires the local operator")
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=True)
+            db = None
             try:
+                db, _ = _connect(self.path, write=True)
                 db.execute("BEGIN IMMEDIATE")
                 fence.verify()
                 self._check_instance(db)
@@ -445,13 +454,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 db.commit()
                 return changed
             except sqlite3.Error as error:
-                if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error).lower() or "busy" in str(error).lower()):
+                if runner_faults.busy(error):
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy; nothing was " + done, retryable=True) from error
                 raise StoreError("The %s could not be confirmed" % noun) from error
             finally:
-                if db.in_transaction:
-                    db.rollback()
-                db.close()
+                if db is not None:
+                    if db.in_transaction:
+                        db.rollback()
+                    db.close()
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
@@ -580,9 +590,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if isinstance(args, dict) and args.get("chart") is True:
                 return self._refresh_day_cover_with_chart(actor, envelope)
         receipt = self._execute_command(actor, envelope)
-        offer = (receipt.get("result") or {}).get("wiki_offer")
-        if offer is not None and not defer_wiki_notice:
-            self._publish_wiki_done_offer(offer)
+        if not defer_wiki_notice:
+            result = receipt.get("result") or {}
+            if result.get("wiki_offer") is not None:
+                self._publish_wiki_done_offer(result["wiki_offer"])
+            if receipt.get("kind") == "stack.batch":
+                for offer in result.get("wiki_offers", {}).values():
+                    self._publish_wiki_done_offer(offer)
         return receipt
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
@@ -598,7 +612,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
             envelope = _command_envelope(envelope)
             op_id, kind = envelope["operation_id"], envelope["kind"]
-            fingerprint = hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
+            fingerprint = operation_fingerprint(envelope)
             fence = self._authority.shared()
             fence.__enter__()
             operation = 'command/' + kind if kind in COMMANDS else 'command/unknown'
@@ -679,8 +693,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                     raise
                 receipt = self._refusal(envelope, exc, recorded=True)
             db.execute("RELEASE effect")
-            # Any recorded act is a sign of life: the actor's wakes are answered.
+            # Count each refused publication once, alongside its saved receipt.
             now = _delivery._now_ms()
+            refusal_code = (receipt.get("error") or {}).get("code")
+            if refusal_code in ask_guidance.COUNTED_REFUSALS:
+                agent_prose.record_count(db, ask_guidance.REFUSAL_PREFIX + refusal_code + ":" + (writer or actor), now)
+            # Any recorded act is a sign of life: the actor's wakes are answered.
             self._sign_of_life(db, writer or actor, now)
             self._health_acted(db, writer or actor, now)
             record_operation(db, actor, stored_op, fingerprint, kind, receipt, now, writer=writer)
@@ -690,10 +708,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             reading = None
             if (kind == "topic.read_through" and receipt["status"] == "committed"
                     and writer is None and identity["kind"] == "human"):
-                # This command's visible domain effect is acknowledging the
-                # signed-in reader's deliveries. Health notices still count
-                # as content changes in the same commit.
-                reading = actor, result["acknowledged"]
+                # Reading a scheduled result can hide a notice even if the
+                # reader received no delivery. Advance only their read stamp.
+                reading = actor, result["acknowledged"] or bool(affected)
             # A private observation adds no browser content and must not wake the page's refresh readers.
             # If the same transaction publishes a health notice, _health_commit still advances content.
             opening_sample = completion_sample = False
@@ -759,13 +776,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
-                                         "outline_star_pages": ["outline-star-pages-v1"], "dossier_reading": ["dossier-reading-v1"]},
+                                         "image_stars": ["image-stars-v1"], "outline_star_pages": ["outline-star-pages-v1"],
+                                         "dossier_reading": ["dossier-reading-v1"]},
                         "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"],
-                        **({STEADY_ORDER: steady_order(db, actor)} if kind == "human" else {}),
+                        **({STEADY_ORDER: steady_order(db, actor), "prose": agent_prose.preference(db, actor)}
+                           if kind == "human" else {}),
                         **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),
                         **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
@@ -938,6 +957,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
     def _command_workspace_create(self, db, actor, envelope):
         args = envelope.get("args", {})
         workspace_id = _identifier(args.get("id") or "w-" + uuid.uuid4().hex)
+        if workspace_id == PEOPLE_WORKSPACE:
+            raise Refusal("INVALID_ARGUMENT", "This outcome ID is reserved for private topics")
         existing = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         expected = envelope.get("expected", {}).get("workspace_revision", 0)
         if existing is not None:
@@ -989,9 +1010,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
-    @staticmethod
-    def _sum_wait_counts(by_topic):
-        return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
+    def _workspace_attention(self, db, actor, row, rail):
+        """Counts and short light use one reader snapshot on both outline reads."""
+        workspace = row["id"]
+        batch, snoozed = rail.batches[workspace], rail.timers.active
+        covers = self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=snoozed, batch=batch)
+        stands = self._outcome_stands(db, actor, row, snoozed=snoozed, batch=batch)
+        return {"cover_waiting": sum(covers.values()), "light": stands["light"]}
 
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
@@ -1017,34 +1042,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         ended_count = db.execute("SELECT count(*) FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
                                  "WHERE m.actor_id=? AND " + ENDED, (actor,)).fetchone()[0]
 
-        routes = Routes(db, actor)
-        totals = {}
-        counts = self._unread(db, actor, workspaces=[row["id"] for row in rows[:limit]])
-        for unread, addressed, workspace_id in counts.values():
-            total = totals.setdefault(workspace_id, [0, 0])
-            total[0] += unread
-            total[1] += addressed
+        counts = RailCounts(self, db, actor, workspaces=[row["id"] for row in rows[:limit]])
 
         def item(row):
             title, truncated = _prefix(row["title_prefix"])
-            unread, addressed = totals.get(row["id"], (0, 0))
-            # The part of them in its open Build topics (item 297), which the outline shows on the outcome's row, since
-            # the right rail, not the outline, lists those topics.
             build = self._build_counts(counts, self._open_build_topics(db, row["id"]))
             # Where the outcome stands for this reader (item 86, docs/outcome-light.md).
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
-            uncovered = {}
-            waits = self._reader_wait_counts(db, actor, workspace_id=row["id"], routes=routes, uncovered=uncovered)
             return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
-                    "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
+                    **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
-                    "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._sum_wait_counts(waits), **uncovered,
-                    "light": self._outcome_stands(db, actor, row)["light"],
+                    **self._workspace_attention(db, actor, row, counts),
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
         return _bounded_page({"instance_id": self.instance_id, "reached_count": reached_count, "ended_count": ended_count,
@@ -1070,32 +1082,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                           % ",".join("?" * len(ids)), tuple(ids) + (actor, actor)).fetchall()
         if len(rows) != len(ids):
             raise Refusal("FORBIDDEN", "No permission for this workspace")
-        routes = Routes(db, actor)
-        counts = self._unread(db, actor, workspaces=ids)
-        totals = {}
-        for unread, addressed, workspace_id in counts.values():
-            total = totals.setdefault(workspace_id, [0, 0])
-            total[0] += unread
-            total[1] += addressed
-        topic_counts = {}
-        if include_folders:
-            for topic, (unread, addressed, workspace) in counts.items():
-                topic_counts.setdefault(workspace, {})[topic] = (unread, addressed)
-        topic_waits = {}
+        rail = RailCounts(self, db, actor, workspaces=ids)
         items = []
         for row in rows:
             workspace = row["id"]
-            unread, addressed = totals.get(workspace, (0, 0))
-            uncovered = {}
-            waits = self._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, uncovered=uncovered)
-            if include_folders:
-                topic_waits[workspace] = waits
-            items.append({"id": workspace, "unread": unread, "addressed": addressed,
-                          "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
-                          "wait_counts": self._sum_wait_counts(waits), **uncovered,
-                          "light": self._outcome_stands(db, actor, row)["light"],
-                    **self._outcome_color(db, actor, row["id"])})
+            build = self._build_counts(rail, self._open_build_topics(db, workspace))
+            items.append({"id": workspace, **rail.outcome(workspace, build),
+                          **self._workspace_attention(db, actor, row, rail),
+                          **self._outcome_color(db, actor, workspace)})
         answer = {"instance_id": self.instance_id, "items": items}
         room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
         if room < 0:
@@ -1106,7 +1100,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             folder_counts = {}
             answer["folder_counts"] = folder_counts
             for workspace in ids:
-                rollup = self._folder_counts(db, workspace, topic_counts.get(workspace, {}), topic_waits[workspace])
+                rollup = self._folder_counts(db, workspace, rail)
                 if rollup is None:
                     continue
                 # Count this key's UTF-8 bytes and the comma after a previous key.
@@ -1118,6 +1112,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 folder_counts[workspace] = rollup
                 room -= encoded_size
         return answer
+
+    def _command_person_prose_set(self, db, actor, envelope):
+        if self._actor_kind(db, actor) != "human" or "for_actor" in envelope:
+            raise Refusal("FORBIDDEN", "Only a person can choose their own message length preference")
+        args = envelope["args"]
+        if envelope["target"] or set(args) != {"mode"} or args["mode"] not in ("brief", "detailed"):
+            raise Refusal("INVALID_ARGUMENT", "Choose brief or detailed for yourself")
+        mode = args["mode"]
+        if agent_prose.preference(db, actor) == mode:
+            return {"prose": mode, "changed": False}, []
+        key = agent_prose.PREFIX + actor
+        if mode == "brief":
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+        else:
+            db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, mode))
+        version = self._commit_seq(db) + 1
+        self._change(db, "actor", actor, "prose", actor, version)
+        return {"prose": mode, "changed": True}, [{"kind": "prose", "id": actor, "version": version}]
 
     def _command_dossier_order_set(self, db, actor, envelope):
         if self._actor(db, actor)["kind"] != "human" or "for_actor" in envelope:
@@ -1215,6 +1227,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},
                              rows, limit, item, "actor_id")
 
+    def _workspace_member_added(self, db, workspace, member):
+        """After an enabled member joins, fill a vacancy and advance the team once."""
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace["id"], [member])
+        coordinator = workspace["coordinator_id"]
+        if coordinator is None and self._actor_kind(db, member) == "agent":
+            coordinator = member
+            self._retirement_coordinator_changed(db, workspace["id"])
+        db.execute("UPDATE workspaces SET version=version+1,coordinator_id=? WHERE id=?", (coordinator, workspace["id"]))
+        self._sync_participants(db, workspace["id"])
+
     def _command_workspace_member_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) != {"actor_id", "present"} or not isinstance(args["present"], bool):
@@ -1241,14 +1264,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             if count + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
             db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
+            self._workspace_member_added(db, workspace, member)
         else:
-            # Topic participation held separately is unchanged.
+            # Topic participation held separately is unchanged. Removing the coordinator
+            # leaves the role vacant until a new agent joins or a reader chooses one.
             db.execute("DELETE FROM workspace_members WHERE workspace_id=? AND actor_id=?", (workspace["id"], member))
-        # A removed coordinator no longer coordinates; the workspace names nobody.
-        coordinator = None if not present and member == workspace["coordinator_id"] else workspace["coordinator_id"]
-        db.execute("UPDATE workspaces SET version=version+1,coordinator_id=? WHERE id=?", (coordinator, workspace["id"]))
-        # The conversation's people follow the team, and its coordinator (standing_conversation.py).
-        self._sync_participants(db, workspace["id"])
+            db.execute("UPDATE workspaces SET version=version+1,coordinator_id=NULLIF(coordinator_id,?) WHERE id=?",
+                       (member, workspace["id"]))
+            self._sync_participants(db, workspace["id"])
         self._refresh_tag_access(db, member, workspace=workspace["id"])
         if not present:
             # Corrections of messages they can no longer read go with them (message_edit.py).
@@ -1315,7 +1338,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             {"kind": "workspace", "id": workspace["id"], "version": version}]
 
     def _view_outline_star_pages(self, db, actor, args):
-        """First starred-dossier and Notebook pages for one slice of the visible outline."""
+        """First dossier, Notebook and picture star pages for one slice of the visible outline."""
         topics = args.get("topic_ids")
         if not isinstance(topics, list) or not 1 <= len(topics) <= 20:
             raise Refusal("INVALID_ARGUMENT", "Name one to twenty outline topics")
@@ -1330,14 +1353,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
                 pages = self._view_memory_stars(db, actor, scope)
             except Refusal as refusal:
                 return {"topic_id": topic, "error": {"code": refusal.code, "message": refusal.message}}
-            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages}
+            try:
+                pictures = self._view_image_stars(db, actor, scope)
+            except Refusal as refusal:
+                pictures = {"instance_id": self.instance_id, "error": {"code": refusal.code, "message": refusal.message}}
+            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages, "image_stars": pictures}
 
         # Each parent keeps its own cursor for More. The outside page also
         # respects the usual byte bound when previews are unusually large.
         return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
+    def _view_coming_up(self, db, actor, args):
+        return coming_up.read(self, db, actor, args)
+
     def _view_workspace_topics(self, db, actor, args, *, move_context=None):
-        """One page of an outcome's topics, newest stable position first (docs/topic-list.md).
+        """One page of an outcome's topics in the requested list's order (docs/topic-list.md).
 
         Flat, root and folder scopes each have open, done and archived lists.
         The archived list carries both states, the done ones after the rest."""
@@ -1381,6 +1411,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         apart = "" if build is None else " AND t.id %sIN (SELECT value FROM json_each(?))" % ("" if build else "NOT ")
         # An empty cursor, as for the other lists, is the start.
         after = order_position(args["cursor"]) if args.get("cursor", "") != "" else None
+        selected = None
+        if "selected_topic_id" in args:
+            if not root or after is not None or archived or done:
+                raise Refusal("INVALID_ARGUMENT", "Select a topic on the first open root page")
+            selected = _identifier(args["selected_topic_id"], "selected_topic_id")
+        # Only the unarchived Done list uses completion time. The archived
+        # list includes done rows but keeps both groups in creation order.
+        position = "coalesce(t.state_ms,0)" if done else "t.list_position"
         rows = []
         for flag in ((0, 1) if archived else (int(done),)):
             if after is not None and flag < after[0]:
@@ -1389,13 +1427,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             where = " WHERE " + place + " AND t.archived=? AND (t.state='done')=?"
             # The open list leaves out the Conversation, which has its own row.
             where += " AND t.kind='topic'" if not archived and not flag else homes
-            where += apart + (" AND (t.list_position,t.id)<(?,?)" if keyset else "")
-            order = " ORDER BY t.list_position DESC,t.id DESC"
+            where += apart + (f" AND ({position},t.id)<(?,?)" if keyset else "")
             values = (scope_values + (int(archived), flag) + ((json.dumps(sorted(builds)),) if apart else ()) +
                       (after[1:] if keyset else ()) + (limit + 1 - len(rows),))
             select = "SELECT t.*,s.message_count,m.seq AS latest_seq FROM "
-            if in_folder:
-                # Order and cap the folder's topic keys before reading their summary rows.
+            if in_folder or done:
+                # Sort and cap just the matching keys before joining summaries.
+                # The workspace index narrows Done but does not order its times.
+                order = f" ORDER BY {position} DESC,t.id DESC"
                 page = "(SELECT t.id FROM " + source + where + order + " LIMIT ?) page"
                 query = select + page + " CROSS JOIN topics t ON t.id=page.id " + _TOPIC_SUMMARY + order
             else:
@@ -1411,7 +1450,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         page_rows = rows[:limit]
         if conversation is not None:
             page_rows.append(conversation)
-        items = self._topic_items(db, actor, page_rows, builds)
+        roles = topic_management_roles(db, actor, [workspace_id])
+        # All open Build topics contribute waits. Share delivery reads for
+        # the requested page and every Now row, including those past it.
+        if build:
+            open_builds = self._open_build_topics(db, workspace_id)
+            building = sorted(self._building_topics(db, workspace["id"]))
+            displayed = set(building) | {row["id"] for row in page_rows}
+            rail = RailCounts(self, db, actor, topics=sorted(open_builds), displayed=displayed)
+        else:
+            rail = RailCounts(self, db, actor, topics=[row["id"] for row in page_rows])
+        items = self._topic_items(db, actor, page_rows, builds, roles, rail=rail)
         conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
         if in_folder:
@@ -1425,7 +1474,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             groups = {"done": db.execute(count + " AND t.archived=0 AND (t.state='done')=1", scope_values).fetchone()[0],
                       "archived": db.execute(count + " AND t.archived=1", scope_values).fetchone()[0]}
         answer = {"instance_id": self.instance_id, "items": items, "groups": groups,
-                  "next_cursor": order_cursor(last["state"] == "done", last["list_position"], last["id"]) if len(rows) > limit else None,
+                  "next_cursor": order_cursor(last) if len(rows) > limit else None,
                   "order": (self._outline_level_order(db, actor, workspace_id, folder_id) if level_order
                             else self._outline_order(db, actor, workspace_id)),
                   "relevant_versions": {"workspace": workspace["version"]}}
@@ -1433,17 +1482,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             answer["conversation_topic"] = conversation_item
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
-            open_builds = self._open_build_topics(db, workspace["id"])
-            answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
+            if displayed == open_builds:
+                answer["builds"] = rail.totals(open_builds)
+            else:
+                answer["builds"] = self._build_counts(self._unread(db, actor, topics=sorted(open_builds)), open_builds)
+                answer["builds"]["needs_you"] = rail.needs_for_batch(answer["builds"]["addressed"])
             # The ones holding a piece under way, whatever page they fall on, so each row of the right rail's Now carries its marks.
-            building = sorted(self._building_topics(db, workspace["id"]))
             answer["building"] = self._topic_items(db, actor, db.execute(
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
-                (json.dumps(building),)).fetchall(), builds) if building else []
+                (json.dumps(building),)).fetchall(), builds, roles, rail=rail) if building else []
         placed_items = items + answer.get("building", [])
         self._add_topic_placements(db, workspace_id, placed_items)
         listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
+        if move_context is None:
+            coming_up.attach(self, db, actor, listed_items, rail.timers)
         maximum = LIMITS["topic_list_title_chars"]
         for item in listed_items:
             if len(item["title"]) > maximum:
@@ -1452,6 +1505,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None
+        if selected is not None:
+            # The filed topic is absent from this page. Look up only its
+            # unique home in this outcome, before sizing the folder tree.
+            home = db.execute(
+                "SELECT e.folder_id FROM folder_entries e JOIN topic_folders f ON f.id=e.folder_id "
+                "WHERE e.topic_id=? AND e.alias=0 AND f.workspace_id=?", (selected, workspace_id)).fetchone()
+            answer["selected_home"] = {"topic_id": selected, "home": home[0] if home else None}
         # Leave space for the root tree envelope even if no folder rows fit.
         room = HOSTED_JSON_FRAME_BYTES - len('{"result":}') - (64 if first_root else 0)
         available = self._fit_topic_page(answer, room)
@@ -1469,7 +1529,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         while available < 0 and len(items) > 1:
             available += len(_json(message_edit.plain(items.pop())).encode("utf-8")) + 1  # The row and its comma.
             last = items[-1]
-            cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
+            cursor = order_cursor(last)
             available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
             answer["next_cursor"] = cursor
         if available < 0 and items:
@@ -1494,7 +1554,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
             available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
         return available
 
-    def _topic_items(self, db, actor, rows, builds):
+    def _topic_items(self, db, actor, rows, builds, roles, *, rail=None):
         """A topic list's items as every list gives them: each with the reader's unread count, where it stands, its work
         and whether it is a Build topic (builds, item 297)."""
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
@@ -1504,19 +1564,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, OutsideAgent
         for row in latest.values():
             if history[row['author_id']] is not None:
                 row['author_history'] = history[row['author_id']]
-        counts = self._unread(db, actor, topics=[item["id"] for item in items])
-        waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
-        work = work_by_topic(db, waits, actor)
         topic_ids = [item["id"] for item in items]
-        cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids)
-        reader_waits = self._reader_wait_counts(db, actor, topics=topic_ids)
+        if rail is None:
+            # An incremental changes window is already the complete batch.
+            # workspace_topics shares its rail with additional Build rows
+            # and attaches the clocks after combining the two lists.
+            rail = RailCounts(self, db, actor, topics=topic_ids)
+            coming_up.attach(self, db, actor, items, rail.timers)
+        waits = self._waits_by_topic(db, topic_ids, reader=actor)
+        work = work_by_topic(db, waits, actor)
+        cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids, snoozed=rail.timers.active)
         for item in items:
+            item["title"] = reader_title(db, actor, item["workspace_id"], item["id"], item["title"])
+            item["reader_manages"] = manages_topic(db, item, actor, roles=roles)
             item["latest_message"] = latest.get(item["id"])
-            item["unread"], item["addressed"] = counts.get(item["id"], (0, 0, None))[:2]
+            item.update(rail.topic(item["id"]))
             item["archived"] = bool(item["archived"])
             item["waiting_on"], item["asks"] = waits[item["id"]]
             item["work"] = work[item["id"]]
             item["cover_waiting"] = cover_waits.get(item["id"], 0)
-            item["wait_counts"] = reader_waits.get(item["id"], {"questions": 0, "to_accept": 0})
             item["build"] = item["id"] in builds
         return [derived_conversation(item, item["asks"]) for item in items]

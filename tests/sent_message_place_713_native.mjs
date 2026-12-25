@@ -306,10 +306,10 @@ try {
 
             if (width === 1280 && look === 'paper' && surface === 'feed' && order === 'arrivals-first') {
               await target.press('Enter');
-              const edit = page.locator('.message-edit-in-card textarea');
+              const edit = page.locator('.message-edit-in-card .message-edit-field');
               await edit.fill('The workshop notes are complete.');
               await nextPaint(page);
-              const editTop = await measure(edit);
+              const editTop = await measure(target);
               const saving = page.waitForResponse(response => command(response.request(), 'message.edit'));
               await edit.press('Meta+Enter');
               assert.equal((await (await saving).json()).status, 'committed');
@@ -317,7 +317,7 @@ try {
               await nextPaint(page);
               const edited = await measure(target);
               console.log(JSON.stringify({ label, action: 'edit', before: editTop, placed: edited }));
-              assert.ok(Math.abs(localTop(edited) - localTop(editTop)) <= 2, 'saving an inline edit keeps its top');
+              assert.ok(Math.abs(localTop(edited) - localTop(editTop)) <= 2, 'saving an inline edit keeps the card top');
 
               const pencil = page.locator('#inline-writing-body');
               await pencil.fill('A new dossier for the workshop roster.');

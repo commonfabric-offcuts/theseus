@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget, topicWikiTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, routeKey, parseRoute, topicTarget, topicAgentsTarget, topicWikiTarget, followPlainLink } from '../web/topic-navigation.mjs';
+import { topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
 import { readWikiLink } from '../web/wiki-links.mjs';
 
 test('the question badge opens its cover wait even beside an unread count', () => {
@@ -17,6 +18,34 @@ test('the question badge opens its cover wait even beside an unread count', () =
   const target = topicTarget(item.id, null, 'waiting');
   assert.deepEqual(parseRoute(new URL(routeHref(target), 'https://example.test/')), target);
   assert.equal(target.at, 'waiting');
+});
+
+test('topic Agents is a distinct, reloadable tab address with one exact topic id', () => {
+  const id = 't & +/Δ', route = topicAgentsTarget(id);
+  const href = '?topic=t+%26+%2B%2F%CE%94&view=agents';
+  assert.deepEqual(route, { kind: 'topic', id, view: 'agents' });
+  assert.equal(routeHref(route), href);
+  assert.deepEqual(parseRoute(new URL(href, 'https://example.test/')), route);
+  assert.equal(topicLinkNeedsLookup(route), false);
+  assert.equal(new Set([route, topicTarget(id), topicWikiTarget(id)].map(routeKey)).size, 3);
+  for (const query of ['?topic=&view=agents', '?topic=t&view=agent', '?view=agents',
+    href + '&view=agents', href + '&message=m', href + '&page=p', href + '&wiki=wiki-x',
+    href + '&at=latest', href + '#act=topic-write']) {
+    assert.throws(() => parseRoute(new URL(query, 'https://example.test/')), /incomplete|ambiguous/, query);
+  }
+  for (const extra of [{ view: 'unknown' }, { knowledge: '1' }, { page: 'p' }, { message: 'm' }, { act: 'topic-write' }])
+    assert.throws(() => routeHref({ ...route, ...extra }), /incomplete|ambiguous/);
+});
+
+test('a topic tab link handles plain activation and leaves modified gestures to the browser', () => {
+  const calls = [];
+  const press = overrides => followPlainLink({ button: 0, preventDefault: () => calls.push('prevented'), ...overrides },
+    () => calls.push('opened'));
+  for (const gesture of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true },
+    { button: 1 }, { button: 2 }, { defaultPrevented: true }]) press(gesture);
+  assert.deepEqual(calls, []);
+  press({});
+  assert.deepEqual(calls, ['prevented', 'opened']);
 });
 
 test('Wiki Home and page routes round-trip separately from Notebook and message links', () => {
@@ -441,16 +470,16 @@ test('new registered session during preservation invalidates departure', async (
 // the first choice, keeps the writing on this device first, and sends nothing.
 test('a settled unconfirmed send holds no move: the first choice leaves, its writing kept here first, nothing replayed', async () => {
   const f=fixture(),item=pendingItem();f.editors[0].submissions.push(item);
-  assert.equal(f.registry.doubt(f.editors[0]).label,'Review 1 reply');
+  assert.equal(f.registry.doubt(f.editors[0]).count,1);
   assert.equal(await f.navigation.open('b','Design'),true);assert.deepEqual(f.visits,['b']);
   assert.ok(f.keptEditors.includes(f.editors[0]),'kept on this device before the page went');
   assert.deepEqual([f.editors[0].submissions.length,item.status],[1,'preparing'],'nothing sent again, nothing discarded');
 });
-// Item 118's Review buttons still answer as before; none of them holds a move.
+// Retained submissions never hold a move.
 test('confirmed, refused and detached replies all leave at the first choice', async () => {
-  for(const [item,label] of [[{...pendingItem(),status:'confirmed'},null],[{...pendingItem(),status:'refused'},'Review 1 reply'],[{...pendingItem(),detached:true},'Review 1 reply']]) {
+  for(const [item,count] of [[{...pendingItem(),status:'confirmed'},0],[{...pendingItem(),status:'refused'},1],[{...pendingItem(),detached:true},1]]) {
     const f=fixture();f.editors[0].submissions.push(item);
-    assert.equal(f.registry.doubt(f.editors[0]).label,label);
+    assert.equal(f.registry.doubt(f.editors[0]).count,count);
     assert.equal(await f.navigation.open('b'),true);assert.deepEqual(f.visits,['b']);
   }
 });
@@ -528,4 +557,27 @@ test('item 641 the current topic and a page cursor keep their positions when act
   assert.equal(topicPosition(pages.current), topicPosition(a), 'activity cannot move a cursor');
   pages.accept({ instance_id: 'i1', items: [{ ...a, activity_ms: 1000 }], next_cursor: null }, cursor);
   assert.deepEqual(pages.items.map(item => item.id), ['b', 'a'], 'More lists the same topics once');
+});
+
+test('Done pages use completion time for receipt placement, page validation and cursors', () => {
+  const closed = (id, state_ms) => ({ ...topic(id), state: 'done', state_ms });
+  const done = new TopicPages('i1', 'w1', null, 'done');
+  const time = 1750000000000;
+  assert.equal(topicPosition(closed('z', time)), '1:1750000000000:z');
+  done.accept(answer([closed('z', time), closed('a', time)], '1:1750000000000:a'));
+  done.accept(answer([closed('b', time - 1), closed('d', null)], '1:0:d'), done.next);
+  done.accept(answer([closed('c', undefined)]), done.next);
+  assert.equal(done.last(), '1:0:c');
+  assert.equal(topicPosition(closed('x', Number.MAX_SAFE_INTEGER + 1)), '1:0:x');
+  assert.deepEqual(done.items.map(row => row.id), ['z', 'a', 'b', 'd', 'c']);
+  assert.throws(() => done.accept(answer([closed('a', time - 1), closed('z', time)])));
+  assert.throws(() => done.accept(answer([closed('z', time)], '1:878:z')));
+  const reopened = { ...closed('z', null), state: 'active' };
+  done.current = reopened;
+  assert.deepEqual(done.items.map(row => row.id), ['a', 'b', 'd', 'c']);
+  assert.equal(topicPosition(reopened), topicPosition(topic('z')));
+  const archived = new TopicPages('i1', 'w1', null, 'archived');
+  const older = { ...closed('z', time), archived: true }, newer = { ...closed('a', 1), archived: true };
+  archived.accept(answer([newer, older]));
+  assert.equal(archived.last(), '1:878:z');
 });

@@ -2,10 +2,12 @@ import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
-import { dossierUndoNotice } from './dossier-undo-notice.mjs';
+import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { mountToast } from './toast-tray.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
+const updateCoversItem = { key: 'update-covers', glyph: 'refresh' };
+const coverUpdates = count => `${count} cover update${count === 1 ? '' : 's'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
 const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
 const linkCount = count => `${count} ${count === 1 ? 'link' : 'links'}`;
@@ -50,14 +52,14 @@ export class DossierSetMenu {
     this.noticeMount = this.notice = null;
   }
 
-  message(words, button = null, dossierTitle, tone = button?.label === 'Retry' ? 'trouble' : button ? 'done' : 'note') {
+  message(words, button = null, dossierTitle, tone = button?.label === 'Retry' ? 'trouble' : button ? 'done' : 'note', duration) {
     const doc = this.host.ownerDocument;
     this.dismissNotice();
     const undo = button?.label === 'Undo' || button?.label === 'Undo ⌘Z';
     const notice = this.notice = dossierUndoNotice(doc, words, button?.act, button?.label, dossierTitle);
     notice.className = 'release-toast dossier-set-notice';
     this.noticeMount = mountToast(doc, notice, {
-      tone, undo, removed: () => { if (this.notice === notice) this.notice = null; },
+      tone, undo, duration, removed: () => { if (this.notice === notice) this.notice = null; },
     });
   }
 
@@ -228,13 +230,17 @@ export class DossierSetMenu {
     const items = [{ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session, ids) }];
     if (handles.workspaceId && this.linksMayWrite?.()) items.push({
       key: 'remove', label: `Remove ${ids.length} from Links (for everyone)`, glyph: 'drop', place: 'danger',
-      act: () => {
-        if (!session.current() || !this.linksMayWrite()) return;
-        return this.send(handles, { kind: 'workspace.link_batch_remove', target: { workspace_id: handles.workspaceId },
-          args: { targets }, session });
-      },
+      act: () => session.current() && this.removeLinks(handles, targets, session),
     });
     this.show(session, items, `${linkCount(ids.length)} selected`, status, focusKey);
+  }
+
+  // A single Knowledge tile shares the set's receipt checks, retry and Undo,
+  // without creating a selection or disturbing an existing one.
+  removeLinks(handles, targets, session) {
+    if (!handles.workspaceId || !this.linksMayWrite?.()) return;
+    return this.send(handles, { kind: 'workspace.link_batch_remove', target: { workspace_id: handles.workspaceId },
+      args: { targets }, session });
   }
 
   menu(session, state, status, focusKey) {
@@ -250,11 +256,21 @@ export class DossierSetMenu {
       this.batch(session, act, options, state.items.map(targets), key, retained);
     };
     const items = [{
+      key: 'mark-done', label: 'Mark done', glyph: 'seat-done',
+      act: () => this.changeDossiers(session, state.items, 'mark-done'),
+    }, {
       key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${size}`, glyph: starred ? 'star' : 'starred',
       act: run('message.star', { starred }, item => batchTarget(item, item.star_revision, {
         stars: item.stars, ...(starred ? { fold_revision: item.fold_revision } : {}),
       }), 'star'),
     }];
+    const covers = state.items.filter(item => item.cover_refresh_eligible === true && item.cover_refresh_pending === false &&
+      Number.isSafeInteger(item.cover_revision) && item.cover_revision >= 0)
+      .map(({ message_id, cover_revision }) => ({ message_id, cover_revision }));
+    if (covers.length) items.push({
+      ...updateCoversItem, label: `Update ${covers.length} ${covers.length === 1 ? 'cover' : 'covers'}`,
+      act: () => this.batch(session, 'stack.cover_refresh', {}, covers, updateCoversItem.key),
+    });
     if (handles.bootstrap.actor_kind === 'human') {
       items.push({ key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => {
         if (session.current()) this.tags(session, state);
@@ -297,9 +313,15 @@ export class DossierSetMenu {
   show(session, items, label, status, focusKey) {
     const { handles, anchor, at } = session;
     const pending = this.pending.get(this.scope(handles));
-    session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey,
-      items: pending ? [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
-        act: () => this.send(handles, pending) }] : items,
+    if (pending?.running && pending.args.act === 'stack.cover_refresh') {
+      session.pendingRefresh = pending;
+      items = [{ ...updateCoversItem, label: 'Requesting cover updates…', disabled: true }];
+    } else if (pending) {
+      items = [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
+        act: () => this.send(handles, pending) }];
+    }
+    session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey, items,
+      wrapStatus: focusKey === updateCoversItem.key,
       doc: anchor.ownerDocument, win: anchor.ownerDocument.defaultView });
   }
 
@@ -356,23 +378,27 @@ export class DossierSetMenu {
     });
   }
 
-  refresh(session, unavailable, { count = unavailable.length, tags = false, focusKey = null } = {}) {
+  refresh(session, unavailable, { count = unavailable.length, tags = false, focusKey = null, reason } = {}) {
     if (!session.sameSet()) return;
     const { anchor, at } = session;
     if (unavailable.length) this.selection.drop(unavailable);
     const size = this.selection.ids.size;
     const label = (session.files ? fileCount : session.links ? linkCount : session.notebook ? pageCount : dossierCount)(count);
-    const words = `Nothing changed. ${label} could not be used.`;
-    this.message(size ? `${words} Choose the action again.` : words);
+    const words = reason ?? `Nothing changed. ${label} could not be used.`;
     const next = anchor.getAttribute('aria-selected') === 'true' && anchor.isConnected
       ? anchor : this.selection.rowFor([...this.selection.ids][0]);
+    // The reopened menu already shows the refusal. A duplicate toast covers its actions on phones.
+    if (reason && next) this.dismissNotice();
+    else if (reason) this.message(words, null, undefined, 'trouble');
+    else this.message(size ? `${words} Choose the action again.` : words);
     if (next) this.open(next, at, { status: words, tags, focusKey });
   }
 
   changeDossiers(session, items, key) {
-    const archive = key === 'aside';
-    return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
-      archive ? { clear_new: true } : { trashed: true },
+    const archive = key === 'aside' || key === 'mark-done';
+    const options = archive ? { clear_new: true } : { trashed: true };
+    if (key === 'mark-done') options.done = true;
+    return this.batch(session, archive ? 'stack.aside' : 'stack.trash', options,
       items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
@@ -467,6 +493,12 @@ export class DossierSetMenu {
     Object.assign(entry, { operationId: operation_id, words: undoWords, title: undoTitle });
     const { undo } = entry;
     if (entry.used) return;
+    if (action === 'mark-done') {
+      // Starred dossiers stay visible. Count completions, not rows that moved.
+      this.message(`Marked ${dossierCount(count)} done`, undo && { label: 'Undo', act: undo }, '');
+      entry.notice = this.notice;
+      return;
+    }
     if (action === 'stack.aside' || action === 'stack.trash' || action === 'unstar-kept') {
       if (moved === 0 && action !== 'unstar-kept') {
         if (this.notice && this.notice === retryNotice) {
@@ -499,7 +531,7 @@ export class DossierSetMenu {
     }
   }
 
-  async send(handles, operation) {
+  async send(handles, operation, checked = null) {
     const { rowArchive, dossierUndo, quietHide } = operation;
     const discardUndo = () => {
       rowArchive?.undo?.discard();
@@ -517,6 +549,8 @@ export class DossierSetMenu {
     }
     if (retained?.running) return;
     const { kind, target, args, rowUndo } = operation;
+    const coverRefresh = kind === 'stack.batch' && args.act === 'stack.cover_refresh';
+    const markDone = kind === 'stack.batch' && args.act === 'stack.aside' && args.done === true;
     const { instance_id, authority: { authority_id, authority_epoch } } = handles.bootstrap;
     const request = operation.request ??= { v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { authority: { authority_id, authority_epoch } } };
@@ -531,13 +565,18 @@ export class DossierSetMenu {
     this.pending.set(scope, operation);
     if (dossierUndo) dossierUndo.started = true;
     operation.running = true;
+    if (coverRefresh && !checked) this.message(`Requesting ${coverUpdates(args.targets.length)}…`);
     let receipt;
     try {
-      receipt = await handles.api.command(request);
+      receipt = checked ?? await handles.api.command(request, { onChecked: answer => {
+        if (this.pending.get(scope) === operation && !operation.running)
+          void this.send(handles, operation, answer);
+      } });
     } catch (error) {
       receipt = error.details;
     } finally {
       operation.running = false;
+      if (this.session?.pendingRefresh === operation) this.dismiss(true);
     }
     const exact = receipt?.instance_id === instance_id && receipt.operation_id === request.operation_id && receipt.kind === kind;
     if (!exact || !['committed', 'rejected'].includes(receipt.status) || receipt.error?.code === 'INTERNAL_ERROR') {
@@ -545,7 +584,9 @@ export class DossierSetMenu {
       return;
     }
     if (receipt.status === 'committed' && (quietHide && !quietHideConfirmed(receipt, request) ||
-        (rowArchive || fileArchive) && !archiveBatchConfirmed(receipt, request) ||
+        (rowArchive || fileArchive || markDone) && !archiveBatchConfirmed(receipt, request) ||
+        coverRefresh && !coverRefreshConfirmed(receipt, request) ||
+        markDone && !doneBatchConfirmed(receipt.result, args.targets) ||
         rowArchive && !rowArchiveConfirmed(receipt.result, request.args.targets[0]) ||
         rowUndo && !rowUndoConfirmed(receipt, target, rowUndo.root) ||
         linkRemoval && !removedLinksConfirmed(receipt, request) ||
@@ -570,12 +611,14 @@ export class DossierSetMenu {
       }
       if (problem?.code === 'BATCH_REFUSED') {
         const refused = problem.details.refusals;
+        const reason = coverRefresh ? `Nothing sent. ${refused.length} ${refused.length === 1 ? 'cover' : 'covers'} can't be updated now.` : undefined;
         if (session?.sameSet()) {
           const unavailable = fileArchive ? [] : notebook
             ? refused.filter(each => each.code === 'PAGE_DELETED').map(each => each.item_id)
             : refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code)).map(each => each.message_id);
-          this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key });
-        } else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
+          this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key, reason });
+        } else if (reason) this.message(reason, null, undefined, 'trouble');
+        else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
       } else {
         if (linkRemoval && (problem?.code === 'REVISION_CONFLICT' || problem?.code?.startsWith('OUTCOME_'))) handles.menuChanged();
         this.message(problem?.message ?? 'Nothing changed.', null, undefined, 'trouble');
@@ -595,7 +638,13 @@ export class DossierSetMenu {
       handles.openDossiers?.closeRailArchiveGap(args.targets.map(target => target.message_id));
     handles.menuChanged();
     this.showing = operation;
-    if (rowArchive) {
+    if (coverRefresh) {
+      const sent = receipt.result.changes.length, pending = receipt.result.unchanged.length;
+      const words = sent && pending ? `${sent} requested. ${pending} already pending.`
+        : sent ? `Requested ${coverUpdates(sent)}.`
+        : `${coverUpdates(pending)} already pending.`;
+      this.message(words, null, undefined, sent ? 'done' : 'note');
+    } else if (rowArchive) {
       if (receipt.result.changed) {
         rowArchive.forward = request.operation_id;
         const reconcile = rowArchive.committed(rowArchive.undo);
@@ -618,6 +667,7 @@ export class DossierSetMenu {
       } else this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
     }
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
+    else if (linkUndo && receipt.result.urls?.length === 1) this.message('Restored 1 link.', null, undefined, 'done', DOSSIER_UNDO_MS);
     else if (linkUndo) this.message('Put back the link set.');
     else if (receipt.result.changed) {
       const count = receipt.result.changes.length;
@@ -628,7 +678,7 @@ export class DossierSetMenu {
       const undoWords = fileArchive ? null : args.act === 'stack.trash' ? `Took ${who} out of Trash` :
         operation.unstarKept ? `Restored stars to ${who}` : null;
       const action = fileArchive || session?.shortcut?.key === 'trash' ? null :
-        operation.unstarKept ? 'unstar-kept' : args.act;
+        operation.unstarKept ? 'unstar-kept' : markDone ? 'mark-done' : args.act;
       // The committed write makes its Undo available even while the rail
       // checks which of the changed dossiers actually left the Dock.
       if (dossierUndo) Object.assign(dossierUndo, {
@@ -730,6 +780,33 @@ function archiveBatchConfirmed(receipt, request) {
     return row?.through === through && Number.isSafeInteger(row.deliveries) && row.deliveries >= 0 &&
       Number.isSafeInteger(row.marks) && row.marks >= 0;
   });
+}
+
+function coverRefreshConfirmed({ recorded, result }, request) {
+  if (recorded !== true || result?.topic_id !== request.target.topic_id || result.act !== 'stack.cover_refresh' ||
+      !Array.isArray(result.changes) || !Array.isArray(result.unchanged) ||
+      result.changed !== Boolean(result.changes.length)) return false;
+  const remaining = new Set(request.args.targets.map(target => target.message_id));
+  const requests = new Set();
+  for (const row of result.changes) {
+    if (!remaining.delete(row?.message_id) || typeof row.request_id !== 'string' || !row.request_id ||
+        requests.has(row.request_id) || !Number.isSafeInteger(row.refresh_revision) || row.refresh_revision < 1) return false;
+    requests.add(row.request_id);
+  }
+  return result.unchanged.every(id => remaining.delete(id)) && !remaining.size;
+}
+
+function doneBatchConfirmed(result, targets) {
+  if (!Array.isArray(result.changes) || !Array.isArray(result.unchanged) ||
+      result.changed !== Boolean(result.changes.length)) return false;
+  const pending = new Map(targets.map(target => [target.message_id, target.revision]));
+  for (const row of result.changes) {
+    const act = row?.acts?.[0];
+    if (row?.acts?.length !== 1 || act?.kind !== 'stack.aside' || act.message_id !== row.message_id ||
+        act.before_revision !== pending.get(row.message_id) || act.after_revision !== act.before_revision + 1 ||
+        !pending.delete(row.message_id)) return false;
+  }
+  return result.unchanged.every(id => pending.delete(id)) && !pending.size;
 }
 
 function rowArchiveConfirmed(result, target) {

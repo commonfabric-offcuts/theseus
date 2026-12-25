@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next.database_contention import WriteHold
 from fixtures.scale_1250 import Seed, construction_batch
+from test_topic_dossiers import placement_counts
 
 
 def main():
@@ -49,24 +50,24 @@ def main():
         return result
 
     def feed():
-        return seed.view("topic_dossiers", topic)["counts"]
+        return placement_counts(seed.view("topic_dossiers", topic)["counts"])
 
     def rail():
         return seed.view("topic_open_dossiers", topic)["counts"]
 
     with patch.object(WriteHold, "publish", record):
         for _ in range(2):
-            assert elapsed("feed before hide", feed) == {"open": total, "archived": 0}
+            assert elapsed("feed before hide", feed) == {"open": total, "archived": 0, "done": 0}
             operation = f"scale-op-{seed.serial + 1:08d}"
             result = elapsed("hide quiet", lambda: seed.command("stack.hide", {"quiet": True}, topic, actor="reader"))
             assert result["hidden"] == len(result["changes"]) == total
-            hidden = {"open": 0, "archived": 0, "open_dossiers": total}
+            hidden = {"open": 0, "archived": 0, "done": 0, "open_dossiers": total}
             assert elapsed("feed after hide", feed) == hidden
-            assert elapsed("rail after hide", rail) == hidden
+            assert elapsed("rail after hide", rail) == dict(hidden, trashed=0)
             undo = elapsed("undo", lambda: seed.command("stack.batch_undo", {},
                            {**topic, "operation_id": operation}, actor="reader"))
             assert len(undo["changes"]) == total
-            assert elapsed("feed after undo", feed) == {"open": total, "archived": 0}
+            assert elapsed("feed after undo", feed) == {"open": total, "archived": 0, "done": 0}
 
 
 if __name__ == "__main__":

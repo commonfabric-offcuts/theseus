@@ -17,8 +17,9 @@ from .agent_tldr import receipt_fields
 
 PREFIX = 'assessment.v1:'
 THREAD = 'assessment_thread.v1:'
+ROLLOUT_RETIREMENT = 'hosted_rollout_retirement.v1:'
 ACTIVE = 'assessment_active.v1:'
-REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr')
+REPORT_OPTIONS = ('reply_passage', 'reply_without_quote', 'no_tldr', 'long_reason')
 RECOMMENDATIONS = frozenset(('continue', 'remove-blocker', 'clarify-scope', 'add-help',
                              'refresh-context', 'replace-member', 'replace-team'))
 DECISIONS = frozenset(('retain', 'remove-blocker', 'clarify-scope', 'add-help', 'refresh', 'replace', 'end'))
@@ -168,9 +169,11 @@ class Assessments:
             if record['thread_id'] != thread or record['runtime_digest'] != digest:
                 raise Refusal('ASSESSMENT_THREAD_MISMATCH', 'Resume the recorded assessment thread; never rebind it')
             return {'assessment_id':record['id'], 'thread_id':thread}, []
-        used = db.execute('SELECT value FROM metadata WHERE key=?', (THREAD+thread,)).fetchone()
+        # The runner records retirement under the same SQLite writer lock.
+        used = db.execute('SELECT 1 FROM metadata WHERE key IN (?,?)',
+                          (THREAD+thread, ROLLOUT_RETIREMENT+thread)).fetchone()
         if used is not None:
-            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Another assessment already owns this thread')
+            raise Refusal('ASSESSMENT_THREAD_REUSED', 'Use a fresh thread for this assessment')
         # Also refuse all standing seats, including the assessor's own route.
         pinned = db.execute("SELECT 1 FROM metadata WHERE key>='route_pin.v1:' AND key<'route_pin.v1;' AND "
                             "json_valid(value) AND json_extract(value,'$.destination.thread_id')=? LIMIT 1", (thread,)).fetchone()
@@ -220,9 +223,10 @@ class Assessments:
         advisory = receipt_fields(result)
         if advisory:
             record['report_advisory'] = advisory
-        if 'no_tldr' in args:
-            # The native result's original reason is part of the report fingerprint.
-            record['report_no_tldr'] = args['no_tldr']
+        # The native result's original reasons are part of the report fingerprint.
+        for key in ('no_tldr', 'long_reason'):
+            if key in args:
+                record['report_' + key] = args[key]
         self._save_assessment(db, record)
         return {'assessment_id':record['id'], 'message_id':result['message_id'],
                 'reply_basis':result.get('reply_basis'), **advisory}, affected

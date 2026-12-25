@@ -3,6 +3,9 @@
 import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 
+// Retries share the exact request, even on another copy of an Ask. Keep
+// the local draft owner off the wire and bound to that original request.
+export const answerWriting = new WeakMap();
 const documents = new WeakMap();
 const countReceipts = new WeakMap();
 const painters = new WeakMap();
@@ -21,10 +24,17 @@ export function answerFeedback(doc, id, actor, revision) {
   return record?.revision === revision ? record : null;
 }
 
+// Numeric selections are message.choose. Go-aheads and row tables have
+// their own confirmation timing and unknown-outcome presentation.
+export const isOption = record => Number.isSafeInteger(record?.selection);
+export const instantAnswer = record => isOption(record) || record?.selection === 'no_response';
+const countsAsAnswered = record => record && record.phase !== 'refused' &&
+  !(instantAnswer(record) && record.phase === 'uncertain');
+
 export function waitingAnswered(doc, row) {
   const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
   if (row.revision != null && record?.revision !== row.revision) return false;
-  return Boolean(record && record.phase !== 'refused');
+  return Boolean(countsAsAnswered(record));
 }
 
 export function recordAnswerForWaitCount(record, replyId, commit) {
@@ -96,6 +106,10 @@ export function startAnswerFeedback(doc, id, actor, revision, selection, changed
   const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
   if (origin) record.origin = new WeakRef(origin);
   entries.set(key, record);
+  if (instantAnswer(record)) {
+    paintCopies(doc);
+    return record;
+  }
   record.timer = setTimeout(() => {
     if (entries.get(key) !== record || record.phase !== 'sending') return;
     record.slow = true;
@@ -117,7 +131,7 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
   record.words = words;
   record.phase = phase;
   if (phase === 'clear') entries.delete(key);
-  if (phase === 'saved' && doc.defaultView?.setTimeout) {
+  if (phase === 'saved' && !instantAnswer(record) && doc.defaultView?.setTimeout) {
     record.showingSaved = true;
     record.shown = new Promise(resolve => {
       const timer = doc.defaultView.setTimeout(() => {
@@ -133,6 +147,14 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
     });
   }
   paintCopies(doc);
+}
+
+// A newer close can already be in flight when an earlier Reopen reaches another tab.
+export function learnReopenedWait(doc, row) {
+  if (!Number.isSafeInteger(row?.no_response_retracted_through)) return;
+  const state = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+  if (state?.selection === 'no_response' && state.phase === 'saved' &&
+      state.countCommit <= row.no_response_retracted_through) clearAnswerFeedbackReply(doc, state.replyId);
 }
 
 export function clearAnswerFeedbackReply(doc, replyId) {
@@ -177,7 +199,7 @@ function projectCountedWaits(doc, reader, topic, revisionOfAsk) {
     const feedback = active?.get(key), receipt = receipts?.get(key);
     const sameRevision = record => record && (knownRevision == null || record.revision === knownRevision);
     if (sameRevision(receipt)) return true;
-    return sameRevision(feedback) && feedback.phase !== 'refused' && (feedback.countCommit ?? Infinity) > at;
+    return sameRevision(feedback) && countsAsAnswered(feedback) && (feedback.countCommit ?? Infinity) > at;
   };
   const counts = { ...topic.wait_counts };
   topic.waiting_roots = roots.filter(root => {
@@ -208,7 +230,7 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
   const remaining = Array.isArray(waitingRoots) ? new Map(waitingRoots.map(row => [row.root_id, row])) : null;
   for (const [root, cover] of answeredRoots) {
     if (remaining && !remaining.has(root)) continue;
-    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !checking.has(wait.ask_id) &&
+    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !wait.snoozed?.length && !checking.has(wait.ask_id) &&
       (wait.actor_id ?? cover.owner) === reader);
     if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
     projected.questions--;
@@ -219,11 +241,22 @@ function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
   if (remaining) topic.waiting_roots = [...remaining.values()];
 }
 
-export function answerRefusal(error, kind) {
+export function answerRefusal(error, kind, writing = null, option = false) {
   const { code, current_versions } = error ?? {};
+  if (writing) {
+    if (code === 'BODY_TOO_LARGE') return { words: 'Shorten your note and choose again.', canRetry: false };
+    if (code === 'TOO_MANY_ATTACHMENTS') return { words: 'Remove a file or choose smaller files and try again.', canRetry: false };
+    if (code === 'ATTACHMENT_NOT_READY') return { words: 'Wait for your files to finish uploading and try again.', canRetry: true };
+    if (code === 'MEDIA_REMOVED' || code === 'FORBIDDEN' && writing.args.attachments?.length)
+      return { words: 'A file is unavailable. Remove it or attach it again.', canRetry: false };
+  }
+  if (code === 'FACT_STATE' || code === 'PAGE_STATE' ||
+      code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.fact_revision))
+    return { words: 'This proposal changed. Nothing was recorded. Check the Wiki before answering.', canRetry: false };
   if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
       code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
-    return { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false };
+    return { words: option ? 'This question changed. Read it again, then choose.'
+      : 'The question changed while you chose. Read it again, then choose.', canRetry: false };
   if (code === 'QUESTION_NOT_WAITING') {
     // This receipt's existing reason distinguishes a stale close from the
     // other outcomes of QUESTION_NOT_WAITING. Core's Reopen control remains.

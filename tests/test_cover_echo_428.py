@@ -3,6 +3,7 @@ from __future__ import annotations
 """Cover write descriptions use the original CLI request and Core receipt."""
 
 import json
+import shlex
 from pathlib import Path
 from unittest import mock
 
@@ -81,7 +82,8 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertNotIn(": checks,", output)
         self.assertNotIn("header has", output)
 
-        waiting = self.write(root, "--waits", "Choose a time?", "--default", "Tomorrow", warning="")
+        source = self.post("Review time", actor="agent-a", reply_to=root)
+        waiting = self.write(source, "--waits", "Choose a time?", "--default", "Tomorrow", warning="")
         self.assertNotIn("warning: no next step", waiting)
         payload = self.write(root, "--no-waits", "--payload", "Draft review", "--from", root, warning="")
         self.assertNotIn("warning: no next step", payload)
@@ -123,10 +125,12 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
                     text = "\n".join(example["markdown"])
                     field = example["field"]
                     options = ["--" + field, text]
+                    source = root
                     if "open_wait" in example:
                         wait = example["open_wait"]
                         options.extend(("--waits", wait["text"], "--default", wait["default"]))
-                    output = self.write(root, *options)
+                        source = self.post(wait["text"], actor="agent-a", reply_to=root)
+                    output = self.write(source, *options)
                     echoes = [line.strip() for line in output.splitlines()
                               if ": strip" in line or ": bars" in line]
                     expected = example["shape"]
@@ -136,6 +140,49 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
                         section["text"] for section in cover["sections"] if section["key"] == field
                     )
                     self.assertEqual(stored, text)
+
+    def test_reply_suggests_stands_only_for_covers_without_a_summary(self):
+        root = self.post("Plan a route")
+        self.file("Check the trails", root)
+        steps = ["--now", "Current step", "--next", "Next step"]
+        summary = ["--stands", "One plain-English sentence on where this stands"]
+
+        def suggestion(revision, flags):
+            code, output, error = self.run_cli("reply", root, "--without-quote", "Checking the cover hint.",
+                                               "Progress update. The trail survey is underway.")
+            self.assertEqual(code, 0, (output, error))
+            command, = [line.split("update the cover with ", 1)[1] for line in output.splitlines()
+                        if "update the cover with " in line]
+            words = shlex.split(command)
+            self.assertEqual(words, ["aim-next", "cover", root, "--expected", str(revision), *flags])
+            return words[1:]
+
+        # A linked item projects a cover even before anyone writes it.
+        first = suggestion(0, steps + summary + ["--nature", "Tracking"])
+        code, output, error = self.run_cli(*first)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("stands: " + summary[1], output)
+        suggestion(1, steps)
+        self.write(root, "--stands", "")
+        suggestion(2, steps + summary)
+
+    def test_cover_tip_follows_the_saved_summary_on_step_updates(self):
+        root = self.post("Choose a route")
+        tip = "--stands 'One plain-English sentence for people'"
+        output = self.write(root, "--now", "Survey", "--next", "Choose a route")
+        self.assertIn(tip, output)
+        code, output, error = self.run_cli("cover", root, "--next", "Review")
+        self.assertEqual((code, error), (0, MISSING), output)
+        self.assertIn(tip, output)
+        code, output, error = self.run_cli("cover", root)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertNotIn(tip, output)
+        self.write(root, "--stands", "Two trails are open.")
+        code, output, error = self.run_cli("cover", root, "--now", "Compare", "--next", "Decide")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("stands: Two trails are open.", output)
+        self.assertNotIn(tip, output)
+        self.assertIn(tip, self.write(root, "--stands", ""))
 
     def test_json_prints_the_same_read_and_write_receipts(self):
         root = self.post("Read the exact cover receipt")

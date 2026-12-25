@@ -151,7 +151,7 @@ try {
             fill: path && getComputedStyle(path).fill };
         });
         assert.equal(appearance.mark, state || 'read');
-        assert.equal(appearance.folder, 14);
+        assert.equal(appearance.folder, from === rail && !phone ? 0 : 14);
         assert.equal(appearance.fill, 'none');
         assert.equal(appearance.markText, '');
         assert.match(appearance.star, /★/, 'the title shows the star next to any left mark');
@@ -172,7 +172,7 @@ try {
       assert.ok(Number.parseInt(partial) < total);
       await press(title);
       await box.waitFor();
-      await box.getByText('Loading the Dock…').waitFor();
+      await box.getByText('Loading Dossiers…').waitFor();
       if (!phone && colorScheme === 'light' && look === 'bookends') await snap('initial-loading');
       head.release();
       head = null;
@@ -190,7 +190,7 @@ try {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
         failHead = true;
         await react(checked);
-        await box.getByText('Could not load the Dock.').waitFor();
+        await box.getByText('Could not load Dossiers.').waitFor();
         assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
         failHead = false;
         await box.getByRole('button', { name: 'Try again' }).click();
@@ -256,13 +256,10 @@ try {
       await snap('rail');
       if (!phone && engine === 'chromium') {
         await page.emulateMedia({ forcedColors: 'active' });
-        const appearance = async id => row(rail, id).locator('.open-dossier-folder path').evaluate(path => {
-          const { fill, strokeDasharray } = getComputedStyle(path);
-          return { fill, strokeDasharray };
-        });
-        assert.equal((await appearance(starred)).fill, 'none');
-        assert.equal((await appearance(starredNew)).fill, 'none');
-        assert.notEqual((await appearance(pending)).strokeDasharray, 'none');
+        const pip = id => row(rail, id).locator('.open-dossier-caption').evaluate(el => getComputedStyle(el, '::before').content);
+        assert.equal(await pip(starred), 'none');
+        assert.equal(await pip(starredNew), '""');
+        assert.equal(await pip(pending), 'none');
         await snap('rail-forced-colors');
         await page.emulateMedia({ forcedColors: 'none' });
       }

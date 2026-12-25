@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ringWidths } from './visible_return_784_native.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', widthArg] = process.argv.slice(2);
@@ -105,7 +106,7 @@ try {
     const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
-    assert.equal(await band(plain).textContent(), 'Dock');
+    assert.equal(await band(plain).textContent(), 'Close');
     assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Dock is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
     assert.deepEqual(await band(plain).boundingBox(), { ...tabAtRest, width: 65 }, 'the band fills the exposed width');
@@ -221,7 +222,7 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Dock');
+    assert.equal(await band(starred).textContent(), 'Close');
     assert.equal(archives().length, 2);
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
     const keep = outcome('stack.aside', kept.message_id);
@@ -255,7 +256,7 @@ try {
     pull = await finger(title(starred));
     await pull.move(96);
     await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
-    assert.equal(await band(starred).textContent(), 'Dock');
+    assert.equal(await band(starred).textContent(), 'Close');
     const racedDock = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     assert.equal((await racedDock).result.keep, true);
@@ -288,6 +289,8 @@ try {
     assert.equal(await toast.count(), 0);
     assert.equal(archives().length, 7);
     await page.unroute('**/api/command');
+    const folderWidths = async target => ringWidths({ outline: { style: 'none' },
+      shadow: await target.evaluate(node => getComputedStyle(node.closest('.reply-stack')).boxShadow) });
     const feedTitle = '#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus';
     const moveFrom = plain.locator(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name').first();
     await moveFrom.focus();
@@ -296,12 +299,12 @@ try {
     assert.equal((await keyboardArchive).status, 'committed');
     const keyboardTarget = page.locator(feedTitle);
     await keyboardTarget.waitFor();
-    const keyboardIndicator = await keyboardTarget.evaluate(node => (
-      node.classList.contains('stack-name') ? getComputedStyle(node).outlineStyle :
-        getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim()));
+    const keyboardIndicator = await keyboardTarget.evaluate(node =>
+      getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim());
     assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
     assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
     assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');
+    assert.deepEqual(await folderWidths(keyboardTarget), [1, 2], 'Command-Right paints a gap and a hairline');
     await page.screenshot({ path: join(out, `460-${engine}-${width}-keyboard.png`) });
     if (engine === 'chromium' && width === 1280) {
       const keyboardRestore = outcome('stack.aside', unstarred.message_id);
@@ -317,6 +320,7 @@ try {
       const wheelTarget = page.locator(feedTitle);
       await wheelTarget.waitFor();
       assert.equal(await wheelTarget.getAttribute('data-dossier-focus'), 'pointer');
+      assert.deepEqual(await folderWidths(wheelTarget), [], 'the wheel leaves no dossier ring');
       assert.equal(await wheelTarget.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
       await page.screenshot({ path: join(out, `460-${engine}-${width}-wheel.png`) });
     }

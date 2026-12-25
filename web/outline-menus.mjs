@@ -1,3 +1,4 @@
+import { linkHref } from './rail-links.mjs';
 import { finishPaint, finishUnpainted, timingCall } from './action-timing.mjs';
 import { busyCode } from './api.mjs';
 import { bindingOf, readFailure } from './freshness.mjs';
@@ -11,10 +12,13 @@ import { topicBatchItems, topicMenuItems } from './topic-menu-items.mjs';
 import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
-import { showDossierUndo } from './dossier-undo-notice.mjs';
+import { showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
+import { railDeleteTarget, railFocus, railArchivePlan, deleteRailFolders, restoreRailFolders,
+  railArchiveWords, railRestoreWords, refreshRailArchive } from './rail-archive.mjs';
 import { placementWords } from './folder-selection.mjs';
 import { noteAt } from './press-note.mjs';
 
+import { starredPictureMenu } from './image-rail-menu.mjs';
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
 export const menuDoor = railMenuDoor;
@@ -23,11 +27,18 @@ export class OutlineMenus {
   constructor(outline, { show = openMessageMenu, copy = copyText } = {}) {
     Object.assign(this, { outline, show, copy }); this.serial = 0; this.commands = new RailMenuCommands();
     this.cancelDoor = menuDoor(outline.list, target => this.row(target), (row, at) => this.open(row, at),
-      { clearSecondarySelection: true });
+      { clearSecondarySelection: true, guardSheetRelease: true, ignoreOutsideSelection: row => Boolean(row.dataset.topicId) });
     this.dismissPointer = event => {
       if (this.pending && !this.pending.contains(event.target)) { ++this.serial; this.pending = null; }
     };
     this.dismissKey = event => {
+      const row = !this.pending && railDeleteTarget(outline, event);
+      if (row) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) this.archiveRail(row);
+        return;
+      }
       if (this.pending && event.key === 'Escape') { ++this.serial; this.pending = null; }
     };
     outline.doc.addEventListener('pointerdown', this.dismissPointer, true);
@@ -42,13 +53,13 @@ export class OutlineMenus {
   }
   row(target) {
     if (!this.outline.handles || target.closest?.('[inert], input, textarea, select, [contenteditable]')) return null;
-    const row = target.closest?.('a.ol-name, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], button.reference[data-page-id]');
+    const row = target.closest?.('a.ol-name, a.ol-conversation-control, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], a.ol-image[data-image-key], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() {
     ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null;
     this.dismissUndo?.();
-    this.dismissUndo = null;
+    this.dismissUndo = this.dismissRestored = null;
   }
   resumeTopicBatch(handles) {
     const finish = this.topicBatchAfterClose;
@@ -56,6 +67,10 @@ export class OutlineMenus {
     finish?.(handles);
   }
   notice(words, anchor) {
+    if (words instanceof Error) {
+      if (reportScriptFault(words)) return;
+      words = words.message;
+    }
     if (anchor && noteAt(anchor, words)) return;
     this.outline.message.textContent = words;
     this.outline.message.hidden = !words;
@@ -85,6 +100,18 @@ export class OutlineMenus {
           selection.place('unalias', where.folder.id, where.folder.name, { outcome, ids: [item.id] });
         }
       } };
+  }
+  linkItems(row, items, current) {
+    // The header is a button. Rail links already encode their landing, including
+    // unread or waiting messages and the exact starred dossier.
+    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : linkHref(row);
+    if (!href) return items;
+    const { doc, drawerMedia } = this.outline;
+    const open = { key: 'open-link-tab', label: 'Open in new tab', glyph: 'openpage',
+      ...(!drawerMedia?.matches && { keys: '⌘-click' }),
+      act: () => { if (current()) doc.defaultView.open(href, '_blank', 'noopener'); } };
+    if (items.length) items[0] = { ...items[0], separator: true };
+    return [open, ...items];
   }
   showFolderMenu(row, at, items, label, options = {}) {
     const { doc } = this.outline;
@@ -122,6 +149,8 @@ export class OutlineMenus {
         tooltip: folderIds.length ? 'Aliases are for topics.' : undefined,
         act: () => choices('alias', 'Alias in', 'alias') },
     ];
+    if (folderIds.length) items.push({ key: 'archive-selection', label: 'Archive topics and delete folders', glyph: 'trash',
+      disabled, act: () => sameSelection() && this.archiveRail(row) });
     const alias = this.aliasAction(row, outcome, sameSelection);
     if (alias) items.push(alias);
     items.push({ key: 'topic-actions', label: 'Topic actions', glyph: 'settings', separator: true,
@@ -130,7 +159,8 @@ export class OutlineMenus {
         if (ids.length + folderIds.length === 1) return this.open(row, at, { topicOnly: true });
         return this.openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection);
       } });
-    this.showFolderMenu(row, at, items, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
+    const menu = selection.size === 1 && !folderIds.length ? this.linkItems(row, items, sameSelection) : items;
+    this.showFolderMenu(row, at, menu, folderIds.length ? 'Selected folders and topics' : 'Selected topics', { focusKey });
   }
   async openTopicBatch(row, at, outcome, ids, sameSelection, matchesSelection) {
     const { handles, folderSelection: selection } = this.outline;
@@ -139,11 +169,23 @@ export class OutlineMenus {
     const back = { key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack };
     this.showFolderMenu(row, at, [back], 'Topic actions', { heading, onBack, status: 'Checking…' });
     const menu = this.menu;
+    const currentMenu = () => sameSelection() && this.menu === menu && menu?.root?.isConnected !== false;
+    const { entries, unavailable } = await this.batchTopics(handles, selection, outcome, ids, currentMenu);
+    if (!currentMenu()) return;
+    const items = topicBatchItems(entries, handles.bootstrap.actor).map(choice => ({
+      ...choice, label: `${choice.label} · ${choice.entries.length}`,
+      disabled: Boolean(this.topicBatch),
+      act: () => sameSelection() && this.runTopicBatch(handles, selection, outcome, choice, matchesSelection),
+    }));
+    menu?.close(false);
+    this.showFolderMenu(row, at, [...items, back], 'Topic actions', { heading, onBack, requirePress: true,
+      status: unavailable ? `Couldn't check ${unavailable} ${unavailable === 1 ? 'topic' : 'topics'}.` : null });
+  }
+  async batchTopics(handles, selection, outcome, ids, current) {
     const rows = new Map([...selection.marked].map(link => [link.dataset.topicId, link]));
     const entries = [];
     let unavailable = 0;
-    const currentMenu = () => sameSelection() && this.menu === menu && menu?.root?.isConnected !== false;
-    for (let start = 0; start < ids.length && currentMenu(); start += 4) {
+    for (let start = 0; start < ids.length && current(); start += 4) {
       const batch = await Promise.allSettled(ids.slice(start, start + 4).map(async id => {
         const answer = await handles.view('topic', { topic_id: id }, 'foreground');
         const topic = answer.topic;
@@ -161,15 +203,26 @@ export class OutlineMenus {
         else ++unavailable;
       }
     }
-    if (!currentMenu()) return;
-    const items = topicBatchItems(entries, handles.bootstrap.actor).map(choice => ({
-      ...choice, label: `${choice.label} · ${choice.entries.length}`,
-      disabled: Boolean(this.topicBatch),
-      act: () => sameSelection() && this.runTopicBatch(handles, selection, outcome, choice, matchesSelection),
-    }));
-    menu?.close(false);
-    this.showFolderMenu(row, at, [...items, back], 'Topic actions', { heading, onBack, requirePress: true,
-      status: unavailable ? `Couldn't check ${unavailable} ${unavailable === 1 ? 'topic' : 'topics'}.` : null });
+    return { entries, unavailable };
+  }
+  archiveRail(row, withSelection = true) {
+    const { handles, folderSelection: selection, outcomes } = this.outline;
+    const outcome = outcomes?.get(row.closest('.ol-outcome')?.dataset.workspaceId);
+    if (!outcome || !selection?.ready(handles) || this.topicBatch || this.preparingArchive) return;
+    const selected = withSelection && !selection.surface && selection.outcome === outcome && selection.hasRow(row);
+    const rail = railArchivePlan(this.outline, outcome, row, selected);
+    const current = () => this.outline.handles === handles && selection.ready(handles) && rail.matches() &&
+      row.isConnected && outcomes.get(outcome.id) === outcome;
+    this.preparingArchive = true;
+    return this.perform(handles, async () => {
+      const { entries, unavailable } = await this.batchTopics(handles, selection, outcome, rail.ids, current);
+      if (!current()) return;
+      const eligible = topicBatchItems(entries, handles.bootstrap.actor).find(item => item.key === 'archive')?.entries ?? [];
+      rail.kept = entries.length - eligible.length;
+      rail.unavailable = unavailable;
+      const choice = { field: 'archived', value: true, past: 'Archived', entries: eligible, rail };
+      await this.runTopicBatch(handles, selection, outcome, choice, rail.matches);
+    }).finally(() => { this.preparingArchive = false; });
   }
   async runTopicBatch(handles, selection, outcome, choice, matchesSelection) {
     if (this.topicBatch) return;
@@ -183,8 +236,11 @@ export class OutlineMenus {
     const failed = new Set(), archiveUndo = [];
     let saved = 0, unconfirmed = 0, closedOpen = false;
     const open = entries.find(entry => entry.topic.id === openId);
+    const checkDeparture = openId && choice.rail?.checkOpen === openId && !open;
+    const stillHere = checkDeparture && handles.navigationCurrent?.();
     const ordered = open ? [...entries.filter(entry => entry !== open), open] : entries;
     try {
+      if (choice.rail) await deleteRailFolders(choice.rail, selection, outcome, handles, this.commands, active);
       for (const { topic } of ordered) {
         if (!active()) break;
         try {
@@ -215,6 +271,22 @@ export class OutlineMenus {
           failed.add(topic.id);
         }
       }
+      // A folder receipt only counts archived topics. Confirm the displayed
+      // topic itself was archived before leaving it. Do not close a kept home
+      // or override a newer navigation, and never send a second topic write.
+      if (checkDeparture && active() && choice.rail.deleted.some(result => result.topics_archived)) {
+        try {
+          const answer = await handles.view('topic', { topic_id: openId }, 'foreground');
+          if (active() && stillHere?.() !== false && answer.instance_id === handles.bootstrap.instance_id &&
+              answer.topic?.id === openId && answer.topic.workspace_id === outcome.id && answer.topic.archived === true) {
+            closedOpen = true;
+            await handles.open({ kind: 'workspace', id: outcome.id }, outcome.item.title);
+          }
+        } catch (error) {
+          // A failed read or departure must not discard the confirmed Undo.
+          if (active() && !reportScriptFault(error)) this.notice(new Error('Could not check the open topic. Reopen it to see its status.', { cause: error }));
+        }
+      }
       const binding = bindingOf(handles.bootstrap);
       const sameReader = next => next && next.readable?.() !== false &&
         JSON.stringify(bindingOf(next.bootstrap)) === JSON.stringify(binding);
@@ -240,7 +312,8 @@ export class OutlineMenus {
   }
   showTopicBatchResult(now, result, departed = false) {
     const { selection, outcome, choice, matchesSelection, failed, unconfirmed, saved, archiveUndo, sameReader } = result;
-    const keptSelection = matchesSelection() || departed && !selection.size;
+    const rail = choice.rail;
+    const keptSelection = (!rail || rail.selected) && (matchesSelection() || departed && !selection.size);
     if (keptSelection) {
       selection.clear();
       if (failed.size) {
@@ -249,7 +322,12 @@ export class OutlineMenus {
         selection.paint();
       }
     }
-    if (choice.field === 'dimmed') this.outline.dimming?.paint();
+    if (rail) {
+      if (saved || rail.deleted.length) {
+        void refreshRailArchive(this.outline, now, outcome, rail).catch(error => this.notice(error));
+        if (!departed) now.menuChanged?.();
+      }
+    } else if (choice.field === 'dimmed') this.outline.dimming?.paint();
     else if (saved && !departed) { this.outline.reload(); now.menuChanged?.(); }
     const { past } = choice;
     const failures = failed.size - unconfirmed;
@@ -258,10 +336,15 @@ export class OutlineMenus {
     if (failures) words.push(`${failures} couldn't be ${past.toLowerCase()}${retained(failures)}.`);
     if (unconfirmed) words.push(`${unconfirmed} ${unconfirmed === 1 ? 'is' : 'are'} unconfirmed${keptSelection ? ' and still selected' : ''}.`);
     this.dismissUndo?.();
-    const undo = archiveUndo.length ? async () => {
+    const folderUndos = rail?.deleted.length ?? 0;
+    const undo = archiveUndo.length || folderUndos ? async () => {
       const owner = this.outline.handles;
       if (!sameReader(owner)) return;
-      let restored = 0;
+      const active = () => this.outline.handles === owner && owner.readable?.() !== false;
+      // Capture the person's place before the first inverse can yield.
+      const undoFocus = rail && railFocus(this.outline);
+      const folders = folderUndos ? await restoreRailFolders(rail, selection, owner, this.commands, active) : null;
+      let restored = folders?.restored ?? 0;
       for (const { topic, receipt, useClose } of archiveUndo) {
         if (this.outline.handles !== owner || owner.readable?.() === false) break;
         try {
@@ -269,27 +352,50 @@ export class OutlineMenus {
             if (await owner.undoTopicClose?.(receipt.operation_id)) ++restored;
           } else {
             const envelope = topicUpdateEnvelope(owner.bootstrap, topic, { archived: false }, { archived: true });
-            await this.commands.send(owner, envelope); ++restored;
+            const { result } = await this.commands.send(owner, envelope);
+            if (result?.topic_id === topic.id && result.archived === false) ++restored;
           }
         } catch { /* Leave any topic the service did not restore as it stands. */ }
       }
       if (this.outline.handles === owner) {
-        if (restored) { this.outline.reload(); owner.menuChanged?.(); }
-        this.dismissUndo = showDossierUndo(this.outline.doc, `Brought back ${restored} of ${archiveUndo.length}.`);
+        if (restored) {
+          if (rail) void refreshRailArchive(this.outline, owner, outcome, rail, undoFocus).catch(error => this.notice(error));
+          else this.outline.reload();
+          owner.menuChanged?.();
+        }
+        const total = archiveUndo.length + folderUndos;
+        this.dismissUndo = rail ? showDossierUndo(this.outline.doc, railRestoreWords(restored, total, folders),
+          null, undefined, 'Undo', { tone: restored === total ? 'note' : 'trouble', onNotice: wrapRailArchive })
+          : showDossierUndo(this.outline.doc, `Brought back ${restored} of ${total}.`);
+        if (rail && restored === total) this.dismissRestored = this.dismissUndo;
       }
     } : null;
-    this.dismissUndo = showDossierUndo(this.outline.doc, words.join(' '), undo, undefined, 'Undo',
-      { tone: failed.size ? 'trouble' : undefined });
+    const status = rail ? railArchiveWords(rail, archiveUndo, failed.size, unconfirmed) : words.join(' ');
+    const trouble = failed.size || rail?.refused || rail?.unknown || rail?.unavailable;
+    this.dismissUndo = showDossierUndo(this.outline.doc, status, undo, undefined, 'Undo',
+      { tone: trouble ? 'trouble' : undefined, preserveFocus: Boolean(rail), onNotice: rail ? wrapRailArchive : undefined });
   }
   async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
     if (!handles || row.isConnected === false || handles.readable?.() === false) return;
+    if (outline.folderSelection?.moves?.attention(row)) return;
+    this.dismissRestored?.();
+    this.dismissRestored = null;
     this.menu?.close(false); this.menu = null; this.pending = row;
     const workspaceId = row.dataset.workspaceId, target = row.pageTarget, topicId = row.dataset.topicId, pageId = row.dataset.pageId;
     const outcome = outline.outcomes?.get(row.closest?.('.ol-outcome')?.dataset.workspaceId);
     const folder = this.folderAt(row, outcome);
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
+    if (row.matches?.('a.ol-conversation-control')) {
+      this.showFolderMenu(row, at, this.linkItems(row, [], current), 'Conversation');
+      return;
+    }
+    if (row.starredPicture) {
+      const items = starredPictureMenu(outline.doc, handles, row.starredPicture, current, words => this.notice(words, row));
+      this.showFolderMenu(row, at, items, 'Image');
+      return;
+    }
     const selection = outline.folderSelection;
     if (row.matches?.('button.ol-folder-name') && folder?.button === row) {
       const disabled = !selection.ready(handles);
@@ -313,6 +419,8 @@ export class OutlineMenus {
         items.push({ key: 'back', label: 'Back', glyph: 'undo', separator: true, act: onBack });
         this.showFolderMenu(row, at, items, 'Move folder to', { onBack });
       };
+      const selected = selection.outcome === outcome && !selection.surface && selection.hasRow(row) && selection.size > 1;
+      const members = selected ? [...selection.marked] : [];
       this.showFolderMenu(row, at, [
         { key: 'new-topic-inside', label: 'New topic inside', glyph: 'topic',
           act: () => sameFolder() && folder.newTopic.click() },
@@ -320,8 +428,16 @@ export class OutlineMenus {
         { key: 'rename-folder', label: 'Rename folder', glyph: 'pencil', disabled, act: act('rename') },
         { key: 'move-folder', label: 'Move to', glyph: 'moveto', submenu: true,
           disabled: !folderMoves.ready(outcome, handles) || !choices().some(choice => !choice.here), act: moveMenu },
-        { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', separator: true, disabled,
+        ...(selected ? [{ key: 'archive-selection', glyph: 'trash', disabled, separator: true,
+          label: selection.ids.size ? 'Archive topics and delete folders' : 'Delete selected folders',
+          act: () => sameFolder() && members.length === selection.marked.size &&
+            members.every(link => selection.marked.has(link)) && this.archiveRail(row) }] : []),
+        { key: 'ungroup-folder', label: 'Ungroup', glyph: 'up', separator: true, disabled,
           description: `Its topics and subfolders move up to ${parent}.`, act: act('delete') },
+        { key: 'delete-folder', label: 'Delete folder', glyph: 'trash', disabled,
+          description: 'Also archives the topics inside.',
+          keys: outline.phone ? undefined : selection.mac ? '⌘⌫' : 'Ctrl+Backspace',
+          act: () => sameFolder() && this.archiveRail(row, false) },
       ], 'This folder', { focusKey });
       return;
     }
@@ -347,11 +463,13 @@ export class OutlineMenus {
       const alias = topicId ? this.aliasAction(row, outcome, current) : null;
       if (alias) items.push(alias);
       items.push(...(hotkeys?.menuItems(row, current) ?? []));
-      return items;
+      return pageId ? items : this.linkItems(row, items, current);
     };
+    let pageTitle;
     const show = (items, status = null) => {
       const render = pageId && this.show === openMessageMenu ? openNotebookMenu : this.show;
-      const menu = render({ anchor: row, at, items, label, sheet: true, doc: outline.doc, win: outline.doc.defaultView,
+      const menu = render({ anchor: row, at, items, label, sheet: true,
+        ...(row.openResource && { heading: pageTitle || row.title, markExpanded: false }), doc: outline.doc, win: outline.doc.defaultView,
         scrollContainer: at ? row.closest?.('.rail') : null, status });
       hotkeys?.decorateMenu(menu, items, at);
       return menu;
@@ -372,7 +490,7 @@ export class OutlineMenus {
           // Hold every action's place from the first paint. The fresh topic
           // decides which actions can run and supplies their field fences.
           const actions = withRailActions(topicItems(cached, true)).map(item =>
-            ({ ...item, awaiting: item.key !== 'settings' && item.key !== 'copy' }));
+            ({ ...item, awaiting: !['open-link-tab', 'settings', 'copy'].includes(item.key) }));
           this.menu = provisional = show(actions, 'Checking…');
           if (provisional) this.pending = null;
         }
@@ -388,7 +506,10 @@ export class OutlineMenus {
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.source_ref?.kind !== 'memory' || answer.source_ref.id !== pageId ||
             !['topic','workspace'].includes(scope.kind) || answer.owner_scope?.kind !== scope.kind || answer.owner_scope.id !== scope.id) throw Error('The Notebook page could not be confirmed.');
+        pageTitle = answer.title;
         items = handles.notebookMenu(answer, row, (key, label) => current() && this.perform(handles, () => handles.notebookMenuAction(answer, key, label, row, this.commands, words => this.notice(words))));
+        if (row.openResource) items.unshift({ key: 'open', label: 'Open in window', glyph: 'openpage',
+          act: () => current() && row.openResource() });
       } else {
         if (target?.kind !== 'topic' || target.message !== row.dataset.dossierId) return;
         const answer = await handles.view('topic_messages', { topic_id: target.id, message_ids: [target.message] }, 'foreground');
@@ -399,7 +520,7 @@ export class OutlineMenus {
         items = handles.dossierMenu(item, row, (key, label) => this.perform(handles, () => this.dossierAction(item, key, label, row, handles)), words => this.notice(words));
       }
       if (!current()) return;
-      withRailActions(items);
+      items = withRailActions(items);
       if (provisional) provisional.settle(items);
       else if (items.length) this.menu = show(items);
     } catch (error) {
@@ -417,12 +538,21 @@ export class OutlineMenus {
   }
   async topicAction(topic, key, handles, opener) {
     if (this.outline.handles !== handles || handles.readable?.() === false) throw Error('The page changed. Open the menu again.');
+    if (key === 'archive' && !topic.archived && this.outline.folderSelection &&
+        opener?.matches('a.nav-item[data-topic-id]') && this.outline.list.contains(opener)) {
+      const batch = this.archiveRail(opener, false);
+      if (batch) return batch;
+    }
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'topic', id: topic.id }), this.outline.doc.defaultView.location.href).href;
       await this.copyLink(link, handles, false);
       return;
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1, opener);
+    if (key === 'rename' && !this.outline.phone && opener?.matches('a.nav-item[data-topic-id]')) {
+      const outcome = this.outline.outcomes.get(opener.closest('.ol-outcome')?.dataset.workspaceId);
+      if (outcome && this.outline.topicRename.allows(outcome, topic)) return this.outline.topicRename.start(outcome, topic, opener);
+    }
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
         await handles.topicMenuAction(topic, key, opener) !== false) return;
     if (this.outline.handles !== handles || handles.readable?.() === false) return;
@@ -507,6 +637,9 @@ export class OutlineMenus {
     if (this.outline.handles !== handles || handles.readable?.() === false) { this.notice('The page changed. Open the menu again.'); return; }
     try {
       if (await act() === false && this.outline.handles === handles) this.notice('The action was not performed because the destination did not open.');
-    } catch (error) { if (this.outline.handles === handles && !reportScriptFault(error)) this.notice(`The action could not be performed: ${error.message}`); }
+    } catch (error) {
+      if (this.outline.handles === handles && !error.checking && !reportScriptFault(error))
+        this.notice(`The action could not be performed: ${error.message}`);
+    }
   }
 }

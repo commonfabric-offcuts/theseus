@@ -32,8 +32,8 @@ class FolderCountsCase(ReaderCase):
         return self.committed(self.command("message.post", {
             "body": "Can you check this?", "addressees": ["owner"], "intent": "ask",
             "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                "actor_id": "owner", "text": "Can you check this?", "options": [], "default": None,
-                "reason": "Synthetic factual question without choices",
+                "actor_id": "owner", "text": "Can you check this?", "options": ["Proceed", "Wait"], "default": "Wait",
+                "reason": None,
             }]},
         }, {"topic_id": topic}, actor="agent-a"))["message_id"]
 
@@ -57,18 +57,18 @@ class FolderCountsCase(ReaderCase):
         self.assertEqual(unread.call_count, 1)
         self.assertEqual(waits.call_count, 1)
         self.assertEqual(rolled["items"], ordinary["items"])
-        one = {"unread": 1, "addressed": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
         self.assertEqual(rolled["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), one))
 
         self.update("t2", state="active")
-        two = {"unread": 2, "addressed": 2, "wait_counts": {"questions": 2, "to_accept": 0}}
+        two = {"unread": 2, "addressed": 2, "needs_you": 2, "wait_counts": {"questions": 2, "to_accept": 0}}
         self.assertEqual(self.counts()["folder_counts"]["w1"], {parent: two, home: one, sibling: two, other: one})
         self.update("t2", archived=True)
         self.assertEqual(self.counts()["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), one))
 
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
         self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))
-        wait = {"unread": 0, "addressed": 0, "wait_counts": {"questions": 1, "to_accept": 0}}
+        wait = {"unread": 0, "addressed": 0, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
         self.assertEqual(self.counts()["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), wait))
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
         self.assertEqual(self.counts()["folder_counts"]["w1"], {})
@@ -83,7 +83,7 @@ class FolderCountsCase(ReaderCase):
         self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))
         agent_before = self.counts(actor="agent-a")["folder_counts"]["w1"]
         self.committed(self.command("message.mark", {"marked": True}, {"message_id": marked}, {"mark_revision": 0}))
-        one = {"unread": 1, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0}}
         self.assertEqual(self.counts()["folder_counts"]["w1"], {parent: one, home: one})
         self.assertEqual(self.counts(actor="agent-a")["folder_counts"]["w1"], agent_before)
         self.committed(self.command("folder.rename", {"name": "Renamed"}, {"workspace_id": "w1", "folder_id": home},
@@ -102,8 +102,9 @@ class FolderCountsCase(ReaderCase):
     def test_preview_acceptance_counts_without_a_question(self):
         home = self.folder("Home", topic_ids=["t1"])["id"]
         self.preview("Isolated draft", "Preview for review")
-        waits = self.counts()["folder_counts"]["w1"][home]["wait_counts"]
-        self.assertEqual(waits, {"questions": 0, "to_accept": 1})
+        folder = self.counts()["folder_counts"]["w1"][home]
+        self.assertEqual(folder["wait_counts"], {"questions": 0, "to_accept": 1})
+        self.assertEqual(folder["needs_you"], 2, "the preview Tell is not an Ask")
 
     def test_moving_a_folder_preserves_topic_totals_and_rolls_counts_up_the_new_tree(self):
         old = self.folder("Old ancestor")["id"]
@@ -115,7 +116,7 @@ class FolderCountsCase(ReaderCase):
                                             {"workspace_id": "w1", "folder_id": home}, {"folder_revision": 1}))
         after = self.counts()
         self.assertEqual(after["items"], before["items"])
-        one = {"unread": 1, "addressed": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
         self.assertEqual(after["folder_counts"]["w1"], dict.fromkeys((new, home), one))
         self.committed(self.command("folder.move_undo", {}, {
             "workspace_id": "w1", "operation_id": moved["undo"]["operation_id"],
@@ -149,7 +150,7 @@ class FolderCountsCase(ReaderCase):
         for workspace in ("w2", "w3"):
             self.committed(self.command("workspace.create", {"id": workspace, "title": workspace}))
         requested = ["w3", "w1", "w2"]
-        one = {"unread": 1, "addressed": 1, "wait_counts": {"questions": 0, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 0, "to_accept": 0}}
         large = {f"f-{index:032x}": one for index in range(LIMITS["folder_tree_rows"])}
         with mock.patch.object(self.store, "_folder_counts", return_value=large) as read:
             rolled = self.counts(workspaces=requested)

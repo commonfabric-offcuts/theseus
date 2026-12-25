@@ -8,6 +8,7 @@ import { WikiKeeper } from './wiki-keeper.mjs';
 import { WikiPicture, findWikiPictureRow, markWikiPictureDestination } from './wiki-picture.mjs';
 import { WikiCommentDeadline } from './wiki-comment-deadline.mjs';
 import { WikiPageFooter } from './wiki-page-footer.mjs';
+import { WikiPageAttachments } from './wiki-page-attachments.mjs';
 import { WikiPageDocuments } from './wiki-page-documents.mjs';
 import { photosSection, WikiPagePhotos } from './wiki-page-photos.mjs';
 import { wikiInitials } from './wiki-page-name.mjs';
@@ -217,7 +218,8 @@ export class WikiPageFrame {
           await frame?.newPage();
           return frame?.newPageSheet?.dialog.open;
         },
-        closed: () => { this.newPageSheet = null; },
+        current: () => this.active() && this.newPageSheet === sheet,
+        closed: () => { if (this.newPageSheet === sheet) this.newPageSheet = null; },
         made: (page, operation) => this.pageMade(page, operation, wikiReceipt),
       });
       this.newPageSheet = sheet;
@@ -608,6 +610,7 @@ export class WikiPageFrame {
     this.pagePicture = null;
     this.pagePhotos?.dispose();
     this.pagePhotos = null;
+    this.attachments = null;
     this.offerHost = null;
     this.offerDismissed = false;
     this.offerOpening = null;
@@ -669,17 +672,17 @@ export class WikiPageFrame {
     this.setProposedCount(this.proposedCount);
   }
 
-  async openProposed({ tonight = false, focus = null } = {}) {
+  async openProposed({ tonight, focus = null } = {}) {
     this.search.cancelOpen();
     if (this.proposalOpening) {
-      if (tonight) this.proposalQueue?.filter(true);
+      if (tonight != null) this.proposalQueue?.filter(tonight);
       return;
     }
     if (!this.proposals) return;
     const page = this.pageAbort;
     if (this.discussions && !await this.discussions.fold(false)) return;
     if (!this.active() || this.pageAbort !== page || this.proposalOpening) return;
-    const showSetAside = !tonight && !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
+    const showSetAside = tonight == null && !this.proposedCount && !this.hasSuggestions && this.hasSetAside;
     this.closePhoneContents();
     this.closePage();
     const opening = this.proposalOpening = {};
@@ -694,7 +697,7 @@ export class WikiPageFrame {
       const { WikiProposed } = await import('./wiki-proposed.mjs');
       if (!current()) return;
       this.proposalQueue = new WikiProposed({
-        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside,
+        ...this.proposals, host: this.pageBody, wikiId: this.wiki.id, current, showSetAside, tonight,
         topicId: this.wiki.topic_id, pendingKey: this.proposalKey, suggestionKey: this.suggestionKey,
         read: this.read, wikiCurrent: () => this.active(), focus,
         hasSuggestions: this.hasSuggestions, keeperName: this.wiki.keeper_name, wikiName: this.wiki.name,
@@ -981,6 +984,7 @@ export class WikiPageFrame {
         current, fallback: () => this.pageBody.querySelector('h2'),
         refresh: () => this.refresh(), visit: target => this.visitPicture(target),
       });
+      if (this.writing) this.attachments = new WikiPageAttachments(this, current, controller.signal);
       this.pagePhotos = new WikiPagePhotos(this, current, controller.signal);
       this.paintPage();
       this.pageOpening = null;
@@ -1323,6 +1327,9 @@ export class WikiPageFrame {
     if (changed && this.discussions?.canLeave() === false) return;
     const showedAbout = this.showsLineOnlyAbout();
     this.fieldMode = fields;
+    this.attachments?.sync();
+    this.documents.sync();
+    if (changed && this.page.can_attach) void this.pagePhotos.read();
     this.readMode.setAttribute('aria-pressed', String(!fields));
     this.fieldsMode.setAttribute('aria-pressed', String(fields));
     this.sectionList.toggleAttribute('data-fields', fields);
@@ -1391,11 +1398,12 @@ export class WikiPageFrame {
     return { ...first, items, next_cursor: cursor };
   }
 
-  async loadConfiguredSection({ page, section, list, cursor, depth, read, backgroundRead, current, status, timing }) {
+  async loadConfiguredSection({ page, scope, list, cursor, depth, read, backgroundRead, current, status, timing }) {
+    const { section } = scope;
     const now = new Date();
     const today = (cursor ? this.sectionView?.timelineDay : null) ??
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    const args = { wiki_id: this.wiki.id, page_id: page.id, section, timeline_day_ms: today };
+    const args = { ...scope, timeline_day_ms: today };
     const readPage = async (next, limit) => {
       const response = await this.readSectionView(read, { ...args, ...(next ? { cursor: next } : {}),
         ...(limit ? { limit } : {}) }, current);
@@ -1491,7 +1499,9 @@ export class WikiPageFrame {
     if (this.commentDeadline && !await this.canPaintWikiList(this.commentDeadline.root, current)) return true;
     status.remove();
     view.page = this.page;
-    await view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    const sectionFacts = view.update(answer, Boolean(cursor), current, backgroundRead, today);
+    if (!cursor) void this.commentDeadline?.load(scope, sectionFacts);
+    await sectionFacts;
     if (current()) {
       if (cursor) this.sectionRowPages += 1;
       this.restoreFactOpener(list, opener);
@@ -1551,7 +1561,7 @@ export class WikiPageFrame {
   }
 
   factWords(fact, className, makeControl, end = false) {
-    const button = makeControl ? makeControl() : this.card.factButton(fact);
+    const button = makeControl ? makeControl() : this.card.factOpener(fact);
     button.classList.add(className);
     return wikiFactNames(this, fact, button, { className, end, prose: Boolean(makeControl) });
   }
@@ -1684,10 +1694,9 @@ export class WikiPageFrame {
       }
       if (!fieldMode && (!cursor || this.sectionView) &&
           await this.loadConfiguredSection({
-            page, section, list, cursor, depth, read: readSection, backgroundRead: read, current: canPaint, status, timing,
+            page, scope: deadlineScope, list, cursor, depth, read: readSection, backgroundRead: read, current: canPaint, status, timing,
           })) {
         if (canPaint()) {
-          if (!cursor) void this.commentDeadline?.load(deadlineScope);
           if (placed) placed.hidden = false;
           if (refresh && this.card.cardSnapshot) await this.card.rereadCard(read);
         }

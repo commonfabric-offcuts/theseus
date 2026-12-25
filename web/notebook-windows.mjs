@@ -41,7 +41,7 @@ export function notebookDraftKey(event, create, title = false) {
   if (!finish) return false;
   event.preventDefault();
   event.stopPropagation();
-  if (!event.repeat) void create(title);
+  if (!event.repeat) void create();
   return true;
 }
 
@@ -198,7 +198,7 @@ class NotebookWindow {
       host.setAttribute('aria-label', 'Notebook page');
       page = owner.make(this.id, host, {
         title: node(owner.doc, 'span', ''), eyebrow: node(owner.doc, 'span', ''), description: node(owner.doc, 'span', ''),
-      }, options.mode ?? 'cards', () => owner.close(this, { deleted: true }));
+      }, options.mode, () => owner.close(this, { deleted: true }));
       page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
       page.changes.hidden = true;
     }
@@ -250,7 +250,7 @@ class NotebookWindow {
         replacedFocus && !focusFrom.isConnected && active === owner.doc.body;
       if ((!options.saved || options.point || options.bottomRight) && !frame.state.folded && focusHere) {
         if (loaded && options.write === 'first' && !page.readOnly) page.focusAfterRename();
-        else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
+        else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.focusAfterRename();
         else this.focus();
       }
       if (loaded) owner.saw(this);
@@ -289,6 +289,7 @@ class NotebookWindow {
     page.starReadDeferred = () => this.frame.state.folded || this.frame.panel.hidden || !owner.desktop.matches;
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
     page.surfaceChanged = () => this.paint();
+    page.viewChanged = () => owner.changed();
     page.presentStatus = (...args) => this.status(page, ...args);
     frame.more.replaceWith(page.more);
     frame.more = page.more;
@@ -351,7 +352,7 @@ class NotebookWindow {
     const editing = () => { this.discardPrompt(false); remember(); };
     this.titleInput.addEventListener('input', editing);
     this.cardInput.addEventListener('input', editing);
-    const create = focusCard => this.createPage(focusCard);
+    const create = () => this.createPage();
     this.titleInput.addEventListener('keydown', event => notebookDraftKey(event, create, true));
     this.cardInput.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -359,7 +360,7 @@ class NotebookWindow {
     });
     if (this.touch) {
       const done = node(doc, 'button', 'notebook-draft-done', 'Done');
-      done.onclick = () => this.createPage(false);
+      done.onclick = create;
       this.frame.footer.prepend(done);
     }
     this.cardInput.focus();
@@ -373,7 +374,7 @@ class NotebookWindow {
       attachments, images, pending: starter.pending, dockedDraft: this.dockedDraft });
   }
 
-  async createPage(focusCard) {
+  async createPage() {
     if (!this.current() || this.busy) return;
     const words = this.cardInput.value;
     const content = notebookWriting(words, 'note-card', this.images);
@@ -394,7 +395,7 @@ class NotebookWindow {
       this.id = id;
       this.owner.keepDraft(null);
       try { await this.accepted?.(); }
-      finally { await this.owner.made(this, { focusCard }); }
+      finally { await this.owner.made(this); }
     } catch (error) {
       if (this.current()) {
         if (this.page) this.page.say(error.message, 'attention');
@@ -503,12 +504,18 @@ export class NotebookWindows {
     if (!this.canOpen(id)) return false;
     const existing = this.windows.get(id);
     if (existing) {
+      const cited = options.passage && !options.card;
       if (options.point) {
         Object.assign(existing.frame.state, { x: options.point.x - 8, y: options.point.y - 8, folded: false });
+        existing.frame.place();
+      } else if ((options.bottomRight || cited) && existing.frame.state.folded) {
+        existing.frame.state.folded = false;
         existing.frame.place();
       }
       if (!options.saved) existing.focus();
       await existing.loading;
+      // Unfolding starts a refresh. Let it finish rendering before locating the citation.
+      if (cited && existing.refreshing) await existing.refreshing;
       if (!existing.current()) return false;
       if (options.mode) existing.page.switchView(options.mode);
       if (options.card) existing.page.pickCardId(options.card);
@@ -549,7 +556,7 @@ export class NotebookWindows {
     return entry;
   }
 
-  async made(entry, { focusCard }) {
+  async made(entry) {
     const { id, opener } = entry;
     this.created(id, entry.scope);
     this.draft = null;
@@ -557,7 +564,7 @@ export class NotebookWindows {
       entry.dialog?.remove();
       entry.frame.panel.remove();
       entry.closed = true;
-      return this.openCreated({ id, write: focusCard ? 'first' : null }, opener);
+      return this.openCreated({ id, write: 'first' }, opener);
     }
     entry.frame.body.replaceChildren();
     entry.frame.footer.replaceChildren(entry.link);
@@ -565,7 +572,7 @@ export class NotebookWindows {
     if (!this.externalStarChanges() && this.actorStars.enabled && !this.actorStars.cursor) {
       void this.actorStars.baseline().catch(() => {});
     }
-    entry.loading = entry.load({ write: focusCard ? 'first' : null });
+    entry.loading = entry.load({ write: 'first' });
     this.changed();
     return entry.loading;
   }
@@ -813,7 +820,7 @@ export class NotebookWindows {
         for (const { id, state, mode, acrossTopics } of [...shared, ...local]) {
           if (seen.has(id) || this.sheetOwns(id)) continue;
           seen.add(id);
-          jobs.push(this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards', acrossTopics }));
+          jobs.push(this.open(id, { saved: state, mode: mode === 'text' || mode === 'cards' ? mode : undefined, acrossTopics }));
         }
       } finally { this.restoring = false; }
       // Visible windows can close while another page is still loading.

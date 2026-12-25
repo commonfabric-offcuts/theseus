@@ -21,24 +21,33 @@ function swipe({ notices = false } = {}) {
   });
   let band;
   const section = Object.assign(new EventTarget(), {
-    ownerDocument: doc, dataset: {}, style: { setProperty() {}, removeProperty() {} },
+    ownerDocument: doc, dataset: {}, style: {
+      setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; },
+    },
     getBoundingClientRect: () => ({ top: 40, bottom: 500, left: 300 }),
     before(node) { band = node; node.isConnected = true; },
   });
   const prepare = desktop => () => oneDossierSwipe(section, {
-    desktop, prepareTrash: notices ? null : () => () => true, current: () => true, capture: () => 'departure',
+    desktop, prepareTrash: notices ? null : () => () => true, current: () => true,
+    capture: node => ({ swipe: node, shift: node.style['--one-dossier-swipe-x'] }),
     putAway: ({ archived, trash, departure }) => {
-      assert.equal(departure, archived || trash ? null : 'departure');
+      assert.equal(departure.swipe, section);
+      assert.equal(departure.shift, section.style['--one-dossier-swipe-x']);
+      if (band?.isConnected) assert.equal(departure.shift, band.style.width);
       actions.push(trash ? 'Trash' : archived ? 'Archive' : 'Dock');
     },
   });
   touchSwipe(section, prepare(false));
+  let stamp = 0;
   const wheel = (deltaX, metaKey, shiftKey) => wheelSwipe(section, {
-    target: section, timeStamp: performance.now(), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
+    target: section, timeStamp: (stamp += 16), deltaX, deltaY: 0, metaKey, shiftKey, preventDefault() {},
   }, prepare(true), x => x < 0, { release: true, strictVertical: true, allowMeta: true, commitAtThreshold: true });
   const touch = (type, x, metaKey = false, shiftKey = false) => {
     const points = [{ identifier: 1, clientX: x, clientY: 40 }];
-    section.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+    stamp += type === 'touchstart' ? 400 : 16;
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'timeStamp', { value: stamp });
+    section.dispatchEvent(Object.assign(event, {
       touches: type === 'touchend' ? [] : points, changedTouches: points, metaKey, shiftKey,
     }));
   };
@@ -49,10 +58,52 @@ test('1281 the exact swipe chord at commit chooses Dock, Archive or Trash only o
   for (const [meta, shift, action] of [[false, false, 'Dock'], [false, true, 'Dock'],
     [true, false, 'Archive'], [true, true, 'Trash']]) {
     const f = swipe();
-    f.wheel(-81, meta, shift);
+    f.wheel(-40, meta, shift);
+    assert.equal(f.label(), action === 'Dock' ? 'Close' : action);
+    f.wheel(-41, meta, shift);
     f.wheel(-90, !meta, !shift);
     assert.deepEqual(f.actions, [action]);
   }
+});
+
+test('1383 an Option wheel swipe in Single Dossier folds through the third message with one Undo', async () => {
+  const doc = Object.assign(new EventTarget(), {
+    documentElement: { dataset: { foldOnSwipe: 'on' } }, getSelection: () => null,
+  });
+  const section = { isConnected: true, contains: node => node === target };
+  const target = { closest: () => null };
+  const items = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+  const messages = new Map(items.map(item => [item.id, item]));
+  const stack = { head: items[0], replies: items.slice(1) };
+  const view = { enabled: true, root: 'a', section: () => section };
+  const folded = new Set(), commands = [];
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    doc, list: { ownerDocument: doc }, singleDossierWorkflow: { view, sameSelection: () => () => true },
+    gestureTarget: () => ({ found: { stack, section }, item: items[2], whole: false }),
+    messages: () => messages, actsOf: id => ({ folded: folded.has(id) }),
+    undos: [], settled() {}, say() {}, cardAct() {},
+    async act(kind, item, args, also, { committed }) {
+      commands.push([kind, item.id]);
+      for (const [id] of also) folded.add(id);
+      const result = { folds: also.map(([message_id]) => ({ message_id })) };
+      await Promise.resolve();
+      committed(result);
+      return result;
+    },
+    setFold(item, on) { if (on) folded.add(item.id); else folded.delete(item.id); },
+  });
+  Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
+  const wheel = (timeStamp, altKey) => feed.wheeled({
+    target, timeStamp, deltaX: -92, deltaY: 0, altKey, preventDefault() {},
+  });
+  wheel(10, true);
+  assert.deepEqual([...folded], ['a', 'b', 'c']);
+  assert.deepEqual(commands, [['message.fold_through', 'c']]);
+  assert.equal(feed.undo(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(folded.size, 0);
+  wheel(510, false);
+  assert.deepEqual([...folded], ['c']);
 });
 
 test('1281 holding or releasing Shift before the threshold updates the preview and commit', () => {
@@ -102,7 +153,11 @@ test('1281 a queued Trash waits for confirmation and uses neither clear nor arch
     });
     const first = flow.putAway();
     assert.equal(view.root, 'b');
-    await flow.putAway({ trash: () => { trashed.push(view.root); return accepted; } });
+    await flow.putAway({ trash: async center => {
+      trashed.push(view.root);
+      if (accepted) await center.commit({ trashed: true, trash_revision: 1 });
+      return accepted;
+    } });
     assert.deepEqual(trashed, []);
     saving.resolve(1);
     await first;

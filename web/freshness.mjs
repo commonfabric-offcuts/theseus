@@ -1,5 +1,6 @@
 // Scoped read state only. This module owns no editor, operation or delivery.
 import { attemptOf, busyCode, isReadCancellation, unreached } from './api.mjs';
+import { LiveReads } from './read-notices.mjs';
 const copy = structuredClone;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = x => Number.isSafeInteger(x) && x >= 0;
@@ -78,8 +79,8 @@ export function scopedChangesPage(answer, bootstrap, scope, input = null) {
   for (const item of answer.items) {
     if (!integer(item.seq) || item.seq <= previous || item.seq > upper || !integer(item.version) || item.version < 1 ||
         typeof item.resource_id !== 'string' || !item.resource_id || typeof item.resource_kind !== 'string' || !item.resource_kind ||
-        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link', 'topic_knowledge', 'topic_knowledge_uses'].includes(item.resource_kind) ||
-          ['topic', 'topic_knowledge', 'topic_knowledge_uses'].includes(item.resource_kind) && item.resource_id !== scope.id) ||
+        scope.kind === 'topic' && (!['topic', 'memory', 'workspace', 'workspace_link', 'topic_knowledge', 'topic_knowledge_uses', 'topic_pulse', 'topic_pulse_refresh', 'topic_pulse_cadence'].includes(item.resource_kind) ||
+          ['topic', 'topic_knowledge', 'topic_knowledge_uses', 'topic_pulse', 'topic_pulse_refresh', 'topic_pulse_cadence'].includes(item.resource_kind) && item.resource_id !== scope.id) ||
         scope.kind === 'workspace' && item.resource_kind === 'workspace' && item.resource_id !== scope.id) throw diagnostic('The change key is malformed or outside this topic.');
     previous = item.seq;
   }
@@ -147,13 +148,28 @@ export class Freshness {
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
     this.announcedContent = 0; this.classifyingContent = 0; this.classifiedContent = 0;
     this.dirty = new Map(); this.serial = 0; this.epoch = 0; this.visible = true;
+    this.reads = new Map();
     this.enabled = supportsAdmission(bootstrap) && Boolean(checkpoint);
     this.disposed = false; this.stopped = false; this.requested = false; this.running = null; this.timer = null; this.failures = 0;
     this.lagTimer = null; this.lagging = false;
   }
-  invalidate(key, version = 0, force = false) {
+  forget(key) {
     const old = this.dirty.get(key);
-    if (!old || force || version > old.version) this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+    this.reads.get(old)?.stop();
+    this.reads.delete(old);
+    this.dirty.delete(key);
+  }
+  invalidate(key, version = 0, force = false, actsVersion = key === 'acts' ? version : null) {
+    const old = this.dirty.get(key);
+    // Waiting carries the same actor version as the act that changed it.
+    // A mixed or forced refresh must still check every dependent list.
+    const combined = old?.actsVersion && old.actsVersion !== actsVersion;
+    if (!old || force || combined || version > old.version) {
+      this.reads.get(old)?.stop();
+      this.reads.delete(old);
+      this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial,
+        ...(!old && !force && actsVersion && { actsVersion }) });
+    }
   }
   // Live announces a commit before the scoped reads can say what changed.
   // A private move is announced to the actor, so both scopes must catch up.
@@ -201,7 +217,11 @@ export class Freshness {
     this.interrupt(); this.clearLag();
   }
   // A foreground read can supersede a pass without making the page current.
-  interrupt() { ++this.epoch; }
+  interrupt() {
+    ++this.epoch;
+    for (const reads of this.reads.values()) reads.stop();
+    this.reads.clear();
+  }
   dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); this.clearLag(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
   current(epoch) { return !this.disposed && !this.stopped && epoch === this.epoch && this.bindingMatches(); }
@@ -242,13 +262,15 @@ export class Freshness {
           this.invalidate('actors', item.version);
         if (item.resource_kind === 'dossier_move' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('dossier_move', item.version);
         // Archive and Trash change which of this reader's asks can be reached from the topic bar.
-        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic');
+        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic', 0, false, item.version);
         if (item.resource_kind === 'whisper' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('whisper:' + item.version, item.version);
         if (item.resource_kind === 'topic_links' && item.resource_id === this.topicId) this.invalidate('topic_links', item.seq);
         // A thumbs-up or go-ahead answer on a message (docs/thumbs.md): its key names the message.
         if (item.resource_kind === 'reaction' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('reaction:' + item.resource_id, item.version);
         // A star, a stack's name, a join or a place in this topic (docs/reply-stacks.md): the topic's acts are read again.
         if (item.resource_kind === 'source_cover' && item.resource_id === this.topicId) this.invalidate('acts', 0, true);
+        // A picture can become unavailable or come back without a cover write.
+        if (item.resource_kind === 'file_carriers' && item.resource_id === this.topicId) this.invalidate('acts', 0, true);
         if (item.resource_kind === 'acts' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('acts', item.version);
         // A message edited, by the person here or on another device (docs/message-edit.md): its key names the
         // message and the revision; a message this page has not loaded is read with its page.
@@ -318,6 +340,22 @@ export class Freshness {
     // Initial attempt plus two automatic retries precede a visible delay.
     if (failure.kind === 'defer' || failure.kind === 'retry' && this.failures >= 3) this.status(failure);
   }
+  async refreshResource(key, captured, read, current) {
+    if (!this.api?.readNotices) return this.refresh(key, captured.version, read, current, captured.actsVersion);
+    let reads = this.reads.get(captured);
+    if (!reads) {
+      reads = new LiveReads(this.api.readNotices, read, () => current() && this.dirty.get(key) === captured);
+      this.reads.set(captured, reads);
+    }
+    try {
+      return await reads.run(view => this.refresh(key, captured.version, view, () => reads.active(), captured.actsVersion));
+    } finally {
+      if (!reads.waiting.size || this.dirty.get(key) !== captured || !current()) {
+        reads.stop();
+        this.reads.delete(captured);
+      }
+    }
+  }
   async drain() {
     const epoch = this.epoch;
     const read = (name, args) => this.readAt(epoch, name, args);
@@ -360,8 +398,9 @@ export class Freshness {
         if (entry) {
           const [key, captured] = entry;
           let complete;
-          try { complete = await this.refresh(key, captured.version, read, current); }
+          try { complete = await this.refreshResource(key, captured, read, current); }
           catch (error) {
+            if (current() && this.dirty.get(key) !== captured) continue;
             if (!current() || readFailure(error).kind !== 'retry') throw error;
             failed.set(key, error); continue;
           }
@@ -415,10 +454,10 @@ export class Freshness {
       } else if (failure.kind === 'forbidden') {
         await this.stopDenied(failure, read, current);
       } else if (['retry', 'defer', 'superseded'].includes(failure.kind)) {
-        this.retryLater(failure);
+        this.retryLater(this.reads.size ? { ...failure, message: '' } : failure);
       } else { this.stopped = true; this.clearTimer(); this.status(failure); }
     } finally {
-      if (this.stopped) this.clearLag();
+      if (this.stopped) { this.interrupt(); this.clearLag(); }
       // A command/recovery probe may have learned the new authority first.
       // Epoch cancellation stays quiet; an actual changed binding does not.
       if (!this.disposed && !this.stopped && !this.bindingMatches()) {

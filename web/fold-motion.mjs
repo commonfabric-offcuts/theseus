@@ -6,6 +6,24 @@
 // Where the page lays a node out, or null for one it does not draw (or a page that does not lay out: no motion there).
 const box = node => node?.isConnected && typeof node.getClientRects === 'function' && node.getClientRects().length ? node.getBoundingClientRect() : null;
 const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
+export const unfoldMotion = { duration: UNFOLD, easing: EASE };
+// The Knowledge bench and the topic roster both keep their tiles in view
+// while the groups they belong to reflow.
+export function glideShelf(grid, from, to, previous, tiles) {
+  const moves = [];
+  for (const line of tiles) {
+    const old = previous.get(line);
+    if (!old) continue;
+    const rect = line.getBoundingClientRect();
+    const dx = old.left - rect.left, dy = old.top - rect.top;
+    if (dx || dy) moves.push(line.animate([{ transform: `translate(${dx}px,${dy}px)` },
+      { transform: 'none' }], unfoldMotion));
+  }
+  if (from.height !== to.height) moves.push(grid.animate([{ height: `${from.height}px` },
+    { height: `${to.height}px` }], unfoldMotion));
+  return moves;
+}
+
 const foldTranslations = new WeakSet();
 
 // A second fold takes over the visible position of its entry. Under the
@@ -57,7 +75,13 @@ const under = (entry, view) => {
 export function foldInMotion(doc, entryOf, change, folding, { afterHold = false } = {}) {
   const view = doc.defaultView, entry = entryOf(), from = box(entry);
   if (!view || !from || typeof entry.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
-  const below = under(entry, view);
+  // A tall Wheelhouse can push the whole feed below the viewport. It must
+  // still slide back into view on close, along with any visible pins.
+  const below = entry.parentElement?.id === 'feed-wheelhouse'
+    ? ['topic-pins', 'messages'].flatMap(id => {
+      const node = doc.getElementById(id), rect = box(node);
+      return rect ? [[node, rect.top]] : [];
+    }) : under(entry, view);
   // Folding, a still copy of the message as it was closes up over its new row.
   const ghost = folding ? entry.cloneNode(true) : null;
   const result = change();
@@ -109,6 +133,10 @@ function animateFold(doc, after, from, below, ghost, folding) {
       const main = card.querySelector?.(':scope > .designed-card:not([hidden]), :scope > .message-preview');
       main?.animate?.([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
     } else {
+      if (after.parentElement?.id === 'feed-wheelhouse') {
+        after.animate([{ clipPath: 'inset(0 0 100% 0)', opacity: .25 }, { clipPath: 'inset(0)', opacity: 1 }], unfoldMotion);
+        return;
+      }
       after.animate([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
       // The words come in as it opens.
       card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
@@ -139,6 +167,20 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
   return result;
 }
 
+
+// Slide the in-flow part of the folder as a unit. Transforming the first
+// card would also move the tab it positions against the folder. The flex
+// column keeps this temporary margin inside the folder, below its header.
+export function closeCoverGap(entry, distance) {
+  const view = entry.ownerDocument.defaultView;
+  if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const row = entry.closest('.reply-stack')?.querySelector(':scope > .stack-record-toggle, :scope > [data-id]');
+  const first = box(row) ? row : entry;
+  if (typeof first.animate !== 'function') return;
+  const margin = parseFloat(view.getComputedStyle(first).marginTop) || 0;
+  foldTranslations.add(first.animate([{ marginTop: (margin + distance) + 'px' }, { marginTop: margin + 'px' }],
+    { duration: CLOSE_SLIDE, easing: CLOSE_EASE }));
+}
 
 export function fadeQuietReturn(node, view = node.ownerDocument?.defaultView, rect = box(node)) {
   if (!view || !rect || rect.bottom <= 0 || rect.top >= view.innerHeight ||

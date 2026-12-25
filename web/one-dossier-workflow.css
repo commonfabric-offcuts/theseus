@@ -7,10 +7,18 @@
   padding: 2rem 1rem;
   text-align: center;
 }
+.one-dossier-caught-up[data-all-caught-up] {
+  min-block-size: 0;
+  padding-block: 3rem 1.25rem;
+}
 .one-dossier-caught-up h2 { margin: 0; font-size: 1.35rem; font-weight: 650; letter-spacing: -.01em; }
 .one-dossier-caught-up p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.5; }
+.one-dossier-caught-up [data-dossier-arrival] + p { margin-block-start: .875rem; }
 .one-dossier-caught-up button {
-  max-inline-size: 28rem;
+  display: inline-flex;
+  align-items: baseline;
+  gap: .55rem;
+  max-inline-size: min(28rem, 100%);
   min-inline-size: 0;
   min-block-size: 44px;
   padding: .45rem .95rem;
@@ -21,15 +29,16 @@
   color: var(--ink);
   font: inherit;
   font-weight: 600;
+  text-align: start;
+  white-space: normal;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .one-dossier-caught-up button::before {
   content: '';
-  display: inline-block;
+  flex: none;
   inline-size: .5rem;
   block-size: .5rem;
-  margin-inline-end: .55rem;
   border-radius: 50%;
   background: var(--highlight);
 }
@@ -71,6 +80,11 @@
 #inline-composer[data-kind=dossier-reply] #inline-center-dossier-reply:not([hidden]) > div > .card-reply-composer {
   display: contents;
 }
+#new-message-sheet:not([open]) > #inline-composer[data-kind=dossier-reply]:has(#inline-center-dossier-reply textarea:focus) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  scroll-margin-block: .5rem;
+}
 /* The words in the field already say where it goes. Screen readers keep the line. */
 #inline-composer[data-kind=dossier-reply] .card-reply-composer > .reply-target {
   position: absolute;
@@ -93,7 +107,7 @@
   container: pencil-sheet / inline-size;
 }
 #new-message-sheet[open]:not(.notebook-mode) > #inline-composer[data-kind=dossier-reply] {
-  grid-template-columns: auto fit-content(16rem) minmax(0, 1fr) auto auto;
+  grid-template-columns: auto fit-content(16rem) var(--pencil-to-save, minmax(0, 1fr) auto) auto;
   grid-template-areas:
     "kinds who to status close"
     "review review review review review"
@@ -201,4 +215,24 @@
 }
 @media (pointer: coarse) {
   [data-center-put-away] { min-inline-size: 44px; min-block-size: 44px; }
+}
+
+.one-dossier-loading {
+  position: relative;
+  margin-block: calc(var(--stack-gap) + var(--stack-tab-h)) var(--stack-gap);
+  border-radius: 0 var(--stack-r) var(--stack-r) var(--stack-r);
+  background: var(--stack-folder);
+  box-shadow: var(--stack-lift);
+  color: var(--stack-folder-ink);
+  padding: 1.25rem;
+  min-block-size: 9rem;
+}
+.one-dossier-loading::before {
+  content: "";
+  position: absolute;
+  inset: auto auto 100% 0;
+  width: min(12rem, 60%);
+  height: var(--stack-tab-h);
+  border-radius: var(--stack-r-tab) var(--stack-r-tab) 0 0;
+  background: inherit;
 }

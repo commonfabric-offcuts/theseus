@@ -1,4 +1,4 @@
-import { refreshesContent } from './live.mjs';
+import { boardFavicon } from './waiting-favicon.mjs';
 
 // The Health link that heads every page (docs/health.md): quiet while Core
 // says nothing is red, and lit, in words and the alert colour, while Core says
@@ -46,8 +46,9 @@ export function standing({ best, known, floor, failed, feed }) {
 
 export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
-  constructor({ link, read, feed = () => null, observe = null, held = null }) {
-    Object.assign(this, { link, read, feed, observe, held });
+  constructor({ link, settings, read, feed = () => null, observe = null, held = null }) {
+    Object.assign(this, { link, settings, read, feed, observe, held });
+    this.favicon = boardFavicon(link.ownerDocument);
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
   }
@@ -77,10 +78,7 @@ export class HealthLight {
     // Behind the latest commit with nothing from the feed to say it: read it,
     // unless the read running began at that commit already.
     const behind = !this.best || this.best.seq < this.known;
-    //1135 shares this read on commits/reconnects, even when the feed already
-    // supplies the red keys. No second poller or parallel health read.
-    const shared = this.observe && event && refreshesContent(event);
-    if (this.feed() === 'live' && (behind || shared) && !(this.running && this.asking >= this.known)) return this.load();
+    if (this.feed() === 'live' && behind && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }
 
@@ -115,13 +113,23 @@ export class HealthLight {
 
   paint() {
     if (this.held?.()) return;
+    if (this.best) this.favicon?.attention(this.best.red.includes('host_attention'), this.best.seq);
     const said = standing(this.facts());
     const red = said === 'lit' || said === 'unread';
     if (this.link.classList.contains('red') !== red) this.link.classList.toggle('red', red);
+    if (this.settings && this.settings.classList.contains('red') !== red) this.settings.classList.toggle('red', red);
     const words = { checking: CHECKING_WORDS, unread: UNREAD_WORDS, lit: LIT_WORDS, quiet: 'Health' }[said];
-    if (this.link.textContent !== words) this.link.textContent = words;
+    // In Settings the name and its optional shortcut stay put. The dot
+    // carries the alert visually and the full status remains accessible.
+    const detail = this.link.querySelector?.('.health-detail');
+    const target = detail ?? this.link, text = detail ? words.slice('Health'.length) : words;
+    if (target.textContent !== text) target.textContent = text;
     const label = said === 'unread' ? 'Health: it could not be checked, so something may need attention'
       : said === 'lit' ? 'Health: something needs attention' : null;
+    if (this.settings && this.settings.getAttribute('aria-description') !== label) {
+      if (label) this.settings.setAttribute('aria-description', label);
+      else this.settings.removeAttribute('aria-description');
+    }
     if (this.link.getAttribute('aria-label') !== label) {
       if (label === null) this.link.removeAttribute('aria-label'); else this.link.setAttribute('aria-label', label);
     }

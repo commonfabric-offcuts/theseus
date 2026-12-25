@@ -11,6 +11,7 @@
 import { cardIn } from './fold.mjs';
 import { navigationStops, shownSelected, stopAt } from './reply-stacks.mjs';
 import { keyAction, writing, pageItself, readingMovement } from './pane-keys.mjs';
+import { hoveredPencil } from './topic-navigation.mjs';
 import { revealSelection } from './reveal.mjs';
 import { reach as reachOn } from './arrow-reach.mjs';
 import { messageWordsKey } from './message-controls.mjs';
@@ -45,7 +46,7 @@ export function feedStop(doc, { first = false } = {}) {
 
 // The buttons at the top of the feed, in rows top down, each row's in their
 // order, those shown: the topic's or the Conversation's header, with Topic
-// settings, New message and the rest drawn there; on a phone the line under it
+// settings and the rest drawn there; on a phone the line under it
 // saying what is new in the other outcomes (outline-rail.mjs), a row of its
 // own; then the row of view filters just over the messages ("Read it", Only
 // new). Agent coordination shares the Archived row within the feed (467).
@@ -181,10 +182,19 @@ function headerKey(action, rows, r, doc, navigate) {
 // ⌘Return, from anywhere outside writing, a new message in this page's place.
 // Nothing in writing or while a pop-up is open; the feed's ⌘ arrows stay its own.
 export function feedKey(event, doc, navigate = () => {}) {
-  const action = keyAction(event);
+  const hover = event.key === 'Enter' && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey &&
+    !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented && !writing(event.target);
+  const action = hover ? 'write-hovered' : keyAction(event);
   if (!action || doc.querySelector('dialog[open]:not(.notebook-docked)') || writing(doc.activeElement) ||
       doc.activeElement?.closest?.('input, textarea, select, [contenteditable]') ||
       event.target?.closest?.('input, textarea, select, [contenteditable]')) return false;
+  if (action === 'write-hovered') {
+    const compose = hoveredPencil(doc);
+    if (!compose) return false;
+    event.preventDefault();
+    if (!event.repeat) compose();
+    return true;
+  }
   // Focus can collapse a selection: retain the guard from before the move.
   const selecting = doc.getSelection?.()?.isCollapsed === false;
   const readingDestination = () => { if (!selecting) navigate(); };

@@ -22,7 +22,11 @@ function fixture(storage=new Map()) {
   return {doc,host,paint,storage};
 }
 const sections=sheet=>sheet.querySelector('.cover-stands')?.querySelectorAll('.cover-section') ?? [];
-const toggle=(section,open)=>{section.open=open;section.listeners.toggle({target:section});};
+const deep = sheet => sheet.querySelector('.cover-deep-body');
+function toggle(sheet, open) {
+  if (deep(sheet).hidden === open) sheet.querySelector('.cover-deep-toggle').onclick({ stopPropagation() {} });
+  assert.equal(deep(sheet).hidden, !open);
+}
 const tree=n=>({tag:n.tagName,cl:n.className,text:n.textContent,href:n.href??null,children:n.children.map(x=>typeof x==='string'?x:tree(x))});
 const unwrap=n=>n.classList?.contains('cover-section') ? [n.children[0].children[0],...n.children[1].children.flatMap(unwrap)] : [n];
 
@@ -60,7 +64,7 @@ test('the outcome owner can use a cover as an example without double-submitting'
 
 test('1006 all sections open; nested levels end at the next same/higher heading without lost words or source positions',()=>{
   const {paint,doc}=fixture(),sheet=paint(),words=sheet.querySelector('.cover-stands'),all=sections(sheet);
-  assert.equal(all.length,4);assert.ok(all.every(n=>n.open));
+  assert.equal(all.length,4);assert.ok(all.every(n=>n.tagName==='DETAILS' && n.open));
   assert.equal(all[0].querySelectorAll('.cover-section').length,2);
   assert.equal(all[2].querySelectorAll('.cover-section').length,0);
   assert.equal(all[3].querySelectorAll('.cover-section').length,0);
@@ -70,36 +74,38 @@ test('1006 all sections open; nested levels end at the next same/higher heading 
   assert.deepEqual(drawn.map(n=>sourcePosition(n,0)),reference.map(n=>sourcePosition(n,0)));
   assert.equal(words.querySelector('a').href,'https://example.test/result');
 });
-test('1006 same viewer/message shares live folds and repaint, while another viewer/message starts open',()=>{
+test('1454 the same viewer and dossier share a live switch while another viewer or dossier starts closed',()=>{
   const {paint,storage}=fixture(),card=paint(),reader=paint();
-  toggle(sections(card)[2],false);
-  assert.equal(sections(reader)[2].open,false);
-  assert.equal(sections(paint(raw,context,{revision:2}))[2].open,false);
-  assert.equal(sections(paint(raw,{...context,viewer:'someone-else'}))[2].open,true);
-  assert.equal(sections(paint(raw,{...context,rootId:'other'},{root_id:'other'}))[2].open,true);
-  assert.equal(sections(paint(raw.replace('## Next','## Renamed')))[2].open,true);
-  const fresh=fixture(storage);assert.equal(sections(fresh.paint())[2].open,false);
-  toggle(sections(card)[2],true);assert.equal(sections(reader)[2].open,true);
+  toggle(card,true);
+  assert.equal(deep(reader).hidden,false);
+  assert.equal(deep(paint(raw,context,{revision:2})).hidden,false);
+  assert.equal(deep(paint(raw,{...context,viewer:'someone-else'})).hidden,true);
+  assert.equal(deep(paint(raw,{...context,rootId:'other'},{root_id:'other'})).hidden,true);
+  assert.equal(deep(paint(raw.replace('## Next','## Renamed'))).hidden,false);
+  const fresh=fixture(storage);assert.equal(deep(fresh.paint()).hidden,false);
+  toggle(card,false);assert.equal(deep(reader).hidden,true);
 });
-test('1006 repeated headings keep independent choices; unrelated prefix/body refresh keeps a heading choice',()=>{
+test('1454 repeated headings retain both bodies through unrelated prefix and body refresh',()=>{
   const {paint}=fixture(),input='## Same\n\nFirst\n\n## Same\n\nSecond',sheet=paint(input);
-  toggle(sections(sheet)[1],false);
-  const again=sections(paint('Intro\n\n'+input+' changed'));
-  assert.equal(again[0].open,true);assert.equal(again[1].open,false);
+  toggle(sheet,true);
+  const again=paint('Intro\n\n'+input+' changed');
+  assert.equal(deep(again).hidden,false);
+  assert.deepEqual(sections(again).map(n=>n.children[1].text),['First','Second changed']);
 });
 test('1006 fifth/sixth-level headings nest by their authored level, and empty headings lose no body',()=>{
   const {paint}=fixture(),sheet=paint('##### Parent\n\nBody\n\n###### Child\n\nChild words\n\n##### Next\n\nNext words\n\n# \n\nEmpty heading body');
   const all=sections(sheet);assert.equal(all.length,4);assert.equal(all[0].querySelectorAll('.cover-section').length,1);
   assert.equal(all[1].children[1].text,'Child words');assert.equal(all[2].children[1].text,'Next words');
-  assert.equal(all[3].children[1].text,'Empty heading body');assert.ok(all.every(n=>n.open));
+  assert.equal(all[3].children[1].text,'Empty heading body');assert.ok(all.every(n=>n.tagName==='DETAILS' && n.open));
 });
 test('1006 refused storage retains in-document preferences; corrupt stored state cannot close arbitrary sections',()=>{
   const {doc,paint}=fixture();
   Object.defineProperty(doc.defaultView,'localStorage',{get(){throw Error('storage denied');}});
-  const sheet=paint();toggle(sections(sheet)[0],false);assert.equal(sections(paint())[0].open,false);
-  const storage=new Map(),valid=fixture(storage);toggle(sections(valid.paint())[0],false);
+  const sheet=paint();toggle(sheet,true);assert.equal(deep(paint()).hidden,false);
+  const storage=new Map(),valid=fixture(storage);toggle(valid.paint(),true);
   for(const key of storage.keys())storage.set(key,'{"closed":"not a list"}');
-  assert.ok(sections(fixture(storage).paint()).every(n=>n.open));
+  const restored=fixture(storage).paint();assert.equal(deep(restored).hidden,true);
+  assert.ok(sections(restored).every(n=>!n.children[1].hidden));
 });
 test('1006 a cover with no headings remains exactly963, and complete HTML fences do not enter folding',()=>{
   const {paint,doc}=fixture();
@@ -172,13 +178,13 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         const chart = sheet.querySelector('[data-cover-shape=bars]');
         const marks = chart.querySelectorAll('.cover-bar-column');
         assert.equal(marks.length, example.shape.count);
-        assert.equal(sheet.querySelector('.cover-shape-progress').text, String(example.shape.count));
+        assert.equal(sheet.querySelector('.cover-shape-progress'), null);
         assert.equal(chart.tagName, 'OL');
         assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
         const rows = parsed.at(-1).rows;
         const readout = row => row.cells.map(cell => cell.text.trim()).join(' · ');
-        assert.equal(marks[0].querySelector('button').getAttribute('aria-label'), readout(rows[0]));
-        assert.equal(marks.at(-1).querySelector('button').getAttribute('aria-label'), readout(rows.at(-1)));
+        assert.equal(marks[0].querySelectorAll('.md-cell').map(node => node.text).join(' · '), readout(rows[0]));
+        assert.equal(marks.at(-1).querySelectorAll('.md-cell').map(node => node.text).join(' · '), readout(rows.at(-1)));
         const ends = cells => {
           const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
           return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
@@ -212,13 +218,12 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         assert.deepEqual(blocksWithShape.map(node => node.dataset.coverShape), example.shape ? [shape] : []);
         if (example.shape?.heading && field !== 'stands') {
           const named = sheet.querySelector('.cover-structured-section');
-          const heading = named.querySelector('.cover-shaped-heading');
-          assert.ok(heading.text.startsWith(example.shape.heading));
-          assert.ok(heading.querySelector('.cover-shape-progress'));
-          assert.equal(named.querySelector('summary').querySelector('.cover-shape-progress'), null);
+          assert.ok(named.querySelector('.md-heading').text.startsWith(example.shape.heading));
+          assert.equal(named.open, false);
+          assert.equal(named.querySelector('summary').text, 'What');
         }
         if (example.shape && shape === 'checks') {
-          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, example.shape.progress);
+          assert.equal(sheet.querySelector('.cover-shape-progress'), null);
           const marks = blocksWithShape[0].querySelectorAll('.md-marker').map(mark => mark.text);
           assert.deepEqual(marks, parsed.at(-1).items.map(item => item.task === 'done' ? '✓' : '○'));
           assert.deepEqual(blocksWithShape[0].querySelectorAll('.md-item-words').map(tree), reference.at(-1).querySelectorAll('.md-item-words').map(tree));
@@ -228,7 +233,8 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
           const steps = blocksWithShape[0].querySelectorAll('li');
           const current = steps.filter(step => step.getAttribute('aria-current') === 'step');
           assert.deepEqual(current.map(step => step.querySelector('.cover-track-name').text), [example.shape.current]);
-          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, `${steps.indexOf(current[0]) + 1} of ${steps.length}`);
+          assert.equal(sheet.querySelector('.cover-shape-progress'), null);
+          if (field === 'how') assert.equal(sheet.querySelector('.cover-now-step').text, example.shape.current);
           const wordsAndOffsets = cells => cells.map(cell => [cell.text, sourcePosition(cell, 0)]);
           const original = reference.at(-1).querySelector('tbody').querySelectorAll('.md-cell');
           assert.deepEqual(wordsAndOffsets(blocksWithShape[0].querySelectorAll('.md-cell')), wordsAndOffsets(original));
@@ -258,14 +264,14 @@ test('the wait block refreshes beside the authored strip and keeps other readers
   };
   const waitWords = () => sheet.querySelector('.cover-reader-waits')?.querySelector('.cover-wait-question')?.text;
   assert.equal(waitWords(), mine.text);
-  assert.deepEqual(sheet.querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
+  assert.deepEqual(deep(sheet).querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
   const changed = coverSheet(doc, { ...cover, sections, waiting: [{ ...mine, text: 'Choose a later date' }, other] }, context, sheet);
   assert.equal(changed, sheet);
   assert.equal(waitWords(), 'Choose a later date');
   assertRetainedWords();
   coverSheet(doc, { ...cover, sections, waiting: [other] }, context, sheet);
   assert.equal(waitWords(), undefined);
-  assert.equal(sheet.querySelectorAll(':scope > .cover-wait').length, 1);
+  assert.equal(deep(sheet).querySelectorAll(':scope > .cover-wait').length, 1);
   assertRetainedWords();
 });
 
@@ -281,10 +287,11 @@ test('opening and folding a strip leaves the same wait after the opening paragra
   const row = area.querySelector('.cover-wait');
   const reply = row.querySelector('.cover-wait-reply');
   assert.match(reply.href, /message=source/);
-  assert.equal(area.parentNode.children[0].text, 'Opening words.');
-  assert.equal(area.parentNode.children[2].text, 'The following paragraph.');
+  assert.equal(area.parentNode, sheet);
+  assert.equal(sheet.querySelector('.cover-brief').text, 'Opening words.');
+  assert.match(deep(sheet).querySelector('.cover-stands').text, /The following paragraph\./);
   for (const open of [false, true]) {
-    toggle(section, open);
+    toggle(sheet, open);
     assert.equal(strip.children.length, 2);
     assert.equal(strip.querySelector('.cover-wait'), null);
     const updated = coverSheet(doc, { ...cover, stands, sections, waiting: [mine] }, context, sheet);
@@ -303,13 +310,13 @@ test('a retained section cannot move or reattach a removed wait', () => {
   const section = sheet.querySelector('.cover-structured-section');
   coverSheet(doc, { ...cover, stands, sections: [strip], waiting: [] }, context, sheet);
   assert.equal(sheet.querySelector('.cover-structured-section'), section);
-  toggle(section, false);
-  toggle(section, true);
+  toggle(sheet, false);
+  toggle(sheet, true);
   assert.equal(sheet.querySelector('.cover-reader-waits'), null);
   assert.equal(section.querySelector('.cover-wait'), null);
 });
 
-test('a named-field progress badge preserves the complete authored heading quote', () => {
+test('a named field without a progress badge preserves the complete authored heading quote', () => {
   const { doc, paint } = fixture();
   const samples = [
     ['## Readiness ###', '- [x] Draft written\n- [ ] Tests pending'],
@@ -318,9 +325,9 @@ test('a named-field progress badge preserves the complete authored heading quote
   for (const [heading, body] of samples) {
     const text = heading + '\n\n' + body;
     const sheet = paint('', context, { sections: [{ key: 'what', text }] });
-    const row = sheet.querySelector('.cover-shaped-heading');
+    const row = sheet.querySelector('.cover-section-body');
     const authored = row.querySelector('.md-heading');
-    assert.ok(row.querySelector(':scope > .cover-shape-progress'));
+    assert.equal(row.querySelector('.cover-shape-progress'), null);
     const last = authored.childNodes.at(-1);
     assert.equal(sourcePosition(authored, authored.childNodes.length, true), heading.length);
     assert.equal(sourcePosition(last, last.data.length, true), heading.length);
@@ -376,7 +383,7 @@ test('Accept is available only to the owner of a proposed payload', () => {
   configureCoverActions({ accept() {}, ask() {} });
   try {
     const owner = { ...context, viewer: cover.owner };
-    assert.equal(accept(paint('', owner, { payload })).text, 'Accept');
+    assert.equal(accept(paint('', owner, { payload })).text, '👍 Accept');
     assert.equal(accept(paint('', context, { payload })), null);
     assert.equal(accept(paint('', { ...owner, readOnly: true }, { payload })), null);
     assert.equal(accept(paint('', owner, { payload: { ...payload, done: { how: 'thumb', by: owner.viewer } } })), null);
@@ -461,7 +468,7 @@ test('literal checkmark decisions split physical lines and keep their individual
   try {
     const sheet = paint('', context, { sections: [{ key: 'settled', text }] });
     const rows = sheet.querySelectorAll('.cover-settled-paragraph');
-    assert.equal(sheet.querySelector('.cover-section-count').text, '2');
+    assert.equal(sheet.querySelector('.cover-section-count'), null);
     assert.deepEqual(rows.map(row => row.querySelector('.md-p').text),
       ['🌱 Keep the north beds.', 'Close the gate at dusk.']);
     for (const row of rows) row.querySelector('.cover-settled-rule').onclick({ stopPropagation() {} });
@@ -576,7 +583,7 @@ const rowChoiceWait = {
   text: 'Choose what to do with the trail work.', options: [], default: null,
 };
 
-test('459 the current Ask opens its Do section and a reader can keep it folded', () => {
+test('1454 the current Ask points into Deep dive and leaves the reader’s choice intact', () => {
   configureCoverActions({ sendChoices() {} });
   try {
     const { doc, paint, storage } = fixture();
@@ -586,24 +593,45 @@ test('459 the current Ask opens its Do section and a reader can keep it folded',
     const sheet = paint('', context, data);
     const field = sheet.querySelector('.cover-structured-section');
     const summary = field.children[0];
-    assert.equal(field.open, true, 'an unanswered linked Ask shows its choices without a tap');
-    assert.match(sheet.querySelectorAll('.cover-wait')[1].text, /Choose in What below/);
-    assert.ok(sheet.children.indexOf(sheet.querySelector('.cover-reader-waits')) < sheet.children.indexOf(field.parent));
+    assert.equal(deep(sheet).hidden, true);
+    const cue = sheet.querySelectorAll('.cover-wait')[1].querySelector('button.cover-choice-destination');
+    assert.equal(cue.textContent, 'Choose in What ›');
+    assert.equal(cue.getAttribute('aria-controls'), deep(sheet).id);
+    assert.ok(sheet.children.indexOf(sheet.querySelector('.cover-reader-waits')) < sheet.children.indexOf(deep(sheet)));
     assert.equal(sheet.querySelectorAll('.cover-wait')[0].querySelector('.cover-wait-reply').text, 'Reply');
+    const answer = sheet.querySelector('.cover-row-choice');
+    assert.equal(field.open, true);
+    assert.equal(summary.querySelector('.cover-choice-count').textContent, '· 1 row to choose');
     field.open = false;
     assert.equal(coverSheet(doc, data, context, sheet), sheet);
-    assert.equal(field.open, false, 'a repaint does not undo a native toggle before its event');
+    assert.equal(field.open, false, 'a repaint respects a toggle before the native event');
     field.listeners.toggle();
+    const saved = [...storage];
+    let scrolled = false;
+    answer.scrollIntoView = () => { scrolled = true; };
+    cue.onclick({ stopPropagation() {} });
+    assert.equal(doc.activeElement, answer);
+    assert.equal(scrolled, true);
+    assert.equal(field.open, true);
+    field.listeners.toggle();
+    assert.deepEqual([...storage], saved);
+    assert.equal(deep(sheet).hidden, false);
+    assert.equal(coverSheet(doc, data, context, sheet), sheet);
+    assert.equal(deep(sheet).hidden, false);
     assert.equal(summary.querySelector('.cover-choice-count').textContent, '· 1 row to choose');
     const restored = fixture(storage).paint('', context, data);
+    assert.equal(deep(restored).hidden, true);
     assert.equal(restored.querySelector('.cover-structured-section').open, false);
-    assert.match(restored.querySelectorAll('.cover-wait')[1].text, /Choose in What below/);
+    assert.match(restored.querySelectorAll('.cover-wait')[1].text, /Choose in What ›/);
     assert.equal(coverSheet(doc, { ...data, waiting: [] }, context, sheet), sheet);
-    assert.equal(field.open, false);
+    assert.equal(deep(sheet).hidden, false);
     assert.equal(summary.querySelector('.cover-choice-count'), null);
+    toggle(sheet, false);
     assert.equal(coverSheet(doc, data, context, sheet), sheet);
-    assert.equal(field.open, false);
+    assert.equal(deep(sheet).hidden, true);
     assert.match(summary.text, /1 row to choose/);
+    assert.equal(field.open, false);
+    assert.deepEqual([...storage], saved);
     const uncertain = [{ ...rowChoiceWait, ask_seq: undefined }, waits[1]];
     assert.equal(coverSheet(doc, { ...data, waiting: uncertain }, context, sheet), sheet);
     assert.equal(summary.querySelector('.cover-choice-count'), null);
@@ -682,6 +710,7 @@ test('cover choices keep the current selection and use the newest Ask once per c
     const older = { ...rowChoiceWait, ask_id: 'older-ask', ask_seq: 10 };
     const open = { ...cover, sections: [section], waiting: [rowChoiceWait, older] };
     const sheet = paint('', context, open);
+    assert.equal(sheet.querySelector('.cover-choice-count').text, '· 2 rows to choose');
     const [first, third] = sheet.querySelectorAll('.cover-row-choice-group');
     const table = sheet.querySelector('.cover-row-choice-table');
     const send = table.querySelector('.cover-answer');
@@ -724,19 +753,19 @@ test('a cover table stays open when a read removes the wait during its send', as
     const section = { key: 'what', text: rowChoiceFixtures[0].markdown.join('\n') };
     const open = { ...cover, sections: [section], waiting: [rowChoiceWait] };
     const sheet = paint('', context, open);
-    const details = sheet.querySelector('.cover-structured-section');
+    toggle(sheet, true);
     const pick = sheet.querySelector('.cover-row-choice-group').children[0];
     const event = { stopPropagation() {} };
     pick.onclick(event);
     const sending = sheet.querySelector('.cover-answer').onclick(event);
     assert.equal(coverSheet(doc, { ...open, waiting: [] }, context, sheet), sheet);
-    assert.equal(details.open, true);
+    assert.equal(deep(sheet).hidden, false);
     assert.equal(pick.getAttribute('aria-pressed'), 'true');
     assert.equal(pick.dataset.answerMark, undefined);
     assert.ok(pick.querySelector('.answer-mark'));
     finish();
     await sending;
-    assert.equal(details.open, false);
+    assert.equal(deep(sheet).hidden, false);
   } finally {
     configureCoverActions(null);
   }
@@ -771,15 +800,86 @@ test('736 an open receipt decision becomes quotable on the first eligible cover 
   const answered = { ...cover, stands, revision: 2, at_ms: now, answered_choices: [{ ...question, answer }] };
   assert.equal(coverSheet(doc, answered, ctx, sheet), sheet);
   expire();
+  toggle(sheet, true);
   const decided = sheet.querySelector('.cover-decided');
   const words = decided.querySelector('.cover-decision-words');
-  assert.equal(decided.open, true);
+  assert.equal(deep(sheet).hidden, false);
+  assert.equal(decided.tagName, 'DETAILS');
+  assert.equal(decided.open, false);
+  assert.equal(decided.dataset.coverFoldSection, '["decided"]');
+  assert.equal(decided.querySelector('.cover-decision-count').text, '1');
+  assert.match(decided.querySelector('.cover-section-peek').text, /In the notebook/);
+  decided.open = true;
+  decided.listeners.toggle();
   assert.equal(coverQuoteSource(words), null);
 
   assert.equal(coverSheet(doc, { ...answered, revision: 3, at_ms: now + 600_000 }, ctx, sheet), sheet);
   assert.equal(sheet.querySelector('.cover-decided'), decided);
   assert.equal(decided.open, true);
+  assert.equal(deep(sheet).hidden, false);
+  assert.equal(decided.tagName, 'DETAILS');
   assert.deepEqual(coverQuoteSource(words), { kind: 'cover', id: context.rootId, revision: 3,
     part: 'decision.reply-736' });
   assert.deepEqual(coverPeekSpan(words), { start: 0, end: question.text.length + 3 + answer.option.length });
+});
+
+test('1388 When keeps the latest events and Next in source order and expands in place', () => {
+  const { paint, doc } = fixture();
+  for (const header of ['Time', 'When']) {
+    const text = '| ' + header + ' | Event |\n| --- | --- |\n| 08:00 | Start |\n| 09:00 | Draft |\n| 10:00 | Check |\n| 11:00 | Finish |\n| Next | Send |';
+    const sections = [{ key: 'when', text }];
+    const sheet = paint('', context, { sections });
+    const table = sheet.querySelector('[data-cover-shape=timeline]');
+    assert.equal(sheet.querySelector('.cover-structured-section').open, true);
+    const rows = table.querySelector('tbody').children;
+    assert.deepEqual(rows.map(row => row.hidden), [true, true, false, false, false]);
+    assert.equal(rows[3].dataset.event, 'latest');
+    assert.equal(rows[4].dataset.event, 'next');
+    const more = sheet.querySelector('.cover-visual-more');
+    assert.equal(more.textContent, '2 more ›');
+    more.onclick({ stopPropagation() {} });
+    assert.ok(rows.every(row => !row.hidden));
+    coverSheet(doc, { ...cover, revision: 2, sections, stands: 'Updated.' }, context, sheet);
+    assert.equal(sheet.querySelector('.cover-visual-more'), more);
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+    more.onclick({ stopPropagation() {} });
+    assert.equal(rows.filter(row => !row.hidden).length, 3);
+    assert.equal(paint('', context, { sections: [{ key: 'what', text }] }).querySelector('[data-cover-shape=timeline]'), null);
+  }
+});
+
+test('1388 What decorates State cells, keeps link offsets and leaves Step and Slot tables alone', () => {
+  const { paint } = fixture();
+  const status = '| Work | State |\n| --- | --- |\n| Run | [Done](https://example.test/log) |\n| Inspect | Working |\n| Sign | Waiting |\n| Leave | Later |';
+  const other = '\n\n| Step | State |\n| --- | --- |\n| Walk | now |\n\n| Slot | Work |\n| --- | --- |\n| Now | Look |';
+  const sheet = paint('', context, { sections: [{ key: 'what', text: status + other }] });
+  assert.equal(sheet.querySelector('.cover-structured-section').open, true);
+  const pills = sheet.querySelectorAll('.cover-state-pill');
+  assert.equal(pills.length, 4);
+  assert.equal(pills[1].dataset.state, 'working');
+  assert.equal(pills[0].querySelector('a').href, 'https://example.test/log');
+  assert.equal(sourcePosition(pills[0].querySelector('a').childNodes[0], 0), status.indexOf('[Done]'));
+  assert.ok(sheet.querySelector('.cover-track'));
+  assert.ok(sheet.querySelector('[data-cover-now]'));
+  assert.equal(sheet.querySelector('.cover-visual-more').textContent, '1 more ›');
+  assert.equal(paint('', context, { sections: [{ key: 'how', text: status }] }).querySelector('.cover-state-pill'), null);
+});
+
+test('1388 bars keep the title and units, mark only over-goal values and fall back on invalid input', () => {
+  const { paint } = fixture();
+  const draw = (goal, last = '385 ms') => paint('', context, { sections: [{ key: 'what',
+    text: '## Cycle time {bars' + goal + '}\n\n| Route | Time (ms) |\n| --- | --- |\n| Inbox | 217 ms |\n| Search | 300 ms |\n| Feed | ' + last + ' |' }] });
+  const sheet = draw(' goal=300');
+  assert.equal(sheet.querySelector('.cover-structured-section').open, true);
+  assert.equal(sheet.querySelector('.md-heading').text, 'Cycle time');
+  assert.equal(sheet.querySelector('.cover-bar-goal').textContent, '300 ms goal');
+  const marks = sheet.querySelectorAll('.cover-bar-mark');
+  assert.deepEqual(marks.map(mark => mark.dataset.overGoal), [undefined, undefined, '']);
+  assert.equal(sheet.querySelector('.cover-bar-readout').querySelectorAll('.md-cell')[1].text, '217 ms');
+  assert.equal(sheet.querySelector('.cover-visual-more').hidden, true);
+  assert.equal(draw('').querySelector('.cover-bar-goal'), null);
+  for (const invalid of [draw(' goal=Infinity'), draw(' goal=abc'), draw(' goal=4', '1e999 s'), draw(' goal=300', '1 s')]) {
+    assert.equal(invalid.querySelector('.cover-bars-chart'), null);
+    assert.ok(invalid.querySelector('.md-table'));
+  }
 });

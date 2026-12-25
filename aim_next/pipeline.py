@@ -27,11 +27,11 @@ import uuid
 from bisect import bisect_left, bisect_right
 from itertools import islice
 
-from . import delegation
+from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, outcome_rules, owner_signal, pipeline_slices, pipeline_state
-from .work import work_by_topic
+from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
+from .work import work_by_topic, work_for_topics
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
@@ -39,6 +39,7 @@ from .removal import value as removal_value
 from .day_cover import DayCover
 from .audit_handoff import AuditHandoffs
 from .pipeline_report import PipelineReport
+from .move_approvals import MoveApprovals, current_grant
 from .piece_freeze import PieceFreezes
 from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
@@ -283,10 +284,13 @@ def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_work
         (piece_id, number)).fetchone() is not None
 
 
-class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport):
+class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, PipelineReport, MoveApprovals):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
+
+    def _command_pipeline_checks_watch(self, db, actor, envelope):
+        return checks_watch.register(self, db, actor, envelope["target"], envelope["args"], _now_ms())
 
     def _pipeline_row(self, db, workspace_id):
         return db.execute("SELECT * FROM pipelines WHERE workspace_id=?", (workspace_id,)).fetchone()
@@ -334,7 +338,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             self._touch_topic(db, db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone())
 
     def _build_counts(self, counts, builds):
-        """{unread, addressed} summed over the Build topics given, from _unread's {topic_id: [unread, addressed, workspace_id]}."""
+        """Sum a complete rail batch, or the delivery totals of a paged Build list."""
+        from .rail_counts import RailCounts
+        if isinstance(counts, RailCounts):
+            return counts.totals(builds)
         found = [counts[topic] for topic in builds if topic in counts]
         return {"unread": sum(entry[0] for entry in found), "addressed": sum(entry[1] for entry in found)}
 
@@ -388,8 +395,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             shipped.extend(numbers[bisect_left(numbers, start):bisect_right(numbers, end)])
         return shipped
 
-    def _shipped(self, db, workspace, item, releases):
-        """Whether and how an item is finished: its release record, the import's note, or its piece's last entry left done."""
+    def _recorded_shipment(self, workspace, item, releases):
+        """Completion recorded by a release or an imported note, before looking at stage history."""
         if workspace["ships_in_releases"] and item["number"] in releases:
             completion = releases[item["number"]]
             if completion.get("tracking_done"):
@@ -398,6 +405,12 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 return dict(completion)
         if item["finished_note"]:
             return {"note": item["finished_note"]}
+        return None
+
+    def _shipped(self, db, workspace, item, releases):
+        shipped = self._recorded_shipment(workspace, item, releases)
+        if shipped:
+            return shipped
         done = db.execute("SELECT e.left_ms FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
                           "WHERE m.workspace_id=? AND m.number=? AND e.left_outcome='done' ORDER BY e.seq DESC LIMIT 1",
                           (item["workspace_id"], item["number"])).fetchone()
@@ -1062,8 +1075,13 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if set(target) != {"workspace_id", "number"} or set(args) - {"section", "above", "below", "underway_confirmed", "undo_of",
                                                                     "because_message_id", "candidate_group", "note"}:
             raise Refusal("INVALID_ARGUMENT", "Move an item to a section, above or below another, or undo a move")
-        workspace = (self._workspace(db, actor, target["workspace_id"]) if lane_advance is not None
-                     else self._steerer(db, actor, target["workspace_id"]))
+        workspace = self._workspace(db, actor, target["workspace_id"])
+        if lane_advance is None and not self._steers(workspace, actor):
+            grant = current_grant(db, workspace)
+            if (grant and grant["approver_id"] == actor
+                    and self._placed_by(db, workspace["id"], _number(target["number"])) == workspace["owner_id"]):
+                raise Refusal("OWNER_PLACED", "You may answer a move Ask, but only the owner or coordinator can move this item.")
+            raise Refusal("FORBIDDEN", "Only this outcome's owner or coordinator may do this")
         pipeline = self._pipeline_on(db, workspace["id"])
         item = self._item_row(db, workspace["id"], target["number"])
         self._check_revision(envelope, "item_revision", item["version"])
@@ -1127,7 +1145,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             else:
                 # The word the set-aside is made on is read first: the owner's go-ahead lets the coordinator move what the
                 # owner placed (170) here too, for each item of the piece the owner placed.
-                message = self._because(db, actor, because) if because is not None else None
+                message = self._because(db, actor, because, owner if owner_placed else None) if because is not None else None
                 refused = self._set_aside_refusal(db, actor, workspace, piece, entry, number, pipeline=pipeline, section=section,
                                                   message=message)
                 if refused is not None:
@@ -1140,19 +1158,20 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 note = _text(note, "The note", limit=2048)
         if note is not None and aside is None:
             raise Refusal("INVALID_ARGUMENT", "A note goes only with moving an item being built out of Now, which sets its piece aside")
-        go_ahead = None
+        go_ahead, authority = None, {}
         if because is not None:
-            message = message if message is not None else self._because(db, actor, because)
+            message = message if message is not None else self._because(db, actor, because, owner if owner_placed else None)
             because = message["id"]
-            if aside is not None:
+            if owner_placed:
+                authority = self._go_ahead(db, actor, pipeline, workspace, number, section, placed, message)
+                go_ahead = message["author_id"]
+            elif aside is not None:
                 # _set_aside_refusal took the go-ahead for every item of the piece the owner placed.
                 if actor != owner and any(self._placed_by(db, workspace["id"], moving) == owner for moving in aside):
                     go_ahead = owner
-            elif owner_placed:
-                self._go_ahead(db, pipeline, workspace, number, section, placed, message)
-                go_ahead = owner
         ms = _now_ms()
         payload = dict({"undo_of": undo_of, "because_message_id": because}, **({"go_ahead": go_ahead} if go_ahead else {}))
+        payload.update(authority)
         if owner_placement_event is not None:
             payload["owner_placement_event"] = owner_placement_event
         if lane_advance is not None:
@@ -1227,7 +1246,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             if placed is not None and placed["by"] == owner:
                 if message is not None:
                     try:
-                        self._go_ahead(db, pipeline, workspace, member, section, placed, message,
+                        if message["author_id"] != owner and len(members) > 1:
+                            return Refusal("OWNER_PLACED", "Setting aside several items requires the owner's word.")
+                        self._go_ahead(db, actor, pipeline, workspace, member, section, placed, message,
                                        what="this item" if member == number else str(member))
                     except Refusal as refusal:
                         return refusal
@@ -1238,7 +1259,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                                % (owner, member, ", which is built with " + _and(others) + "," if others else "", _clock(placed["ms"]), owner))
         return None
 
-    def _because(self, db, actor, message_id):
+    def _because(self, db, actor, message_id, placement_owner=None):
         """The message a move is made on: one the mover can read, and never an agent's whisper, which only answers. A
         person's whisper counts as their word; anyone else is shown only that the move was made on a word (_because_view)."""
         message_id = _identifier(message_id, "because_message_id")
@@ -1249,6 +1270,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             raise Refusal("FORBIDDEN", "You can't read a message %s, so it is not a word to move on. Nothing moved." % message_id)
         private_source_refused(db, actor, row["id"], "%s is an agent's whisper, and it stays private: it is never the word a move is "
                                                      "made on. Nothing moved." % row["id"])
+        if placement_owner and row["author_id"] != placement_owner:
+            # A move decision has its own stricter visibility and edit checks.
+            return row
         if actor_kind(db, actor) == "agent":
             # An agent never moves on a word its author has open in Edit, nor on one that replies to it (docs/message-edit.md).
             from . import delivery
@@ -1259,10 +1283,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                     raise held_refusal(word)
         return row
 
-    def _go_ahead(self, db, pipeline, workspace, number, section, placed, message, what="this item"):
-        """Refuses a word that is not the owner's go-ahead for this move (item 170): it is the owner's own message, in a
-        topic of this outcome, newer than the owner's last placement of the item, and it names the item or replies to a
-        message that proposes moving the item to this section."""
+    def _go_ahead(self, db, actor, pipeline, workspace, number, section, placed, message, what="this item"):
+        """An owner's own word may name the item directly. An approver needs
+        the recorded decision on this exact move and returns its grant evidence."""
         owner = workspace["owner_id"]
         # The word is read as it stands when the move is made: its latest words (message_edit.py).
         row = db.execute("SELECT m.author_id,m.sent_ms," + message_words("m", plain=True) + " AS body,m.reply_to,t.workspace_id FROM messages m JOIN topics t ON t.id=m.topic_id "
@@ -1272,15 +1295,18 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             why = "it was retracted"
         elif row["workspace_id"] != workspace["id"]:
             why = "it is in another outcome"
-        elif row["author_id"] != owner:
-            why = "it is %s's message" % row["author_id"]
         elif row["sent_ms"] is None or row["sent_ms"] <= placed["ms"]:
             why = "it was written before that placement"
+        elif row["author_id"] != owner:
+            approval = self._approved_move(db, actor, workspace, number, section, placed, message)
+            if approval:
+                return approval
+            why = "it is %s's message" % row["author_id"]
         elif not (self._names_item(db, workspace["id"], message["id"], row["body"], number)
                   or self._proposes(db, workspace["id"], row["reply_to"], number, section, words[section])):
             why = "it does not name %d, nor reply to a message that proposes moving %d to %s" % (number, number, words[section])
         else:
-            return
+            return {}
         raise Refusal("OWNER_PLACED", "%s placed %s at %s, so it moves only on %s's word, and %s is not that: %s. Nothing moved."
                       % (owner, what, _clock(placed["ms"]), owner, message["id"], why))
 
@@ -1405,6 +1431,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         ms = _now_ms()
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,?,?,NULL,NULL,1)", (piece_id, workspace["id"], "piece", topic["id"]))
         self._enter(db, actor, {"id": piece_id, "workspace_id": workspace["id"]}, stage, round_number, size, ms, args.get("ask_message_id"))
@@ -1456,6 +1483,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if self._open_entry(db, piece["id"]) is not None:
             self._open_build_topic(db, topic["id"])
         self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
+        pulse_cadence.piece_changed(db, before)
+        pulse_cadence.piece_changed(db, topic["id"])
         self._build_moved(db, {before, topic["id"]})
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "from_topic_id": before, "topic_id": topic["id"],
@@ -1780,6 +1809,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         release_id = "p-" + uuid.uuid4().hex[:24]
         # A topic's first piece makes it a Build topic (item 297).
         if not db.execute("SELECT 1 FROM pipeline_pieces WHERE topic_id=?", (topic["id"],)).fetchone():
+            pulse_cadence.piece_changed(db, topic["id"])
             self._build_moved(db, [topic["id"]])
         # No number is stored: the release's number is _next_release's while it is the release (3.4).
         db.execute("INSERT INTO pipeline_pieces VALUES (?,?,'release',?,NULL,?,1)",
@@ -2117,7 +2147,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if because is not None:
             view["because"] = because
             if not because["readable"]:
-                view["payload"] = dict(payload, because_message_id=None)
+                payload["because_message_id"] = None
+        approval = self._because_view(db, actor, payload.get("because_approval_message_id"))
+        if approval and not approval["readable"]:
+            payload["because_approval_message_id"] = None
         return view
 
     def _forecast_waits(self, db, actor, workspace_id, number, piece, cache):
@@ -2232,12 +2265,15 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         open_rows = [release if row["id"] == release_id else row for row in open_rows if row["kind"] == "piece" or row["id"] == release_id]
         topic_ids = sorted({row["topic_id"] for row in open_rows})
         work = work_by_topic(db, self._waits_by_topic(db, topic_ids), actor) if topic_ids else {}
-        titles = {}
+        # Admission needs every open member, even beyond the current Now page.
+        titles, member_needs = {}, {}
         for row in open_rows:
-            for number, title in db.execute("SELECT i.number,i.title FROM pipeline_piece_members m JOIN pipeline_items i "
-                                            "ON i.workspace_id=m.workspace_id AND i.number=m.number WHERE m.piece_id=? AND m.left_ms IS NULL", (row["id"],)):
+            for number, title, needs in db.execute(
+                    "SELECT i.number,i.title,i.needs FROM pipeline_piece_members m JOIN pipeline_items i "
+                    "ON i.workspace_id=m.workspace_id AND i.number=m.number WHERE m.piece_id=? AND m.left_ms IS NULL", (row["id"],)):
                 titles[number] = title
-        cache = {}
+                member_needs[number] = needs
+        cache = {"member_needs": member_needs}
         # Nearest to live first, each stage by when its pieces started (item 567): the one order the page, the right
         # rail and the CLI read Now's pieces in.
         pieces = outcome_rules.now_order([self._piece_view(db, actor, workspace, row, stages, work, cache, titles) for row in open_rows],
@@ -2268,8 +2304,19 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if pipeline["ships_in_releases"]:
             piece_stages = [stage for stage in stages if stage["scope"] == "piece"]
             last_piece_stage = piece_stages[-1]["stage_id"] if piece_stages else None
-        approved = [number for piece in work_pieces if piece["stage"] and piece["stage"]["stage_id"] == last_piece_stage
-                    and len(stages) > 1 for number in piece["items"]]
+        approved = []
+        for piece in work_pieces:
+            if len(stages) <= 1 or not piece["stage"] or piece["stage"]["stage_id"] != last_piece_stage:
+                continue
+            # A judged bundle must keep every source visible to admission.
+            # An ordinary piece cannot land before its outside prerequisites.
+            freeze = piece["freeze"]
+            if not (freeze and freeze["judged"]):
+                members = set(piece["items"])
+                if any(need not in members and need not in releases
+                       for number in members for need in json.loads(cache["member_needs"][number])):
+                    continue
+            approved.extend(piece["items"])
         banner = None
         if live is not None and not db.execute("SELECT 1 FROM pipeline_stage_entries WHERE workspace_id=? AND entered_ms>? LIMIT 1",
                                                (workspace["id"], live["deployed_ms"])).fetchone():
@@ -2342,6 +2389,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         if pipeline is None:
             return dict(answer, pipeline=None, you_own=actor == workspace["owner_id"], you_steer=self._steers(workspace, actor), items=[], next_cursor=None)
         answer["pipeline"] = self._pipeline_shape(workspace, pipeline, stages, actor)
+        answer["pipeline"]["move_approver"] = self._move_approver_view(db, actor, workspace)
         section = args.get("section", "now")
         if section not in SECTIONS + ("dropped", "shipped"):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")
@@ -2487,23 +2535,32 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             return None
         releases = self._item_completions(db, pipeline)
         rows = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND section<>'dropped'", (workspace_id,)).fetchall()
-        now, topics, shipped, unshipped = [], {}, 0, 0
+        # The light needs only whether any stage finished the item, not
+        # _shipped's last completion time. Membership here includes history.
+        done = {row[0] for row in db.execute(
+            "SELECT DISTINCT m.number FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
+            "WHERE m.workspace_id=? AND e.left_outcome='done'", (workspace_id,))}
+        now, shipped, unshipped = [], 0, 0
         for row in rows:
-            if self._shipped(db, pipeline, row, releases):
+            if row["number"] in done or self._recorded_shipment(pipeline, row, releases):
                 shipped += 1
                 continue
             unshipped += 1
-            if row["section"] != "now":
-                continue
-            piece = self._open_piece_of(db, workspace_id, row["number"])
-            topics[row["number"]] = piece["topic_id"] if piece else None
-            now.append(row)
-        topic_ids = sorted({topic for topic in topics.values() if topic})
-        work = work_by_topic(db, self._waits_by_topic(db, topic_ids), actor) if topic_ids else {}
+            if row["section"] == "now":
+                now.append(row)
+        # Preserve pipeline item order (it breaks ties on last_now_work).
+        topics = {number: (topic, title) for number, topic, title in db.execute(
+            "SELECT i.value,p.topic_id,t.title FROM json_each(?) i "
+            "CROSS JOIN pipeline_piece_members m ON m.workspace_id=? AND m.number=i.value AND m.left_ms IS NULL "
+            "CROSS JOIN pipeline_pieces p ON p.id=m.piece_id CROSS JOIN topics t ON t.id=p.topic_id",
+            (json.dumps([row["number"] for row in now]), workspace_id))}
+        work = work_for_topics(db, sorted({topic for topic, _ in topics.values()}), actor)
         empty = {"observed": False, "seen_ms": None, "by": None, "how": None, "waits": False}
-        names = {topic_id: db.execute("SELECT title FROM topics WHERE id=?", (topic_id,)).fetchone()[0] for topic_id in topic_ids}
-        items = [{"number": row["number"], "title": row["title"], "topic_id": topics[row["number"]],
-                  "topic_title": names.get(topics[row["number"]]), "work": work.get(topics[row["number"]], empty)} for row in now]
+        items = []
+        for row in now:
+            topic, title = topics.get(row["number"], (None, None))
+            items.append({"number": row["number"], "title": row["title"], "topic_id": topic,
+                          "topic_title": title, "work": work.get(topic, empty)})
         seen = [item for item in items if item["work"].get("seen_ms") is not None]
         last = max(seen, key=lambda item: item["work"]["seen_ms"]) if seen else None
         newest = db.execute("SELECT max(deployed_ms) FROM releases").fetchone()[0] if pipeline["ships_in_releases"] else None

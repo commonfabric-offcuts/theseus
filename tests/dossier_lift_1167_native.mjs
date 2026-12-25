@@ -52,6 +52,13 @@ try {
     };
     const press = loc => phone ? loc.tap() : loc.click();
     const card = id => page.locator(`#messages [data-id="${id}"]`);
+    const dossierMenu = async id => {
+      const frame = page.locator(`#messages > .reply-stack[data-dossier="${id}"]:visible`).first();
+      const more = frame.locator(':scope > .stack-tools [data-tool=menu]');
+      await (phone ? frame.locator('.dossier-cover:visible, .message-card:visible').first() : more).focus();
+      await press(more);
+      await page.getByRole('menu', { name: 'This dossier', exact: true }).waitFor();
+    };
     const feedMenu = async id => {
       if (phone) {
         await card(id).locator('.message-author').tap();
@@ -90,13 +97,13 @@ try {
       await open(topic);
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
       assert.equal(lazyModule.length, 0, 'opening a topic does not fetch the lift sheet');
-      await feedMenu(whisper);
+      await dossierMenu(whisper);
       assert.equal(await lift.count(), 0);
       await moveGroup.getByRole('menuitem', { name: 'Another…' }).waitFor();
       await page.screenshot({ path: join(out, cell + '-whisper.png') });
       await page.keyboard.press('Escape');
 
-      await feedMenu(blank);
+      await dossierMenu(blank);
       await palette.getByRole('group', { name: 'Quote in' }).getByRole('menuitem', { name: 'This topic' }).waitFor();
       await page.screenshot({ path: join(out, cell + '-menu.png') });
       await press(lift);
@@ -129,6 +136,11 @@ try {
       const writing = page.locator('#writing-body');
       await writing.fill(proof);
       await press(page.locator('#reader-menu'));
+      await palette.waitFor();
+      assert.equal(await moveGroup.count(), 0);
+      await press(palette.locator('[data-menu-key="reader-close"]'));
+      await page.locator('#reader[open]').waitFor({ state: 'detached' });
+      await dossierMenu(root);
       const oldLink = `&message=${reply}`;
       await press(lift);
       await title.waitFor();

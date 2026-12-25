@@ -109,7 +109,7 @@ try {
       const band = section.locator('.feed-dossier-swipe-band');
       await Promise.all([closeSaved, swipe(card(starred).locator('.message-preview'), async () => {
         await band.waitFor({ timeout: 230 });
-        assert.equal(await band.textContent(), 'Dock');
+        assert.equal(await band.textContent(), 'Close');
       })]);
       const closed = await (await closeSaved).json();
       assert.equal(closed.status, 'committed');
@@ -117,7 +117,7 @@ try {
       await section.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.starred-fold-feedback').count(), 0);
       await page.locator('.shelf-ghost, .feed-dossier-swipe-release, .shelf-landing').first().waitFor({ state: 'detached' });
-      await page.getByText('1 closed · in the Dock →', { exact: true }).waitFor();
+      await page.getByText('1 closed · in Dossiers →', { exact: true }).waitFor();
       if (phone) {
         await page.locator('#things-open').tap();
         await page.locator('html[data-things-open]').waitFor({ state: 'attached' });

@@ -128,7 +128,7 @@ def answer(request):
                        "Use post TOPIC --asks PERSON --reply-to MESSAGE --option 'FIRST CHOICE' --option 'SECOND CHOICE' "
                        "--default 'DEFAULT' --quote-revision N --quote-start S --quote-end E -. "
                        "Replace the placeholders with the choices and default. The person can press Other… "
-                       "and write their own answer. Use --open-answer REASON when only the person can supply the answer. "
+                       "and write their own answer. Use --go-ahead for permission to act. "
                        "Choose the actual raw-Markdown passage and current revision from source (offsets count Unicode code points), "
                        "or use --without-quote REASON to explain its omission. Core inserts the quote or reason. "
                        "Read the post back, acknowledge the handled delivery separately, and finish this turn. "
@@ -499,7 +499,11 @@ def thread_settings(config, endpoint=None):
         settings['config'] = {'permissions': {name: policy}, 'features': {'network_proxy': True}, 'agents': {'enabled': False}}
         settings['developerInstructions'] = hosted_notice.developer_instructions(config.profile.actor_id, config.cli, config.profile_path, endpoint)
     effort = getattr(config, "reasoning_effort", None)
-    settings['developerInstructions'] += '\n\n' + seat_bootstrap(config)
+    settings['developerInstructions'] += (
+        "\n\nA Brief reply to a person might start like this.\n"
+        "**I recommend delaying the import because this backup omits saved replies.**"
+        "\n\n" + seat_bootstrap(config)
+    )
     if effort is not None:
         settings["config"]["model_reasoning_effort"] = effort
     instructions = getattr(config, "instructions", "")
@@ -1080,9 +1084,10 @@ class Host:
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
 
-    def _prompt_replied(self, work):
+    def _prompt_replied(self, work, *, unsent=False):
         if work.prompt_child is not None:
-            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id, work.prompt_child)
+            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id,
+                      work.prompt_child, unsent)
 
     def _start(self, work, params):
         thread, config = work.thread, work.thread.config
@@ -1098,7 +1103,7 @@ class Host:
         observation = self.core('begin_hosted_observation', thread.actor, config.destination,
                                 work.claim['claim_token'], capable, recovery_fingerprint(config))
         if observation.get('status') != 'observed':
-            self._prompt_replied(work)
+            self._prompt_replied(work, unsent=True)
             reason = 'builder_restart_pending' if observation.get('status') == 'restart_pending' else 'observation_stale'
             return self._settle(work, 'unavailable', None, reason)
         # Sent on every start, so nothing depends on overrides persisting (P2).

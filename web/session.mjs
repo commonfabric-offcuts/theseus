@@ -12,7 +12,7 @@ const copy = value => structuredClone(value);
 // the act, so it stays retryable, as a lost connection is.
 const attemptError = error => {
   const found = copy(error.details?.error ?? { code: 'CONNECTION_UNKNOWN', message: error.message });
-  if (sessionRefused(error)) found.retryable = true;
+  if (sessionRefused(error) || found.code === 'REQUEST_UNCONFIRMED') found.retryable = true;
   return found;
 };
 const writingFields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'caret', 'reply_to', 'exchange_id', 'wiki_subject', 'mention_exclusions'];
@@ -29,7 +29,6 @@ const sharedWriting = draft => {
   return value;
 };
 const replacedReply = item => item.receipt?.kind === 'submission.prepare' && item.receipt.error?.code === 'REPLY_ALREADY_PREPARED';
-const keepDiscarded = 'submission.keep_discarded_reply';
 const same = (a, b) => {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
@@ -71,7 +70,7 @@ export class RuntimeAuthority {
 }
 
 export class EditorSession {
-  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), publicationHeld = () => false, changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
+  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
     if (!validAuthority(authority)) throw new Error('Establish valid bootstrap authority before opening an editor session.');
     if (!(runtime instanceof RuntimeAuthority) || runtime.instanceId !== editor.context.instanceId) throw new Error('Editors must share their instance runtime authority.');
     if (snapshot && snapshot.key !== editor.key) throw new Error('Recovery belongs to another editor.');
@@ -79,7 +78,6 @@ export class EditorSession {
     this.api = api;
     this.journal = journal;
     this.id = id;
-    this.publicationHeld = publicationHeld;
     this.changed = changed;
     this.prepared = prepared;
     this.published = published;
@@ -93,7 +91,9 @@ export class EditorSession {
       this.recovery.error = 'RECOVERY_READ_INTERRUPTED';
       this.recovery.message = 'The recovery read was interrupted. Your writing is kept. Retry when ready.';
     }
-    this.attempts = copy(snapshot?.attempts ?? []);
+    // An older tab could journal a private history copy after a peer sent.
+    // Drop only those copies. Never replay them or let them block a real send.
+    this.attempts = copy(snapshot?.attempts ?? []).filter(entry => entry?.envelope?.kind !== 'submission.keep_discarded_reply');
     this.queue = Promise.resolve();
     this.sends = new Map();
     this.preparingSends = new Set();
@@ -102,30 +102,60 @@ export class EditorSession {
   get recovery() { return this.editor.authorityRecovery; }
   set recovery(value) { this.editor.authorityRecovery = value; }
 
+  // A refresh can race a keystroke or a save receipt. Only replace
+  // acknowledged writing from this same slot and send cycle.
+  acceptSharedSave(remote, through) {
+    const e = this.editor, old = e.draft;
+    if (!remote || !(remote.revision > old.revision) || !same(remote.source_ref, e.sourceRef) ||
+        old.revision && (remote.id !== old.id || remote.generation !== old.generation) ||
+        e.visibleReply && through !== old.reply_through) return false;
+    if (e.dirty || this.unsettledSave()) {
+      // A later commit can arrive before the receipt for our earlier save.
+      // Read again when the local queue drains, never cache the remote body.
+      this.sharedSaveDue = true;
+      return false;
+    }
+    if (e.unavailable || e.conflict || e.journalError || this.recovery || this.sends.size ||
+        this.registered?.() === false ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        e.context.kind === 'reply' && !this.sharedReplyFence({ forSave: true })) return false;
+    const previous = currentImages(e);
+    this.sharedSaveDue = false;
+    e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 },
+      ...copy(remote), ...(e.visibleReply ? { reply_through: through } : {}) };
+    e.replyEdit = null;
+    e.localVersion++; e.ackVersion = e.localVersion;
+    if (previous.length) {
+      for (const image of previous) { image.selected = false; image.association = null; image.version++; }
+      e.uploadState.revision++;
+    }
+    this.uploads?.importRetained();
+    this.changed(e);
+    return true;
+  }
+
   // Keep the exact local writing and cycle while checking the other device's
   // publication. The current reply may have edits Core has never seen.
-  sharedReplyFence() {
+  sharedReplyFence({ forSave = false } = {}) {
     const e = this.editor, images = currentImages(e);
     const visible = e.visibleReply;
-    const retiredDossierAttempt = item => e.sourceRef.kind === 'topic' &&
-      (item.status === 'refused' || e.isSetAside?.(item.id));
+    const settledRefusal = item => item.status === 'refused' && !item.waitingForBox &&
+      (e.sourceRef.kind === 'topic' || item.restoredWriting && item.receipt?.error?.code === 'SEND_NOT_RECEIVED');
     const imageWork = visible
       ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
       : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
-    if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && (!(e.draft.revision > 0) || e.dirty)) ||
+    if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && ((!forSave && !(e.draft.revision > 0)) || e.dirty)) ||
         (visible ? e.sendConflict : e.conflict) || this.sends.size ||
         e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
         e.submissions.some(item => item.detached || item.status !== 'confirmed' &&
-          !(visible && (replacedReply(item) || retiredDossierAttempt(item)))) ||
+          !(visible && (replacedReply(item) || settledRefusal(item)))) ||
         this.attempts.some(entry => entry.detached || entry.receipt?.status !== 'committed' &&
-          !(visible && (entry.envelope.kind === keepDiscarded ||
-            entry.envelope.kind === 'draft.save' && !entry.receipt ||
+          !(visible && (entry.envelope.kind === 'draft.save' && !entry.receipt ||
             ['REVISION_CONFLICT', 'REPLY_ALREADY_PREPARED'].includes(entry.receipt?.error?.code) ||
-            e.submissions.some(item => item.id === entry.submissionId && retiredDossierAttempt(item))))) ||
+            e.submissions.some(item => item.id === entry.submissionId && settledRefusal(item))))) ||
         !['initial', 'complete'].includes(this.authority.continuity) || !['initial', 'complete'].includes(this.runtime.current.continuity) ||
         !same(authorityPair(this.authority), authorityPair(this.runtime.current))) return null;
     const snapshot = meaningfulSnapshot(this.snapshot());
-    if (visible) snapshot.attempts = snapshot.attempts.filter(entry => entry.envelope.kind !== keepDiscarded);
     return { snapshot, cycle: e.clientCycleId, authority: authorityPair(this.authority) };
   }
 
@@ -145,27 +175,25 @@ export class EditorSession {
           (latest !== submission && !isCommittedSend(latest))) return false;
       if (visible) {
         const successor = e.sourceRef.kind === 'topic' ? latest.send_receipt.result.next_draft : null;
-        const slot = e.sourceRef.kind === 'topic' ? successor?.id : submission.draft_id;
+        const slot = e.sourceRef.kind === 'topic' ? successor?.id : latest.draft_id;
         if (!e.visibleReply || visible.previous !== old.reply_through || visible.through <= visible.previous ||
             remote.id !== slot || remote.generation === latest.draft_generation ||
             remote.revision <= latest.draft_revision ||
             (successor && (remote.generation !== successor.generation || successor.reply_through !== visible.through))) return false;
-        const writing = [old, ...e.submissions.filter(item => replacedReply(item) &&
-          item.snapshot.reply_through === visible.previous).map(item => item.snapshot)];
-        for (const draft of writing) {
-          if (!(draft.body || draft.attachments.length || draft.quotes.length) || same(sharedWriting(draft), sharedWriting(submission))) continue;
-          const words = this.replyWriting(draft, e.context.sourceRef);
-          const pending = this.attempts.find(entry => entry.envelope.kind === keepDiscarded &&
-            entry.envelope.args.submission_id === submission.id && same(entry.envelope.args.writing, words));
-          const entry = pending ?? this.attempt(this.envelope(keepDiscarded, `discarded:${submission.id}:${this.id()}`, {},
-            { reply_through: visible.replacedThrough ?? visible.previous }, { submission_id: submission.id, writing: words }));
-          const kept = await this.dispatch(entry);
-          if (!current() || !same(this.sharedReplyFence(), fence)) return false;
-          if (kept?.status !== 'committed') {
-            if (e.sourceRef.kind === 'topic' && !kept && entry.error?.retryable !== false)
-              throw Object.assign(Error('Draft history could not be confirmed. Your writing is kept.'), { retryable: true });
-            return false;
+        // A delayed refresh can span several sends. Only writing begun
+        // after the latest confirmation is still fresh. Retain its images
+        // and local draft identity. Advance to the immediate predecessor
+        // so Core must still check the notice and reject duplicate content.
+        const sentAt = latest.send_receipt.result.reply_commit_seq;
+        if (e.holdsReplyWriting && e.replyEdit?.through === visible.previous &&
+            Number.isSafeInteger(e.replyEdit.commit) && Number.isSafeInteger(sentAt) &&
+            e.replyEdit.commit >= sentAt) {
+          if (visible.predecessor > visible.previous) {
+            e.draft.reply_through = visible.predecessor;
+            e.replyEdit.through = visible.predecessor;
+            await this.persist();
           }
+          return false;
         }
       } else if (remote.id !== old.id || remote.generation === old.generation || !(remote.revision > old.revision) ||
           submission.draft_id !== old.id || submission.draft_generation !== old.generation ||
@@ -264,7 +292,9 @@ export class EditorSession {
     if (!note) Object.assign(args, { topic_id: this.editor.context.topicId, generation: ticket.draft.generation });
     return this.envelope(note ? 'note.save' : 'draft.save', ticket.operationId,
       note ? { note_id: ticket.draft.id } : { draft_id: ticket.draft.id },
-      note ? { note_revision: ticket.draft.revision } : { draft_revision: ticket.draft.revision }, args, authority);
+      note ? { note_revision: ticket.draft.revision } : { draft_revision: ticket.draft.revision,
+        ...(ticket.draft.revision === 0 && Number.isSafeInteger(ticket.draft.reply_through)
+          ? { reply_through: ticket.draft.reply_through } : {}) }, args, authority);
   }
 
   replyWriting(draft, sourceRef, fields = writingFields) {
@@ -343,7 +373,7 @@ export class EditorSession {
     if (!['AUTHORITY_CHANGED', 'INVALID_BINDING', 'RESYNC_REQUIRED'].includes(code) ||
         !same(authorityPair(failedPair), authorityPair(this.authority)) || this.recovery) return Promise.resolve(this.recovery);
     this.recovery = { id: this.id(), failedPair: copy(authorityPair(failedPair)), phase: 'parked', authority: null,
-      remote: null, error: code, message: 'The runtime changed. Your writing is kept. Review versions and Retry when ready.' };
+      remote: null, error: code, message: 'The runtime changed. Your writing is kept. Check recovery and retry when ready.' };
     // The gate is synchronous. Persist does not probe or manufacture an attempt.
     return this.persist().then(() => this.recovery);
   }
@@ -399,15 +429,21 @@ export class EditorSession {
     return true;
   }
 
+  returnToBox(item) {
+    const editor = this.editor;
+    if (item.waitingForBox && (editor.unavailable || !editor.draft.generation || editor.dossierSendPending ||
+        currentImages(editor).length || !same(item.authority, authorityPair(this.authority)) ||
+        !same(authorityPair(this.authority), authorityPair(this.runtime.current)) ||
+        !same(item.sourceRef, editor.sourceRef) || item.topicId !== editor.context.topicId)) return;
+    if (editor.restoreRefused(item)) {
+      this.uploads?.importRetained(item);
+      this.uploads?.validateRetained().catch(() => {});
+    }
+  }
+
   async apply(entry, receipt, timing = actionContexts.get(entry)) {
     if (!this.editor.matches(receipt, entry.envelope.operation_id, entry.envelope.kind) ||
         !['committed', 'rejected'].includes(receipt.status)) return false;
-    if (entry.envelope.kind === keepDiscarded) {
-      if (receipt.status === 'committed' && receipt.result?.submission_id !== entry.envelope.args.submission_id) return false;
-      entry.receipt = copy(receipt); entry.error = null;
-      await this.persist(timing);
-      return true;
-    }
     // Restored histories can reuse IDs, generations and revisions. Only the
     // captured authority/branch decides whether a receipt may touch live B.
     if (!same(entry.envelope.expected?.authority, authorityPair(this.authority))) {
@@ -450,10 +486,13 @@ export class EditorSession {
     entry.error = null;
     if (receipt.status === 'rejected' && !entry.ticket) {
       const item = this.editor.submissions.find(item => item.id === entry.submissionId);
-      if (item && this.editor.restoreRefused(item)) {
-        this.uploads?.importRetained();
-        this.uploads?.validateRetained().catch(() => {});
-      }
+      if (item && receipt.error?.code === 'SEND_NOT_RECEIVED') item.waitingForBox = true;
+      if (item) this.returnToBox(item);
+    } else if (receipt.status === 'committed' && (entry.ticket || entry.envelope.kind === 'message.send')) {
+      // The newer reply was sent or the empty box was saved. Only now
+      // return an interrupted reply that had to wait for the writing.
+      const waiting = this.editor.submissions.find(item => item.waitingForBox && !item.detached);
+      if (waiting) this.returnToBox(waiting);
     }
     await this.persist(timing);
     // Reconciliation can confirm publication after the original Send ended
@@ -471,14 +510,14 @@ export class EditorSession {
     timingCall(timing, 'link', entry.envelope.operation_id, entry.submissionId);
     if (entry.receipt) return entry.receipt;
     if (entry.detached) return null;
-    const privateWrite = ['draft.save', 'note.save', keepDiscarded].includes(entry.envelope.kind) ||
+    const privateWrite = ['draft.save', 'note.save'].includes(entry.envelope.kind) ||
       (resumePreparation && entry.envelope.kind === 'submission.prepare');
     if (entry.dispatched) {
       if (!privateWrite || entry.error?.retryable === false) return null;
       if (!await this.permitsDispatch(entry)) return null;
       // Retry only after reading the original identity. CAS plus the unchanged
       // operation fingerprint makes a repeated private save idempotent. Public
-      // sends and recovery gaps remain parked for deliberate reconciliation.
+      // sends wait for the background receipt check.
       let answer;
       try { answer = await this.api.view('operation', { operation_id: entry.envelope.operation_id }, { timing }); }
       catch (error) {
@@ -501,7 +540,7 @@ export class EditorSession {
       return null;
     }
     let receipt;
-    try { receipt = await this.api.command(copy(entry.envelope), { timing }); }
+    try { receipt = await this.api.command(copy(entry.envelope), { timing, journaledSend: !entry.ticket }); }
     catch (error) {
       entry.error = attemptError(error);
       if (sessionRefused(error)) {
@@ -554,14 +593,16 @@ export class EditorSession {
     if (this.uploads?.current().some(e => !this.uploads.pinned(e))) throw new Error('Review the runtime change before sending these images.');
     const previous = this.editor.submissions.find(item => item.status === 'preparing' && !item.detached);
     if (previous) {
-      if (this.publicationHeld(previous.id)) throw Error('Finish reviewing the earlier reply before sending. Your writing is kept.');
       return this.sends.get(previous.id) ?? this.start(previous, options, true);
     }
-    if (this.editor.dossierSendPending) throw Error('Check the earlier send first. Your writing is kept.');
+    if (this.editor.dossierSendPending) throw Error('Checking the earlier send. Your writing is kept.');
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
       replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed, design: options.design,
       agentPageAddressee: options.agentPageAddressee, whisperAddressee: options.whisperAddressee });
     item.authority = authorityPair(this.authority);
+    // Keep the recall scope with the local submission so a later receipt can
+    // record the send after recovery. The Core envelope contains the same writing.
+    if (options.sendHistory) item.sendHistory = options.sendHistory;
     // The page hears of the reply once it is under way, so it is never shown in doubt.
     const sending = this.start(item, options);
     return sending;
@@ -576,8 +617,8 @@ export class EditorSession {
   // Returns the send.
   track(key, sending) {
     this.sends.set(key, sending);
-    // Resuming the retained operation changes Review ownership too. Publish
-    // that boundary before its private continuation suppresses status paints.
+    // An in-flight send owns its receipt check. Publish that boundary
+    // before its private continuation suppresses status paints.
     this.changed(this.editor);
     const settled = () => { if (this.sends.get(key) === sending) this.sends.delete(key); this.changed(this.editor); };
     sending.then(settled, settled);
@@ -618,7 +659,7 @@ export class EditorSession {
   async resumeHeld(only = null) {
     await Promise.allSettled([this.queue, ...this.sends.values()]);
     if (this.recovery || this.registered?.() === false) return [];
-    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.publicationHeld(item.id) || this.sends.has(item.id) ? []
+    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.sends.has(item.id) ? []
       : item.status === 'preparing' ? [this.start(item, { stay: true }, true)]
         : item.status === 'prepared' ? [this.track(item.id, this.sendPrepared(item).then(() => item))] : []));
   }
@@ -627,7 +668,7 @@ export class EditorSession {
     const error = conflict?.error ?? entry?.error;
     item.blocked = { phase: entry?.envelope.kind ?? 'draft.save', operationId: entry?.envelope.operation_id,
       code: error?.code, retryable: error?.retryable !== false,
-      message: error?.message ?? 'This save is not confirmed. Check confirmation before continuing.' };
+      message: error?.message ?? 'Waiting for this save to finish.' };
     await this.persist();
     return false;
   }
@@ -648,6 +689,10 @@ export class EditorSession {
     } else {
       if (!await this.saveBeforePrepare(item, timing)) return false;
       expected.draft_revision = item.snapshot.revision;
+      // A first save can join the peer's canonical slot. Freeze the words,
+      // ID and generation together after that save has settled.
+      args.draft_id = item.snapshot.id;
+      args.saved_reply = { ...this.replyWriting(item.snapshot, item.sourceRef), generation: item.snapshot.generation };
     }
     if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
     const envelope = this.envelope('submission.prepare', item.prepareOperationId,
@@ -670,8 +715,8 @@ export class EditorSession {
     // Core would publish. Credit only the exact committed slot/revision and
     // effective writing; a genuinely later edit still requires its own save.
     const saved = [...this.attempts].reverse().find(entry => entry.ticket && !entry.detached &&
-      entry.receipt?.status === 'committed' && entry.ticket.draft.id === item.snapshot.id &&
-      entry.ticket.draft.generation === item.snapshot.generation &&
+      entry.receipt?.status === 'committed' && entry.receipt.result?.draft_id === item.snapshot.id &&
+      entry.receipt.result.generation === item.snapshot.generation &&
       entry.receipt.result?.draft_revision === item.snapshot.revision &&
       same(entry.ticket.sourceRef, item.sourceRef) && same(sharedWriting(entry.ticket.draft), sharedWriting(item.snapshot)));
     if (saved) item.savedVersion = item.localVersion;
@@ -708,7 +753,7 @@ export class EditorSession {
 
   async sendPrepared(item) {
     const timing = actionContexts.get(item);
-    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached || this.publicationHeld(item.id)) return null;
+    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached) return null;
     return this.dispatch(this.attempt(this.envelope('message.send', item.sendOperationId,
       { topic_id: item.topicId }, {}, { submission_id: item.id }, item.authority), { submissionId: item.id }), { timing });
   }
@@ -736,8 +781,7 @@ export class EditorSession {
     const marker = Symbol('correction');
     const sending = this.enqueue(async () => {
       const requireUnpublished = () => {
-        if (this.publicationHeld(refused.id)) throw Error('This reply is set aside or being reviewed. Its writing is kept.');
-        if (replacedReply(refused)) throw Error('Another device prepared this open reply. Its confirmation keeps the discarded words in the reply history.');
+        if (replacedReply(refused)) throw Error('Another device prepared this reply. Check whether it was sent before writing again.');
         const published = refused.status === 'confirmed' || (refused.receipt?.status === 'committed' && refused.receipt.kind === 'message.send');
         if (published) throw new Error('This reply is already confirmed as published. It cannot be prepared again.');
       };
@@ -851,6 +895,42 @@ export class EditorSession {
     return this.attempts.findLast(entry => entry.submissionId === item.id && !entry.receipt);
   }
 
+  async settleMissingSend(entry, item) {
+    const original = entry.envelope;
+    const current = () => this.registered?.() && !this.recovery && !this.editor.unavailable &&
+      !entry.detached && !item.detached && item.status === 'prepared' && item.preparationConfirmed &&
+      !this.underWay(item.id) && entry.dispatched && !entry.receipt &&
+      same(authorityPair(this.runtime.current), authorityPair(this.authority)) &&
+      same(original, this.envelope('message.send', item.sendOperationId, { topic_id: item.topicId }, {}, { submission_id: item.id }));
+    if (!current()) return false;
+    // A missing receipt can race a delayed POST. Resolve the reservation
+    // atomically first, then read the original operation, whichever won.
+    if (!entry.resolutionId) {
+      entry.resolutionId = this.id();
+      await this.persist();
+    }
+    if (!current()) return false;
+    const args = { submission_id: item.id, send_operation_id: item.sendOperationId };
+    const seal = this.envelope('submission.resolve', entry.resolutionId, original.target, {}, args, original.expected.authority);
+    let result;
+    try { result = await this.api.command(seal, { journaledSend: true }); }
+    catch (error) {
+      if (current() && error.details?.error?.code === 'AUTHORITY_CHANGED')
+        await this.authorityChanged({ envelope: seal, error: error.details.error });
+      throw error;
+    }
+    if (!current()) return false;
+    if (result?.error?.code === 'AUTHORITY_CHANGED') {
+      await this.authorityChanged({ envelope: seal, error: result.error });
+      return false;
+    }
+    if (!this.editor.matches(result, entry.resolutionId, seal.kind) || result.status !== 'committed' || !same(result.result, args)) {
+      if (isBusy(result)) throw Object.assign(Error('Checking your reply.'), { details: result });
+      return false;
+    }
+    return true;
+  }
+
   reconcile(item = null, { background = false } = {}) {
     return this.enqueue(async () => {
       if (background && (!this.registered?.() || this.recovery || item.detached || this.underWay(item.id))) return 'waiting';
@@ -859,7 +939,13 @@ export class EditorSession {
       for (const entry of entries) {
         if (entry.receipt) continue;
         const read = options => this.api.view('operation', { operation_id: entry.envelope.operation_id }, options);
-        const receipt = background ? await this.runtime.read(options => read({ ...options, readClass: 'background' })) : await read();
+        const lookup = () => background ? this.runtime.read(options => read({ ...options, readClass: 'background' })) : read();
+        let receipt = await lookup();
+        if (background && same(receipt, { instance_id: this.editor.context.instanceId, operation_id: entry.envelope.operation_id,
+          status: 'unknown', recorded: false })) {
+          if (entry.envelope.kind !== 'message.send') return 'resume';
+          if (await this.settleMissingSend(entry, item)) receipt = await lookup();
+        }
         if (background && (!this.registered?.() || this.recovery || item.detached)) return 'waiting';
         if (receipt?.error && isBusy(receipt)) throw Object.assign(Error('Confirmation is temporarily unavailable.'), { details: receipt });
         confirmed = await this.apply(entry, receipt) || confirmed;

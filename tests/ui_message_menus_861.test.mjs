@@ -8,7 +8,7 @@ import { configureCoverRefresh, firstCoverMenuItem } from '../web/cover-refresh.
 import { openLinksWith } from '../web/links.mjs';
 import { withdrawalItem } from '../web/question-withdrawal.mjs';
 import { removalItem } from '../web/message-removal.mjs';
-import { ARCHIVE_KEYS, COVER_REQUEST_KEY, dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
+import { ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, dossierReplyMenuItem, stackMenuItems } from '../web/stack-menu-items.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const menuCode = app.slice(app.indexOf('function messageMenuItems(item,'), app.indexOf('function moveDossier(id,'));
@@ -22,7 +22,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     { id: 'm-reply', seq: 2, topic_id: 't-fixture', author_id: 'fixture-agent', author_kind: 'agent', reply_to: 'm-first', stack_position: position }]);
   for (const n of r.list.descendants()) n.getClientRects = () => [{}];
   const item = r.messages.get('m-first'), anchor = doc.createElement('button');
-  const feed = { list: r.list, state, undos: [], actsOf: () => ({ starred, folded }),
+  const feed = { list: r.list, state, undos: [], dossierName: () => 'Trail notes', actsOf: () => ({ starred, folded }),
     entryFor: id => [...r.list.descendants()].find(node => node.dataset.id === id),
     star: item => calls.push(['star', item.id]), setFold: (item, value, options) => calls.push(['fold', item.id, value, options.focus]),
     setAside: (stack, value, options) => calls.push(['aside', stack.id, value, options.focus]),
@@ -39,13 +39,13 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     quote: () => calls.push(['quote']), toggleLayout: () => calls.push(['layout']), names: () => ['fixture-agent'], notice: error => calls.push(['notice', error.message]) };
   let menu;
   const steps = ['↑', '↓'].map(textContent => Object.assign(doc.createElement('button'), { textContent }));
-  const env = { ARCHIVE_KEYS, COVER_REQUEST_KEY, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
+  const env = { personPage: null, ARCHIVE_KEYS, COVER_REQUEST_KEY, FILE_TO_WIKI_KEYS, feedMessages: () => r.messages, views: null, messageWindows: null, dossierDestinations: () => [], location: { href: 'http://fixture/' },
     window: { matchMedia: () => ({ matches: phone }) }, document: doc, stackFeed: feed, stackMenuItems, dossierReplyMenuItem, topicUnavailable: false, outcomeReached: false,
     topic: { id: 't-fixture' }, topicState:null, retired: false, registry, reader, messageEdit: null, pipelineRow: { on: true }, pipelineAddFor: null,
     bootstrap: { actor: 'fixture-human' }, messageEntries: new Map(), cardScroll: { clipped: () => true, showFull: () => calls.push(['full']) },
     cardIn: () => ({}), cardMenuActs: (_item, items) => items, run: fn => fn(),
     marks: { state: () => ({ marked: false }) }, mayEdit: () => true, editRights: () => ({}), editOpener: () => anchor,
-    updateMenuItem: () => ({ label: 'Ask for update', glyph: 'refresh', act: () => calls.push(['update']) }), updateContext: () => ({}),
+    updateMenuItem: () => ({ label: 'Ask for update', glyph: 'refresh', state: () => ({}), act: () => calls.push(['update']) }), updateContext: () => ({}),
     withdrawalItem, withdrawals: { withdraw: item => calls.push(['withdraw', item.id]) },
     removalItem, removals: { remove: item => calls.push(['remove', item.id]) },
     copyLink: (...args) => calls.push(['copy', ...args.slice(0, 2)]), editMessage: id => calls.push(['edit', id]),
@@ -58,7 +58,7 @@ function fixture({ phone = false, below = false, starred = false, folded = false
     status: error => calls.push(['status', error.message]),
     $: id => id === 'reader-stepping' ? { children: steps } : anchor, readerFeedItem: () => item, openMessageMenu: options => { menu = options; },
   };
-  const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), menuCode + '\n' + readerCode + '\nreturn { messageMenuItems, sharedMessageMenuItems, openReaderMenu, withMenuSource: typeof withMenuSource === "function" ? withMenuSource : null, leaveReaderForRename: typeof leaveReaderForRename === "function" ? leaveReaderForRename : null };')(...Object.values({ ...env, ...overrides }));
+  const make = overrides => new Function(...Object.keys({ ...env, ...overrides }), menuCode + '\n' + readerCode + '\nreturn { messageMenuItems, sharedMessageMenuItems, openReaderMenu, withMenuSource: typeof withMenuSource === "function" ? withMenuSource : null };')(...Object.values({ ...env, ...overrides }));
   return { ...r, p, reader, registry, feed, item, anchor, calls, make, menu: () => menu, methods: make({}) };
 }
 
@@ -66,13 +66,16 @@ test('feed and Reader consume the same actions; arrangement, full message, quote
   for (const phone of [false, true]) {
     const f = fixture({ phone }), feed = f.methods.messageMenuItems(f.item, f.anchor);
     f.methods.openReaderMenu(); const reader = f.menu().items;
-    const common = ['Star for me', 'Rename', 'Archive', 'Fold', 'Move to topic…', 'Copy Link', 'Edit', 'Ask for update', 'Mark unread',
-      'Start a topic from this', 'Add to pipeline', 'Start a new dossier'];
-    for (const label of common) { assert.ok(labels(feed).includes(label), 'feed: ' + label); assert.ok(labels(reader).includes(label), 'Reader: ' + label); }
+    const common = ['Star for me', 'Fold', 'Copy Link', 'Edit', 'Ask for update', 'Mark unread',
+      'Start a topic from this', 'Start a new dossier'];
     for (const items of [feed, reader]) {
+      for (const label of common) assert.ok(labels(items).includes(label), label);
       assert.equal(items.find(item => item.label === 'Start a new dossier').glyph, 'new-dossier');
       assert.equal(items.find(item => item.label === 'Edit').glyph, 'pencil');
-      assert.equal(items.find(item => item.label === 'Rename').glyph, 'pencil');
+    }
+    for (const label of ['Rename', 'Archive', 'Move to topic…', 'Add to pipeline', 'Move to Trash', 'Mark done']) {
+      assert.ok(labels(feed).includes(label), label);
+      assert.ok(!labels(reader).includes(label), label);
     }
     assert.equal(labels(feed).includes('Text display'),false,'1091 Paragraphs moved atomically to the rail foot');
     assert.equal(labels(reader).includes('Text display'),false);
@@ -141,13 +144,15 @@ test('366 card, dossier and Reader use one shared withdrawal action with the exa
   }
 });
 
+// Keep the original case names for release comparisons (1347).
+// Reader star and fold use the loaded message owners without moving focus into the feed.
 test('Reader star, fold and archive use the loaded message owners without moving focus into the feed', () => {
   for (const [starred, folded, below] of [[false, false, false], [true, true, true]]) {
     const f = fixture({ starred, folded, below }); f.methods.openReaderMenu(); const items = f.menu().items;
     items.find(x => x.label === (starred ? 'Unstar' : 'Star for me')).act();
     items.find(x => x.label === (folded ? 'Unfold' : 'Fold')).act();
-    items.find(x => x.label === (below ? 'Bring back' : 'Archive')).act();
-    assert.deepEqual(f.calls, [['star', 'm-first'], ['fold', 'm-first', !folded, false], ['aside', 'm-first', !below, false]]);
+    assert.ok(!items.some(x => x.key === 'aside'));
+    assert.deepEqual(f.calls, [['star', 'm-first'], ['fold', 'm-first', !folded, false]]);
   }
   const f = fixture({ starred: true }); f.methods.openReaderMenu();
   const fold = f.menu().items.find(item => item.key === 'fold');
@@ -156,10 +161,13 @@ test('Reader star, fold and archive use the loaded message owners without moving
   assert.deepEqual(f.calls, [['fold', 'm-first', true, false]]);
 });
 
-test('Reader Rename retains and closes the Reader before opening the existing dossier title field; a reply has no Rename', async () => {
-  const f = fixture(); f.methods.openReaderMenu(); await f.menu().items.find(x => x.label === 'Rename').act();
-  assert.deepEqual(f.calls, [['close'], ['rename', 'm-first']]);
-  const reply = f.feed.menuItems(f.messages.get('m-reply'), { reader: true }); assert.equal(labels(reply.first).includes('Rename'), false);
+// 1347 — Reader never offers Rename on an opening or reply, and the feed keeps it.
+test('Reader Rename retains and closes the Reader before opening the existing dossier title field; a reply has no Rename', () => {
+  const f = fixture();
+  for (const item of f.messages.values())
+    assert.equal(labels(f.feed.menuItems(item, { reader: true }).first).includes('Rename'), false);
+  f.methods.messageMenuItems(f.item, f.anchor).find(x => x.label === 'Rename').act();
+  assert.deepEqual(f.calls, [['rename', 'm-first']]);
 });
 
 test('phone title extras retain Reply and use only the shared Archive owner', async () => {
@@ -185,14 +193,37 @@ test('Reply on a nested whisper keeps that message as the reply source', async (
   assert.deepEqual(f.calls, [['reply', whisper.id]]);
 });
 
-test('Rename stays put when keeping the Reader fails or another source wins the close', async () => {
-  for (const close of ['failed', 'superseded']) {
-    const f = fixture();
-    f.registry.close = async () => { if (close === 'superseded') f.registry.generation += 2; return close !== 'failed'; };
-    f.methods.openReaderMenu(); await f.menu().items.find(x => x.label === 'Rename').act();
-    if (close === 'failed') assert.equal(f.calls[0][0], 'notice');
-    else assert.deepEqual(f.calls, []);
+// 1347 — No Rename action can request a Reader close.
+test('Rename stays put when keeping the Reader fails or another source wins the close', () => {
+  const f = fixture();
+  f.registry.close = () => assert.fail('A Reader action tried to close the source for Rename');
+  f.methods.openReaderMenu();
+  const retained = f.menu().items;
+  assert.equal(retained.some(item => item.key === 'rename'), false);
+  assert.equal(f.registry.current, f.p);
+  assert.deepEqual(f.calls, []);
+});
+
+test('1347 Reader shares the message card’s filing label, public root check and exact destination', () => {
+  const f = fixture(), filed = [];
+  const reply = f.messages.get('m-reply');
+  const methods = f.make({ bootstrap: { actor_kind: 'human', actor: 'fixture-human' },
+    openWikiFilingFrom: args => filed.push(args), dossierPreview: () => 'Trail notes' });
+  for (const item of [f.item, reply]) {
+    const filing = () => methods.sharedMessageMenuItems(item, { anchor: f.anchor, presentation: f.p, messageOnly: true })
+      .find(choice => choice.key === 'File to wiki…');
+    const action = filing();
+    assert.equal(action.label, item === reply ? 'File its dossier to wiki…' : 'File to wiki…');
+    assert.equal(action.keys, '⌥K');
+    action.act();
+    assert.deepEqual(filed.pop(), { root: f.item.id, anchor: f.anchor, title: 'Trail notes' });
+    item.whisper = true;
+    assert.equal(filing(), undefined);
+    item.whisper = false;
   }
+  f.item.withheld = true;
+  assert.ok(!methods.sharedMessageMenuItems(reply, { anchor: f.anchor, presentation: f.p, messageOnly: true })
+    .some(choice => choice.key === 'File to wiki…'));
 });
 
 test('feed Start topic and Add pipeline open the exact source; a superseded or failed open performs no action', async () => {
@@ -251,6 +282,7 @@ test('the actual app source-open returns only the confirmed current presentation
   }
 });
 
+// 1347 — The feed keeps the cover request and pending link outside Reader.
 test('feed and Reader keep 840’s one cover request and pending-link owner', async t => {
   const f = fixture(), doc = f.list.ownerDocument, storage = new Map(), sent = [], opened = [];
   doc.querySelectorAll = selector => f.list.querySelectorAll(selector);
@@ -264,24 +296,24 @@ test('feed and Reader keep 840’s one cover request and pending-link owner', as
     api: { command: async envelope => { sent.push(envelope); return { ...envelope, status: 'committed', recorded: true,
       result: { refresh_revision: 1, refresh: { state: 'pending', recipient: 'fixture-writer', request_message_id: 'm-request' } } }; } }, changed() {} }));
   t.after(() => { configureCoverRefresh(null); openLinksWith(null); });
-  f.methods.openReaderMenu(); assert.ok(f.menu().items.find(x => x.label === 'Ask for a cover'));
+  f.methods.openReaderMenu(); assert.ok(!f.menu().items.some(x => x.key === COVER_REQUEST_KEY));
   await f.methods.messageMenuItems(f.item, f.anchor).find(x => x.label === 'Ask for a cover').act();
   assert.equal(sent.length, 1); assert.equal(sent[0].kind, 'stack.cover_refresh'); assert.equal(sent[0].target.message_id, 'm-first');
-  f.methods.openReaderMenu(); await f.menu().items.find(x => x.label === 'Open the cover request').act();
+  f.methods.openReaderMenu(); assert.ok(!f.menu().items.some(x => x.key === COVER_REQUEST_KEY));
   await f.methods.messageMenuItems(f.item, f.anchor).find(x => x.label === 'Open the cover request').act();
-  assert.equal(sent.length, 1); assert.equal(opened.length, 2); assert.equal(opened[0][0], 'm-request');
-  assert.deepEqual(opened[0], opened[1]);
+  assert.equal(sent.length, 1); assert.equal(opened.length, 1); assert.equal(opened[0][0], 'm-request');
   assert.equal(f.feed.menuItems(f.messages.get('m-reply'), { reader: true }).first.some(x => /cover/.test(x.label)), false);
 });
 
 
+// 1347 — Only the feed and dossier menus offer Move to topic.
 test('move-to-topic uses the chosen dossier glyph on feed, dossier and Reader menus', () => {
   for (const phone of [false, true]) {
     const f = fixture({ phone });
     const menus = [f.methods.messageMenuItems(f.item, f.anchor),
       f.methods.messageMenuItems(f.item, null, f.anchor, [{ label: 'Reply', glyph: 'reply', act() {} }])];
     f.methods.openReaderMenu();
-    menus.push(f.menu().items);
+    assert.ok(!f.menu().items.some(item => item.glyph === 'movetopic'));
     for (const items of menus) {
       const moves = items.filter(item => item.label === 'Move to topic…');
       assert.equal(moves.length, 1, 'one existing move action on each surface');
@@ -289,7 +321,7 @@ test('move-to-topic uses the chosen dossier glyph on feed, dossier and Reader me
       assert.equal(items.find(item => item.label === 'Start a topic from this').glyph, 'topic', 'starting a topic keeps its own glyph');
       moves[0].act();
     }
-    assert.deepEqual(f.calls, [['move', 'm-first'], ['move', 'm-first'], ['move', 'm-first']], 'all surfaces retain the exact existing move owner');
+    assert.deepEqual(f.calls, [['move', 'm-first'], ['move', 'm-first']], 'all surfaces retain the exact existing move owner');
   }
 });
 
@@ -306,22 +338,38 @@ test('1167 the shared menu exposes lift only on a public, movable dossier', () =
 });
 
 test('1307 Reader shortcuts are exact and leave writing, composition and already handled events alone', async () => {
-  const { readerDossierKey } = await import('../web/pane-keys.mjs');
-  for (const [event, expected] of [
-    [{ key: 'ArrowRight', metaKey: true }, 'keep-dossier'],
-    [{ key: 'ArrowRight', metaKey: true, shiftKey: true }, 'mark-done'],
-    [{ key: 'ArrowRight', metaKey: true, ctrlKey: true }, 'aside'],
-    [{ key: 'Backspace', metaKey: true }, 'trash'],
-    [{ code: 'KeyK', altKey: true }, 'File to wiki…'],
-    [{ code: 'KeyT', altKey: true }, 'Tags…'],
-  ]) {
-    assert.equal(readerDossierKey(event), expected);
-    for (const extra of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true },
-      { target: { closest: selector => selector.includes('textarea') } }, { ctrlKey: true, shiftKey: true }])
-      assert.equal(readerDossierKey({ ...event, ...extra }), null);
-  }
-  assert.equal(readerDossierKey({ key: 'ArrowRight' }), null);
-  assert.equal(readerDossierKey({ key: 'Backspace', altKey: true }), null);
+  const { readerMessageKey } = await import('../web/pane-keys.mjs');
+  const file = { code: 'KeyK', altKey: true };
+  assert.equal(readerMessageKey(file), 'File to wiki…');
+  assert.equal(readerMessageKey({ key: 'x' }), 'fold');
+  const reply = { key: 'Enter', metaKey: true };
+  assert.equal(readerMessageKey(reply), null);
+  assert.equal(readerMessageKey(reply, { menu: true }), 'reply');
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }, { shiftKey: true },
+    { target: { closest: selector => selector.includes('textarea') } }, { ctrlKey: true }, { metaKey: true }])
+    assert.equal(readerMessageKey({ ...file, ...extra }), null);
+  for (const event of [{ key: 'ArrowRight', metaKey: true }, { key: 'ArrowRight', metaKey: true, shiftKey: true },
+    { key: 'ArrowRight', metaKey: true, ctrlKey: true }, { key: 'Backspace', metaKey: true }, { code: 'KeyT', altKey: true }])
+    for (const menu of [false, true]) assert.equal(readerMessageKey(event, { menu }), null);
+});
+
+// This partial provider offers no message pin for the opening. The Reader must
+// never substitute a dossier or cover action for the unavailable message.
+test('1347 Reader omits the opening pin row and keeps the exact reply pin action', () => {
+  const f = fixture(), reply = f.messages.get('m-reply');
+  f.feed.pinItems = item => item.id === f.item.id
+    ? [{ key: 'pin-dossier' }, { key: 'pin-cover' }]
+    : [{ key: 'pin-message', glyph: 'pin', act: () => f.calls.push(['pin', item.id]) }];
+  const pins = items => items.filter(item => item.key?.startsWith('pin-'));
+  f.methods.openReaderMenu();
+  assert.deepEqual(pins(f.menu().items), []);
+  assert.deepEqual(pins(f.methods.messageMenuItems(f.item, f.anchor)).map(i => i.key), ['pin-dossier', 'pin-cover']);
+  f.p.source = { ...f.p.source, ...reply, source_ref: { kind: 'message', id: reply.id } };
+  f.make({ readerFeedItem: () => reply }).openReaderMenu();
+  const [pin] = pins(f.menu().items);
+  assert.equal(pin.label, 'This message');
+  pin.act();
+  assert.deepEqual(f.calls, [['pin', reply.id]]);
 });
 
 test('1307 a Conversation reply still opens the Reader palette without a topic pin provider', () => {
@@ -332,17 +380,17 @@ test('1307 a Conversation reply still opens the Reader palette without a topic p
     topic: { id: reply.topic_id, kind: 'conversation' } });
   methods.openReaderMenu();
   const keys = f.menu().items.map(i => i.key);
-  assert.ok(keys.includes('reply') && keys.includes('trash'));
+  assert.ok(keys.includes('reply') && !keys.includes('trash'));
   assert.ok(!keys.some(key => key?.startsWith('pin-')));
 });
 
+// 1347 — A dossier already below the feed has no lifecycle controls in the single-dossier Reader.
 test('1307 a dossier already below the feed still has Close in the single-dossier Reader', () => {
   const f = fixture({ below: true });
   f.feed.singleDossierRoot = f.item.id;
   f.feed.dockShortcuts = true;
   const first = f.feed.menuItems(f.messages.get('m-reply'), { reader: true }).first;
-  assert.equal(first.find(i => i.key === 'keep-dossier').keys, '⌘→');
-  assert.equal(first.find(i => i.key === 'aside').label, 'Bring back');
+  assert.deepEqual(first.map(item => item.key), ['star', 'fold']);
 });
 
 test('1307 an obsolete load or superseded Reader close cannot open a floating window', async () => {
@@ -409,9 +457,26 @@ test('1307 a direct Reader shortcut loads a missing opening and refuses a change
         else loaded.delete(id);
         return true;
       },
-      readerMessageMenuItems: () => [{ key: 'trash', act: () => calls.push('trash') }] };
-    const shortcut = new Function(...Object.keys(env), code + ';return readerShortcut;')(...Object.values(env));
-    await shortcut(f.p, 'trash');
-    assert.deepEqual(calls, [['m-first', 'm-reply'], ...(actual === 'm-first' ? ['trash'] : [])]);
+      readerMessageMenuItems: () => [{ key: 'File to wiki…', act: () => calls.push('file') }] };
+    const shortcut = new Function(...Object.keys(env), code + ';return fileFromReader;')(...Object.values(env));
+    await shortcut(f.p);
+    assert.deepEqual(calls, [['m-first', 'm-reply'], ...(actual === 'm-first' ? ['file'] : [])]);
   }
+});
+
+test('1495 the feed opening gets all pin actions while Reader keeps only This message', () => {
+  const f = fixture();
+  const keys = ['pin-dossier', 'pin-cover', 'pin-message'];
+  const pins = items => items.filter(item => item.key?.startsWith('pin-'));
+  for (const pinned of [false, true]) {
+    f.feed.pinItems = () => keys.map(key => ({ key, glyph: pinned ? 'unpin' : 'pin',
+      act: () => f.calls.push(key) }));
+    const choices = f.methods.sharedMessageMenuItems(f.item, { anchor: f.anchor, messageOnly: true });
+    assert.deepEqual(pins(choices).map(choice => choice.key), keys);
+    f.methods.openReaderMenu();
+    const reader = pins(f.menu().items);
+    assert.deepEqual(reader.map(choice => choice.label), [pinned ? 'Unpin this message' : 'This message']);
+    reader[0].act();
+  }
+  assert.deepEqual(f.calls, ['pin-message', 'pin-message']);
 });

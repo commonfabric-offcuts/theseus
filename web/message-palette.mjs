@@ -16,9 +16,9 @@ const move = { label: 'Move dossier to', glyph: 'movetopic', choices: new Map([
 ]) };
 
 const pin = { label: 'Pin to top', glyph: 'pin', choices: new Map([
-  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'],
+  ['pin-dossier', 'Whole dossier'], ['pin-cover', 'Cover card'], ['pin-message', 'This card'],
 ]) };
-const readerPin = { ...pin, choices: new Map([...pin.choices, ['pin-message', 'This message']]) };
+const readerPin = { ...pin, choices: new Map([['pin-message', 'This message']]) };
 const layout = { label: 'Layout', glyph: 'layout', choices: new Map([
   ['layout-wide', 'Wide'], ['layout-stacked', 'Stacked'],
 ]) };
@@ -44,42 +44,45 @@ function groupRows(rows, families) {
 
 // A card and a dossier share the arrangement, but never the scope of an act.
 // Only the joined message itself has a direct split. The picker is a dossier act.
-export function cardPaletteParts(items) {
+export function cardPaletteParts(items, { reader = false } = {}) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
+  const opening = byKey.get('pin-message')?.openingPin;
   return {
-    leading: pick(['reply']),
+    leading: pick(['reply', 'React']),
     retract: byKey.get('retract-message'),
     marks: pick(['star', 'Mark unread', 'Mark read', 'Ask for update', 'Edit', 'Copy Link', 'Copy text']),
-    sections: [
+    sections: reader ? [
+      groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
+      groupRows(pick(['pin-message', ...quote.choices.keys(), 'File to wiki…']), [readerPin, quote]),
+      groupRows(pick([...layout.choices.keys()]), [layout]),
+      pick(['Snooze', 'Quote selection', 'Withdraw question']),
+    ] : [
       groupRows(pick(['open-reader']), [open]),
-      groupRows(pick(['File to wiki…', 'pin-message', ...quote.choices.keys(), 'split']), [quote]),
-      pick(['Show full message', 'Discarded reply drafts', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
+      pick(['keep-dossier', 'mark-done']),
+      groupRows(pick(['File to wiki…', ...(opening ? pin.choices.keys() : ['pin-message']), ...quote.choices.keys(), 'split']),
+        opening ? [pin, quote] : [quote]),
+      pick(['Snooze', 'Show full message', 'Withdraw question', 'Redesign…', 'Remove design', 'Retry design change']),
     ],
-    keys: [], link: null, danger: [],
+    keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : [], link: null, danger: [],
   };
 }
 
-function dossierPaletteParts(items, showRename, reader) {
-  const pins = reader ? readerPin : pin;
+function dossierPaletteParts(items, showRename) {
   const byKey = new Map(items.map(item => [keyOf(item), item]));
   const pick = order => order.map(key => byKey.get(key)).filter(Boolean);
   return {
     leading: pick(['reply']),
-    retract: byKey.get(reader ? 'retract-message' : 'retract-opening'),
-    marks: pick(['star', 'Mark unread', 'Mark read', reader ? 'Ask for update' : COVER_REQUEST_KEY, 'Edit', 'Copy Link', 'Copy text']),
+    retract: byKey.get('retract-opening'),
+    marks: pick(['star', 'Mark unread', 'Mark read', 'Edit', 'Copy Link', 'Copy text']),
     sections: [
       groupRows(pick(['floating-window', 'open-tab', 'open-window']), [open]),
-      pick(['keep-dossier', 'mark-done', 'aside', 'trash']),
-      groupRows(pick(['File to wiki…', 'Tags…', ...pins.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
-        ...(showRename ? ['rename'] : [])]), [pins, quote, move]),
-      ...(reader ? [
-        pick([COVER_REQUEST_KEY, 'Quote selection', 'Add to pipeline', 'Discarded reply drafts', 'Withdraw question']),
-        groupRows(pick([...layout.choices.keys()]), [layout]),
-      ] : []),
+      pick(['Snooze', 'keep-dossier', 'mark-done', 'aside', 'trash']),
+      groupRows(pick([COVER_REQUEST_KEY, 'File to wiki…', 'Tags…', ...pin.choices.keys(), ...quote.choices.keys(), ...move.choices.keys(), 'split-sources',
+        ...(showRename ? ['rename'] : [])]), [pin, quote, move]),
       [...items.filter(item => keyItems.has(keyOf(item)) && item.description !== undefined), ...pick(['select'])],
     ],
-    keys: reader ? pick(readerKeys.flatMap(([, keys]) => keys)) : items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
+    keys: items.filter(item => keyItems.has(keyOf(item)) && item.description === undefined),
     link: null,
     danger: [],
   };
@@ -105,12 +108,15 @@ export function messagePaletteParts(items, { showRename = false } = {}) {
   rows.sort((a,b)=>rank(a)-rank(b));
   return {marks:['star','read','aside'].flatMap(key=>marks.has(key)?[marks.get(key)]:[]),link,keys,danger,
     leading:reply?[reply,...leading]:leading,
-    rows: groupRows(rows, [pin, quote, move])};
+    rows: groupRows(rows, rows.some(item => keyOf(item) === 'pin-dossier') ? [pin, quote, move] : [quote, move])};
 }
 
 export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRename,dossier=false,card=false,reader=false}) {
   const arranged = dossier || card || reader;
-  const parts = card ? cardPaletteParts(items) : arranged ? dossierPaletteParts(items, showRename, reader) : messagePaletteParts(items, { showRename });
+  // A rail link comes before the message actions, including Reply and the marks.
+  const tab = !arranged && items[0]?.key === 'open-link-tab' ? items[0] : null;
+  const parts = reader || card ? cardPaletteParts(items, { reader }) :
+    dossier ? dossierPaletteParts(items, showRename) : messagePaletteParts(tab ? items.slice(1) : items, { showRename });
   const element=(tag,cls)=>Object.assign(doc.createElement(tag),{className:cls});
   const buttonFor=item=>{
     const button=makeButton(item,items.indexOf(item));button.dataset.menuKey=keyOf(item);
@@ -153,7 +159,9 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
       const pair=element('div','palette-pair'),words=element('span','palette-pair-words'),choices=element('span','palette-seg');
       const { group, entries } = entry;
       const isPin = group === pin || group === readerPin;
-      const unpin = isPin && entries.every(item => item.glyph === 'unpin');
+      const opening = group === pin && entries.some(item => item.openingPin);
+      if (opening) choices.classList.add('palette-pin-choices');
+      const unpin = isPin && !opening && entries.every(item => item.glyph === 'unpin');
       const groupLabel = unpin ? 'Unpin' : group.label;
       pair.setAttribute('role','group');pair.setAttribute('aria-label',groupLabel);words.textContent=groupLabel;
       words.append(glyph(group.glyph,doc));
@@ -185,6 +193,8 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   root.classList.toggle('dossier-palette', arranged);
   root.classList.toggle('reader-palette', reader);
   const leadingButtons=parts.leading.map(buttonFor);
+  const tabButton = tab && buttonFor(tab);
+  if (tabButton) root.append(tabButton, separator());
   if (parts.retract) {
     const retract = buttonFor(parts.retract);
     retract.classList.add('palette-icon', 'palette-danger', 'palette-retract');
@@ -200,6 +210,7 @@ export function renderMessagePalette({doc,root,items,makeButton,glyphFor,showRen
   if(rowButtons.length){if(root.children.length && !arranged)root.append(separator());root.append(rows);}
   if(dangerButtons.length){if(root.children.length)root.append(separator());root.append(...dangerButtons);}
   if(keyButtons.length){if(root.children.length)root.append(separator());root.append(foot);}
+  if (tabButton) leadingButtons.unshift(tabButton);
   const buttons=[...leadingButtons,...markButtons,...linkButtons,...rowButtons,...dangerButtons,...keyButtons];
   return {buttons,first:[...leadingButtons,...rowButtons,...dangerButtons,...keyButtons].find(button=>!button.disabled)};
 }

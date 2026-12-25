@@ -89,23 +89,24 @@ try {
       const unreadMark = id => mark(id, '.unread-count');
       const observe = async (id, phase, expected) => {
         if (!phone) await page.mouse.move(800, 200);
-        const seen = await row(id).evaluate(button => {
+        const folder = row(id);
+        if (expected.fit) await folder.waitFor({ state: 'visible' });
+        const seen = await folder.evaluate(button => {
           const name = button.querySelector('.ol-folder-title');
           const rail = button.closest('#rail').getBoundingClientRect();
           const rowBounds = button.getBoundingClientRect();
           const marks = [...button.querySelectorAll('.ol-folder-marks :is(.topic-state.mine,.unread-count)')];
-          const actionStart = matchMedia('(pointer: coarse)').matches
-            ? button.parentElement.querySelector(':scope > .ol-folder-actions .ol-folder-create-buttons')?.getBoundingClientRect().left
-            : undefined;
+          const badgeGroup = button.querySelector('.ol-folder-marks');
           return {
             dimmed: button.dataset.dimmed === 'true', closed: button.getAttribute('aria-expanded') === 'false',
             waiting: marks.some(mark => mark.classList.contains('mine')),
             unread: marks.some(mark => mark.classList.contains('unread-count')),
-            allVisible: marks.every(mark => getComputedStyle(mark).visibility === 'visible'),
+            allVisible: getComputedStyle(badgeGroup).opacity === '1' &&
+              marks.every(mark => getComputedStyle(mark).visibility === 'visible'),
             fit: marks.every(mark => {
               const rect = mark.getBoundingClientRect();
               return rect.width > 0 && rect.left >= Math.max(rail.left, rowBounds.left) - 1 &&
-                rect.right <= Math.min(rail.right, rowBounds.right, actionStart ?? Infinity) + 1;
+                rect.right <= Math.min(rail.right, rowBounds.right) + 1;
             }),
             nameTruncates: name.scrollWidth > name.clientWidth,
           };
@@ -148,7 +149,12 @@ try {
       await waitMark(child).waitFor({ state: 'detached' });
       await observe(child, 'answer restores saved nested dim', { dimmed: true, closed: true, waiting: false });
 
-      await press(row(parent).locator('.ol-folder-title'));
+      // Press the disclosure glyph for the second fold so a fast repeat tap
+      // on the title cannot start a rename.
+      await press(row(parent).locator('.glyph').first());
+      // The badge is covered while the folder has focus. Observe its rest
+      // state after the touch action by moving focus away from the row.
+      if (phone) await press(page.locator('#outline-heading'));
       const second = await ask('second');
       await waitMark(parent).waitFor({ state: 'attached' });
       await observe(parent, 'second wait wakes the parent again', {

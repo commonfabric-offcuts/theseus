@@ -4,6 +4,8 @@
 // tests/links_native.mjs press it in a real browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mountToast } from '../web/toast-tray.mjs';
+import { showDossierUndo } from '../web/dossier-undo-notice.mjs';
 import { openMessageMenu, sayOn, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
 import { copyKey, selectAllKey } from '../web/writing-input.mjs';
 import { Element, miniDocument } from './fixtures/mini_dom.mjs';
@@ -65,6 +67,35 @@ test('1091 a message palette orders its marks, takes focus, and one act closes i
   tap(choices[0]);
   assert.deepEqual(done, ['mark'], 'that item, once');
   assert.deepEqual([menu.root.parent, anchor.getAttribute('aria-expanded'), doc.activeElement, doc.listening()], [null, 'false', anchor, 0], 'closed, the focus back, nothing left listening');
+});
+
+test('a live change that removes the notice menu anchor closes its popup and returns focus to the card', () => {
+  const { doc, win, anchor } = page();
+  const section = doc.createElement('section'), group = doc.createElement('div'), card = doc.createElement('article');
+  section.dataset.noticeCard = '';
+  Object.defineProperty(section, 'parentElement', { value: doc.body });
+  group.className = 'notice-actions';
+  card.dataset.id = 'notice';
+  card.getClientRects = () => [{}];
+  doc.body.append(section);
+  section.append(card, group);
+  group.append(anchor);
+  let changed, disconnected = false;
+  win.MutationObserver = class {
+    constructor(callback) { changed = callback; }
+    observe(list) { assert.equal(list, doc.body); }
+    disconnect() { disconnected = true; }
+  };
+  const menu = openMessageMenu({ anchor, items: [{ label: 'Copy Link', glyph: 'link', act() {} }], doc, win });
+  changed();
+  assert.ok(menu.root.isConnected);
+  group.remove();
+  changed();
+  assert.equal(menu.root.isConnected, false);
+  assert.equal(anchor.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.activeElement, card);
+  assert.equal(doc.listening(), 0);
+  assert.ok(disconnected);
 });
 
 test('Up and Down step through a menu and wrap, Home and End go to its ends, and Escape or Tab closes it and gives the focus back', () => {
@@ -314,4 +345,187 @@ test('keyboard activation begun on a muted action is suppressed through confirma
     tap(archiveButton);
     assert.deepEqual(picked, ['archive']);
   }
+});
+
+const choices = [{ label: 'Copy link', glyph: 'link', act() {} }];
+
+test('opening a menu clears shown and promoted Undo offers and releases the tray', async () => {
+  for (const phone of [true, false]) {
+    const { doc, win, anchor } = page();
+    win.matchMedia = () => ({ matches: phone });
+    const timers = new Set(), removed = [];
+    const show = id => {
+      const node = doc.createElement('div');
+      mountToast(doc, node, { undo: true, duration: 5000, removed: () => removed.push(id),
+        timers: { setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); } } });
+      return node;
+    };
+    // Hover protects the first three slots, leaving the fourth Undo queued.
+    for (let i = 0; i < 3; i++) show(i).listeners.pointerenter();
+    show(3);
+    assert.equal(doc.body.querySelector('.toast-tray').children.length, 3);
+    assert.equal(openMessageMenu({ anchor, doc, win, items: [] }), null);
+    assert.deepEqual(removed, []);
+    const menu = openMessageMenu({ anchor, doc, win, items: choices, sheet: true });
+    try {
+      await Promise.resolve();
+      assert.deepEqual(removed.sort(), [0, 1, 2, 3]);
+      assert.equal(doc.body.querySelector('.toast-tray'), null);
+      // An Unpinned receipt can arrive after the menu was opened.
+      show(4);
+      await Promise.resolve();
+      assert.equal(removed.at(-1), 4);
+      assert.equal(timers.size, 0);
+      assert.equal(doc.activeElement, menu.root.children[0]);
+    } finally { menu.close(false); }
+  }
+});
+
+test('a menu retires ordinary Undo only in its layer and keeps errors, Retry and unrelated notices', async () => {
+  const { doc, win, anchor } = page();
+  const dialog = doc.createElement('dialog');
+  dialog.setAttribute('open', '');
+  doc.body.append(dialog);
+  dialog.append(anchor);
+  function add(host, options) {
+    const node = doc.createElement('div');
+    mountToast(doc, node, { host, ...options });
+    return node;
+  }
+  const other = add(doc.body, { undo: true });
+  const retry = add(dialog, { undo: true, persistent: true, tone: 'trouble' });
+  const note = add(dialog, { tone: 'note' });
+  const offer = add(dialog, { undo: true });
+  const menu = openMessageMenu({ anchor, win, doc, items: choices });
+  try {
+    assert.equal(offer.isConnected, false);
+    const later = add(doc.body, { undo: true });
+    await Promise.resolve();
+    for (const node of [retry, other, note, later]) assert.equal(node.isConnected, true);
+  } finally { menu.close(false); }
+});
+
+test('an Undo pressed just before a menu opens retains its owner until the request completes', async () => {
+  const { doc, win, anchor } = page();
+  let finish, removed = 0, restored = 0;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const done = showDossierUndo(doc, 'Draft moved', async () => {
+    assert.equal(removed, 0);
+    await pending;
+    restored++;
+    done();
+  }, undefined, 'Undo', { dismissOnUndo: false, removed: () => removed++ });
+  const undo = doc.body.querySelector('.toast-tray').querySelector('button').onclick();
+  const menu = openMessageMenu({ anchor, win, doc, items: choices });
+  try {
+    assert.equal(doc.body.querySelector('.toast-tray'), null);
+    assert.equal(removed, 0);
+  } finally {
+    finish();
+    await undo;
+    menu.close(false);
+  }
+  assert.equal(restored, 1);
+  assert.equal(removed, 1);
+  assert.equal(doc.body.querySelector('.toast-tray'), null);
+});
+
+test('a menu cancels the display timer without losing the draft cleanup deadline', () => {
+  const { doc, win, anchor } = page();
+  let now = 0, forgotten = 0, removed = 0;
+  const events = new Map();
+  const node = doc.createElement('div');
+  const toast = mountToast(doc, node, { undo: true, duration: 6000,
+    expire: () => forgotten++, removed: () => removed++, now: () => now,
+    timers: { setTimeout(fn, ms) { events.set(fn, ms); return fn; }, clearTimeout(fn) { events.delete(fn); } } });
+  now += 2000;
+  const menu = openMessageMenu({ anchor, doc, win, items: choices });
+  try {
+    toast.dismiss();
+    assert.equal(removed, 1);
+    assert.equal(forgotten, 0);
+    assert.deepEqual([...events.values()], [4000]);
+    [...events.keys()][0]();
+    assert.equal(forgotten, 1);
+  } finally { menu.close(false); }
+});
+
+test('a failed restore can still offer Retry after its pending view was retired', () => {
+  const { doc, win, anchor } = page();
+  const node = doc.createElement('div');
+  const toast = mountToast(doc, node, { undo: true });
+  toast.pause();
+  const menu = openMessageMenu({ anchor, doc, win, items: choices });
+  try {
+    assert.equal(node.isConnected, false);
+    node.dataset.tone = 'trouble';
+    toast.resume();
+    assert.equal(node.isConnected, true);
+  } finally { toast.dismiss(); menu.close(false); }
+});
+
+test('menus inside non-modal readers share the page layer for shown and late Undo', async () => {
+  const { doc, win, anchor } = page();
+  doc.defaultView = { HTMLDialogElement: class {} };
+  const reader = doc.createElement('dialog');
+  reader.setAttribute('open', '');
+  doc.body.append(reader);
+  reader.append(anchor);
+  const closest = reader.closest.bind(reader);
+  reader.closest = selector => selector === 'dialog:modal' ? null : closest(selector);
+  const offer = (host = doc.body) => {
+    const node = doc.createElement('div');
+    mountToast(doc, node, { host, undo: true });
+    return node;
+  };
+  const pinned = offer(), local = offer(reader);
+  const menu = openMessageMenu({ anchor, doc, win, items: choices });
+  try {
+    assert.equal(menu.root.parent, reader);
+    assert.equal(pinned.isConnected, false);
+    assert.equal(local.isConnected, false);
+    const late = offer();
+    await Promise.resolve();
+    assert.equal(late.isConnected, false);
+  } finally { menu.close(false); }
+  assert.equal(offer().isConnected, true);
+});
+
+test('a closed Snooze dialog awaiting removal leaves Undo available unless another menu is open', async () => {
+  for (const nested of [false, true]) {
+    const { doc, win, anchor } = page();
+    const dialog = doc.createElement('dialog');
+    const list = nested ? doc.createElement('div') : dialog;
+    list.className = 'message-menu-list';
+    if (nested) dialog.append(list);
+    dialog.setAttribute('open', '');
+    doc.body.append(dialog);
+    // close() drops [open] now. The close event removes the dialog later.
+    dialog.removeAttribute('open');
+    const offer = () => {
+      const notice = doc.createElement('div');
+      mountToast(doc, notice, { host: doc.body, undo: true });
+      return notice;
+    };
+    const saved = offer();
+    await Promise.resolve();
+    assert.equal(saved.isConnected, true, 'a closing menu cannot retire a new offer');
+    const menu = openMessageMenu({ anchor, doc, win, items: choices, sheet: true });
+    try {
+      assert.equal(saved.isConnected, false);
+      const late = offer();
+      await Promise.resolve();
+      assert.equal(late.isConnected, false, 'scan past the closed dialog to the open menu');
+    } finally { menu.close(false); }
+  }
+});
+
+test('a menu heading keeps the full title for hover even when the words are clamped', () => {
+  const heading = 'Bridge inspection '.padEnd(300, 'W');
+  const menu = openMessageMenu({ ...page(), heading, label: 'This page',
+    items: [{ label: 'Copy link', glyph: 'link', act() {} }] });
+  const caption = menu.root.querySelector('.menu-heading');
+  assert.equal(caption.textContent, heading);
+  assert.equal(caption.title, heading);
+  menu.close(true);
 });

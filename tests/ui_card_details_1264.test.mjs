@@ -8,6 +8,8 @@ import { Element } from './fixtures/mini_dom.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { paintRemoval } from '../web/message-removal.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
+import { appendOutside } from '../web/outside-agent.mjs';
+import { MessageChanges } from '../web/message-changes.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
@@ -21,6 +23,8 @@ import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
 import { menuDoor } from '../web/outline-menus.mjs';
 import { clock, repaintTimes } from '../web/times.mjs';
+import { markDoneMenuItem } from '../web/stack-menu-items.mjs';
+import { positionOf } from '../web/stack-order.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 Element.prototype.click = function() { return this.onclick?.(event(this)); };
 const event = (target, extra={}) => ({ target, currentTarget: target, preventDefault(){this.prevented=true;}, stopPropagation(){this.stopped=true;}, ...extra });
@@ -54,6 +58,49 @@ function authorFixture(t, data=item()) {
  const paint=new Function(...Object.keys(env),code+';return paintCardAuthor;')(...Object.values(env));
  return {...f,card,author,env,paint};
 }
+
+test('1678 pin edits work outside the feed window and preserve the byline and other revisions', t => {
+  const f = authorFixture(t);
+  const data = item('pin', 2, {
+    revision: 2, edited_ms: 1795620000000, outside: true, outside_owner: 'Sam', whisper: true, private_to: 'reader',
+    struck: { revision: 1, cuts: [{ at: 0, words: 'old ' }], added: [] },
+  });
+  const cards = [data, { ...data, revision: 3 }, { ...data, id: 'other' }].map(record => {
+    const card = f.doc.createElement('article'), author = f.doc.createElement('header'), preview = f.doc.createElement('p');
+    card.dataset.pinMessage = record.id;
+    card.className = 'message-card';
+    author.className = 'message-author';
+    preview.className = 'message-preview';
+    card.append(author, preview);
+    f.list.append(card);
+    return { card, author, preview, record };
+  });
+  const draws = [];
+  const env = {
+    ...f.env, appendOutside, paintCardAuthor: f.paint, views: { messages: f.messages }, reader: null, keepListAnchor: paint => paint(),
+    messageChanges: new MessageChanges('test', 'reader'), displayRules: () => [],
+    topicPins: { forEachCard: visit => cards.forEach(({ card, record }) => visit(card, record)) },
+    redrawMessageWords: (preview, rules, options) => draws.push([preview, options.showChanges]),
+  };
+  delete env.toggleMessageChanges;
+  const code = slice('function paintPinnedAuthor(', '// Who the composers may whisper to') +
+    slice('function toggleMessageChanges(', 'function redrawTextDisplay(');
+  const paint = new Function(...Object.keys(env), code + ';return paintPinnedAuthor;')(...Object.values(env));
+  for (const { author, record } of cards) paint(author, record);
+  const [{ author, preview }] = cards;
+  const toggle = () => author.querySelector('.message-changes-toggle');
+  toggle().focus();
+  const history = author.querySelector('.message-edit-history-button');
+  for (const label of ['Show changes', 'Accept changes']) {
+    toggle().click();
+    assert.equal(toggle().getAttribute('aria-label'), label);
+    assert.equal(f.doc.activeElement, toggle());
+    assert.equal(author.querySelector('.message-edit-history-button'), history);
+    assert.equal(author.querySelectorAll('.outside-provenance').length, 1);
+    assert.equal(author.querySelector('.whisper-label').textContent, ' · whisper to you');
+  }
+  assert.deepEqual(draws.map(([node, shown]) => [node === preview, shown]), [[true, false], [true, true]]);
+});
 
 test('1264 unchanged reply context keeps original text/link nodes without structural writes',t=>{
  const f=fixture(t),line=f.doc.createElement('span');line.root=true;
@@ -245,4 +292,46 @@ test('1264 actual app right-click menu keeps current target and refuses retired/
  const code=slice('function runDossierMenuChoice(', 'function openDossierMenuRoute('),env={retired:false,topicUnavailable:false,views:{messages:f.messages},topic:{id:current.topic_id},messageMenuItems:()=>choices};let acted=0,choices=[{key:'act',label:'Act',act:()=>acted++}];
  const choose=()=>new Function(...Object.keys(env),code+';return runDossierMenuChoice;')(...Object.values(env))('root','act','Act',star);
  assert.equal(choose(),true);choices=[{key:'act',label:'Act',disabled:true,act:()=>acted++}];assert.equal(choose(),false);choices=[];assert.equal(choose(),false);env.retired=true;assert.equal(choose(),false);env.retired=false;env.topicUnavailable=true;assert.equal(choose(),false);assert.equal(acted,1);
+});
+
+function doneCard1599({ floating = false, keep = false, position = {} } = {}) {
+  const source = item('reply', 2, { reply_to: 'root', stack_position: { root_id: 'root', ...position } });
+  const stack = { dossier: 'root', head: source, replies: [] };
+  const anchor = { closest: selector => floating && selector === '.message-window' ? anchor : null };
+  const calls = [];
+  const ports = {
+    clearVisitNew() {}, sharedMessageMenuItems: () => [], cardMenuActs: (_, items) => items,
+    openMessageMenu: ({ items }) => items, menu: { keepChoice: () => keep && { putAway: true } },
+    topic: { id: source.topic_id }, topicUnavailable: false, holdCardReplyRestores: false,
+    feedMessages: () => new Map([[source.id, source]]),
+    messageWindows: { eligible: () => true, markDossierDone: id => calls.push(['window', id]) },
+    stackFeed: { stackFor: () => keep ? stack : null, markDone: s => calls.push(['feed', s.dossier]) },
+    markDoneMenuItem, positionOf,
+  };
+  const code = slice('function openMessageMore(', 'function openWindowMenu(');
+  const open = new Function(...Object.keys(ports), code + ';return openMessageMore;')(...Object.values(ports));
+  return { source, calls, choices: () => open(source, anchor) };
+}
+
+test('1599 floating card without a loaded stack still marks its own dossier and rejects stale roots', () => {
+  const { source, calls, choices } = doneCard1599({ floating: true });
+  const done = choices().find(choice => choice.key === 'mark-done');
+  assert.ok(done);
+  done.act();
+  source.stack_position = { root_id: 'different' };
+  done.act();
+  assert.deepEqual(calls, [['window', 'reply']]);
+  assert.deepEqual(doneCard1599().choices(), [], 'ordinary cards still require a Keep action');
+});
+
+test('1599 centered cards keep Put away but omit Mark done when done or trashed', () => {
+  for (const position of [{ trashed: true }, { below: true, aside_done: { manual: true } }]) {
+    const { choices } = doneCard1599({ keep: true, position });
+    assert.deepEqual(choices().map(x => x.key), ['keep-dossier']);
+  }
+  const { choices, calls } = doneCard1599({ keep: true });
+  const [keep, done] = choices();
+  assert.equal(keep.key, 'keep-dossier');
+  done.act();
+  assert.deepEqual(calls, [['feed', 'root']]);
 });

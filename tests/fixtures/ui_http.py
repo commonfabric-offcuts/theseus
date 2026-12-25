@@ -13,7 +13,6 @@ import tarfile
 import threading
 import time
 from types import SimpleNamespace
-import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,6 +23,8 @@ from aim_next.host_work import owned_scratch_directory
 from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
+from fixtures.ui_attachments import publish_attachments
+from fixtures.ui_posts import whole_topic_fields
 from fixtures.source_item_757 import native_control as item_757_control
 
 
@@ -710,40 +711,14 @@ def main():
                     {"workspace_id": "w1"}, {"workspace_revision": version})
             return agent
 
-        def drawn_png(width, height):
-            # A gradient, row by row, each row with PNG's filter byte 0, so its size is the one asked for.
-            def chunk(kind, data):
-                return len(data).to_bytes(4, "big") + kind + data + (zlib.crc32(kind + data) & 0xFFFFFFFF).to_bytes(4, "big")
-            rows = b"".join(b"\0" + bytes(value for x in range(width) for value in (x * 255 // width, y * 255 // height, 160)) for y in range(height))
-            head = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
-            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        def fixture_image(item):
+            data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
+            kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
+            return data, kind
 
         def published(operation, items, sender):
-            # Attachments, each published by sender as an agent's CLI publishes one: {"name", "text"}, {"name", "pdf"},
-            # {"name", "image"}, an image from tests/fixtures/media by its file name, or {"name", "png": [width,
-            # height]}, a PNG of that size drawn here. Each is OPERATION-media-N.
-            attached = []
-            for number, item in enumerate(items):
-                media_id = "%s-media-%d" % (operation, number)
-                if "png" in item:
-                    data, kind = drawn_png(*item["png"]), "image/png"
-                elif "image" in item:
-                    data = (Path(__file__).parent / "media" / item["image"]).read_bytes()
-                    kind = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[Path(item["image"]).suffix]
-                elif "pdf" in item:
-                    data, kind = item["pdf"].encode("ascii"), "application/pdf"
-                else:
-                    data, kind = item["text"].encode(), "text/plain"
-                command("media.begin", "%s-media-begin-%d" % (operation, number), {
-                    "name": item["name"], "content_type": kind, "size_bytes": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": "%s-publish-%d" % (operation, number),
-                }, {"media_id": media_id}, {"media_revision": 0}, sender=sender)
-                envelope = {"v": 1, "instance_id": instance, "kind": "media.publish", "operation_id": "%s-publish-%d" % (operation, number),
-                            "target": {"media_id": media_id}, "args": {}, "expected": {"media_revision": 1,
-                            "authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}}}
-                assert store().publish_media(sender, envelope, io.BytesIO(data))["status"] == "committed"
-                attached.append({"id": media_id})
-            return attached
+            return publish_attachments(operation, items, sender, command=command, store=store,
+                                       instance=instance, binding=binding, fixture_image=fixture_image)
 
         def wiki_document_fact(key, page, title, sources):
             fact = command("knowledge.add", key + "-fact", {
@@ -778,12 +753,8 @@ def main():
                     command("topic.read_through", operation + "-read", {"seq": 9223372036854775807}, {"topic_id": topic_id})
                 return sent
             if request.get("whole_topic"):
-                # A post to the whole topic, replying to no message: from the
-                # person, it answers everything before it. "post_args" adds
-                # message.post's own fields, such as an agent's ask for a
-                # go-ahead ({"addressees", "intent": "ask", "go_ahead": true}).
-                return read(command("message.post", operation, dict(request.get("post_args") or {}, body=request["body"]),
-                                    {"topic_id": topic_id}, sender=sender))
+                fields = whole_topic_fields(request, sender, actors)
+                return read(command("message.post", operation, fields, {"topic_id": topic_id}, sender=sender))
             # Written from the person's first message, or with "source": "topic"
             # from the topic itself, for an agent that cannot read that message,
             # or with "reply_to" from that message, which it then answers.
@@ -1215,38 +1186,19 @@ def main():
                         answer = {"wiki": wiki, "page": page_id, "source": source, "keeper": agent,
                                   "keeper_name": info["wiki"].get("keeper_name"),
                                   "questions": questions, "existing": existing["fact_id"], "proposal": proposal}
+                    elif "--wiki-completion-fixture" in sys.argv and request["method"] == "wiki_completion_setup":
+                        from fixtures.wiki_completion_1604 import setup
+                        answer = setup(store(), command, on_team("completion"), actor, request["proposed"],
+                                       request["before"], request.get("handoff"))
+                    elif "--wiki-done-fixture" in sys.argv and request["method"] == "wiki_done_setup":
+                        from fixtures.wiki_done_1597 import setup
+                        answer = setup(command, on_team("wiki-done"), request["before"])
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_record_setup":
+                        from fixtures.wiki_record_choice_1490 import setup
+                        answer = setup(command, on_team, actor)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_setup":
-                        from unittest.mock import patch
-                        agent = on_team("wiki-proposed")
-                        topic = {"topic_id": "t1"}
-                        wiki = command("wiki.create", "wiki-proposed-create", {
-                            "name": "Rivera household", "purpose": "keeps", "keeper_id": agent,
-                        }, topic)["result"]["wiki_id"]
-                        source = command("message.post", "wiki-proposed-dossier", {
-                            "body": "Mice in cars", "divergence_reason": "A dated proposal source for the fixture.",
-                        }, topic)["result"]["message_id"]
-                        placement = {"new_page": {"name": "Sam Rivera", "kind": "Person"},
-                                     "field": "Observation", "section": "Travel"}
-                        facts = {}
-                        for index, (key, words) in enumerate([
-                            ("earlier", "The earlier trip took a train."),
-                            ("record", "Sam drove to the coast."),
-                            ("aside", "Sam stopped at the old bridge."),
-                        ]):
-                            if index == 1:
-                                with patch("aim_next.wiki_records._now_ms", return_value=2000):
-                                    command("wiki.ran", "wiki-proposed-run", {}, {"wiki_id": wiki}, sender=agent)
-                            reference = ({"kind": "page", "ref": request["notebook"], "revision": 1,
-                                          "line_start": 2, "line_end": 2} if key == "earlier" else
-                                         {"kind": "message", "ref": source})
-                            with patch("aim_next.wiki_proposals._now_ms", return_value=(index + 1) * 1000 + index):
-                                facts[key] = command("knowledge.propose", "wiki-proposed-" + key, {
-                                    "subject": "Sam Rivera", "words": words, "why": "Fits Keeps",
-                                    "source": reference, "placement": placement,
-                                }, {"wiki_id": wiki, **topic}, sender=agent)["result"]["fact_id"]
-                        command("knowledge.dismiss_proposed", "wiki-proposed-aside", {"reason": "Outside Keeps"},
-                                {"wiki_id": wiki, "fact_id": facts["aside"]}, {"fact_revision": 1})
-                        answer = {"wiki": wiki, "source": source, "facts": facts, "keeper": agent}
+                        from fixtures.wiki_proposed import setup
+                        answer = setup(command, on_team, request["notebook"])
                     elif "--wiki-reading-fixture" in sys.argv and request["method"] == "wiki_reading_suggestions":
                         for index, name in enumerate(("Railways", "Coast", "Birds", "Weather", "Forests", "Travel archive")):
                             command("knowledge.propose", f"wiki-reading-suggestion-{index}", {
@@ -1286,6 +1238,9 @@ def main():
                             "name": name, "kind": "Place", "allow_duplicate": False,
                             "instructions": "", "attachments": [], "photo_ref": None,
                         }, {"wiki_id": request["wiki"]})
+                    elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_competition":
+                        from fixtures.wiki_batches_1584 import competition
+                        answer = competition(command, request)
                     elif "--wiki-proposed-fixture" in sys.argv and request["method"] == "wiki_proposed_crowd":
                         agent = request["keeper"]
                         start, count = request.get("start", 0), request.get("count", 13)
@@ -1419,6 +1374,9 @@ def main():
                         topic = store().view(actor, "topic", {"topic_id": "t1"})["topic"]
                         answer = command("wiki.update", "timeline-clear-keeper", {"keeper_id": None},
                                          {"wiki_id": request["wiki"]}, {"topic_revision": topic["version"]})
+                    elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_fact_links_setup":
+                        from fixtures.wiki_fact_links_1496 import setup
+                        answer = setup(command, on_team("wiki-fact-links"))
                     elif "--wiki-links-fixture" in sys.argv and request["method"] == "wiki_links_setup":
                         private_actor = "fixture-notebook-agent"
                         private_topic = command("workspace.create", "wiki-links-private-workspace", {
@@ -2277,25 +2235,12 @@ def main():
                         assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
                         answer = command(kind, request["operation_id"], request["args"],
                                          request["target"], request.get("expected", {}))
+                    elif freshness and request["method"] == "archive_history":
+                        from fixtures.topic_history import archive_history
+                        answer = archive_history(request, command, path)
                     elif freshness and request["method"] == "navigation_topics":
-                        # Isolated fixture setup through real creation commands; each topic
-                        # in w1, or in the outcome its "workspace_id" names.
-                        created = []
-                        for item in request["topics"]:
-                            sender = item.get("sender", actor)
-                            topic_id, workspace = item["id"], item.get("workspace_id", "w1")
-                            prefix = "navigation-" + topic_id
-                            draft_id = prefix + "-draft"
-                            command("draft.save", prefix + "-save", {
-                                "source_ref": {"kind": "new_topic", "id": prefix, "workspace_id": workspace},
-                                "topic_id": topic_id, "generation": prefix + "-generation", "body": "Fixture conversation " + topic_id,
-                                "opening": {"workspace_id": workspace, "title": item["title"], "participants": item.get("participants", [])}},
-                                {"draft_id": draft_id}, {"draft_revision": 0}, sender=sender)
-                            command("submission.prepare", prefix + "-prepare", {
-                                "draft_id": draft_id, "submission_id": prefix + "-submission", "send_operation_id": prefix + "-send"},
-                                {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
-                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
-                        answer = created
+                        from fixtures.topic_history import navigation_topics
+                        answer = navigation_topics(request, command, actor)
                     elif freshness and request["method"] == "wiki_filing_1024":
                         topics = request["topics"]
                         agent = on_team("wiki-filing")
@@ -2460,8 +2405,21 @@ def main():
                                              {"topic_id": topic_id}, sender=agent)
                     elif freshness and request["method"] == "tools_seed":
                         answer = tools_seed(request)
+                    elif freshness and request["method"] == "agent_outcome_pulse":
+                        answer = command("outcome.pulse", request["operation_id"], request["args"],
+                                         {"workspace_id": "w1"}, {"pulse_revision": request.get("revision", 0)},
+                                         sender=request["sender"])
+                    elif freshness and request["method"] == "agent_pulse":
+                        answer = command("topic.pulse", request["operation_id"], request["args"],
+                                         {"topic_id": request["topic_id"]}, {"pulse_revision": request.get("revision", 0)},
+                                         sender=request["sender"])
                     elif freshness and request["method"] == "agent_message":
-                        answer = agent_message(request)
+                        if "at_ms" in request:
+                            from unittest.mock import patch
+                            with patch("aim_next.conversation._now_ms", return_value=request["at_ms"]):
+                                answer = agent_message(request)
+                        else:
+                            answer = agent_message(request)
                     elif freshness and request["method"] == "facts_citing_files":
                         sent = agent_message({"operation_id": "cited-files", "source": "topic", "sender": "person", "body": "Harbor papers.",
                                               "attachments": request["attachments"]})
@@ -2548,8 +2506,12 @@ def main():
                         if request.get("legacy_ask_revision"):
                             from unittest.mock import patch
                             edit = patch.object(Store, "_revise_linked_ask", return_value=[])
+                        changes = {"body": request["body"]}
+                        if "append_images" in request:
+                            images = published(request["operation_id"], request["append_images"], request["sender"])
+                            changes["attachments"] = [{"id": aid} for aid in request["keep_ids"]] + images
                         with edit:
-                            answer = command("message.edit", request["operation_id"], {"body": request["body"]}, {"message_id": request["message_id"]},
+                            answer = command("message.edit", request["operation_id"], changes, {"message_id": request["message_id"]},
                                              {"message_revision": request.get("revision", 1)}, sender=request["sender"], refusable=True)
                     elif freshness and request["method"] == "emoji_reactor":
                         person = "p-94600f084ee9445bbd3bb383f82399f1"
@@ -2560,10 +2522,11 @@ def main():
                         command("participation.set", topic + "-emoji-person", {"actor_id": person, "present": True},
                                 {"topic_id": topic}, {"topic_revision": revision})
                         answer = person
-                    elif freshness and request["method"] == "second_reader":
+                    elif freshness and request["method"] in ("second_reader", "second_agent_reader"):
                         assert reader_server is None, "The second reader is already open"
                         person = request["actor_id"]
-                        assert store().view(person, "capabilities", {})["actor_kind"] == "human"
+                        reader_kind = "agent" if request["method"] == "second_agent_reader" else "human"
+                        assert store().view(person, "capabilities", {})["actor_kind"] == reader_kind
                         if request.get("workspace_id"):
                             workspace = request["workspace_id"]
                             revision = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
@@ -2593,11 +2556,8 @@ def main():
                         answer = command("message.thumb", request["operation_id"], {"thumbed": request.get("thumbed", True)},
                                          {"message_id": request["message_id"]}, {"thumb_revision": revision}, sender=request["sender"])
                     elif freshness and request["method"] == "archive_for":
-                        sender, request_id = request["sender"], request["request_id"]
-                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": request_id}})
-                        answer = command("stack.archive_for", request["operation_id"], {"request_id": request_id},
-                                         {"message_id": request["root"], "reader_id": actor},
-                                         {"request_revision": source["revision"]}, sender=sender, refusable=True)
+                        from fixtures.requested_archive import archive_for
+                        answer = archive_for(request, store(), command, actor)
                     elif freshness and request["method"] == "stack_act":
                         # A star, a stack's short name, a join, a place or a dossier's cover, as another person or
                         # an agent makes it through Core (docs/reply-stacks.md, docs/dossier-covers.md), fenced on
@@ -2614,6 +2574,11 @@ def main():
                                 db.row_factory = sqlite3.Row
                                 acts = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {})
                             expected = {key: acts.get(key, 0) for key in ("name_revision", "cover_revision")}
+                        elif request["kind"] == "action.run":
+                            cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
+                            expected = {"cover_revision": cover["cover_revision"]}
+                        elif request["kind"] in ("action.result", "message.withdraw"):
+                            expected = {}
                         elif request["kind"] == "stack.tag":
                             sender = request["sender"]
                             topic = store().view(sender, "topic", {"topic_id": request["topic_id"]})["topic"]
@@ -2814,7 +2779,7 @@ def main():
                         # the outcome's owner nor the topic's creator.
                         # With "team": true the reader is on the outcome's team, and with
                         # "coordinator": true also its coordinator; with "watching": true
-                        # (and "team") the reader only reads it.
+                        # (and "team") the reader manages it solely through membership.
                         agent, prefix = "fixture-notebook-agent", request["operation_id"]
                         workspace, topic_id = prefix + "-w", prefix + "-t"
                         command("workspace.create", prefix + "-workspace", dict(
@@ -2830,9 +2795,7 @@ def main():
                                 {"topic_id": topic_id}, {"draft_revision": 1}, sender=agent)
                         command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=agent)
                         if request.get("watching"):
-                            # The agent takes the reader out of the topic: on the team, they still read
-                            # it, but neither take part in it nor have written there, so they may not say
-                            # where it stands.
+                            # The human stays on the team without participating or writing in this topic.
                             revision = store().view(agent, "topic", {"topic_id": topic_id})["topic"]["version"]
                             command("participation.set", prefix + "-watching", {"actor_id": actor, "present": False},
                                     {"topic_id": topic_id}, {"topic_revision": revision}, sender=agent)

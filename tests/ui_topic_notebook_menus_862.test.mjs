@@ -42,9 +42,9 @@ test('1060 a page moved to an outcome retains its own scoped rail menu',async()=
 });
 
 test('862 a Topic row opens its named shared menu without navigating or sending', async () => {
-  const f = fixture('topic'); await f.menus.open(f.row);
+  const f = fixture('topic'); f.row.href = '?topic=t'; await f.menus.open(f.row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
+  assert.deepEqual(f.shown[0].items.map(x => x.label), ['Open in new tab', 'Mark Done', 'Archive', 'Mark all read', 'Rename', 'Topic settings…', 'Copy Link', 'Move up', 'Move down']);
   assert.deepEqual(f.sent, []);
 });
 
@@ -59,13 +59,20 @@ test('862 a Conversation row from the actual topic list opens no empty menu', as
   }, { workspace_id: 'w' });
   const pages = new TopicPages('i', 'w', null);
   assert.equal(pages.accept(answer), true); assert.equal(pages.items.length, 1);
-  const row = TopicRail.prototype.row.call({ links: new Map(), rowItems: new Map(), reader: 'reader', pages,
+  const row = TopicRail.prototype.row.call({ outline: true, links: new Map(), creating: new Map(), rowItems: new Map(), reader: 'reader', pages,
     question: () => null, activate() { assert.fail('menu opening navigated'); } }, pages.items[0]);
   f.outline.list.append(row);
   assert.equal(row.dataset.topicId, 't'); assert.equal(f.menus.row(row), row);
   await f.menus.open(row);
   assert.deepEqual(f.reads, [['topic', { topic_id: 't' }]]);
-  assert.equal(f.shown.length, 0); assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
+  assert.equal(f.shown.length, 1);
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Open in new tab']);
+  const tabs = [];
+  f.doc.defaultView.open = (...args) => tabs.push(args);
+  f.shown[0].items[0].act();
+  assert.equal(row.dataset.href, '?topic=t');
+  assert.deepEqual(tabs, [[row.dataset.href, '_blank', 'noopener']]);
+  assert.deepEqual(f.sent, []); assert.equal(f.menus.pending, null);
 });
 
 test('862 a starred Notebook row opens the existing list from one named read', async () => {
@@ -76,7 +83,7 @@ test('862 a starred Notebook row opens the existing list from one named read', a
   assert.equal(f.shown[0].items, choices); assert.deepEqual(f.sent, []);
 });
 
-// Keep the case name used by the release comparison.
+// Keep the release case names. Item 1394 moves New message out of the topic title row.
 test('893 title buttons use New message, settings, overflow order for Topic Tab and arrow reach; outcomes keep their order', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="topic-menu"[^>]*aria-label="This topic"[^>]*aria-haspopup="menu"/);
@@ -89,7 +96,7 @@ test('893 title buttons use New message, settings, overflow order for Topic Tab 
     assert.doesNotMatch(tag, /tabindex|style=/, 'ordinary buttons follow DOM Tab order');
   }
   for (const [route, expected] of [
-    ['topic', ['new-message', 'topic-menu']],
+    ['topic', ['topic-menu']],
     ['outcome', ['outcome-menu', 'new-message']],
   ]) {
     // Only the route's visibility is supplied here. Order comes from the real
@@ -98,7 +105,7 @@ test('893 title buttons use New message, settings, overflow order for Topic Tab 
     const buttons = tags.map(tag => {
       const id = tag.match(/id="([^"]+)"/)[1];
       return { id, ownerDocument: doc, isConnected: true, closest: () => null,
-        checkVisibility: () => route === 'topic' ? id !== 'outcome-menu' : id !== 'topic-menu',
+        checkVisibility: () => route === 'topic' ? id === 'topic-menu' : id !== 'topic-menu',
         focus() { doc.activeElement = this; } };
     });
     const header = { querySelectorAll: () => buttons };
@@ -124,7 +131,7 @@ test('893/805 a renaming reader reaches title, pencil, New message, settings, ov
   const controls = [...row.matchAll(/<(h1|button)\b[^>]*>/g)].map(([tag, kind]) => {
     const node = doc.createElement(kind); node.id = tag.match(/id="([^"]+)"/)[1];
     node.tabIndex = kind === 'button' ? 0 : -1;
-    node.hidden = node.id === 'outcome-menu'; node.checkVisibility = () => !node.hidden;
+    node.hidden = ['outcome-menu', 'new-message'].includes(node.id); node.checkVisibility = () => !node.hidden;
     header.append(node); return node;
   });
   const named = id => controls.find(node => node.id === id);
@@ -134,9 +141,9 @@ test('893/805 a renaming reader reaches title, pencil, New message, settings, ov
   header.querySelectorAll = () => controls.filter(node => node.tag === 'button');
   paintTopicHeader({ title: named('topic-title'), pencil: named('topic-title-rename'), subtitle: doc.createElement('p') },
     { title: 'Topic', owner_id: 'reader', creator_id: 'reader', state: 'active', waiting_on: [] }, 'reader', { doc });
-  const expected = ['topic-title', 'topic-title-rename', 'new-message', 'topic-menu'];
+  const expected = ['topic-title', 'topic-title-rename', 'topic-menu'];
   assert.deepEqual(controls.filter(node => !node.hidden && node.tabIndex >= 0).map(node => node.id), expected,
-    'the actual permission paint makes the title and its pencil available before893 actions');
+    'the permission paint makes the title and its pencil available before the topic menu');
   assert.deepEqual(headerRows(doc)[0].buttons.map(node => node.id), expected.slice(1));
   for (const [key, order] of [['ArrowRight', expected.slice(1)], ['ArrowLeft', expected.slice(1).reverse()]]) {
     named(order[0]).focus();
@@ -368,9 +375,19 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
   const newPersonMarker = 'theseus-new-person:reader';
-  const env={shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={personPage:null,shell,topicClosing,railReadOrder,newPersonMarker,beginTiming(){},displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},floatStarredDossier(){},captureImageStar(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const pin = { key: 'pin-page', label: 'Pin to top' };
+  let inTopic = false;
+  env.forYouDismissals = () => new Map();
+  env.picturePinItems = () => [];
+  env.pagePinItems = (id, scope) => inTopic && id === 'p' && scope.id === 't' ? [pin] : [];
   appFunction('function readyRails(', '// A notification opens',env,'readyRails')('w');
   const ports=calls[0],choose=()=>{};assert.deepEqual(ports.notebookMenu(f.record,f.row,choose),[f.record,choose]);assert.equal(ports.topicMenuAction,env.runTopicMenuAction);
+  assert.equal(ports.forYouDismissals, env.forYouDismissals);
+  assert.equal(ports.picturePinItems, env.picturePinItems);
+  inTopic = true;
+  assert.deepEqual(ports.notebookMenu(f.record, f.row, choose), [pin, f.record, choose]);
+  assert.equal(ports.notebookMenu({ ...f.record, deleted: true }, f.row, choose).includes(pin), false);
   assert.equal(ports.floatStarredPage,env.floatStarredPage);
   assert.equal(ports.floatStarredDossier,env.floatStarredDossier);
   assert.equal(ports.railReadOrder,railReadOrder);
@@ -447,4 +464,19 @@ test('a rail tag retries the same revision and sends a new operation for a later
   await commands.send(handles, request('clear', 1, false));
   await commands.send(handles, request('later-apply', 2, true));
   assert.deepEqual(sent, ['first-apply', 'first-apply', 'clear', 'later-apply']);
+});
+
+test('1510 the fresh Notebook permission wins over an already open Knowledge writer', async () => {
+  const f = notebookPorts(notebookSource()), row = { openResource() {} };
+  const choice = { key: 'delete', label: 'Delete page', act: () => f.calls.push('deleted') };
+  const writer = { pageState: f.source };
+  const page = { writing: writer, menuItems: () => [choice], deleteUI: { offerUndo: w => f.calls.push(w) } };
+  f.setLoaded(page);
+  for (const source of [{ ...f.source, reader_may_delete: false }, { ...f.source, deleted: true }]) {
+    assert.equal(f.rail.items(source, () => {}, null, row).some(item => item.key === 'delete'), false);
+    await assert.rejects(f.rail.act(source, 'delete', choice.label, row, null, f.handles), /changed/);
+  }
+  assert.deepEqual(f.calls, []);
+  await f.rail.act(f.source, 'delete', choice.label, row, null, f.handles);
+  assert.deepEqual(f.calls, ['deleted', writer]);
 });

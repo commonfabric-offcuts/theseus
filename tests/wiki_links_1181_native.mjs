@@ -228,7 +228,7 @@ try {
       await press(chooseWiki);
       await location(homeUrl);
       await home.waitFor();
-      assert.equal(await knowledge.getAttribute('href'), homeUrl.slice(1));
+      assert.equal(await knowledge.getAttribute('href'), knowledgeUrl.slice(1));
       await openContents();
       const ratios = { knowledge: await minimum(knowledge, 'Knowledge tab'), contents: await minimum(pier, 'Contents link') };
       if (phone) {

@@ -460,34 +460,56 @@ agent's edit, at the revision the person had read.
 
 ## The web page
 
-On a lit own editable message, Edit’s pencil takes the place of Reply in the
-toolbar. It invokes the menu’s Edit and follows its availability. Tab reaches
-it before the other bar buttons. A message in a pop-out or cover window has no
-reply footer actions for its author.
+Edit stays in ⋯ for your own editable messages. In Single Dossier the
+centered card also offers Edit in place of Reply in its footer. A message
+in a pop-out or cover window has no reply footer actions for its author.
 
 On a desktop, one click on your own editable words starts Edit on release
 with the caret at the clicked source character. The second click of a
-double-click selects the word in the field. Drag across the words to select
-them for quoting. When text is already selected, the first plain click only
-clears it. Links, images, controls and modified clicks keep their gestures.
-Touching the
-words opens Edit with the caret at the end, as do the pencil and More → Edit.
+double-click selects the word in the field. In the feed, stack replies and
+Reader, double-clicking empty space beside or around your editable words
+opens Edit with the caret at the end. This also works beside the text of
+a designed card and on the empty part of the Waiting for a reply line.
+The dots still open their Silence menu. Drag across the words to select
+them for quoting. When text is already selected, the first plain click
+only clears it. Links, images, controls, headers and
+modified clicks keep their gestures. Touching the words opens Edit with
+the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
+
+While editing, click or tap the byline or empty padding to resume typing at
+the end of the message. This also works in the Reader. Press in the text to
+place the caret there, or drag to select. Controls and images keep their own
+actions. The card cannot move the caret while the edit is saving.
 
 Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card,
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
 light says reached). In the feed, Edit opens a folded or just-sent row to its
-card and replaces the card's words with a field in place. The Reader's ⋯ opens
-the same field in the Reader. The field uses the words' typography and
-width. Plain text keeps its position. A formatted message shows its
-Markdown source during an edit, so its layout can change. The field has a
-soft tint and 5 px corners. The status, ⌘↵ Save and Esc Cancel show when it opens.
+card. The words stay formatted in their own type and width inside a 2 px
+accent outline. The toolbar above them has Bulleted list, Numbered list,
+Checklist, Quote, Undo and Redo. The block controls format the current line
+or the selected lines. Press the same control again to remove its markers.
+Return continues the current list and exits it on an empty item. Tab nests a
+list item with its children, and Shift+Tab moves it back up. Tap or click a
+checklist square to change its state. Each of these actions takes one Undo.
+Below the field, “Editing in place · saved as you type”, Cancel and Done
+(⌘↵ or Ctrl+Enter) share the draft and conflict handling described below. Escape closes
+a mention list first, then leaves the edit just like Cancel. Option+↑/↓
+moves lines. Mention picks, line moves and history change the same Markdown
+draft as typing. On a long draft, opening or typing reveals the caret in
+the feed or floating window. Only Done publishes. The Reader retains its Markdown
+textarea, soft tint, ⌘↵ Save and Esc Cancel.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
 while its edit is open. If starting Edit is delayed and a newer action
 takes focus, the card releases the edit session and keeps its draft.
+
+When Done closes an in-card edit, the feed or floating window keeps the
+card’s top edge where it was at Save, within the available scroll range.
+At the top of the page, repeated saves leave no extra space above the card.
+A newer reading gesture takes precedence while the save is in flight.
 
 In a dossier, a substantive revision moves a reply after the messages that
 were already there when the revision landed. A reply that was already last
@@ -568,7 +590,8 @@ unconfirmed and become the draft.
 What the edit mode shows (`web/message-edit.mjs`):
 
 - **editing**: the draft, and once it differs "Kept on this device" until
-  Core confirms the words, then "Kept".
+  Core confirms the words. The card then restores its normal saved-as-you-type
+  label and the Reader says "Kept".
 - **empty**: Save is off while a message with no images is blank; if Core still
   answers `EMPTY_MESSAGE`, the words stay.
 - **saving**: from the moment Save is pressed, whatever a draft save said
@@ -732,3 +755,98 @@ always has, and its quote names no revision.
   returns nothing, rather than hand a marker out; in the hosted runner that
   error is a loop fault. No view cuts or rewrites marked words, so only a bug
   can cause it.
+
+## Rendered editing
+
+The editor in `web/rendered-input.mjs` draws an Editor draft with `formatWords`.
+The in-place card editor uses this projection. The Reader uses a textarea.
+Call `renderedInput(host, draft)` on a dedicated element and give the returned
+field to `WritingInput`. The field's value and selection use the original
+Markdown and UTF-16 offsets, just like a textarea. The DOM only supplies
+selection boundaries. For regular typing the field cancels the browser edit,
+changes the source, restores the selection and emits one input so the
+usual Editor path owns the draft. Named links are indivisible. Display
+rules and change marks stay out of the drawing. Call `field.dispose()` when
+the host goes away.
+
+Each rendered field keeps the last 50 edits in memory. A word takes its
+trailing space with it. Punctuation, moving the caret, paste and line edits
+start separate steps. Undo (Cmd-Z or Ctrl-Z) and redo (Shift-Cmd-Z, Ctrl-Y
+or Shift-Ctrl-Z) restore both Markdown and the selection. The browser's
+`historyUndo` and `historyRedo` requests use the same steps. A new edit
+after undo replaces the redo branch. Loading different source through
+`field.value` clears both stacks. A temporary lock from `WritingInput`
+leaves the draft and both stacks intact.
+
+For a formatting, line or table command, call
+`field.applySourceEdit({body, caret}, inputType)` once with the complete
+Markdown and final `{start, end}` selection. The field paints the result
+and emits one input event. The optional type defaults to
+`insertReplacementText`. The command always takes a separate step.
+Mention completion and terminal deletion use `field.applyRangeEdit(text,
+start, end)` so undo can restore the original caret even when a command
+replaces more than the selected text.
+
+In a card, select words and press Bold, Italic, Link or Inline code
+(Cmd-B, Cmd-I, Cmd-K or Cmd-E, with Ctrl on other platforms). Enter a
+link address in place of the toolbar and press Return to apply it.
+The selected label stays shaded. An invalid address shows a warning in
+the status line until the address changes. Escape, Cancel, a second
+Cmd-K or clicking away dismisses the form without changing the words.
+When the form is open, pressing the card’s byline, status or padding
+dismisses it and keeps the label selected.
+Press a named link to select it as a unit. Arrows step over it.
+Choose Link again to keep the label and remove its address.
+
+Each toggle keeps the words selected and takes one undo step. A pressed
+button shows the mark around the selection. With just a caret inside a
+marked run, press its button to remove the mark from the run. Place the
+caret at the end of a run to type outside the closing mark. When replacing
+selected words or correcting the last letter with Backspace, continued
+typing stays inside the mark until the caret moves or the field loses
+focus. Select words before adding a new mark. The Reader continues to
+edit the Markdown.
+
+List Return and Tab use the renderer's parsed list boundaries. The list Tab
+handler leaves prose, fenced code and table cells to their own handlers or
+normal focus navigation. A cell editor can take its keys and prevent the
+corresponding input before the enclosing field handles it. Table and list
+commands both use `applySourceEdit` for a single undoable Markdown change.
+
+In the message card and rendered Notebook editors, click or tap a cell in
+a pipe table with a separator row to edit its formatted words. The outline follows the selection.
+Tab and Shift-Tab move between cells in reading order and leave the grid at
+its ends. Return moves down a row. From the final row it adds a row and puts
+the caret in its first cell. The + at the right adds a column and the + below
+adds a row.
+Each addition takes one undo step. A storage-only empty heading stays
+hidden. Wide tables scroll inside the editor. Cmd-Enter or Ctrl-Enter still
+finishes the message. `tests/rendered_table_1365_native.mjs` checks these
+actions on a card and verifies the saved Markdown through Core.
+
+The Table tool inserts an empty 3×3 grid. Return at the end of a line such
+as `| a | b |` makes it a table heading and adds the separator. Pasting
+plain text with tab-separated cells outside a grid creates another table.
+Literal pipes in the clipboard become escaped pipes in Markdown. Each
+creation focuses the first cell and takes one undo step. In Notebook Cards,
+the toolbar inserts below the title when the caret is in the title. List Return,
+paste without tab-separated rows, and paste into a table cell continue
+to use their existing paths.
+
+Run `tests/rendered_input_native.mjs` in Chromium and WebKit to exercise the
+field without a live card or a server. During composition the browser owns
+the provisional drawing. The field keeps the original Markdown and selection
+until the keyboard confirms a phrase. Confirmation passes one edit through
+the same path as typing. Cancellation restores the original selection.
+Dictation and autocorrect can supply a replacement range independent of
+the visible selection. Only plain text enters the draft. Undo and redo
+leave an active composition alone.
+
+The native fixture drives Chromium's composition protocol and replays input
+events in both engines. Before the in-place card editor reaches live cards, repeat these checks
+in Safari on a physical iPhone with a pre-release preview. Select a word inside bold text
+and replace it with Japanese, then Chinese. Cancel a third conversion.
+Dictate a phrase after the bold text and accept an autocorrection. Compare
+each result with direct typing, recording the Markdown and UTF-16 caret
+before and after. Confirm that one Undo restores the original text and
+selection and Redo restores the committed phrase. Repeat the sequence.

@@ -458,6 +458,71 @@ test('168 a rail menu clears a selection made by the secondary click and preserv
   assert.equal(opened.length, 2);
 });
 
+test('1575 topic secondary press distinguishes existing row text from Feed text and WebKit selection', () => {
+  const { doc, list, menus, row: dossier } = railFixture();
+  const row = doc.createElement('a'), title = doc.createElement('span');
+  row.dataset.topicId = 'target';
+  row.append(title);
+  list.append(row);
+  const opened = [];
+  menus.open = (target, at) => opened.push([target, at]);
+  let selected;
+  doc.getSelection = () => ({
+    isCollapsed: !selected,
+    rangeCount: selected ? 1 : 0,
+    getRangeAt(index) {
+      assert.equal(index, 0);
+      return { intersectsNode: node => node.contains(selected) };
+    },
+    removeAllRanges() { selected = null; },
+  });
+  const press = (type, target, options = {}) => {
+    const e = { type, target, pointerType: 'mouse', button: 2, pointerId: 1, clientX: 9, clientY: 13,
+      preventDefault() { this.prevented = true; }, stopPropagation() {}, ...options };
+    list.listeners[type](e);
+    return e.prevented;
+  };
+  const feed = doc.createElement('p');
+  for (const transient of [false, true]) {
+    selected = feed;
+    press('pointerdown', title);
+    if (transient) selected = title;
+    assert.equal(press('contextmenu', title), true);
+    assert.equal(selected, transient ? null : feed, 'only the transient link selection is cleared');
+  }
+  assert.deepEqual(opened, [[row, { x: 9, y: 13 }], [row, { x: 9, y: 13 }]]);
+
+  for (const target of [title, dossier]) {
+    selected = target === title ? title : feed;
+    press('pointerdown', target);
+    assert.equal(press('contextmenu', target), undefined);
+    assert.equal(selected, target === title ? title : feed);
+  }
+  selected = title;
+  press('pointerdown', title);
+  selected = null;
+  assert.equal(press('contextmenu', title), undefined, 'the press began in a deliberate selection');
+  for (const tag of ['input', 'textarea', 'div']) {
+    const field = doc.createElement(tag);
+    if (tag === 'div') field.setAttribute('contenteditable', 'true');
+    row.append(field);
+    selected = field;
+    press('pointerdown', field);
+    assert.equal(press('contextmenu', field), undefined);
+    assert.equal(selected, field);
+  }
+  selected = feed;
+  press('pointerdown', title);
+  assert.equal(press('contextmenu', title, { clientX: 30 }), undefined);
+  assert.equal(press('contextmenu', title, { pointerId: 2 }), undefined);
+  assert.equal(opened.length, 2);
+  press('pointerdown', title, { button: 0, ctrlKey: true });
+  assert.equal(press('contextmenu', title), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), true);
+  assert.equal(press('click', title, { button: 0, detail: 1 }), undefined);
+  assert.equal(opened.length, 3);
+});
+
 test('218 a secondary press consumes its trailing click without blocking the next activation', () => {
   const { list, row } = railFixture();
   const other = row.ownerDocument.createElement('a');
@@ -1053,7 +1118,7 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
     orderDeferred: true,
     list: { querySelectorAll: () => ['a', 'c', 'b'].map(openDossier => ({ dataset: { openDossier } })) },
   } };
-  assert.equal(choose('down').reason, 'The Dock order changed. Choose the move again.');
+  assert.equal(choose('down').reason, 'The Dossiers order changed. Choose the move again.');
   assert.deepEqual(calls, []);
   dock.rail.list.orderDeferred = false;
   const plan = choose('down');
@@ -1075,7 +1140,7 @@ test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
   assert.equal(plan.current(), false, 'a different bounding row invalidates the move');
   page.tag = { key: 'trail' };
   page.items.set('c', { root_id: 'c', kept: true });
-  assert.equal(choose('down').reason, 'Clear the Dock tag to move past closed dossiers');
+  assert.equal(choose('down').reason, 'Clear the Dossiers tag to move past closed dossiers');
   assert.equal(calls.length, 1);
   assert.equal(choose('up', { selected: true }).reason, 'Move one dossier at a time');
   assert.equal(choose('up', { selectedText: true }).reason, 'Clear the text selection');
@@ -1101,4 +1166,34 @@ test('406 a refused first swap write leaves the neighbor alone and discards Undo
     [{ id: 'picked', acts: { place_revision: 0 } }, { id: 'neighbor', acts: { place_revision: 0 } }], [7, 4], 'down');
   assert.deepEqual(sent, [['stack.place', 'picked', 4]]);
   assert.equal(discarded, true);
+});
+
+test('1510 only the held touch is cancelled when a sheet covers the finger on release', () => {
+  const { list, row } = railFixture();
+  let tick, opens = 0;
+  menuDoor(list, target => target === row ? row : null, () => opens++, {
+    guardSheetRelease: true, clock: { setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; } },
+  });
+  const press = kind => {
+    const event = { type: kind, target: row, preventDefault() { this.prevented = true; }, stopPropagation() {},
+      ...(kind === 'click' ? { detail: 0, button: 0 } : { pointerType: 'touch' }) };
+    list.listeners[kind](event);
+    return Boolean(event.prevented);
+  };
+  press('pointerdown');
+  tick();
+  press('pointerup');
+  assert.equal(press('touchend'), true);
+  assert.equal(press('click'), false, 'a cancelled release leaves the next keyboard activation alone');
+  press('pointerdown');
+  tick();
+  press('touchcancel');
+  assert.equal(press('click'), false, 'an interrupted hold cannot swallow keyboard activation either');
+  press('pointerdown');
+  press('pointerup');
+  assert.equal(press('touchend'), false);
+  press('pointerdown');
+  press('pointercancel');
+  assert.equal(press('touchend'), false);
+  assert.equal(opens, 2);
 });

@@ -12,8 +12,51 @@ import { MessageMenu } from '../web/message-menu.mjs';
 import { adoptWordsRevision } from '../web/message-format.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { AttemptError } from '../web/api.mjs';
+import { emojiMatches, refreshEmojiPicker } from '../web/emoji-picker.mjs';
+import { categories } from '../web/data/emoji-picker-data.mjs';
 
 const reactions = more => ({ version: 3, thumbs: [], answers: [], thumb_revision: 1, answer_revision: 0, ...more });
+
+test('reaction repaint needs no picker on the reader’s own message', () => {
+  assert.doesNotThrow(() => refreshEmojiPicker());
+});
+
+test('emoji search uses name and CLDR word prefixes across the nine categories', () => {
+  const catalog = categories.flatMap(([, emoji]) => emoji);
+  assert.equal(categories.length, 9);
+  assert.equal(new Set(catalog.map(([emoji]) => emoji)).size, catalog.length);
+  assert.ok(catalog.every(([emoji]) => !/[🏻-🏿]/u.test(emoji)));
+  assert.deepEqual(emojiMatches(catalog, 'TADA').map(([emoji]) => emoji), ['🎉']);
+  assert.ok(emojiMatches(catalog, 'laugh tears').some(([emoji]) => emoji === '😂'));
+  assert.ok(!emojiMatches(catalog, 'ada').some(([emoji]) => emoji === '🎉'), 'a substring inside a keyword is not a prefix');
+  assert.deepEqual(emojiMatches(catalog, '❤').map(([emoji]) => emoji), ['❤️']);
+});
+
+test('an acknowledged emoji stays painted through a lost confirmation read and supplies its revision to the next press', async () => {
+  const authority = { authority_id: 'a', authority_epoch: 1 };
+  const item = { id: 'm', reactions: reactions({ emoji: [], emoji_revisions: {} }) };
+  const requests = [];
+  const gate = Promise.withResolvers();
+  const acts = new Reactions({ instanceId: 'i', viewer: 'tony', authority: () => authority, api: {
+    command: async request => {
+      requests.push(request);
+      if (requests.length === 1) await gate.promise;
+      return { instance_id: 'i', operation_id: request.operation_id, kind: request.kind, recorded: true,
+        status: 'committed', result: { message_id: 'm', emoji: '🎉', reacted: request.args.reacted, emoji_revision: requests.length } };
+    },
+    view: async () => { throw Error('Lost reactions response'); },
+  } });
+  const adding = acts.react(item, '🎉', true);
+  assert.equal(acts.emojiFeedback(item)[0].reacted, true);
+  assert.equal(acts.emojiFeedback(item)[0].revision, null);
+  gate.resolve();
+  await adding;
+  assert.equal(acts.emojiFeedback(item)[0].revision, 1);
+  await acts.react(item, '🎉', false);
+  assert.deepEqual(requests.map(request => request.expected.emoji_revision), [0, 1]);
+  assert.equal(acts.emojiFeedback(item)[0].reacted, false);
+  assert.deepEqual(acts.emojiFeedback({ ...item, reactions: reactions({ emoji_revisions: { '🎉': 2 } }) }), []);
+});
 
 test('a message\'s reactions are what Core said, none when it said nothing, and a malformed answer is refused', () => {
   assert.deepEqual(reactionsOf({}), { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });

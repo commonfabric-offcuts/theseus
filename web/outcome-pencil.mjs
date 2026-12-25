@@ -2,27 +2,27 @@ import { EditorRegistry } from './app-session.mjs';
 import { Editor } from './editor.mjs';
 import { checkedView } from './freshness.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { SendHistory } from './send-history.mjs';
 import { openJournal } from './journal.mjs';
-import { conversationReadThrough } from './sheet-dossier.mjs';
+import { pencilTarget } from './topic-navigation.mjs';
 import { pencilShortcut } from './pencil-keys.mjs';
 
 const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, starCallbacks }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, starCallbacks });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
-    this.click = () => this.open('conversation');
+    this.click = () => this.open('message');
     this.key = event => {
       if (event.defaultPrevented || !this.workspace() || this.document.querySelector('dialog[open]')) return;
-      const mode = pencilShortcut(event, 'conversation');
-      if (mode !== 'search' && mode !== 'conversation') return;
+      const mode = pencilShortcut(event, true);
+      if (mode !== 'search' && mode !== 'message') return;
       const active = this.document.activeElement;
-      const fromPurpose = event.code === 'KeyC' && active?.id === 'outcome-purpose-input';
-      if (!fromPurpose && (this.composer || event.target?.closest?.(TEXT) || active?.closest?.(TEXT))) return;
+      if (this.composer || event.target?.closest?.(TEXT) || active?.closest?.(TEXT)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) {
@@ -50,8 +50,13 @@ export class OutcomePencil {
     const workspace = this.workspace();
     if (this.disposed || this.api.signedOut || !workspace || this.sheet.open) return;
     this.composer ??= this.mount(workspace);
-    this.composer.pop(mode, options);
+    if (options?.destination) this.composer.popDestination(options.destination, options.returnFocus);
+    else this.composer.pop(mode, options);
     return this.composer;
+  }
+
+  openDestination(destination, returnFocus) {
+    this.open('message', { destination, returnFocus });
   }
 
   openTag(name, opener) {
@@ -68,13 +73,14 @@ export class OutcomePencil {
     const empty = new Editor({ instanceId, actor: bootstrap.actor, sourceRef: { kind: 'workspace', id: workspace.id } });
     const fallback = { topic: { id: workspace.id, title: workspace.title }, editors: { reply: empty } };
     const registry = editor => editor === empty ? null : this.registry;
-    const readThrough = conversationReadThrough(api, bootstrap);
+    const sendHistory = new SendHistory({ instanceId, actor: bootstrap.actor,
+      epoch: () => (this.registry?.runtime.current ?? bootstrap.authority)?.authority_epoch, storage: () => localStorage });
     const composer = new InlineComposer({
-      instanceId,
+      instanceId, sendHistory,
       search: this.search,
+      ...this.starCallbacks,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
-        title: () => this.workspace()?.title ?? workspace.title,
-        live: this.live, replyRegistry: () => this.registry, seen: (topicId, item) => readThrough.seenMessage(topicId, item), actorName: this.actorName, displayRules: this.displayRules,
+        replyRegistry: () => this.registry,
         ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
         keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
       admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),
@@ -90,7 +96,8 @@ export class OutcomePencil {
       }),
       renderPending: () => {},
       retry: () => this.loadWriting(workspace, composer, matches),
-      openConversation: () => this.loadWriting(workspace, composer, matches),
+      openWriting: () => this.loadWriting(workspace, composer, matches),
+      defaultDestination: () => topicId && pencilTarget(this.workspace() ?? workspace, { id: topicId, kind: 'conversation' }),
       images: topicId ? () => api.view('topic_images', { topic_id: topicId }).then(answer => checkedView(answer, instanceId)) : null,
       imageBytes: async item => (await api.media(instanceId, item.attachment, item.source_ref)).blob,
     }, { outcome: true });

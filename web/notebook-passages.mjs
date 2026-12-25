@@ -1,8 +1,10 @@
 // Notebook display is a surface of the message passage owners, not another
 // selection implementation. The page supplies its saved source and eligibility.
+import { cardTextValue } from './notebook-card-text.mjs';
+import { detailRanges } from './card-details.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
-import { drawnText, drawnRevision } from './message-format.mjs';
+import { drawnText, drawnRevision, formatNodes, rangeOf, sourcePosition, sourceSpan } from './message-format.mjs';
 import { copyText } from './message-menu.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
@@ -47,6 +49,120 @@ export function notebookSourceParts(body, shown, excerpt, bounds = { start: 0, e
     }
   }
   return parts;
+}
+
+const lineBreak = /\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/gu;
+
+// Wiki anchors count inclusive lines in the saved revision (Python splitlines).
+// A fact's own words may paraphrase the passage. Never use today's line numbers
+// to supply yesterday's text.
+export async function notebookCitation(anchor, current, read) {
+  const { ref, revision, line_start: first, line_end: last } = anchor;
+  if (![revision, first, last].every(n => Number.isSafeInteger(n) && n > 0) || last < first) return null;
+  const matches = source => source?.source_ref?.kind === 'memory' &&
+    source.source_ref.id === ref && source.source_ref.revision === revision;
+  let saved = current;
+  if (!matches(saved)) {
+    try { saved = await read('source', { kind: 'memory', id: ref, revision }); }
+    catch { return null; }
+  }
+  if (!matches(saved) || saved.withheld || saved.deleted || !saved.body) return null;
+  const body = saved.body;
+  let line = 1, start = 0, end = body.length;
+  for (const br of body.matchAll(lineBreak)) {
+    if (line === last) { end = br.index; break; }
+    const next = br.index + br[0].length;
+    if (next === body.length) return null; // A terminal break adds no line to splitlines().
+    if (++line === first) start = next;
+  }
+  if (line !== last) return null;
+  // Project the raw offsets exactly as the Text editor does. A hidden card
+  // identity above the quote must not move the flash onto a different copy.
+  const hidden = detailRanges(body);
+  function projected(from, to) {
+    let text = '';
+    for (const range of hidden) {
+      if (range.start >= to) break;
+      if (range.end <= from) continue;
+      text += body.slice(from, range.start);
+      from = range.end;
+    }
+    return cardTextValue(text + body.slice(from, to));
+  }
+  const text = projected(start, end);
+  return text.trim() ? { text, revision, start: projected(0, start).length, page: projected(0, body.length) } : null;
+}
+
+// A paragraph can hold several authored lines, and inline marks can split a
+// line across several text nodes. Group the drawn words by their mapped source
+// line, keeping blank lines between blocks and ignoring visual line wrapping.
+function renderedLines(doc, text) {
+  // Use the same formatter on both revisions. The live editor substitutes
+  // checkbox buttons for task marks and adds caret stops on blank lines.
+  const lines = [];
+  let start = 0;
+  for (const br of text.matchAll(lineBreak)) {
+    lines.push({ start, end: br.index, words: '' });
+    start = br.index + br[0].length;
+  }
+  lines.push({ start, end: text.length, words: '' });
+  let line = 0;
+  function lineAt(at) {
+    while (line + 1 < lines.length && at >= lines[line + 1].start) line++;
+    return lines[line];
+  }
+  function visit(node) {
+    if (node.tagName === 'TR') {
+      // Inline marks can split a cell's words. Only the cell boundaries matter,
+      // including cells with no text nodes at all.
+      lineAt(sourceSpan(node).start).cells = Array.from(node.childNodes, cell => cell.textContent);
+      return;
+    }
+    if (node.classList?.contains('md-marker')) {
+      // In a numbered list, "1. 23" must not match a plain "1.23".
+      lineAt(sourceSpan(node).start).marker = node.textContent;
+      return;
+    }
+    if (node.nodeType !== 3) {
+      for (const child of node.childNodes) visit(child);
+      return;
+    }
+    let offset = 0;
+    for (const part of node.data.split(lineBreak)) {
+      if (part) {
+        const at = sourcePosition(node, offset, false, false);
+        if (at !== null) lineAt(at).words += part;
+      }
+      offset += part.length + 1; // The Text editor has normalized CRLF to LF.
+    }
+  }
+  for (const node of formatNodes(text, { doc })) visit(node);
+  return lines;
+}
+
+export function citationRange(field, passage, revision) {
+  if (!passage?.text?.trim()) return null;
+  const { text, start, page = text } = passage;
+  const range = (from, to) => rangeOf(field, from, to, { includeDelimiters: false });
+  if (revision === passage.revision && Number.isInteger(start) && field.value.startsWith(text, start))
+    return range(start, start + text.length);
+
+  // Render in the saved context so a line inside a fence or list keeps its
+  // meaning. After edits a raw match and a formatted copy count as two.
+  const doc = field.ownerDocument, from = passage.page === undefined ? 0 : start;
+  const cited = renderedLines(doc, page).filter(line => line.start >= from && line.end <= from + text.length);
+  if (!cited.some(line => line.cells ? line.cells.some(cell => cell.trim()) : line.words.trim())) return null;
+  // Keep rows, list items and plain lines distinct even when the line itself
+  // contains JSON. Only the separators are unescaped newlines.
+  const join = lines => lines.map(({ cells, marker, words }) =>
+    JSON.stringify(cells ?? (marker ? { marker, words } : words))).join('\n');
+  const words = join(cited);
+  const current = renderedLines(doc, field.value);
+  const shown = '\n' + join(current) + '\n', needle = '\n' + words + '\n';
+  const at = shown.indexOf(needle);
+  if (at < 0 || shown.indexOf(needle, at + 1) !== -1) return null;
+  const first = shown.slice(0, at).split('\n').length - 1;
+  return range(current[first].start, current[first + cited.length - 1].end);
 }
 
 export class NotebookPassages {
@@ -103,7 +219,10 @@ export class NotebookPassages {
         event.preventDefault(); this.open(entry, chosen);
       } else if (copyKey(event, mac) && selected?.isCollapsed !== false) {
         const words = this.passages.copied(entry);
-        if (words !== null) { event.preventDefault(); copyText(words); }
+        if (words !== null) {
+          event.preventDefault();
+          if (words) copyText(words);
+        }
       }
     }, true);
     doc.addEventListener('focusin', () => { if (!this.returns(this.current)) this.clear(); });

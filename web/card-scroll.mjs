@@ -16,7 +16,7 @@ import { feedFence } from './feed-fence-copy.mjs';
 import { formatWords } from './message-format.mjs';
 import { cardWordOptions } from './message-card-content.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
-import { isBusy } from './api.mjs';
+import { attemptOf, isBusy, isReadCancellation } from './api.mjs';
 
 export const SCROLL_CUE = 'Open to read it whole';
 
@@ -33,6 +33,26 @@ function clipsVertically(box) {
 
 const FEED_COVER = '#messages .reply-stack > .dossier-cover, #team-page .agent-day-cover > .dossier-cover';
 const COVER_REST_MS = 500;
+const END_DELAYS = [2000, 8000, 30000];
+
+function transientRead(error) {
+  if (isBusy(error)) return true;
+  // No JSON answer reached us. This includes empty proxy responses during
+  // restart and a transport deadline whose cause is itself an AbortError.
+  // An answered session refusal must still wait for explicit intervention.
+  const attempt = attemptOf(error);
+  return attempt ? attempt.details === null : error instanceof TypeError && !isReadCancellation(error);
+}
+
+function clearEndRead(card, end, { pending = false } = {}) {
+  clearTimeout(end.timer);
+  clearTimeout(end.hint);
+  end.retry = end.hint = end.timer = null;
+  end.status?.remove();
+  end.status = null;
+  if (pending) card.dataset.endRead = 'pending';
+  else delete card.dataset.endRead;
+}
 
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
@@ -82,12 +102,18 @@ export class CardScroll {
       if (!next) cancelRest();
       pointerCover = next;
       pointer = { x: event.clientX, y: event.clientY };
-      rest();
+      // Resume a partially read cover on deliberate movement. Pointerover
+      // alone can also come from the page moving under a stationary pointer.
+      if (event.type === 'pointermove' && next !== box && next?.scrollTop > 0) {
+        cancelRest();
+        activate(next);
+      } else rest();
     };
     doc.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch') return;
-      const still = lastMove?.x === event.screenX && lastMove?.y === event.screenY;
-      lastMove = { x: event.screenX, y: event.screenY };
+      // WebKit can report new screen coordinates at the same viewport point after a scroll.
+      const still = lastMove?.x === event.clientX && lastMove?.y === event.clientY;
+      lastMove = { x: event.clientX, y: event.clientY };
       if (!still) point(event);
     }, { passive: true });
     doc.addEventListener('pointerover', event => {
@@ -157,26 +183,48 @@ export class CardScroll {
   dossierEnds(cards) {
     const previous = this.ends;
     this.ends = new Map();
-    for (const card of previous.keys()) if (!cards.has(card)) {
-      this.endObserver?.unobserve(card);
-      delete card.dataset.dossierEnd;
+    for (const [card, end] of previous) {
+      const item = cards.get(card);
+      if (item?.id === end.item.id && revisionOf(item) === end.revision && item.preview === end.item.preview) {
+        end.item = item;
+        this.ends.set(card, end);
+      } else {
+        this.endObserver?.unobserve(card);
+        clearEndRead(card, end);
+        if (!item) delete card.dataset.dossierEnd;
+      }
     }
     for (const [card, item] of cards) {
-      const end = previous.get(card), revision = revisionOf(item);
-      const unchanged = end?.item.id === item.id && end.revision === revision;
-      this.ends.set(card, { item, revision, retry: unchanged && end.retry });
-      card.dataset.dossierEnd = 'true';
-      if (!item.preview || card.dataset.whole === 'shown' || unchanged) continue;
+      if (this.ends.has(card)) continue;
+      this.ends.set(card, { item, revision: revisionOf(item) });
+      if (card.dataset.dossierEnd !== 'true') card.dataset.dossierEnd = 'true';
+      if (!item.preview || card.dataset.whole === 'shown') continue;
+      card.dataset.endRead = 'pending';
       this.observeDossierEnd(card);
     }
   }
 
   observeDossierEnd(card) {
+    const view = card.ownerDocument.defaultView;
+    if (!this.online && view?.addEventListener) {
+      this.online = () => {
+        for (const [target, end] of this.ends) if (end.retry) {
+          clearEndRead(target, end, { pending: true });
+          this.observeDossierEnd(target);
+        }
+      };
+      view.addEventListener('online', this.online);
+    }
     // The observer checks visibility again after paint, including after an edit.
-    const Observer = card.ownerDocument.defaultView?.IntersectionObserver;
+    const Observer = view?.IntersectionObserver;
     if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); return; }
     this.endObserver ??= new Observer(entries => {
-      for (const entry of entries) if (entry.isIntersecting) this.readDossierEnd(entry.target);
+      for (const entry of entries) {
+        const end = this.ends.get(entry.target);
+        if (!end) continue;
+        end.visible = entry.isIntersecting;
+        if (end.visible) this.readDossierEnd(entry.target);
+      }
     });
     this.endObserver.unobserve(card);
     this.endObserver.observe(card);
@@ -184,12 +232,57 @@ export class CardScroll {
 
   readDossierEnd(card) {
     const end = this.ends.get(card);
-    if (!end || end.retry || !card.isConnected) return;
-    const current = () => {
-      const chosen = this.ends.get(card);
-      return chosen?.item.id === end.item.id && chosen.revision === end.revision;
-    };
-    void this.expand(card, end.item, current);
+    if (!end || end.refused || !card.isConnected || this.loading.has(card)) return;
+    if (end.retry && (end.retry.attempts >= END_DELAYS.length || Date.now() < end.retry.nextAt)) return;
+    void this.expand(card, end.item, undefined, { automatic: true });
+  }
+
+  endStatus(card, end, failed) {
+    const doc = card.ownerDocument;
+    const status = end.status ??= doc.createElement('span');
+    status.className = 'dossier-end-status';
+    status.setAttribute('role', 'status');
+    card.dataset.endRead = failed ? 'failed' : 'loading';
+    status.replaceChildren(failed ? "Couldn't load the rest · " : 'Loading the rest…');
+    if (failed) {
+      const retry = doc.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', event => {
+        event.stopPropagation();
+        if (this.ends.get(card) !== end || !card.isConnected) return;
+        void this.expand(card, end.item, undefined, { readClass: 'foreground' });
+      });
+      status.append(retry);
+    }
+    if (!status.isConnected) card.insertBefore(status, card.querySelector(':scope > .message-preview-cue'));
+  }
+
+  retryEnd(card, end, error) {
+    if (!transientRead(error)) {
+      clearEndRead(card, end);
+      // Cancelling the read itself stops this attempt only. The next
+      // intersection or deliberate light can read the card again.
+      end.refused = !isReadCancellation(error);
+      return;
+    }
+    const retry = end.retry ??= { attempts: 0 };
+    clearTimeout(end.timer);
+    if (retry.attempts >= END_DELAYS.length) {
+      clearTimeout(end.hint);
+      this.endStatus(card, end, true);
+      return;
+    }
+    // A deadline requests a fresh intersection, never a read on a hidden
+    // card. Only an actual background attempt spends the retry budget.
+    const delay = END_DELAYS[retry.attempts];
+    retry.nextAt = Date.now() + delay;
+    end.timer = setTimeout(() => {
+      if (this.ends.get(card) !== end || !card.isConnected) return;
+      // The elapsed timer wins even if the wall clock moved backwards.
+      retry.nextAt = 0;
+      this.observeDossierEnd(card);
+    }, delay);
   }
 
   // An edited message (docs/message-edit.md): its whole words are read again
@@ -264,9 +357,27 @@ export class CardScroll {
   // card: the message's card; item: its topic_messages item.
   async expand(card, item, current = () => true, options) {
     if (!item?.preview || card.dataset.whole === 'shown') return false;
-    if (this.ends.get(card)?.retry && options?.readClass !== 'foreground') return false;
+    const endpoint = this.ends.get(card);
+    if (endpoint?.refused && options?.readClass !== 'foreground') return false;
+    if (endpoint?.retry && !options?.automatic && options?.readClass !== 'foreground') {
+      // A toolbar repaint also asks to expand. Only a new light or focus
+      // can turn that passive request into a foreground retry.
+      if (!options?.intent) return false;
+      options = { ...options, readClass: 'foreground' };
+    }
+    if (endpoint && (endpoint.item.id !== item.id || endpoint.revision !== revisionOf(item))) return false;
+    if (endpoint) {
+      const valid = current;
+      current = () => valid() && this.ends.get(card) === endpoint;
+    }
     const pending = this.loading.get(card);
-    if (pending) return pending;
+    if (pending) {
+      // A focus and its hover can both arrive during the same background
+      // retry. Remember one request for this read, never a passive repaint.
+      if (endpoint && (options?.intent || options?.readClass === 'foreground')) endpoint.requested = true;
+      return pending;
+    }
+    if (endpoint) endpoint.requested = false;
     const epoch = this.epochs.get(item.id);
     const reading = this.expandCard(card, item, current, options);
     this.loading.set(card, reading);
@@ -277,37 +388,48 @@ export class CardScroll {
       // An intersection reported during the obsolete read could not take the slot.
       // Re-observe only the current endpoint, so a fold or scroll still wins.
       if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
-          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
+          (end !== endpoint || this.epochs.get(item.id) !== epoch)) {
         this.observeDossierEnd(card);
       }
     }
   }
 
-  async expandCard(card, item, current, { readClass = 'background', height: feedHeight } = {}) {
+  async expandCard(card, item, current, { readClass = 'background', height: feedHeight, automatic = false } = {}) {
     const preview = card.querySelector(':scope > .message-preview');
     const shown = () => card.dataset.designed && !Object.hasOwn(card.dataset, 'designedPlain')
       ? card.querySelector(':scope > .designed-card') ?? preview : preview;
     if (!preview || !shown()?.getBoundingClientRect().height) return false;
     const epoch = this.epochs.get(item.id);
+    const readingEnd = this.ends.get(card);
+    if (readingEnd && !readingEnd.refused) {
+      card.dataset.endRead ??= 'pending';
+      if (automatic && readingEnd.retry) readingEnd.retry.attempts++;
+      if (card.dataset.endRead === 'failed') this.endStatus(card, readingEnd, false);
+      readingEnd.hint ??= setTimeout(() => {
+        if (this.ends.get(card) === readingEnd && card.isConnected) this.endStatus(card, readingEnd, false);
+      }, 2000);
+    }
     let body;
     try {
       try { body = await this.whole(item.id, readClass); }
       catch (error) {
-        // A busy read-ahead lane must not strand the card the person is
-        // reading. Only its current focus may borrow one foreground attempt;
-        // leaving, hiding or editing it ends that claim before another read.
-        const active = card.ownerDocument?.activeElement;
-        if (readClass === 'foreground' || !isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
-            !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown' ||
-            active !== card && !card.contains(active)) throw error;
+        if (readClass === 'foreground' || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
+            !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown') throw error;
+        if (automatic) {
+          // An already focused card alone never promotes an automatic read.
+          // Fulfil a new request before displaying a failure or arming a timer.
+          if (!readingEnd?.requested || readingEnd.visible === false || !transientRead(error)) throw error;
+        } else {
+          const active = card.ownerDocument?.activeElement;
+          if (!isBusy(error) || active !== card && !card.contains(active)) throw error;
+        }
         body = await this.whole(item.id, 'foreground');
       }
-    } catch {
+    } catch (error) {
       const end = this.ends.get(card);
-      // The foreground retry choice survives a redraw of the same excerpt.
-      if (readClass === 'background' && card.isConnected && current() &&
-          end?.item.id === item.id && end.revision === revisionOf(item) && this.epochs.get(item.id) === epoch) {
-        end.retry = true;
+      if (card.isConnected && current() && end?.item.id === item.id &&
+          end.revision === revisionOf(item) && this.epochs.get(item.id) === epoch && !end.refused) {
+        this.retryEnd(card, end, error);
       }
       return false;
     }
@@ -320,11 +442,17 @@ export class CardScroll {
       if (this.press) await this.press.over();
       if (!card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
           !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
+      // The words are available even when a focused Copy button delays paint.
+      // Keep the excerpt cue hidden until paint. Measuring it here would
+      // inflate the saved phone height when a reply makes this a middle card.
+      if (readingEnd) clearEndRead(card, readingEnd, { pending: true });
       // Lighting a preview fetches the full text. Keep the same Copy button
       // under keyboard focus until the reader leaves it.
       const active = preview.ownerDocument?.activeElement;
       if (active?.matches?.('.fence-copy, .inline-code-copy') && preview.contains(feedFence(active) ?? active)) {
-        active.addEventListener('blur', () => this.expand(card, item, current), { once: true });
+        active.addEventListener('blur', () => {
+          if (current()) void this.expand(card, item, current, { readClass });
+        }, { once: true });
         return false;
       }
       // Measure only while the message is shown, never a closed stack's zero-
@@ -359,9 +487,9 @@ export class CardScroll {
         card.addEventListener('scroll', () => edges(card), { passive: true });
         const cue = card.querySelector(':scope > .message-preview-cue');
         if (cue) cue.textContent = SCROLL_CUE;
-        const endpoint = this.ends.get(card);
-        if (endpoint) endpoint.retry = false;
-        card.dataset.whole = 'shown'; this.changed(card, item);
+        card.dataset.whole = 'shown';
+        if (readingEnd) delete card.dataset.endRead;
+        this.changed(card, item);
       };
       if (end) this.hold(paint);
       else paint();

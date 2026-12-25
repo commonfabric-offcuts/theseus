@@ -8,6 +8,17 @@ saw it, and because every wake to the three Codex-queue agents failed for 18
 hours after the ChatGPT app was closed, with 129 to 162 messages waiting for
 each, and nobody noticed.
 
+The Health view reports agent length overrides in `agent_prose_override` as a
+count and the last use in milliseconds. The CLI shows this line after the
+first override. Only committed uses count, including edits. Health omits
+the text of the message and the reason for the exception.
+
+An agent's Health row shows how many new sends Core refused for a question in
+a Tell to a person or an Ask to a person without choices or Go ahead. The
+`health` response includes these as `ask_refusals.question_in_tell` and
+`ask_refusals.choices_needed` on affected agent rows. Counts survive restart,
+count each recorded operation once and include no message or recipient text.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
@@ -18,15 +29,14 @@ both safe causes, rather than claiming Health kept an unwritten fact.
 
 ## Where it is
 
-`?health`, from one quiet "Health" link, the last line of the rail's foot on
-every page: under who you are on which instance and the guide's "? Pointer,
-keys and taps", below the side rail's last section, at the end of the drawer
-on a phone, and at the end of the page on a page with no rail (item 628;
-docs/rails.md, "The rail's foot"). While anything is red the link says so:
-"Health · needs attention", in the alert colour, with no edge or box of its
-own, and a press on it there opens Health (`health_native.mjs`, "health lit at
-the foot of the side rail …", at 320, 375 and 390 and a laptop, light and
-dark, in Chrome's engine and Safari's). Agents read the same thing with
+Open **Settings → Health** on any page, or follow `?health` to open the
+same section over Outcomes. Closing Settings returns to the underlying
+page. The Settings button and Health entry share one alert light. The
+entry keeps its status in words for assistive technology. On a phone,
+**‹ Settings** returns to the section list. Search matches the standard
+Health row titles and titles from the last Health read, without requesting
+Health on each keystroke. Full Health reads follow changes only while
+the section is showing. Agents read the same thing with
 `aim-next health` (docs/agent-cli.md).
 
 An agent's line shows chips for its current recorded roles. The
@@ -60,6 +70,26 @@ the tray or release it has reached.
 Counters follow the replay and then the live feed. A keyboard-readable
 list summarizes the stations, trays and shelves. Pause holds the frame.
 Reduced motion shows settled positions without spin or pulses.
+
+### Host attention
+
+The agent `tony-hands` can set or replace one board-wide alert with
+`aim-next attention "The runner stopped before it could deliver messages."`
+and remove it with `aim-next attention --clear`. Use one nonblank line of
+at most 160 characters, suitable for everyone who can read Health. Only
+the host agent can write this alert directly. Delegation is unavailable.
+
+The Core command `health.attention` takes an empty target and one argument,
+`text`, a string to set or null to clear. It returns `active`, a boolean.
+The current line lives in the instance's metadata. While set, the `health`
+view includes `host_attention` with the writer’s `actor_id`, the time of
+the latest write in `set_ms` and the line in `text`. Health shows the writer,
+local time and line first. `aim-next health` leads with the line alone.
+The committed light and `health_light` carry only the
+`host_attention` key in `red` alongside any other active keys. That key
+turns the board's paper boat tab icon red through the existing live feed.
+Clearing it restores the current waiting highlight or the plain green tile.
+There is no extra poll or automatic message to a team.
 
 ### Codex account quotas
 
@@ -115,10 +145,9 @@ shows is one pure function of what it has (`standing` in
   new (a read at a commit is taken after Core kept what was red at it). It
   never shows an older one.
 - During an update or reconnect on an open page, Health keeps its last
-  text and colour. The page’s update toast owns the connection status.
-  Health paints from its newest answer when the connection returns. The
-  update toast's What changed link opens Releases until a Live release
-  observation names the offered browser build and its dossier.
+  text and colour. The dot beside Theseus shows the connection status.
+  Health paints from its newest answer when the connection returns. A new
+  build adds “Theseus updated” and Reload to the Connection panel.
 - Outside that window, while the live feed is down it says "Health · couldn't check", in the alert
   colour, since something may be red that it cannot see. When the feed comes
   back, its first number is the floor: an answer from before it is not shown
@@ -499,6 +528,14 @@ each failed for a reason that may lie there, the page says to look there
 first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
+
+CLI and board Health warn when an enabled external seat's oldest visible
+pending delivery is more than 15 minutes old and the seat posted publicly
+in the last 24 hours. A correction starts waiting when its revision was
+saved. Seats with a wake route, hosted execution, a hosted
+seat record, or an existing wake failure or no-answer status are excluded.
+Health adds `external_delivery_overdue: true` to the seat's row until the
+condition clears. The warning reflects how long a delivery has waited.
 
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release

@@ -1,13 +1,18 @@
+import { checkPendingChange } from './pending-change.mjs';
+import { wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
 import { finishPaint, finishUnpainted, loadTimedModule, timingCall } from './action-timing.mjs';
 import { discussionMark, paintDiscussionMark, readDiscussionMarks, receiveDiscussionMarks } from './discussion-mark.mjs';
 import { notTaken, NOT_TAKEN } from './api.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { messageOf } from './links.mjs';
 import { openMessageMenu } from './message-menu.mjs';
-import { replaceChanged } from './replace-changed.mjs';
+import { KnowledgeShelf } from './knowledge-shelf.mjs';
+import { pinTile } from './pin-tile.mjs';
 import { searchExcerpt } from './search-excerpt.mjs';
 import { WikiDiscussions } from './wiki-discussions.mjs';
+import { WikiTileMenu } from './wiki-tile-menu.mjs';
 import { OutcomeKnowledgeSections } from './outcome-knowledge.mjs';
+export { KnowledgePaste } from './knowledge-paste.mjs';
 
 const count = value => value.toLocaleString();
 const pluralFacts = value => count(value) + (value === 1 ? ' fact' : ' facts');
@@ -111,11 +116,12 @@ class KnowledgeSearch {
 }
 
 export class TopicKnowledge {
-  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, destinations, wikiWriting, discussion, beginWikiChoice, rememberWiki, outcome }) {
-    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
+  constructor({ host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, destinations, wikiWriting, discussion, discussResource, beginWikiChoice, rememberWiki, outcome }) {
+    Object.assign(this, { host, topic, pressHold, read, envelope, send, current, beginTiming, updateCount, updateKeeper, openSource, actorName, pendingActions, editorActions, detail, wikiWriting, beginWikiChoice, rememberWiki });
     this.doc = host.ownerDocument;
     this.destinations = destinations ?? detail?.destinations;
     this.discussion = discussion;
+    this.discussResource = discussResource;
     this.outcome = Boolean(outcome);
     this.groups = new Map();
     this.cursors = new Set();
@@ -162,13 +168,32 @@ export class TopicKnowledge {
     this.wikis.setAttribute('aria-label', 'Wikis');
     this.wikis.hidden = true;
     this.wikiRows = this.node('div', 'topic-wiki-rows');
-    this.wikiMore = this.button('More wikis', () => this.loadWikis(this.wikiCursor), 'knowledge-more');
+    this.wikiTileMenu = new WikiTileMenu(this);
+    this.wikiSlots = Infinity;
+    this.wikiMore = this.button('More wikis', () => this.moreWikis(), 'knowledge-more');
     this.newWikiButton = this.button('', () => this.newWiki(), 'knowledge-new-wiki');
-    this.newWikiButton.append(this.node('b', '', '＋ New wiki'), this.node('span', '', 'Keeps records, or learns a subject'));
+    const add = pinTile(this.doc, this.newWikiButton);
+    add.icon.textContent = '+';
+    add.title.textContent = 'New wiki';
+    this.newWikiButton.title = 'New wiki';
     this.newWikiButton.hidden = true;
     const wikiGrid = this.node('div', 'topic-wiki-grid');
     wikiGrid.append(this.wikiRows, this.newWikiButton);
     this.wikis.append(wikiGrid, this.wikiMore);
+    // The strip can narrow when the Notebook docks, even without a window resize.
+    const Observer = this.doc.defaultView?.ResizeObserver;
+    if (Observer) {
+      this.shelfObserver = new Observer(([entry]) => {
+        if (!entry.contentRect.width || this.wikisExpanded) return;
+        const style = this.doc.defaultView.getComputedStyle(wikiGrid);
+        const columns = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
+        const slots = columns.length * Number(style.getPropertyValue('--wiki-rows'));
+        if (!Number.isFinite(slots) || slots < 1 || this.wikiSlots === slots) return;
+        this.wikiSlots = slots;
+        this.fitWikis();
+      });
+      this.shelfObserver.observe(wikiGrid);
+    }
     this.tell = this.button('', () => {
       if (this.singleWiki) this.wikiWriting.tell(this.singleWiki, null, { opener: this.tell });
       else this.wikiWriting.tellTopicKeeper(this.keeper, this.tell);
@@ -178,28 +203,22 @@ export class TopicKnowledge {
     homeHead.append(eyebrow, this.summary, this.tell);
     this.homeSearch = new KnowledgeSearch(this);
     this.allFacts = this.button('', () => this.showFacts(true), 'knowledge-all-facts');
-    const allGlyph = this.node('span', 'knowledge-all-glyph');
-    allGlyph.setAttribute('aria-hidden', 'true');
-    const allWords = this.node('span', 'knowledge-all-words');
     this.allCount = this.node('span');
-    allWords.append(this.node('b', '', 'All facts'), this.allCount);
-    this.allFacts.append(allGlyph, allWords, this.node('i', '', '›'));
-    this.home.append(homeHead, this.homeSearch.root, this.wikis, this.allFacts);
+    this.allFacts.append(this.node('b', '', 'All facts'), this.allCount);
+    this.home.append(homeHead, this.homeSearch.root, this.wikis);
     const materials = this.node('section', 'knowledge-materials');
-    const materialsHead = this.node('div', 'knowledge-materials-head');
+    const materialsHead = this.materialsHead = this.node('div', 'knowledge-materials-head');
     const materialsTitle = this.node('h2', 'knowledge-small-caps', 'Notes, files and links');
     materialsTitle.id = 'knowledge-materials-title';
     materials.setAttribute('aria-labelledby', materialsTitle.id);
-    materialsHead.append(materialsTitle, this.node('span', '', 'what the wikis are built from'));
+    materialsHead.append(materialsTitle);
     this.resources = this.node('div', 'knowledge-resources');
     this.resourceStatus = this.node('div', 'knowledge-resource-status');
     materials.append(materialsHead, this.resources, this.resourceStatus);
-    this.home.append(materials);
+    this.home.append(materials, this.allFacts);
     if (outcome) this.outcomeSections = new OutcomeKnowledgeSections(this, outcome);
     this.home.append(section);
-    // Wait for the wikis before choosing cards or facts, so the page doesn't show one and then the other.
-    this.home.dataset.view = 'opening';
-    this.factsBack.hidden = true;
+    this.paintHomeView();
     host.replaceChildren(this.home);
     this.phone = this.doc.defaultView.matchMedia('(max-width: 760px), (pointer: coarse)');
     host.hidden = false;
@@ -219,10 +238,10 @@ export class TopicKnowledge {
     return button;
   }
 
-  active() { return !this.abort.signal.aborted && this.current(); }
+  active() { return !this.abort.signal.aborted && !this.wikiWriting?.api?.signedOut && this.current(); }
 
-  async view(name, args) {
-    return this.read(name, args, this.abort.signal, () => this.active());
+  async view(name, args, current = () => this.active()) {
+    return this.read(name, args, this.abort.signal, current);
   }
 
   scope() {
@@ -270,7 +289,6 @@ export class TopicKnowledge {
       }
       if (this.outcome) this.appendNewestFacts(answer.items);
       else for (const group of answer.groups) this.appendGroup(group);
-      this.topicTitle = this.outcome ? answer.outcome.title : this.topic.title ?? answer.outcome.title;
       this.factCount = answer.current_count ?? this.factCount;
       if (!cursor) this.unplaced = answer.unplaced_count;
       this.paintSummary();
@@ -310,8 +328,9 @@ export class TopicKnowledge {
     }
   }
 
-  // A topic with a wiki opens on its cards. All facts is one press away, and any link to a fact opens it.
+  // Every home starts on the shelves. A direct fact link can still open the list.
   showFacts(open, focus = true) {
+    if (open) this.wikiTileMenu.close();
     this.factsOpen = open;
     this.paintHomeView();
     if (focus) (open ? this.factsBack : this.allFacts).focus({ preventScroll: true });
@@ -319,10 +338,7 @@ export class TopicKnowledge {
   }
 
   paintHomeView() {
-    const hasWikis = this.outcome || this.wikiRows.childElementCount > 0;
-    this.home.dataset.hasWikis = String(hasWikis);
-    this.home.dataset.view = this.factsOpen || !hasWikis ? 'facts' : 'cards';
-    this.factsBack.hidden = !hasWikis;
+    this.home.dataset.view = this.factsOpen ? 'facts' : 'cards';
   }
 
   paintTell(answer) {
@@ -336,27 +352,64 @@ export class TopicKnowledge {
     if (this.tell.textContent !== words) this.tell.textContent = words;
   }
 
+  mountShelf(rail, expanded) {
+    return this.shelf = new KnowledgeShelf(this, rail, expanded);
+  }
+
   wikiCard(open, wiki, mark) {
-    const words = this.node('span', 'topic-wiki-words');
-    const name = this.node('span', 'topic-wiki-title');
-    name.append(this.node('b', 'topic-wiki-label', wiki.name));
-    if (wiki.purpose === 'learns') name.append(this.node('span', 'topic-wiki-purpose', 'Learns'));
-    name.append(mark);
-    const meta = this.node('span', 'topic-wiki-meta', [
-      wiki.keeper ? 'kept by ' + wiki.keeper.name : 'no keeper yet',
-      wiki.fact_count == null ? null : pluralFacts(wiki.fact_count),
-    ].filter(Boolean).join(' · '));
+    const { icon, title } = pinTile(this.doc, open);
+    const book = this.node('span', 'topic-wiki-book');
+    const learns = wiki.purpose === 'learns';
+    book.dataset.initials = wiki.name.trim().split(/\s+/u, 2).map(word => [...word][0]).join('').toUpperCase();
+    if (learns) book.dataset.learns = '';
+    if (wiki.fact_count === 0) book.dataset.empty = '';
+    icon.append(book);
+    title.classList.add('topic-wiki-label');
+    title.textContent = wiki.name;
+    open.title = wiki.name;
+    const meta = this.node('span', 'topic-wiki-meta');
+    const byline = this.node('span', 'topic-wiki-keeper');
+    if (learns) byline.append(this.node('span', 'topic-wiki-purpose', 'Learns'), ' · ');
+    byline.append(wiki.keeper?.name ?? 'no keeper yet');
+    const credit = this.node('span', 'topic-wiki-credit');
+    credit.append(byline);
+    meta.append(credit);
+    if (wiki.fact_count != null) {
+      credit.append(' ·');
+      meta.append(this.node('span', 'topic-wiki-count', ' ' + pluralFacts(wiki.fact_count)));
+    }
     meta.id = 'topic-wiki-meta-' + wiki.id;
-    open.setAttribute('aria-label', wiki.name + (wiki.purpose === 'learns' ? ' Learns' : ''));
+    open.setAttribute('aria-label', wiki.name + (learns ? ' Learns' : ''));
     open.setAttribute('aria-describedby', meta.id);
-    words.append(name, meta);
-    open.append(words);
+    open.append(meta, mark);
+  }
+
+  // Reserve a place for New wiki. Concealed entries stay out of the Tab order
+  // and can be revealed without another read before fetching the next page.
+  fitWikis() {
+    const rows = [...this.wikiRows.children];
+    const limit = Math.max(1, this.wikiSlots - (this.newWikiButton.hidden ? 0 : 1));
+    const focus = this.wikiTileMenu.focusedControl();
+    if (rows.findIndex(row => row.contains(focus)) >= limit) this.wikisExpanded = true;
+    rows.forEach((row, index) => {
+      row.hidden = row.querySelector('.topic-wiki-choice').hidden = !this.wikisExpanded && index >= limit;
+    });
+    this.wikiMore.hidden = !this.wikiRetry && !this.wikiCursor && !rows.some(row => row.hidden);
+  }
+
+  moreWikis() {
+    const first = [...this.wikiRows.children].find(row => row.hidden);
+    if (!first || this.wikiRetry) return this.loadWikis(this.wikiCursor);
+    this.wikisExpanded = true;
+    this.fitWikis();
+    first.querySelector('.topic-wiki-choice').focus();
   }
 
   async loadWikis(cursor = null, read = null) {
     if (this.loadingWikis) {
       return read ? this.loadingWikis.then(() => this.active() && this.loadWikis(cursor, read)) : this.loadingWikis;
     }
+    const moreFocused = this.doc.activeElement === this.wikiMore;
     this.wikiMore.disabled = true;
     const work = async () => {
       try {
@@ -368,38 +421,52 @@ export class TopicKnowledge {
           throw Error('These wikis belong to a different place.');
         while (this.active() && this.pressHold?.within(this.wikiRows)) await this.pressHold.over();
         if (!this.active()) return;
-        const focused = this.wikiRows.contains(this.doc.activeElement)
-          ? this.doc.activeElement.dataset.wikiId : undefined;
+        const focus = this.wikiTileMenu.focusedControl();
+        const focused = this.wikiRows.contains(focus) ? focus.closest('.topic-wiki-tile')?.wiki.id : undefined;
+        const focusSelector = focus?.classList?.contains('topic-wiki-menu') ? '.topic-wiki-menu' : '.topic-wiki-choice';
         const refs = answer.items.map(wiki => wiki.id);
         if (!this.outcome) this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
-        const rows = answer.items.map(wiki => {
-          const open = this.button('', () => this.openWiki({ ...wiki, topic_id: wiki.topic_id ?? answer.topic_id }),
-            'topic-wiki-choice');
+        const rows = answer.items.map((wiki, index) => {
+          const target = { ...wiki, topic_id: wiki.topic_id ?? answer.topic_id };
+          const open = this.button('', () => this.openWiki(target), 'topic-wiki-choice');
           open.dataset.wikiId = wiki.id;
           const mark = discussionMark(this.doc);
           paintDiscussionMark(mark, this.wikiUnread?.counts[wiki.id]);
           this.wikiCard(open, wiki, mark);
-          return open;
+          // Preserve an unchanged fold, but allow focus to follow a reordered wiki
+          // into the overflow. fitWikis then keeps that focused tile visible.
+          const tile = this.wikiTileMenu.tile(open, target, answer.can_create === true);
+          if (!cursor && wiki.id !== focused && this.wikiRows.children[index]?.hidden) tile.hidden = open.hidden = true;
+          return tile;
         });
-        if (cursor) this.wikiRows.append(...rows);
-        else if (replaceChanged(this.wikiRows, rows)) {
-          rows.find(row => row.dataset.wikiId === focused)?.focus({ preventScroll: true });
+        if (cursor) {
+          // A full first page may have fit without a local fold. Show the
+          // requested page immediately even in that case.
+          this.wikisExpanded = true;
+          this.wikiRows.append(...rows);
+        } else if (this.wikiTileMenu.replaceRows(rows)) {
+          rows.find(row => row.wiki.id === focused)?.querySelector(focusSelector).focus({ preventScroll: true });
         }
         this.wikiCursor = answer.next_cursor;
-        this.wikiMore.hidden = !this.wikiCursor;
+        this.wikiRetry = false;
         this.wikiMore.textContent = 'More wikis';
         if (!cursor || !this.outcome) this.newWikiButton.hidden = answer.can_create !== true || !this.wikiWriting?.bootstrap;
         this.wikis.hidden = this.newWikiButton.hidden && !this.wikiRows.childElementCount;
+        this.fitWikis();
         this.wikiCount = answer.wiki_count ?? (this.outcome ? this.wikiCount : this.wikiRows.childElementCount);
         if (!this.outcome) this.paintTell(answer);
         this.paintSummary();
         this.paintHomeView();
+        // Disabling More during the read may have returned focus to the body.
+        if (cursor && moreFocused && this.wikiMore.hidden &&
+            (this.doc.activeElement === this.wikiMore || this.doc.activeElement === this.doc.body)) rows[0]?.querySelector('.topic-wiki-choice').focus();
       } catch (error) {
         if (!this.active()) return;
         if (error.details?.error?.code === 'FORBIDDEN') {
           this.closeWiki(false, true);
           this.keeper = null;
           this.updateKeeper?.();
+          this.wikiTileMenu.close();
           this.wikiRows.replaceChildren();
           this.newWikiButton.hidden = true;
           this.wikis.hidden = this.tell.hidden = true;
@@ -410,6 +477,7 @@ export class TopicKnowledge {
         else {
           this.wikis.hidden = false;
           this.wikiMore.hidden = false;
+          this.wikiRetry = true;
           this.wikiMore.textContent = 'Retry wikis';
           this.paintHomeView();
         }
@@ -424,15 +492,13 @@ export class TopicKnowledge {
 
   paintSummary() {
     if (this.factCount == null) return;
-    const pages = this.outcomeSections?.total;
-    this.summary.textContent = [this.outcome ? null : this.topicTitle, pluralFacts(this.factCount),
-      this.wikiCount ? count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis') : null,
-      pages ? count(pages) + (pages === 1 ? ' page' : ' pages') : null].filter(Boolean).join(' · ');
-    this.allCount.textContent = pluralFacts(this.factCount) + (this.outcome ? ' · newest first' : ' as sentences, by subject') +
-      (this.unplaced ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '');
+    this.summary.textContent = pluralFacts(this.factCount) + (this.wikiCount == null ? '' :
+      ' · ' + count(this.wikiCount) + (this.wikiCount === 1 ? ' wiki' : ' wikis'));
+    this.allCount.textContent = '· ' + count(this.factCount) + (this.outcome || !this.factCount && !this.wikiCount ? '' : ' · by subject') +
+      (this.unplaced && (this.outcome || this.wikiCount) ? ' · ' + count(this.unplaced) + ' not in a wiki yet' : '') + ' ›';
   }
 
-  async newWiki(from = null) {
+  async newWiki(from = null, { restoring = false } = {}) {
     if (!this.active() || this.openingNewWiki || this.newWikiSheet || !this.wikiWriting?.bootstrap ||
         (from ? !from.current() : this.newWikiButton.hidden)) return;
     const opener = from?.opener ?? this.newWikiButton;
@@ -445,20 +511,22 @@ export class TopicKnowledge {
       if (!this.active() || (from && !from.current())) return;
       const sheet = new NewWikiSheet({
         host: this.host, opener, topic: from ? { id: from.topicId } : this.topic, bootstrap: this.wikiWriting.bootstrap,
-        suggestion: from && { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name },
+        // Undo of a discard reopens the restored draft exactly as it was,
+        // even when the previous destination change was itself undone.
+        suggestion: from && !restoring ? { wikiId: from.wikiId, id: from.suggestion.id, name: from.suggestion.name } : null,
         read: this.view.bind(this), envelope: this.envelope, send: this.send, restoreFocus: from?.restoreFocus,
         current: () => this.active() && this.newWikiSheet === sheet && (!from || from.current()),
-        openWiki: (wiki, pageId, source) => {
+        openWiki: (wiki, pageId, source, requested) => {
           const destination = from?.workspaceId ? { ...wiki, workspace_id: from.workspaceId } : wiki;
           if (from && source?.wiki_id === from.wikiId && source.suggestion_id === from.suggestion.id) {
             return from.created(destination);
           }
-          return this.openWiki(destination, pageId, Boolean(pageId));
+          return this.openWiki(destination, pageId, Boolean(pageId), requested);
         },
         reopen: async () => {
           const activeSource = from?.current();
           if (from && !activeSource && from.topicId !== this.topic.id) return false;
-          const reopened = await this.newWiki(activeSource ? from : null);
+          const reopened = await this.newWiki(activeSource ? from : null, { restoring: true });
           return Boolean(reopened?.dialog?.open);
         },
         closed: () => { if (this.newWikiSheet === sheet) this.newWikiSheet = null; },
@@ -485,6 +553,7 @@ export class TopicKnowledge {
   async openWiki(wiki, pageId = null, refreshContents = false, requested = () => true, remember = true,
     { initialOverview = !pageId } = {}) {
     if (!this.active() || !requested()) return;
+    this.wikiTileMenu?.close();
     if (this.wikiOpening?.id === wiki.id && this.wikiOpening.pageId === pageId &&
         this.wikiOpening.initialOverview === initialOverview && this.wikiOpening.requested()) return;
     const selected = remember && this.beginWikiChoice?.();
@@ -564,6 +633,7 @@ export class TopicKnowledge {
         factCard: (host, current, layout) => new TopicKnowledge({
           host, current, read: this.read, envelope: this.envelope, send: this.send,
           openSource: this.openSource, actorName: this.actorName, pendingActions: this.pendingActions,
+          editorActions: this.editorActions,
           detail: { refresh: () => frame.refresh().catch(() => {}), focus: () => frame.pageBody.querySelector('h2')?.focus(),
             destinations: this.destinations, layout,
             fieldsFact: id => frame.fieldTable?.facts.get(id),
@@ -579,7 +649,7 @@ export class TopicKnowledge {
         }),
       });
       this.wikiFrame = frame;
-      this.home.hidden = true;
+      this.hideHome();
       this.host.append(host);
       frame.pageBody.querySelector('h2')?.focus({ preventScroll: true });
       status.remove();
@@ -617,9 +687,16 @@ export class TopicKnowledge {
     }
   }
 
+  get atOverview() { return !this.wikiFrame && !this.linkNotice && !this.fileDiscussions && !this.factsOpen; }
+
   get activeDiscussions() { return this.fileDiscussions ?? this.wikiFrame?.discussions; }
 
   canLeave() { return this.activeDiscussions?.canLeave() !== false; }
+
+  hideHome() {
+    this.wikiTileMenu.close();
+    this.home.hidden = true;
+  }
 
   async closeFileDiscussion() {
     const discussion = this.fileDiscussions;
@@ -647,7 +724,7 @@ export class TopicKnowledge {
     const row = this.node('div', 'wiki-source-file');
     host.append(close, title, row);
     this.home.before(host);
-    this.home.hidden = true;
+    this.hideHome();
     const frame = {
       doc: this.doc, host, active: () => this.active() && this.fileDiscussionHost === host,
       node: (...args) => this.node(...args), button: (...args) => this.button(...args),
@@ -666,7 +743,7 @@ export class TopicKnowledge {
   async showClosedWikiAddress(paint, current) {
     if (!this.closeWiki(false)) return false;
     const notice = this.linkNotice = this.node('div', 'wiki-link-address');
-    this.home.hidden = true;
+    this.hideHome();
     this.host.append(notice);
     const attached = () => current() && this.linkNotice === notice;
     await paint(notice, attached);
@@ -686,15 +763,15 @@ export class TopicKnowledge {
     if (this.newWikiSheet?.frame === frame) this.newWikiSheet.dispose();
     frame.dispose();
     frame.host.remove();
-    if (restore) [...this.wikiRows.children].find(button => button.dataset.wikiId === frame.wiki.id)
-      ?.focus({ preventScroll: true });
+    if (restore) [...this.wikiRows.children].find(tile => tile.wiki.id === frame.wiki.id)
+      ?.querySelector('.topic-wiki-choice').focus({ preventScroll: true });
     return true;
   }
 
   paintWikiDiscussionMarks(answer, refs = answer.items.map(wiki => wiki.id)) {
     this.wikiUnread = receiveDiscussionMarks(this.wikiUnread, answer, refs);
     for (const row of this.wikiRows.children) {
-      paintDiscussionMark(row.querySelector('.discussion-unread'), this.wikiUnread.counts[row.dataset.wikiId]);
+      paintDiscussionMark(row.querySelector('.discussion-unread'), this.wikiUnread.counts[row.wiki.id]);
     }
   }
 
@@ -704,7 +781,7 @@ export class TopicKnowledge {
       const wikiRows = async () => {
         if (this.outcome) return;
         const topicId = this.topic.id;
-        const refs = [...this.wikiRows.children].map(row => row.dataset.wikiId);
+        const refs = [...this.wikiRows.children].map(row => row.wiki.id);
         for await (const marks of readDiscussionMarks(read, 'knowledge_wikis', { topic_id: topicId }, refs)) {
           if (!this.active() || marks.answer.topic_id !== topicId) return;
           const paint = () => {
@@ -720,6 +797,7 @@ export class TopicKnowledge {
       if (!this.active()) return;
       if (error.details?.error?.code !== 'FORBIDDEN') throw error;
       this.closeWiki(false, true);
+      this.wikiTileMenu.close();
       this.wikiRows.replaceChildren();
       this.newWikiButton.hidden = true;
       this.wikis.hidden = true;
@@ -794,7 +872,7 @@ export class TopicKnowledge {
       if (fact.in_context) line.append(this.contextMark());
       if (fact.state === 'wrong') line.append(this.node('span', 'knowledge-disputed', 'Disputed'));
       const actions = this.button('⋯', () => this.showActions(fact, actions), 'knowledge-fact-actions');
-      actions.setAttribute('aria-label', 'Actions for ' + fact.words);
+      actions.setAttribute('aria-label', 'Actions for ' + words.textContent);
       actions.setAttribute('aria-haspopup', 'menu');
       actions.setAttribute('aria-expanded', 'false');
       actions.dataset.actionFactId = fact.fact_id;
@@ -806,7 +884,7 @@ export class TopicKnowledge {
       row.append(line);
       if (fact.linked_from) {
         const origin = fact.linked_from;
-        words.dataset.linkedFact = actions.dataset.linkedFact = fact.fact_id;
+        actions.dataset.linkedFact = fact.fact_id;
         const source = this.node('div', 'knowledge-linked-from', '↗ from ');
         const chip = this.node('span', 'knowledge-outcome', origin.title);
         if (AGENT_PALETTE.includes(origin.color)) chip.dataset.color = origin.color;
@@ -853,8 +931,14 @@ export class TopicKnowledge {
   }
 
   factButton(fact, classes = 'knowledge-fact-words') {
+    const opener = this.factOpener(fact, classes);
+    return wikiFactControl(this.doc, opener, wikiFactParts(this.doc, fact.words), classes);
+  }
+
+  factOpener(fact, classes = 'knowledge-fact-words') {
     const words = this.button(fact.words, () => this.showCard(fact.fact_id, words), classes);
     words.dataset.factId = fact.fact_id;
+    if (fact.linked_from) words.dataset.linkedFact = fact.fact_id;
     words.setAttribute('aria-controls', this.card.id);
     return words;
   }
@@ -996,9 +1080,15 @@ export class TopicKnowledge {
       this.moreSources(sourceList, fact, current, status);
       const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
       if (this.detail) this.card.append(content);
-      content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
+      const words = this.node('p', 'knowledge-card-words');
+      words.append(...wikiFactParts(this.doc, fact.words));
+      content.append(meta, words);
       const fieldFact = this.detail?.fieldsFact?.(fact.fact_id);
-      if (fieldFact?.value && fieldFact.value !== fact.words) this.cardField(content, 'Value', fieldFact.value);
+      if (fieldFact?.value && fieldFact.value !== fact.words) {
+        const value = this.node('span', '');
+        value.append(...wikiFactParts(this.doc, fieldFact.value));
+        this.cardField(content, 'Value', value);
+      }
       const question = this.detail?.fieldQuestion?.(fieldFact);
       if (question) content.append(question);
       this.cardField(content, 'Sources', sourceList);
@@ -1020,7 +1110,8 @@ export class TopicKnowledge {
             const button = this.button(column + ': ' + value.value, () => {
               this.showCard(value.fact_id, button, false, null, { recordFields: this.cardRecordFields });
             }, 'knowledge-fact-words');
-            fields.append(button);
+            fields.append(wikiFactControl(this.doc, button, [column + ': ', ...wikiFactParts(this.doc, value.value)],
+              'knowledge-fact-words'));
           }
         }
         if (fields.childElementCount) this.cardField(content, 'Record fields', fields);
@@ -1230,9 +1321,11 @@ export class TopicKnowledge {
     let receipt, error;
     try {
       receipt = await this.send(operation);
-      if (receipt.status === 'committed' && receipt.operation_id === operation.operation_id &&
+      const exact = receipt?.instance_id === operation.instance_id && receipt?.kind === operation.kind &&
+        receipt?.operation_id === operation.operation_id;
+      if (exact && receipt.status === 'committed' && receipt.recorded === true &&
           receipt.result?.fact_id) return { ok: true };
-      if (receipt.status === 'committed') receipt = null;
+      if (!exact || receipt.status === 'committed' || receipt.error?.code === 'REQUEST_UNCONFIRMED') receipt = null;
     } catch (failure) { error = failure; }
     const { kind, why } = notTaken({ error, receipt });
     const retry = ['unconfirmed', 'unreached', 'busy', 'restarted'].includes(kind);
@@ -1240,8 +1333,41 @@ export class TopicKnowledge {
     return { retry, conflict: kind === 'conflict', message: message + (retry ? '. Retry the same change.' : '.') };
   }
 
+  // Only fact editors survive a page run. Other card and Wiki actions keep
+  // their existing lifetime within the current page.
+  get pendingEditors() { return this.editorActions ?? this.pendingActions; }
+
+  // A replacement editor offers an explicit check of a dismissed request.
+  // It never submits a second command while the first answer is outstanding.
+  async editorWrite(key, operation, current) {
+    let attempt = this.pendingEditors.get(key);
+    if (!attempt?.completion) {
+      attempt = { command: operation, completion: this.write(operation) };
+      this.pendingEditors.set(key, attempt);
+    }
+    const result = await attempt.completion;
+    if (current() && this.pendingEditors.get(key) === attempt) {
+      if (result.retry) attempt.completion = null;
+      else this.pendingEditors.delete(key);
+    }
+    return result;
+  }
+
+  watchEditor(dialog, opener, dispose) {
+    // Native close is queued. A new sheet can already own focus by then.
+    dialog.addEventListener('close', () => {
+      dispose?.();
+      dialog.remove();
+      if (this.dialog !== dialog) return;
+      this.dialog = null;
+      if (this.active() && opener?.isConnected && !this.doc.querySelector('dialog[open]'))
+        opener.focus({ preventScroll: true });
+    }, { once: true });
+    return () => this.active() && this.dialog === dialog && dialog.open;
+  }
+
   link(fact) {
-    if (this.dialog) return;
+    if (this.dialog?.open) return;
     const opener = this.doc.activeElement;
     const dialog = this.dialog = this.node('dialog', 'knowledge-editor');
     const form = this.node('form', 'knowledge-form');
@@ -1265,42 +1391,43 @@ export class TopicKnowledge {
     form.append(label, status, buttons);
     dialog.append(form);
     this.host.append(dialog);
-    let operation;
     const key = fact.fact_id + ':link';
-    if (this.pendingActions.get(key)?.command) {
-      operation = this.pendingActions.get(key).command;
-      save.textContent = 'Retry link';
+    const pending = this.pendingEditors.get(key);
+    let operation = pending?.command;
+    const current = this.watchEditor(dialog, opener);
+    if (operation) {
+      save.textContent = 'Check link';
+      status.textContent = checkPendingChange;
+      placeholder.value = operation.args.target_id;
+      placeholder.textContent = 'Original destination';
+      save.disabled = false;
     }
-    dialog.addEventListener('cancel', event => { if (save.disabled && operation) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-      this.dialog = null;
-      dialog.remove();
-      if (this.active()) opener?.focus({ preventScroll: true });
-    }, { once: true });
     form.onsubmit = async event => {
       event.preventDefault();
-      if (!this.active() || save.disabled || (!operation && !list.value)) return;
+      if (!current() || save.disabled || (!operation && !list.value)) return;
       operation ??= this.command('link', fact, { rel: 'linked_into', target_kind: 'workspace', target_id: list.value });
-      this.pendingActions.set(key, { command: operation });
-      list.disabled = cancel.disabled = save.disabled = true;
+      list.disabled = save.disabled = true;
       status.textContent = 'Linking…';
-      const result = await this.write(operation);
-      if (!result.retry) this.pendingActions.delete(key);
-      if (!this.active() || this.dialog !== dialog) return;
+      const result = await this.editorWrite(key, operation, current);
+      if (!current()) return;
       if (result.ok || result.conflict) {
         dialog.close();
         void this.showCard(fact.fact_id, this.cardOpener);
         return;
       }
-      status.textContent = result.message;
-      if (!result.retry) operation = null;
-      list.disabled = Boolean(operation);
-      cancel.disabled = save.disabled = false;
-      save.textContent = result.retry ? 'Retry link' : 'Link fact';
+      status.textContent = result.retry ? checkPendingChange : result.message;
+      if (!result.retry) {
+        operation = null;
+        placeholder.value = '';
+        placeholder.textContent = 'Choose an outcome';
+      }
+      save.disabled = !operation && list.options.length === 1;
+      list.disabled = Boolean(operation) || save.disabled;
+      save.textContent = result.retry ? 'Check link' : 'Link fact';
     };
     dialog.showModal();
     void Promise.resolve().then(() => this.destinations()).then(outcomes => {
-      if (!this.active() || this.dialog !== dialog) return;
+      if (!current()) return;
       for (const outcome of outcomes ?? []) {
         if (outcome.id === fact.outcome.id) continue;
         const choice = this.node('option', '', outcome.title);
@@ -1308,24 +1435,30 @@ export class TopicKnowledge {
         list.append(choice);
       }
       if (operation) {
+        placeholder.value = '';
+        placeholder.textContent = 'Choose an outcome';
         list.value = operation.args.target_id;
         if (!list.value) {
           placeholder.value = operation.args.target_id;
           placeholder.textContent = 'Original destination';
           list.value = placeholder.value;
         }
+        return;
       }
-      save.disabled = !operation && list.options.length === 1;
-      list.disabled = Boolean(operation) || save.disabled;
-      status.textContent = save.disabled ? 'There is no other open outcome available.' : '';
+      list.disabled = save.disabled = list.options.length === 1;
+      if (status.textContent === 'Loading outcomes…')
+        status.textContent = save.disabled ? 'There is no other open outcome available.' : '';
     }).catch(error => {
-      if (this.active() && this.dialog === dialog)
+      if (current() && !operation)
         status.textContent = error.message || 'Couldn’t load the outcomes.';
     });
   }
 
   edit(fact = null) {
-    if (this.dialog) return;
+    if (this.dialog?.open) return;
+    const key = fact ? fact.fact_id + ':supersede' : this.topic.id + ':add';
+    const pending = this.pendingEditors.get(key);
+    let operation = pending?.command, basis = fact;
     const opener = this.doc.activeElement;
     const dialog = this.dialog = this.node('dialog', 'knowledge-editor');
     const form = this.node('form', 'knowledge-form');
@@ -1341,11 +1474,11 @@ export class TopicKnowledge {
       wrap.append(label, input);
       return { wrap, input };
     };
-    const subject = field('Subject', fact?.subject);
-    const words = field('Fact', fact?.words);
+    const subject = field('Subject', operation?.args.subject ?? fact?.subject);
+    const words = field('Fact', operation?.args.words ?? fact?.words);
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
-    const sources = this.sourcePicker(fact?.workspace_id ?? this.topic?.workspace_id);
+    const sources = this.sourcePicker(fact?.workspace_id ?? this.topic?.workspace_id, operation?.args.sources);
     const cancel = this.button('Cancel', () => dialog.close(), 'knowledge-outline');
     const save = this.node('button', 'knowledge-primary', fact ? 'Save correction' : 'Add fact');
     save.type = 'submit';
@@ -1359,17 +1492,15 @@ export class TopicKnowledge {
     });
     dialog.append(form);
     this.host.append(dialog);
-    let operation = null, sending = false, basis = fact;
-    dialog.addEventListener('cancel', event => { if (sending || operation) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-      this.dialog = null;
-      sources.dispose();
-      dialog.remove();
-      if (this.active() && opener?.isConnected) opener.focus({ preventScroll: true });
-    }, { once: true });
+    const current = this.watchEditor(dialog, opener, sources.dispose);
+    if (operation) {
+      subject.input.disabled = words.input.disabled = sources.host.disabled = true;
+      save.textContent = 'Check fact';
+      status.textContent = checkPendingChange;
+    }
     form.onsubmit = async event => {
       event.preventDefault();
-      if (sending || !this.active()) return;
+      if (save.disabled || !current()) return;
       if (!operation) {
         const pointers = sources.value({ required: true });
         if (!pointers) return;
@@ -1380,14 +1511,11 @@ export class TopicKnowledge {
         const args = { subject: subject.input.value.trim(), words: words.input.value.trim(), sources: pointers };
         operation = this.command(basis ? 'supersede' : 'add', basis, args);
       }
-      sending = true;
       save.disabled = true;
-      cancel.disabled = true;
       subject.input.disabled = words.input.disabled = sources.host.disabled = true;
       status.textContent = 'Saving…';
-      const result = await this.write(operation);
-      if (!this.active() || this.dialog !== dialog) return;
-      sending = false;
+      const result = await this.editorWrite(key, operation, current);
+      if (!current()) return;
       if (result.ok) {
         operation = null;
         dialog.close();
@@ -1395,19 +1523,19 @@ export class TopicKnowledge {
         void this.load({ reset: true });
         return;
       }
-      status.textContent = result.message;
+      status.textContent = result.retry ? checkPendingChange : result.message;
       save.disabled = false;
       if (result.retry) {
-        save.textContent = 'Retry save';
+        save.textContent = 'Check fact';
       } else {
         operation = null;
-        cancel.disabled = false;
+        save.textContent = fact ? 'Save correction' : 'Add fact';
         subject.input.disabled = words.input.disabled = sources.host.disabled = false;
-        if (result.conflict) {
+        if (result.conflict && basis) {
           save.disabled = true;
           try {
             const latest = await this.readFact(basis.fact_id);
-            if (!this.active() || this.dialog !== dialog) return;
+            if (!current()) return;
             if (['current', 'wrong'].includes(latest.state)) {
               basis = latest;
               status.textContent = 'This fact changed. Review your correction and save again.';
@@ -1416,7 +1544,7 @@ export class TopicKnowledge {
               status.textContent = 'This version has closed. Your correction is still here to copy.';
             }
           } catch {
-            if (!this.active() || this.dialog !== dialog) return;
+            if (!current()) return;
             status.textContent = 'Couldn’t read the latest version. Try again.';
             save.disabled = false;
           }
@@ -1424,10 +1552,10 @@ export class TopicKnowledge {
       }
     };
     dialog.showModal();
-    subject.input.focus();
+    (operation ? save : subject.input).focus();
   }
 
-  sourcePicker(workspaceId) {
+  sourcePicker(workspaceId, initial = []) {
     const host = this.node('fieldset', 'knowledge-picker');
     host.append(this.node('legend', '', 'Source'));
     const kind = this.node('select', '');
@@ -1466,7 +1594,7 @@ export class TopicKnowledge {
     const status = this.node('p', 'knowledge-status');
     status.setAttribute('role', 'status');
     const kept = this.node('div', 'knowledge-picker-kept');
-    let selected = [];
+    let selected = [...initial];
     let timer, request = 0, searchAbort;
     const paint = () => {
       kept.replaceChildren();
@@ -1596,6 +1724,8 @@ export class TopicKnowledge {
   }
 
   dispose() {
+    this.wikiTileMenu?.close();
+    this.shelfObserver?.disconnect();
     this.outcomeSections?.dispose();
     this.fileDiscussions?.dispose();
     this.newWikiSheet?.dispose();

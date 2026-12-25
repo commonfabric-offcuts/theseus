@@ -135,14 +135,17 @@ test('an option refusal applies only to the revision that was pressed', async ()
   assert.equal(f.choices.state(row).refused, 0);
   f.choices.learn({ ...row, revision: 2, can_choose: false, can_reply_after_edit: true });
   assert.equal(f.choices.state(row).refused, undefined);
-  assert.equal(f.choices.state(row).notice, 'The question changed while you chose. Read it again, then choose.');
+  assert.equal(f.choices.state(row).notice, 'This question changed. Read it again, then choose.');
 });
 
 test('authority recovery retires an uncertain option and the next press gets a new operation', async () => {
   const f = fixture();
   const pending = f.choices.choose(row, 0, () => {}, f.group);
   f.commands[0].reject(new AttemptError('Fixture lost the connection'));
+  await Promise.resolve();
+  f.reads[0].reject(new Error('operation unavailable'));
   await pending;
+  assert.equal(waitingAnswered(f.doc, row), false);
   assert.equal(f.state().phase, 'uncertain');
   f.setAuthority({ authority_id: 'other', authority_epoch: 2 });
   await f.choices.choose(row, 0, () => {}, f.group);
@@ -262,22 +265,17 @@ test('a confirming read retires the local choice so a later wait can show', asyn
 
 test('a read during the saved hold still completes the Reader answer exactly once', async () => {
   const f = fixture(), finished = [], committed = [];
-  let finishHold;
-  f.doc.defaultView.setTimeout = callback => { finishHold = callback; return 1; };
-  f.doc.defaultView.clearTimeout = () => {};
+  f.doc.defaultView.setTimeout = () => assert.fail('A choice must not install a saved hold');
   const pending = f.choices.choose(row, 0, () => {}, f.group,
     answer => finished.push(answer), answer => committed.push(answer));
   const first = f.commands[0], choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
   const answer = receipt(first.request, { message_id: 'ask', choice });
   first.resolve(answer);
   await Promise.resolve();
-  assert.equal(f.state().showingSaved, true);
+  assert.equal(f.state().phase, 'saved');
+  assert.equal(f.state().showingSaved, undefined);
   f.choices.learn({ ...row, answer: choice });
   f.choices.learn({ ...row, answer: choice });
-  assert.deepEqual(finished, []);
-  assert.deepEqual(committed, []);
-  assert.equal(f.state().showingSaved, true);
-  finishHold();
   await pending;
   assert.deepEqual(finished, [answer]);
   assert.deepEqual(committed, [answer]);
@@ -293,6 +291,8 @@ test('a lost choice response cannot override a read that confirmed the same answ
   const choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
   f.choices.learn({ ...row, answer: choice });
   f.commands[0].reject(new AttemptError('The response was lost after Core committed'));
+  await Promise.resolve();
+  f.reads[0].reject(new Error('operation unavailable'));
   await pending;
   assert.ok(phases.includes('saved'), 'the confirming read produces the saved mark');
   assert.ok(!phases.includes('uncertain'));

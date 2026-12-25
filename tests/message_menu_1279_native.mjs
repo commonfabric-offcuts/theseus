@@ -122,14 +122,14 @@ try {
             if (!await card(id).evaluate(el => el.classList.contains('lit')) || !await bar.count()) await preview.tap();
           } else await preview.hover();
           await bar.waitFor();
-          assert.equal(await bar.locator('[data-act=keep]').getAttribute('aria-label'), single ? 'Put away' : 'Close · it stays in the Dock');
+          assert.equal(await bar.locator('[data-act=keep]').getAttribute('aria-label'), single ? 'Put away' : 'Close · stays in Dossiers');
           assert.equal(await bar.locator('button[title]').count(), 0);
           await press(bar.locator('[data-act=more]'));
           await menu.waitFor();
           const order = await keys();
           assert.deepEqual(order, ['reply', ...(mine ? ['retract-message'] : []), 'star',
             ...(mine ? ['Edit'] : ['Mark unread', 'Ask for update']), 'Copy Link', 'Copy text',
-            'open-reader', 'File to wiki…', ...(id === root ? [] : ['pin-message']),
+            'open-reader', 'File to wiki…', ...(id === root ? ['pin-dossier', 'pin-cover'] : []), 'pin-message',
             'Start a new dossier', 'Start a topic from this', ...(split ? ['split'] : [])]);
           assert.equal(await menu.locator('.palette-retract svg[data-glyph=trash]').count(), Number(mine));
           assert.equal(await menu.locator('[aria-label="Open in"] button').innerText(), 'Reader');

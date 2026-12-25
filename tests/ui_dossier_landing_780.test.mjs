@@ -58,6 +58,7 @@ function app({loaded=false, readerOpen=false}={}) {
   Object.defineProperty(scope.stackFeed,'state',{get:()=>({stacks:views.messages.has('root')?[{head:views.messages.get('root'),replies:[]}]:[]})});
   scope.stackFeed.entryFor=id=>scope.entries().find(entry=>entry.dataset.id===id)??null;
   const context=vm.createContext(scope);
+  vm.runInContext(between('function coveredLanding(', 'function dossierSection('), context);
   vm.runInContext(between('function revealLanding(','// A message a link on the page names'),context);
   vm.runInContext(between('async function openDestination(', '// Why the page stayed,'),context);
   return {scope,calls,card,views,doc,presentation,open:route=>context.openDestination(route,'fixture'),
@@ -72,7 +73,7 @@ function app({loaded=false, readerOpen=false}={}) {
         attention: { refresh: () => calls.push(['attention']) }, inline: { field: null }, writeTopicOnArrival: () => {} });
       const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
       const notice = between('  const linkedFeed = openingMessageLink', '  if (dossierPaging) admitDossierPage');
-      const arrival = between('  finishWritingArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
+      const arrival = between('  const finishDossierArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
@@ -104,7 +105,9 @@ test('780 outline emits landing intent for pointer/Return/tap path and native hr
   link.onclick({button:0,preventDefault(){prevented=true;}});
   const dossier = { ...target(), land: 'dossier' };
   assert.equal(prevented,true);assert.deepEqual(calls,[dossier]);
-  assert.deepEqual(parseRoute(new URL(link.href,'https://fixture/')),dossier);
+  // The fallback destination now lives on the row for Open in new tab (1663).
+  assert.equal(link.getAttribute('href'), null);
+  assert.deepEqual(parseRoute(new URL(link.dataset.href,'https://fixture/')),dossier);
 });
 
 test('a starred dossier has a scoped landing and keeps the separate topic paging runs', async () => {
@@ -125,6 +128,30 @@ test('a starred dossier has a scoped landing and keeps the separate topic paging
   assert.equal(f.views.newest, 80);
   assert.notEqual(f.views.runOf('root'), f.views.runOf('reply'));
   assert.equal(f.doc.activeElement, f.card);
+});
+
+test('1723 a dossier link focuses its visible cover Ask without expanding the hidden source', async () => {
+  const f = app(), ask = f.doc.createElement('div');
+  const read = f.scope.api.view;
+  f.scope.api.view = async (...args) => {
+    const page = await read(...args);
+    if (args[1].dossier_id) page.items[0].stack_position = { root_id: 'root', at: { messages: 4, acts: 1 } };
+    return page;
+  };
+  f.scope.CSS = { escape: id => id };
+  f.scope.feedMessages = () => f.views.messages;
+  f.scope.lightWaitingCard = target => assert.equal(target, ask);
+  f.card.hidden = true;
+  f.card.closest = selector => {
+    assert.equal(selector, '.reply-stack');
+    return { querySelector: query => query === '.dossier-cover [data-question-source="root"]' ? ask : null };
+  };
+  ask.getClientRects = () => [{}];
+  ask.scrollIntoView = () => f.calls.push(['scrollAsk']);
+  await f.open({ ...target(), land: 'dossier' });
+  assert.equal(f.doc.activeElement, ask);
+  assert.equal(f.calls.filter(([name]) => name === 'scrollAsk').length, 1);
+  assert.equal(f.calls.some(([name]) => name === 'reveal' || name === 'openSource'), false);
 });
 
 test('a starred dossier retains its root and newest replies at the history run limit', async () => {
@@ -206,6 +233,20 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {
+  const f = app();
+  const arrivals = [];
+  f.scope.openDossiers = { finishAddress: () => arrivals.push('release') };
+  await f.initial({ kind: 'topic', id: 't', message: 'root' }, {
+    beforeRecovery: chooseNewDestination => {
+      f.scope.singleDossier = { arriving: () => true, notify() { arrivals.push(this.arriving); } };
+      chooseNewDestination();
+    },
+  });
+  assert.deepEqual(arrivals, ['release', null]);
+  assert.equal(f.calls.some(call => call[0] === 'openSource'), false);
 });
 
 test('446 a superseded linked message clears its opening notice when writing recovers', async () => {

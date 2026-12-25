@@ -19,9 +19,10 @@ dialog.composer-home[open]:not(.notebook-mode){
   box-shadow:0 18px 44px -18px rgb(0 0 0/.42),0 2px 6px -2px rgb(0 0 0/.14);
 
   #inline-composer{
-    grid-template-columns:var(--plus-width,1.75rem) auto auto minmax(0,1fr) auto auto auto;
+    grid-template-columns:var(--plus-width,1.75rem) auto var(--pencil-audience,auto) var(--pencil-to-save,minmax(0,1fr) auto) auto auto;
     grid-template-areas:
       "kinds kinds who to status act close"
+      var(--pencil-save-row,)
       "review review review review review review review"
       "notice notice notice notice notice notice notice"
       "panel panel panel panel panel panel panel"
@@ -48,16 +49,29 @@ dialog.composer-home[open]:not(.notebook-mode){
   }
   .pencil-search>input{width:100%;min-width:0;min-height:2.5rem;border:1px solid var(--sheet-hair);border-radius:.5rem;padding:.4rem .6rem;background:transparent;color:var(--ink)}
   .pencil-search>input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-  .pencil-search-layout>[role=listbox]{max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain;margin-top:.35rem}
+  /* The list owns the scroll range, even before a fact opens the split view. */
+  .pencil-search-layout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
+  .pencil-search-layout>[role=listbox]{min-block-size:0;max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain;margin-top:.35rem}
   .pencil-search-scopes { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding: .4rem 0 0; color: var(--sheet-quiet); font-size: .8rem; }
   .pencil-search-scopes button { padding: .35rem .55rem; border: 1px solid var(--sheet-hair); border-radius: .45rem; color: var(--ink); background: transparent; }
   .pencil-search-scopes button[aria-pressed=true] { background: var(--soft); border-color: var(--accent); }
   .pencil-search-scopes button:focus-visible { outline: 2px solid var(--focus); }
-  .pencil-search-layout:has(.pencil-search-detail:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: .6rem; }
+  .pencil-search-layout:has(.pencil-search-detail:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: .6rem;
+  }
   .pencil-search-detail { min-width: 0; overflow-wrap: anywhere; }
   .pencil-search-detail .knowledge-card {
     position: static;
-    margin-block: .35rem 0;
+    margin-block: 0;
+    max-block-size: 100%;
     display: flex;
     flex-direction: column;
     min-block-size: 0;
@@ -77,42 +91,20 @@ dialog.composer-home[open]:not(.notebook-mode){
       > #inline-composer {
         flex: 1 1 min(max(var(--pencil-held-height, 0px), var(--pencil-resized-height, 29rem)), var(--pencil-height-limit));
         min-block-size: 0;
-        grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(0, 1fr);
       }
     }
-    .pencil-search:has(.pencil-search-detail:not([hidden])) {
-      display: flex;
-      flex-direction: column;
-      align-self: stretch;
-      min-block-size: 0;
-    }
-    .pencil-search:has(.pencil-search-detail:not([hidden])) > .pencil-search-control {
-      flex: none;
-    }
-    .pencil-search-layout:has(.pencil-search-detail:not([hidden])) {
-      flex: 1 1 auto;
-      min-block-size: 0;
-      grid-template-rows: minmax(0, 1fr);
-      align-items: stretch;
-    }
-    .pencil-search-layout:has(.pencil-search-detail:not([hidden])) > [role=listbox] {
-      min-block-size: 0;
-    }
-    .pencil-search-detail:not([hidden]) {
-      display: flex;
-      flex-direction: column;
-      min-block-size: 0;
-      padding-block-start: .35rem;
-    }
-    .pencil-search-detail .knowledge-card {
-      max-block-size: 100%;
-      margin-block-start: 0;
-    }
-    .pencil-search-detail .knowledge-card-content {
-      min-block-size: 0;
-      overflow: auto;
-      overscroll-behavior: contain;
-    }
+  }
+  .pencil-search > .pencil-search-control { flex: none; }
+  .pencil-search-detail:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    padding-block-start: .35rem;
+  }
+  .pencil-search-detail .knowledge-card-content {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
   }
   .pencil-fact-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .35rem; }
   .pencil-fact-meta > span { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -123,7 +115,11 @@ dialog.composer-home[open]:not(.notebook-mode){
     font: .72rem/1.4 ui-monospace, monospace;
   }
   @media (max-width: 760px), (pointer: coarse) {
-    .pencil-search-layout:has(.pencil-search-detail:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+    .pencil-search-layout:has(.pencil-search-detail:not([hidden])) {
+      grid-template-columns: minmax(0, 1fr);
+      /* Keep a touch target above the card and room for its actions below. */
+      grid-template-rows: minmax(3.25rem, 1fr) minmax(12rem, 2fr);
+    }
     .pencil-search-scopes button, .pencil-search-detail :is(button, a) { min-height: 44px; }
     .pencil-search-detail .knowledge-source-list a.knowledge-source { align-content: center; }
   }
@@ -159,68 +155,27 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-search mark{background:var(--mark);color:var(--ink)}
   .pencil-search>p{margin:.4rem .6rem 0;color:var(--sheet-quiet);font-size:.82rem}
   .pencil-search>p:empty{margin:0}
-  .pencil-conversation-feedback{align-items:baseline;gap:.35rem .75rem;flex-wrap:wrap;color:var(--sheet-quiet);font-size:.78rem}
-  .pencil-conversation-feedback:not([hidden]){display:flex}
-  .pencil-conversation-feedback>p:empty{display:none}
-  .pencil-conversation-feedback>p:first-child{flex-basis:100%}
-  .pencil-conversation-feedback>button{padding:.15rem .45rem;border-radius:.4rem}
-  .sheet-dossier{margin:.4rem 0 0;border-top:1px solid var(--sheet-hair);min-width:0}
-  .sheet-dossier>[data-dossier-scroll]{max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain}
-  .sheet-dossier article{padding:.45rem .2rem;overflow-wrap:anywhere}
-  .sheet-dossier article+article{border-top:1px solid var(--sheet-hair)}
-  .sheet-dossier article :is(.message-preview, .message-preview-cue){display:block}
-  .sheet-dossier article>.message-reactions:has(>.reaction-first:only-child){display:flex}
-  .sheet-dossier article>.message-reactions>.reaction-first{display:inline-flex}
-  /* Keep the invite's space so a pointer crossing a card cannot move the scroll position. */
-  @media(min-width:761px) and (hover:hover) and (pointer:fine){
-    .sheet-dossier article:not(:hover,:focus-within)>.message-reactions>.reaction-first{opacity:0;pointer-events:none}
+  .pencil-search > [role=status]:has(button) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: .55rem;
+    button {
+      min-height: 1.75rem;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font: inherit;
+      font-weight: 600;
+      text-underline-offset: .15em;
+    }
+    button:hover { text-decoration: underline; }
+    button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (pointer: coarse), (max-width: 760px) { button { min-height: 44px; } }
   }
-  @media(max-width:760px),(pointer:coarse){
-    .sheet-dossier article>.message-reactions>[data-react]{min-width:2.75rem;min-height:2.75rem}
-  }
-  .sheet-dossier-author{margin:0 0 .25rem;color:var(--sheet-quiet);font-size:.78rem;font-weight:650}
-  .sheet-dossier-attachment{margin:.25rem 0 0;color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier>p:empty{display:none}
-  .sheet-dossier>button{min-height:2.75rem}
-  .sheet-dossier>[data-dossier-new]{color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier-reply{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.4rem .6rem;align-items:center;margin:.45rem 0 .15rem}
-  .sheet-dossier-reply>:is(p,textarea,.image-strip,.plus-panel){grid-column:1/-1;min-width:0}
-  .sheet-dossier-reply>p{margin:0;font-size:.78rem;color:var(--sheet-quiet);overflow-wrap:anywhere}
-  .sheet-dossier-reply>p:empty{display:none}
-  #inline-composer .sheet-dossier-reply>textarea{--fit:none;width:100%;box-sizing:border-box;resize:vertical;padding:.45rem .6rem;border:1px solid var(--sheet-hair);border-radius:.45rem}
-  #inline-composer .sheet-dossier-reply>textarea:focus-visible{border-color:var(--accent)}
-  .sheet-dossier-reply>.plus-button{grid-column:1;grid-row:6;min-width:2.75rem;min-height:2.75rem;border-radius:.4rem;color:var(--sheet-quiet)}
-  .sheet-dossier-reply>.compose-send{grid-column:3;grid-row:6;min-height:2.75rem;margin:0}
-  .sheet-dossier-reply>.compose-send>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
-  @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>.compose-send>span{display:none}}
-  .sheet-dossier-reply>[data-reply-open]{grid-column:1/-1;grid-row:5;color:var(--accent);font-size:.78rem}
-  #inline-conversation-open{grid-column:2;grid-row:6;justify-self:end;display:inline-flex;align-items:center;
-    max-width:100%;min-height:2.75rem;padding:0 .8rem;border:1px solid var(--sheet-hair);border-radius:.5rem;
-    color:var(--sheet-quiet);font-size:.85rem;text-align:center;text-decoration:none;overflow-wrap:anywhere}
-  #inline-conversation-open:hover{background:var(--soft);color:var(--ink)}
-  .sheet-dossier-reply:has(>.compose-send[hidden])>#inline-conversation-open{grid-column:3}
-  .sheet-dossier-reply>.image-strip{grid-row:3;padding-left:.6rem}
-  .sheet-dossier-reply>#inline-dossier-reply-state{grid-row:4}
-  .sheet-dossier-reply>.plus-panel{position:static;grid-row:7;width:auto;max-width:none;padding:.45rem .6rem .5rem;gap:.3rem;
-    border-color:var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));box-shadow:none}
-  .sheet-dossier-reply .plus-panel .tiles{display:flex;flex-wrap:wrap;gap:.4rem;padding-right:2.2rem}
-  .sheet-dossier-reply .plus-panel .tile{min-height:2.75rem;padding:0 .9rem;border-radius:.5rem;font-size:.85rem}
-  .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
-  .sheet-dossier .answer-in-conversation:not([hidden]){display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
-  .sheet-dossier-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
-  .sheet-dossier-ask>p{margin:0}
-  .sheet-go-ahead>p{margin:.25rem 0 0;font-size:.78rem;color:var(--sheet-quiet)}
-  .sheet-go-ahead>p:empty{display:none}
-  .sheet-dossier-choices{flex-basis:100%}
-  .sheet-dossier-ask>.answer-in-conversation{margin-inline-start:0}
-  .sheet-dossier span:is(.cover-answer,.reaction-choice,.ask-choice-chip){
-    border:0;background:transparent;color:var(--sheet-quiet);padding:.15rem .2rem;
-    min-height:0;cursor:default
-  }
-  .sheet-dossier .topic-state.mine{border-color:var(--highlight)}
-  @media(pointer:coarse){.sheet-dossier .answer-in-conversation{min-height:2.75rem}}
-  #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
+  #inline-earlier-post{font-size:.82rem;color:var(--ink);margin:.25rem 0}
+  #inline-earlier-post a{color:var(--accent);text-decoration:underline}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}
 
   /* Header: Message | Note as a quiet segmented control, flush left. */
@@ -234,6 +189,16 @@ dialog.composer-home[open]:not(.notebook-mode){
   .compose-head>.who-chip{grid-area:who;min-width:0;max-width:16rem;min-height:0;height:var(--sheet-chip-h);display:inline-flex;align-items:center;gap:.3rem;padding:0 .5rem 0 .55rem;
     border:1px solid var(--sheet-hair);border-radius:.45rem;background:transparent;font-size:.75rem;font-weight:600}
   .compose-head>.who-chip::before{content:"";order:2;flex:none;width:.4rem;height:.4rem;margin-top:-.15rem;border:solid var(--sheet-quiet);border-width:0 1.4px 1.4px 0;transform:rotate(45deg)}
+  /* Card and wiki replies clone the markup but use Reader's chip layout. */
+  #inline-who-chip {
+    .who-chip-label { display: flex; min-width: 0; }
+    .who-chip-label > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .who-chip-label > span:empty { display: none; }
+    .who-chip-action:has(+ .who-chip-name:not(:empty)) { flex: none; margin-inline-end: .3em; }
+    /* Leave room for the verb and name. A short name gives the rest back to the audience. */
+    .who-chip-audience { flex: 1 0 max(0px, 100% - 8em); max-width: max-content; }
+    .who-chip-audience::before { content: ""; margin-inline-start: .3em; }
+  }
   .compose-head>.who-chip:hover{background:var(--soft)}
   .compose-head>.who-chip.whispering{border-style:dashed;border-color:var(--whisper-line)}
   .compose-head>.to-note{grid-area:to;flex:none;padding:0;font-size:.72rem;color:var(--sheet-quiet)}
@@ -299,31 +264,133 @@ dialog.composer-home[open]:not(.notebook-mode){
   min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
   grid-template-rows: repeat(5, minmax(min-content, auto)) var(--pencil-writing-row, minmax(min-content, 1fr));
 }
+#new-message-sheet[open]:not(.notebook-mode) > #inline-composer[data-searching] {
+  --pencil-writing-row: minmax(0, 1fr);
+  /* The phone header in write-touch.css adds a row above the field. */
+  @media (max-width: 760px) {
+    grid-template-rows: repeat(6, minmax(min-content, auto)) var(--pencil-writing-row);
+  }
+}
 /* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
 @media (min-width:761px) {
+  /* Keep the same size container when changing tabs. Note hides the chip
+     and adds a page selector alongside the tabs. */
+  #new-message-sheet:not([open]):not(.notebook-mode):has(> #inline-composer:not([data-agent-day-composer])) {
+    container: pencil-sheet / inline-size;
+    > #inline-composer {
+      column-gap: .25rem;
+      .pencil-kinds button { padding-inline: .3rem; }
+      &[data-kind=note-card] > .pencil-destination { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+      &:has(> .compose-head > #inline-who-chip:not([hidden])) {
+        /* The stacked chip also spans the attachment column. */
+        --pencil-chip-room: 5.75rem;
+        --pencil-audience: minmax(6.25rem,auto);
+        &:has(> .compose-head > #inline-who-chip .who-chip-name:empty) {
+          --pencil-audience: max-content;
+        }
+      }
+    }
+  }
+  /* Reserve space for the To text before measuring it for the 6ch cutoff. */
+  #new-message-sheet:not([open]):not(.notebook-mode)
+    > #inline-composer:not([data-agent-day-composer]) > .compose-head > .to-note {
+    container: composer-audience / inline-size;
+    contain-intrinsic-inline-size: 10rem;
+    min-width: 0;
+  }
+  /* Give the active pencil's recipient its space before the save sign.
+     Warnings on the open sheet still get their content-sized track. */
+  #new-message-sheet.composer-home:not(.notebook-mode) #inline-composer {
+    --save-ring: calc(.45rem + 2px);
+    &:not([data-kind=dossier-reply]):has(> .compose-head > .save-status > :is([data-save=saving], [data-save=saved])),
+    &[data-kind=dossier-reply]:has(#inline-center-dossier-reply .save-status > :is([data-save=saving], [data-save=saved])) {
+      --pencil-to-save: minmax(0, max-content) minmax(var(--save-ring), 1fr);
+    }
+
+    /* Reserve the end padding for the arrow in the desktop layout. */
+    > .compose-head > .who-chip:not([hidden]) {
+      display: block;
+      min-width: 4rem;
+      padding-inline-end: 1.35rem;
+      &::before { position: absolute; inset-inline-end: .55rem; inset-block-start: 50%; }
+    }
+
+    /* Only the first flex line is visible. The ring, complete clauses
+       and hover time each wrap as a unit using the actual text width. */
+    .compose-head > .save-status:has(> :is([data-save=saving], [data-save=saved])) {
+      max-inline-size: 100%;
+      font-size: .7rem;
+      &, & > span {
+        min-inline-size: var(--save-ring);
+        flex-wrap: wrap;
+        align-content: start;
+        justify-content: end;
+        line-height: 1.4;
+        max-block-size: 1lh;
+        row-gap: 1lh;
+        overflow: clip;
+      }
+      & > span {
+        display: inline-flex;
+        padding-inline-start: 0;
+        column-gap: .28em;
+        white-space: nowrap;
+      }
+      & > span::before {
+        position: static;
+        margin-block: calc((1lh - var(--save-ring)) / 2);
+      }
+    }
+  }
   #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
     container: pencil-sheet / inline-size;
   }
+  /* A warning belongs directly below the controls, ahead of review chips.
+     The stacked grid has six columns and the single row has seven. */
+  @container pencil-sheet (width < 54rem) {
+    #new-message-sheet:not([open]) > #inline-composer:not([data-kind=dossier-reply], [data-searching]):has(> .compose-head >
+      .save-status > #inline-save-state:not(:empty, [data-save=saved], [data-save=saving])) {
+      --pencil-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail save-detail";
+      --pencil-stacked-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail";
+      --pencil-header-rows: 7;
+      > .compose-head > .save-status {
+        grid-area: save-detail;
+        justify-self: start;
+        margin-block-start: .25rem;
+        max-width: 100%;
+        > span { white-space: normal; overflow-wrap: anywhere; }
+      }
+      /* Leave the eighth row free for the field on a stacked card. */
+      #inline-design-mobile { grid-row: 9; }
+      #inline-design-options { grid-row: 10; }
+    }
+  }
   /* Leave room for the full audience line when the controls share a row. */
   @container pencil-sheet (width < 584px) {
-    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) >
+    #new-message-sheet:is([open][data-width-edges], :not([open])):not(.notebook-mode) >
       #inline-composer:not(:has(>#inline-retry:not([hidden]))):where(:not([data-kind=dossier-reply])) {
-      grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
+      grid-template-columns:var(--plus-width,1.75rem) minmax(var(--pencil-chip-room,0px),1fr) fit-content(min(10rem,30cqi)) auto auto auto;
       grid-template-areas:
         "kinds kinds kinds kinds kinds kinds"
         "who who to status act close"
+        var(--pencil-stacked-save-row,)
         "review review review review review review"
         "notice notice notice notice notice notice"
         "panel panel panel panel panel panel"
         "strip strip strip strip strip strip"
         "plus field field field field field";
-      grid-template-rows:repeat(6,minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
+      grid-template-rows:repeat(var(--pencil-header-rows,6),minmax(min-content,auto)) var(--pencil-writing-row, minmax(min-content,1fr));
 
       >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
       .pencil-kinds{flex-wrap:wrap}
-      >.compose-head>.who-chip{display:block;max-width:none;padding-inline-end:1.35rem}
-      >.compose-head>.who-chip::before{position:absolute;inset-inline-end:.55rem;inset-block-start:50%}
+      >.compose-head>.who-chip{max-width:none}
       >.compose-head>.to-note{min-width:0}
+    }
+    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) > #inline-composer {
+      > .compose-head > .to-note {
+        container: composer-audience / inline-size;
+        contain-intrinsic-inline-size: 10rem;
+      }
       >.compose-head>.save-status{max-width:min(8rem,30cqi)}
       >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),
       >.compose-head>.save-status>span:focus-visible{display:block;white-space:normal;overflow-wrap:anywhere}
@@ -337,12 +404,42 @@ dialog.composer-home[open]:not(.notebook-mode){
     grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(min-content, 1fr);
   }
 }
+/* A routed post leaves the save sign in its live region. Use the spare
+   line below the controls so the link never pushes Send out of the card. */
+#new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer > .compose-head >
+  .save-status:has(> #inline-save-state[data-save=sent] > #inline-post-destination-open) {
+  grid-area:review;
+  justify-self:start;
+  min-width:0;
+  max-width:100%;
+  inline-size:100%;
+  justify-content:start;
+  margin-block-start:.25rem;
+  align-self:start;
+  ~ .review-chips {
+    margin-block-start:1.75rem;
+    align-items:center;
+    flex-wrap:wrap;
+    #inline-recovery-warning { color:var(--warn); font-size:.78rem; overflow-wrap:anywhere; }
+  }
+  > #inline-save-state {
+    display:flex;
+    min-width:0;
+    align-items:baseline;
+    gap:.3rem;
+    font-size:.78rem;
+    white-space:nowrap;
+    &::before { content:none; }
+    > span { overflow:hidden; text-overflow:ellipsis; }
+    > a { flex:none; text-decoration:underline; text-underline-offset:.15em; }
+  }
+}
 /* The selected route and Send share the full row, even in a narrow sheet. */
-#new-message-sheet.composer-home[open]:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
+#new-message-sheet.composer-home:not(.notebook-mode) > #inline-composer:has(>.compose-head #inline-post-destination:not([hidden])) {
   grid-template-columns: var(--plus-width,1.75rem) minmax(0,1fr) auto auto;
   grid-template-areas:
-    "kinds kinds kinds close"
-    "who who status status"
+    var(--route-controls, "kinds kinds kinds close")
+    var(--route-status, "who who status status")
     "act act act act"
     "review review review review"
     "notice notice notice notice"
@@ -351,7 +448,15 @@ dialog.composer-home[open]:not(.notebook-mode){
     "plus field field field";
   grid-template-rows: repeat(7,minmax(min-content,auto)) minmax(min-content,1fr);
 
-  >.compose-head>.compose-actions { min-width:0; justify-self:stretch; }
+  /* Use the same stacking threshold as the sheet without a destination. */
+  @container pencil-sheet (width >= 584px) {
+    grid-template-columns: var(--plus-width,1.75rem) auto minmax(0,1fr) auto;
+    >.compose-head>.who-chip { justify-self:start; }
+    --route-controls: "kinds kinds who close";
+    --route-status: "status status status status";
+  }
+
+  >.compose-head>.compose-actions { display:flex; min-width:0; justify-self:stretch; }
   >.compose-head>.to-note { display:none; }
   >.pencil-destination { min-width:0; }
   .pencil-kinds { flex-wrap:wrap; }
@@ -369,12 +474,11 @@ dialog.composer-home[open]:not(.notebook-mode){
   font-size:.78rem;
   line-height:1.25;
   text-align:left;
-  white-space:normal;
-  overflow-wrap:anywhere;
+  white-space:nowrap;
 }
 .pencil-post-destination:not([hidden]) { display:flex; }
 .pencil-post-destination:hover { background:var(--soft); }
-.pencil-post-destination>span:first-child { min-width:0; }
+.pencil-post-destination>span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .pencil-post-destination>span:last-child { flex:none; color:var(--sheet-quiet); }
 /* Reserve the writing row for the caret and its list. The footer stays outside it. */
 #new-message-sheet[open] #inline-composer > .field-box:has(> .pencil-post-options:not([hidden])) {
@@ -412,24 +516,26 @@ dialog.composer-home[open]:not(.notebook-mode){
   display: flex;
   flex-direction: column;
 }
+#new-message-sheet[open]:not(.notebook-mode) #inline-search-panel:not([hidden]) {
+  min-height: 0;
+  flex: 1 1 auto;
+}
 #new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
   min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
 }
+/* Let the phone recall button share the writing row with the empty field. */
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card])
+  #inline-mode-panel:has(>.send-history-recall:not([hidden]))>#inline-writing-body {
+  min-height: var(--pencil-field-floor, 3.4rem) !important;
+}
 
-#new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+#new-message-sheet[open]:not(.notebook-mode) #inline-search-results {
   flex-grow: 1;
-}
-#new-message-sheet[open]:not(.notebook-mode) #inline-sheet-dossier:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-}
-#new-message-sheet[open]:not(.notebook-mode) #inline-composer[data-kind=conversation] #inline-taller-field {
-  display: none;
 }
 .pencil-height-edge { display: none; }
 @media (min-width: 761px) and (pointer: fine) {
   #new-message-sheet[open]:not(.notebook-mode, [data-pencil-height])
-    > #inline-composer:is([data-kind=message][data-tall], [data-kind=conversation]:not([data-conversation-sent])) {
+    > #inline-composer[data-kind=message][data-tall] {
     --pencil-writing-row: minmax(0, 1fr);
     --pencil-auto-field-max: calc(var(--vv-height, 100dvh) * .8);
 
@@ -485,13 +591,13 @@ dialog.composer-home[open]:not(.notebook-mode){
     max-height: none;
   }
   #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
-    :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+    #inline-search-results {
     flex-basis: 0;
     min-height: 0;
     max-height: none;
   }
   #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
-    :is(#inline-search-results:not(:empty), #inline-sheet-dossier > [data-dossier-scroll]:has(article)) {
+    #inline-search-results:not(:empty) {
     min-height: 2.75rem;
   }
 }

@@ -45,8 +45,8 @@ class ExchangeCase(ReaderCase):
         signs = self.tell(root, exchange="Signs")
         supplies_detail = self.tell(supplies)
         signs_detail = self.tell(signs)
-        recent_supplies = self.tell(supplies_detail, body="Use the supplies by the door.")
-        recent_signs = self.tell(signs_detail, body="The signs are finished.")
+        recent_supplies = self.tell(supplies_detail, no_exchange="Exercise inherited grouping.", body="Use the supplies by the door.")
+        recent_signs = self.tell(signs_detail, no_exchange="Exercise inherited grouping.", body="The signs are finished.")
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         by_id = {row["id"]: row for row in feed["items"]}
         self.assertTrue(by_id[supplies]["dossier_layout_extra"])
@@ -83,8 +83,8 @@ class ExchangeCase(ReaderCase):
                            reply_passage={"source": {"kind": "message", "id": ask, "revision": 1},
                                           "start": 0, "end": len(passage)})
         prior = self.tell(root, exchange="Earlier answer", actor="agent-b", body="Use the earlier answer.")
-        reason_only = self.tell(prior, reply_without_quote="This only names a reason.", body="")
-        newest = self.tell(reason_only, reply_without_quote="This only names another reason.\rStill the reason.", body="")
+        reason_only = self.tell(prior, no_exchange="Exercise inherited grouping.", reply_without_quote="This only names a reason.", body="")
+        newest = self.tell(reason_only, no_exchange="Exercise inherited grouping.", reply_without_quote="This only names another reason.\rStill the reason.", body="")
         empty = self.tell(root, exchange="No prose", reply_without_quote="This has no answer.", body="")
 
         select = reply_passages.select
@@ -138,7 +138,7 @@ class ExchangeCase(ReaderCase):
         oldest = self.tell(root, exchange="Oldest")
         newest = self.tell(root, exchange="Newest")
         for _ in range(42):
-            newest = self.tell(newest, body="Keep the existing replies.")
+            newest = self.tell(newest, no_exchange="Exercise inherited grouping.", body="Keep the existing replies.")
         scoped = {"topic_id": "t1", "dossier_id": root, "limit": 12}
         ordinary = self.store.view("owner", "topic_messages", scoped)
         self.assertIsNotNone(ordinary["next_cursor"])
@@ -220,7 +220,7 @@ class ExchangeCase(ReaderCase):
         parents = [google_2, senders, signal]
         for index in range(22):
             group = index % len(parents)
-            parents[group] = self.tell(parents[group], body="Later update %d." % index)
+            parents[group] = self.tell(parents[group], no_exchange="Exercise inherited grouping.", body="Later update %d." % index)
         page = self.dossier(root, limit=100)
         self.assertNotIn("error", page, page.get("error"))
         by_id = {item["id"]: item for item in page["items"]}

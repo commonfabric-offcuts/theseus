@@ -188,7 +188,7 @@ class EffectsRunnerCase(unittest.TestCase):
             self.runner = runner
             return runner.run()
 
-    def hosted_binding_loop(self, preflight_fault=None):
+    def hosted_binding_loop(self, preflight_fault=None, live_revision=None):
         # Exercise claim order, the held guard, durable settlement and the
         # sibling's dispatch. Substitute only the native hosted child.
         self.create_topic()
@@ -216,9 +216,19 @@ class EffectsRunnerCase(unittest.TestCase):
             host.next_deadline.return_value = None
             runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, self.routes,
                 selected_executable=str(self.broker), clock=self.clock, emit=self.trace.append,
-                hosted=frozenset(self.routes), profile_path=self.profile_path)
+                hosted=frozenset(self.routes), profile_path=self.profile_path, live_revision=live_revision)
             result = runner.run()
         return result, checked, [call.args[0]['recipient_id'] for call in host.dispatch.call_args_list]
+
+    def test_source_retention_cannot_stop_a_hosted_wake_when_a_worker_is_unavailable(self):
+        sources = self.api().runner_sources
+        module = self.root / 'runner-sources' / ('a' * 40) / 'aim_next' / 'runner_sources.py'
+        with mock.patch.object(sources, '__file__', str(module)), mock.patch.object(sources, 'threading') as pool:
+            pool.Thread.return_value.start.side_effect = RuntimeError('unavailable')
+            result, _, dispatched = self.hosted_binding_loop(live_revision='b' * 40)
+        pool.Thread.return_value.start.assert_called_once_with()
+        self.assertEqual(result['status'], 'stopped')
+        self.assertIn('agent-b', dispatched)
 
     def test_hosted_binding_fault_rechecks_once_without_logging_exception_text(self):
         def transient(actor, count):
@@ -397,6 +407,13 @@ class EffectsRunnerCase(unittest.TestCase):
 
     def test_people_and_unrouted_agents_are_never_woken_across_cycles(self):
         self.api(); self.create_topic()
+        # Count only the deliveries under test. A public opening and a
+        # later health notice in Conversation can each request a summary.
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        for topic_id in ("t1", conversation):
+            schedule = self.command("topic.pulse_cadence", {"cadence": "hand"}, {"topic_id": topic_id},
+                                    {"cadence_revision": 0})
+            self.assertEqual(schedule["status"], "committed", schedule)
         self.store.register_actor('agent-c','agent','Unrouted fixture agent')
         self.command('participation.set',{'actor_id':'agent-c','present':True},target={'topic_id':'t1'})
         posted=self.command('message.post',{'body':'For everyone else'},target={'topic_id':'t1'},actor='agent-a')

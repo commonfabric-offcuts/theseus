@@ -6,8 +6,8 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
-import { arrangeStacks, stackState, drawn } from '../web/reply-stacks.mjs';
-import { coverSheet } from '../web/dossier-cover.mjs';
+import { arrangeStacks, stackState, drawn, firstCoverReading } from '../web/reply-stacks.mjs';
+import { configureCoverActions, coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { keepPendingSendPlace } from '../web/pending-sends.mjs';
 import { captureInteraction, interactionTarget } from '../web/interaction-anchor.mjs';
@@ -84,7 +84,7 @@ function fixture(placement = 'visible', stands = 'Initial cover words') {
   const context=vm.createContext({window:win,document:doc,queueMicrotask,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},
     windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,captureInteraction,interactionTarget,menu:null,messageWindows:null,
     inline:null,stackFeed:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
-    entries,drawn,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
+    entries,drawn,firstCoverReading,feedMessages:()=>messages,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
     cardIn:n=>n,opened:n=>n,reveal(){},button:()=>doc.createElement('button'),$:id=>({main,messages:list,'new-message-sheet':home})[id],
     ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id),
     trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
@@ -136,13 +136,124 @@ test('1276 focused writing keeps field/caret through a growing cover',()=>{
   assert.equal(field.getBoundingClientRect().top,top);assert.equal(f.doc.activeElement,field);assert.deepEqual([field.selectionStart,field.selectionEnd],[3,8]);
 });
 test('1276 real cover removal and real message removal retain successor fallback',()=>{
-  const f=fixture(),old=f.sheet(),saved=f.api.captureListAnchor(),top=old.getBoundingClientRect().top;
+  const f=fixture(),old=f.sheet(),saved=f.api.captureListAnchor(),top=f.cards.get('m1').getBoundingClientRect().top;
   f.messages.get('m1').acts={cover:null,cover_revision:2};
   for(const item of f.messages.values())item.stack_position={...item.stack_position,cover:null,cover_revision:2};f.draw();f.api.restoreListAnchor(saved);
   assert.equal(old.isConnected,false);assert.equal(f.sheet(),null);assert.equal(f.cards.get('m1').getBoundingClientRect().top,top);
-  const g=fixture('below'),before=g.api.captureListAnchor(),successor=g.cards.get('m2'),edge=before.tops.get(before.anchor);
+  const g=fixture('below'),before=g.api.captureListAnchor(),successor=g.cards.get('m2'),edge=successor.getBoundingClientRect().top;
   g.cards.get('m1').remove();g.messages.delete('m1');g.cards.delete('m1');g.draw();g.api.restoreListAnchor(before);
-  assert.equal(successor.getBoundingClientRect().top,edge,'removed message still hands off its old viewport position');
+  assert.equal(successor.getBoundingClientRect().top,edge,'successor stays at its own top');
+});
+test('1335 a replacement sheet in the same stack wins over a surviving message',()=>{
+  const f=fixture(),old=f.sheet(),saved=f.api.captureListAnchor(),top=old.getBoundingClientRect().top;
+  const stack=old.parentElement, replacement=f.doc.createElement('div');
+  replacement.className='dossier-cover';replacement.y=old.y+32;
+  stack.insertBefore(replacement,old);old.remove();
+  f.cards.get('m1').y+=233;
+  f.api.restoreListAnchor(saved);
+  assert.equal(replacement.getBoundingClientRect().top,top);
+  assert.deepEqual(f.scrolls,[32]);
+});
+test('1335 a passive cover holds its edge when a surviving row moves inside it',()=>{
+  const f=fixture('crossing');
+  f.revise({birth:{done_when:'A retained criterion'}},140);
+  const sheet=f.sheet(),text=[...sheet.querySelector('.cover-criterion').descendants()].filter(n=>n.nodeType===3).at(-1);
+  assert.ok(text);
+  let lineY=301;
+  f.doc.caretPositionFromPoint=()=>({offsetNode:text,offset:1});
+  f.doc.createRange=()=>({setStart(){},setEnd(){},getClientRects:()=>[1],getBoundingClientRect:()=>({top:lineY-f.win.scrollY})});
+  const before=sheet.getBoundingClientRect().top;
+  f.api.keepListAnchor(()=>{lineY+=60;f.revise({stands:'An earlier row grows taller'},200);},null,{coverChange:true});
+  assert.ok(text.isConnected);assert.equal(sheet.getBoundingClientRect().top,before);
+  assert.deepEqual(f.scrolls,[]);
+});
+test('1335 same-scope updates retain tab order and restore a temporarily clamped inner offset',()=>{
+  const f=fixture(),sheet=f.sheet();
+  sheet.classList.add('scroll-in-place');sheet.scrollTop=97;sheet.tabIndex=0;sheet.focus();
+  const row=sheet.querySelector('.cover-heading'),remove=row.remove.bind(row);
+  row.remove=()=>{remove();sheet.scrollTop=0;};
+  f.revise({stands:'Longer current text'},280);
+  assert.equal(f.sheet(),sheet);assert.equal(sheet.tabIndex,0);assert.equal(sheet.scrollTop,97);
+  assert.equal(sheet.classList.contains('scroll-in-place'),true);assert.equal(f.doc.activeElement,sheet);
+});
+test('1335 a shared-link snapshot keeps the sheet offset and the reply below it', t=>{
+  const f=fixture('above'),sheet=f.sheet(),reply=f.cards.get('m1'),before=reply.getBoundingClientRect().top;
+  sheet.classList.add('scroll-in-place');sheet.scrollTop=97;
+  let links=[{url:'https://example.org/register',message_id:'m1',kind:'Web',title:'Register'}];
+  configureCoverActions({sharedLinks:()=>links});
+  t.after(()=>configureCoverActions(null));
+  const repaint=()=>f.api.keepListAnchor(()=>{
+    paintSharedCoverLinks(f.doc);
+    reply.y+=links.length?200:-200;
+  },null,{coverChange:true});
+  repaint();
+  const row=sheet.querySelector('.cover-links'),remove=row.remove.bind(row);
+  assert.equal(row.parent, sheet.querySelector('.cover-deep-body'));
+  assert.equal(reply.getBoundingClientRect().top,before);
+  row.remove=()=>{remove();sheet.scrollTop=0;};
+  links=[];repaint();
+  assert.equal(row.isConnected,false);assert.equal(sheet.scrollTop,97);
+  assert.equal(reply.getBoundingClientRect().top,before);
+});
+test('1335 a scrolled first card holds through repeated cover-only paints',()=>{
+  const f=fixture('below'),first=f.cards.get('m1');
+  f.cards.get('prefix').remove();
+  assert.equal(f.api.captureListAnchor().baseline,false);
+  const before=first.getBoundingClientRect().top;
+  for (const change of [200,-200]) {
+    f.api.keepListAnchor(()=>{first.y+=change;},null,{coverChange:true});
+    assert.equal(first.getBoundingClientRect().top,before);
+  }
+});
+for (const y of [0, 40, 300]) test(`1335 first cover cleared at scrollY ${y} uses natural scroll before closing up`, () => {
+  const f = fixture(), sheet = f.sheet(), first = f.cards.get('m1');
+  f.cards.get('prefix').remove();
+  f.win.scrollY = y;
+  f.context.getComputedStyle = node => node.style;
+  sheet.y = 100 + y;
+  first.y = 340 + y;
+  const rect = first.getBoundingClientRect;
+  first.getBoundingClientRect = () => {
+    const box = rect();
+    return { ...box, top: box.top + (parseFloat(f.list.style.getPropertyValue('padding-top')) || 0) };
+  };
+  const slides = [];
+  f.context.closeCoverGap = (entry, distance) => {
+    assert.equal(entry, first);
+    slides.push(distance);
+  };
+  const passive = paint => f.api.keepListAnchor(paint, null, { coverChange: true });
+  assert.equal(f.api.captureListAnchor().anchor, sheet);
+  passive(() => { sheet.remove(); first.y -= 240; });
+  assert.equal(f.win.scrollY, Math.max(0, y - 240));
+  const top = () => first.getBoundingClientRect().top;
+  assert.equal(top(), Math.min(340, 100 + y));
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
+  const destination = top();
+  passive(() => paintSharedCoverLinks(f.doc, {}));
+  assert.equal(top(), destination);
+  assert.deepEqual(slides, y < 240 ? [240 - y] : [], 'only the part beyond the top moves, once');
+  f.win.scrollY += 24;
+  passive(() => {});
+  assert.equal(top(), destination - 24);
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
+});
+test('1335 clearing a folded cover closes the gap above the Record preview', () => {
+  const f = fixture(), sheet = f.sheet(), preview = f.doc.createElement('button');
+  f.cards.get('prefix').remove();
+  f.win.scrollY = 40;
+  sheet.y = 140;
+  preview.className = 'stack-record-toggle';
+  preview.y = 380;
+  sheet.after(preview);
+  const calls = [];
+  f.context.closeCoverGap = (row, distance) => calls.push([row, distance]);
+  f.api.keepListAnchor(() => { sheet.remove(); preview.y -= 240; }, null, { coverChange: true });
+  assert.equal(f.win.scrollY, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], preview);
+  assert.equal(calls[0][1], 200);
+  assert.equal(f.list.style.getPropertyValue('padding-top'), '');
 });
 test('1276 changed viewer/dossier scope does not reuse the old sheet or its controls',()=>{
   const f=fixture(),old=f.sheet(),context={viewer:'different-reader',nameOf:x=>x,topicId:'isolated-1276',rootId:'different-root'};

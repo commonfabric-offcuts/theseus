@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import delivery, queue_wake
+from . import checks_watch, delivery, queue_wake
 from .agent_roles import role_holders
 from .releases import release_workspace_id
 from .contract import Refusal
@@ -481,6 +481,15 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         next_offer = _next_offer(store, db, actor)
         if next_offer is not None:
             selected[actor] = next_offer
+    check = checks_watch.ready(store, db, actors)
+    if check and selected.get(check["actor"], {}).get("notice", {}).get("kind") != "restart":
+        previous = queue_wake._record(db, CLAIM + check["actor"])
+        if previous and previous["source"] == check["source"]:
+            failed = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                                (previous["attempt"],)).fetchone()
+            if failed:
+                check["due"] = max(check["due"], failed["finished_ms"] + delivery.REWAKE_MS)
+        selected[check["actor"]] = check
     return sorted(selected.values(), key=lambda offer: (offer["due"], offer["actor"]))
 
 
@@ -526,6 +535,8 @@ def start_status(store, db, actor, token, now):
 
 
 def was_delivered(db, actor, source):
+    if isinstance(source, str) and source.startswith(checks_watch.SOURCE):
+        return checks_watch.delivered(db, actor, source)
     next_item = _next_identity(source)
     if next_item is not None:
         workspace, event, number = next_item
@@ -555,6 +566,8 @@ def consume_superseded(db, actor, token):
 
 
 def record_delivery(db, actor, source, attempt, kind=None):
+    if isinstance(source, str) and source.startswith(checks_watch.SOURCE):
+        return checks_watch.record_delivery(db, actor, source, attempt)
     next_item = _next_identity(source)
     if next_item is not None:
         workspace, event, number = next_item

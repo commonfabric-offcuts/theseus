@@ -128,11 +128,36 @@ async function checkStickyHeader(dialog) {
   });
 }
 
-async function checkKeyboardArrival(page) {
+// A saved draft can still have background reads in flight. Watch from navigation
+// so even a slow opening read finishes before the fixture reloads the document.
+function watchComposerRequests(page) {
+  const paths = new Set(['/api/view', '/api/command', '/api/bootstrap']);
+  const pending = new Set();
+  let lastFinish = 0;
+  page.on('request', request => {
+    if (paths.has(new URL(request.url()).pathname)) pending.add(request);
+  });
+  const finish = request => {
+    if (pending.delete(request)) lastFinish = performance.now();
+  };
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
+  return async () => {
+    // Allow the 500 ms freshness poll and its first retry jitter (up to 99 ms).
+    const start = performance.now();
+    while (pending.size || performance.now() - Math.max(start, lastFinish) < 700) {
+      assert.ok(performance.now() - start < 7000, 'composer requests did not settle before reload');
+      await page.waitForTimeout(50);
+    }
+  };
+}
+
+async function checkKeyboardArrival(page, waitForRequests) {
   const field = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
   const draft = 'The first line is saved.\nKeep the caret on this line.';
   await field.fill(draft);
   await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+  await waitForRequests();
   await page.reload();
   await page.locator('body[data-ready=true]').waitFor();
   await page.waitForFunction(words => document.querySelector('#inline-writing-body')?.value === words, draft);
@@ -193,12 +218,12 @@ try {
   };
   const surfaces = [
     ['feed', '/?topic=build-topic', '#messages .message-card'],
-    ['Today', today, '#messages .message-card', async page => {
+    // The reader's open Ask can fold the first message under this cover.
+    ['Today', today, `#messages [data-stack="${root}"] .dossier-cover`, async page => {
       await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
       await page.locator('#things-open').waitFor();
       await page.locator('#rail-open').waitFor();
       await page.locator('#page-notices .notice:not([hidden])').first().waitFor();
-      await page.locator(`#messages [data-stack="${root}"] .dossier-cover`).first().waitFor();
       await page.evaluate(() => window.scrollTo(0, 0));
     }],
     ['dossier cover', today + '&message=' + root + '&land=dossier', '#messages .dossier-cover'],
@@ -214,7 +239,7 @@ try {
     }],
     ['New wiki sheet', today, '#topic-title', async page => {
       await page.getByRole('tab', { name: /^Knowledge/ }).tap();
-      const newWiki = page.getByRole('button', { name: '＋ New wiki Keeps records, or learns a subject', exact: true });
+      const newWiki = page.getByRole('button', { name: 'New wiki', exact: true });
       await newWiki.tap();
       const sheet = page.getByRole('dialog', { name: 'New wiki' });
       await sheet.getByRole('radio', { name: /Learns a subject/ }).check();
@@ -226,6 +251,7 @@ try {
       await agentCard(page).locator('.person-pill button').tap();
       await page.locator('[data-agent-view=agent-a] .agent-output-grid .file-tile').first().waitFor();
     }],
+    ['Person page', '/?person=layout-reader', '.person-message:enabled'],
     ['Team page', '/?team=w1', '#team-page [data-team-actor=agent-a]', waitForCardContent],
     ['Pipeline & pages', today, '#things-open', async page => {
       await page.locator('#things-open').tap();
@@ -245,8 +271,9 @@ try {
         return list?.scrollHeight > list?.clientHeight + 50;
       });
     }],
-    ['composer with attachment', today, '#new-message', async page => {
-      await page.locator('#new-message').tap();
+    ['composer with attachment', today, '#things-open', async page => {
+      await page.locator('#things-open').tap();
+      await page.locator('#things [data-key=dossiers] #new-message').tap();
       const composer = page.locator('#new-message-sheet[open]');
       await composer.getByRole('button', { name: 'Add to this message', exact: true }).tap();
       const selection = page.waitForEvent('filechooser');
@@ -267,6 +294,7 @@ try {
     for (const [name, url, visible, action] of surfaces.filter(([name]) => !selection || selection.test(name))) {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
+      const waitForRequests = action === checkKeyboardArrival ? watchComposerRequests(page) : null;
       const row = { name, errors: [] };
       results.push(row);
       page.on('pageerror', error => row.errors.push(error.message));
@@ -274,7 +302,7 @@ try {
         await page.goto(origin + (typeof url === 'function' ? await url() : url));
         await page.locator('body[data-ready=true]').waitFor();
         await page.locator(visible).first().waitFor();
-        row.keyboardArrival = await action?.(page);
+        row.keyboardArrival = await action?.(page, waitForRequests);
         await tick(page);
         row.normal = await page.evaluate(geometry, { width: dimensions.width, guard });
         await page.evaluate(name => document.documentElement.removeAttribute(name), guard);

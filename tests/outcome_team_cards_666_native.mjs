@@ -109,7 +109,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           });
           page.on('pageerror', error => errors.push({ page: page.url(), message: error.message }));
           await page.goto(address);
-          grid = page.locator('[data-team-page] #team-page > .team-grid');
+          grid = page.locator('[data-team-page] #team-page > .team-grid, [data-team-page] #team-page > .team-filter-panel > .team-grid');
           builder = grid.locator('[data-team-actor=agent-a]');
           pill = builder.getByRole('button', { name: 'Builder', exact: true });
           wait = builder.getByRole('button', { name: '2 for you', exact: true });
@@ -139,14 +139,14 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         assert.equal(columns, width === 390 ? 1 : 3);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         assert.equal(reads.filter(read => read.name === 'workspace_team' && read.args.workspace_waits).length, 1);
-        const filterBar = page.getByRole('group', { name: 'Filter Team' });
+        const filterBar = page.locator('.team-filters');
         await filterBar.waitFor();
         assert.equal(await page.getByRole('button', { name: '+ New agent', exact: true }).isVisible(), true);
-        const hosted = filterBar.getByRole('button', { name: /^Hosted ·/ });
+        const hosted = filterBar.locator('.team-filter').filter({ hasText: /^Hosted/ });
         await press(hosted);
-        assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
+        assert.equal(await hosted.getAttribute('aria-selected') ?? await hosted.getAttribute('aria-pressed'), 'true');
         assert.equal(await grid.locator('[data-team-actor=owner]').count(), 0);
-        await press(filterBar.getByRole('button', { name: /^Everyone ·/ }));
+        await press(filterBar.locator('.team-filter').filter({ hasText: /^Everyone/ }));
         for (const card of await grid.locator(':scope > [data-card-look="agent"]').all()) {
           await card.locator('h2').scrollIntoViewIfNeeded();
           await card.locator('.agent-card-topic-list[aria-busy=false]').waitFor();

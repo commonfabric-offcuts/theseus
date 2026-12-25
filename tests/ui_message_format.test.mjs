@@ -27,6 +27,7 @@ class Element {
       handlers: {}, href: '', target: '', rel: '', title: '', scrollLeft: 0, scrollWidth: 0, clientWidth: 0, isConnected: true });
     this.style = { props: {}, textAlign: '', setProperty(name, value) { this.props[name] = value; } };
   }
+  get children() { return this.childNodes.filter(node => node.nodeType === 1); }
   get classList() {
     const names = () => this.className.split(' ').filter(Boolean);
     return { add: (...more) => { this.className = [...new Set([...names(), ...more])].join(' '); },
@@ -1298,4 +1299,210 @@ test('cover fragment parsing follows the Markdown link boundaries', () => {
     [[[], []], [[], []], [['inner'], ['café']]]);
   assert.equal(Object.hasOwn(blocks.at(-1), 'fragmentLinks'), false);
   assert.deepEqual(webLinksOf(render(source)), ['outside']);
+});
+
+test('rendered carets round-trip through the source map without borrowing quote delimiters', () => {
+  doc.createRange = () => ({
+    setStart(node, k) { this.start = [node, k]; }, setEnd(node, k) { this.end = [node, k]; },
+    get collapsed() { return this.start[0] === this.end[0] && this.start[1] === this.end[1]; }
+  });
+  try {
+    for (const [body, words] of [
+      ['**bold** and *more*', 'bold'], ['**bold** and *more*', 'more'],
+      ['# Header\n\n- sample', 'Header'], ['# Header\n\n- sample', 'sample'],
+      ['> line with `code`', 'code'], ['an 😀 emoji', 'an 😀 emoji'], ['> first\n> second', 'second'],
+      ['Head | Side\n---|---\nBlue | Gold', 'Gold'],
+      ['```text\r\nline\r\n```', 'line'],
+    ]) {
+      const host = render(body), from = body.indexOf(words);
+      for (let at = from; at <= from + words.length; at++) {
+        const range = format.caretRangeOf(host, at);
+        assert.ok(range.collapsed);
+        assert.equal(format.caretPosition(...range.start), at, body + ' at ' + at);
+      }
+    }
+    const body = 'Try [the **new** plan](https://example.org) now', host = render(body);
+    const link = byTag(host, 'a')[0], {start, end} = format.atomicLinkSpan(link);
+    assert.equal(body.slice(start, end), '[the **new** plan](https://example.org)');
+    for (let at = start; at <= end; at++) {
+      const range = format.caretRangeOf(host, at);
+      assert.ok(range.collapsed);
+      assert.ok(!walk(link).includes(range.start[0]));
+      assert.equal(format.sourcePosition(...range.start), at === end ? end : start);
+    }
+    const empty = render('');
+    assert.deepEqual(format.caretRangeOf(empty, 0).start, [empty, 0]);
+  } finally { delete doc.createRange; }
+});
+
+test('bare IDs batch across cards, paint only after resolution and quote the written spelling', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => { globalThis.location = before; links.resolveIdsWith(null); openLinksWith(null); });
+  const queries = [], opened = [];
+  const names = ['Arrival plan', 'Harbor', 'Berths', 'Guide', 'Pier', 'Tides', 'Message in Harbor'];
+  const ids = ['m', 't', 'n', 'wiki', 'kp', 'k', 'm'].map((p, i) => p + '-' + String(i + 1).repeat(8));
+  const full = ids.map(id => id + 'f'.repeat(24)), topic = '?topic=' + full[1];
+  const urls = [topic + '&message=' + full[0], topic, '?workspace=w1&page=' + full[2],
+    topic + '&wiki=' + full[3], topic + '&wiki=' + full[3] + '&page=' + full[4],
+    topic + '#act=wiki-fact&choice=' + full[5], topic + '&message=' + full[6]];
+  const items = ids.map((id, i) => ({ id, title: names[i], full_id: full[i], link: urls[i] }));
+  openLinksWith(route => opened.push(routeHref(route)));
+  let answer;
+  links.resolveIdsWith(batch => { queries.push(batch); return new Promise(resolve => { answer = resolve; }); });
+  const body = 'Use (' + ids.join(', ') + ') and m-deadbeef.';
+  const host = passages(body), other = render('Trip notes\n\n' + ids[0], { editablePlain: true });
+  const hidden = render('`m-aaaaaaaa` [t-eeeeeeee](?topic=named)\n\n```\nkp-ffffffff\n```');
+  assert.equal(host.textContent, body);
+  assert.equal(byTag(host, 'a').length, 0);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(queries, [[...ids, 'm-deadbeef']]);
+  answer(items);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const anchors = byTag(host, 'a');
+  assert.deepEqual(anchors.map(a => a.title), ids);
+  assert.deepEqual(anchors.map(a => a.textContent), names);
+  assert.equal(byTag(other, 'a')[0].title, ids[0]);
+  assert.equal(byTag(hidden, 'a').length, 1);
+  assert.ok(host.textContent.endsWith('and m-deadbeef.'));
+  for (const [i, a] of anchors.entries()) {
+    assert.equal(a.href, urls[i]);
+    const text = a.childNodes[0];
+    const from = format.sourcePosition(text, 1), to = format.sourcePosition(text, 2, true);
+    assert.equal(format.copyDrawnPassage(host, from, to), ids[i]);
+    for (const click of a.handlers.click) click({ button: 0, stopPropagation() {}, preventDefault() {} });
+  }
+  assert.deepEqual(opened, urls);
+  assert.deepEqual(byTag(passages(body), 'a').map(a => a.title), ids);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(queries.length, 1, 'even an omitted ID is cached');
+});
+
+test('ID lookups cap each batch at 50 and retry transient errors without a stale page repaint', async t => {
+  const links = await import('../web/links.mjs');
+  t.after(() => links.resolveIdsWith(null));
+  const ids = Array.from({length: 103}, (_, i) => 'm-' + i.toString(16).padStart(8, '0'));
+  const seen = [];
+  links.resolveIdsWith(async batch => {
+    seen.push(batch);
+    if (seen.length === 1) throw Error('offline');
+    return [];
+  });
+  const body = ids.concat(ids).join(' ');
+  const host = render(body);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen.map(batch => batch.length), [50, 50, 3]);
+  assert.deepEqual(seen.flat(), ids);
+  assert.equal(host.textContent, body);
+  render(body);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen[3], ids.slice(0, 50));
+  let finish;
+  links.resolveIdsWith(() => new Promise(resolve => { finish = resolve; }));
+  const old = render(ids[0]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  links.resolveIdsWith(null);
+  finish([{id: ids[0], title:'From a prior page', link:'?topic=t1'}]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(old.textContent, ids[0]);
+});
+
+test('a late ID answer preserves active selection and the offset of a composed card', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => {
+    globalThis.location = before;
+    links.resolveIdsWith(null);
+    delete doc.getSelection; delete doc.addEventListener;
+  });
+  const id = 'm-12345678', prefix = '## Crossing\n\n', body = 'Go to ' + id + ' now.';
+  let resume, selected;
+  doc.getSelection = () => ({ isCollapsed: !selected, containsNode: node => node === selected });
+  doc.addEventListener = (type, fn) => { assert.equal(type, 'selectionchange'); resume = fn; };
+  links.resolveIdsWith(async () => [{ id, title: 'Arrival plan', link: '?topic=t1&message=' + id }]);
+  const card = new Element('span'), words = render(body);
+  card.append(words);
+  format.composeFormattedWords(card, prefix + body, 1, [{ node: words, offset: prefix.length }]);
+  selected = walk(words).find(n => n.data === id);
+  assert.ok(selected);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(words.textContent, body);
+  selected = null; resume();
+  const name = byTag(words, 'a')[0].childNodes[0];
+  assert.equal(name.data, 'Arrival plan');
+  const start = format.sourcePosition(name, 1), end = format.sourcePosition(name, 2, true);
+  assert.equal(format.copyDrawnPassage(card, start, end), id);
+});
+
+test('changing readers cancels the old batch and forgets cached names and omitted IDs', async t => {
+  const links = await import('../web/links.mjs');
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/?topic=t1');
+  t.after(() => { globalThis.location = before; links.resolveIdsWith(null); });
+  const ids = Array.from({ length: 55 }, (_, i) => 'm-' + i.toString(16).padStart(8, '0'));
+  const row = (id, title) => ({ id, title, link: '?topic=t1&message=' + id });
+  const seen = [];
+  let complete, signal;
+  links.resolveIdsWith(async (batch, current) => {
+    seen.push(batch);
+    if (seen.length === 1) return [row(ids[0], 'Earlier reader')];
+    signal = current;
+    return new Promise(resolve => { complete = resolve; });
+  });
+  const initial = render(ids.slice(0, 2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(initial.textContent, 'Earlier reader ' + ids[1]);
+  const pending = render(ids.slice(2).join(' '));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const fresh = [];
+  links.resolveIdsWith(async batch => { fresh.push(...batch); return [row(ids[1], 'Later reader')]; });
+  assert.equal(signal.aborted, true);
+  const current = render([ids[0], ids[1], ids[2], ids.at(-1)].join(' '));
+  complete([row(ids[2], 'Expired answer')]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(seen.map(batch => batch.length), [2, 50]);
+  assert.deepEqual(fresh, [ids[0], ids[1], ids[2], ids.at(-1)]);
+  assert.equal(pending.textContent, ids.slice(2).join(' '));
+  assert.equal(current.textContent, [ids[0], 'Later reader', ids[2], ids.at(-1)].join(' '));
+});
+
+test('the reader uses the batch limit supplied by Core', async t => {
+  const links = await import('../web/links.mjs');
+  t.after(() => links.resolveIdsWith(null));
+  const calls = [];
+  links.resolveIdsWith(async ids => { calls.push(ids); return []; }, null, 2);
+  render('m-11111111 m-22222222 m-11111111 m-33333333');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [['m-11111111', 'm-22222222'], ['m-33333333']]);
+});
+
+test('1695 Team Ask titles can show inline code while other marks and destinations stay literal', () => {
+  const title = '**Keep** `a_b` and [notes](https://example.test/)';
+  const words = format.literalWords(new Element('p'), title, 1, { inlineCode: true });
+  assert.equal(words.textContent, '**Keep** a_b and [notes](https://example.test/)');
+  assert.equal(byTag(words, 'code')[0].textContent, 'a_b');
+  assert.equal(byTag(words, 'strong').length, 0);
+  assert.deepEqual(webLinksOf(words), []);
+  assert.equal(format.sourcePosition(byTag(words, 'code')[0].childNodes[0], 1), title.indexOf('a_b') + 1);
+  const fence = format.literalWords(new Element('p'), '~~~\nTitle\n~~~', 1, { inlineCode: true });
+  assert.equal(fence.textContent, '~~~\nTitle\n~~~');
+});
+
+test('1697 selecting final Ask code after CRLFs includes both delimiters in the original text', () => {
+  for (const prefix of ['A\r\nB\r\n', '🚢\r\n~~~\r\n`example`\r\n~~~\r\n']) {
+    const source = prefix + '`Pier 7`';
+    const question = format.literalWords(new Element('p'), source, 4, { inlineCode: true });
+    assert.equal(question.textContent, prefix.replaceAll('\r\n', '\n') + 'Pier 7');
+    const [code] = byTag(question, 'code');
+    const text = code.childNodes[0];
+    const start = format.sourcePosition(text, 0);
+    const end = format.sourcePosition(text, text.data.length, true);
+    assert.equal(start, prefix.length);
+    assert.equal(end, source.length);
+    assert.deepEqual(format.sourceSpan(question), { start: 0, end });
+    assert.equal(format.drawnText(question), source);
+    assert.equal(format.copyDrawnPassage(question, start, end), '`Pier 7`');
+  }
 });

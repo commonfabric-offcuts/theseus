@@ -225,7 +225,13 @@ try {
   await ready();
   report.verified.push('Return opens the new topic');
 
-  const title = 'Saved before following Health';
+  const depart = async () => {
+    await page.locator('#settings-open').click();
+    await page.locator('#health-link').click();
+    await page.locator('.health-ways a[href="?work-through"]').click({ noWaitAfter: true });
+  };
+  const departed = () => page.waitForURL(url => url.searchParams.has('work-through'));
+  const title = 'Saved before following Work through Theseus';
   const held = Promise.withResolvers(), release = Promise.withResolvers();
   await page.route('**/api/command', async route => {
     const { kind, args } = route.request().postDataJSON();
@@ -237,17 +243,17 @@ try {
   });
   await topicPencil.click();
   await topicBox.fill(title);
-  const beforeHealth = page.url();
+  const beforeDepartureLink = page.url();
   let last;
   try {
-    await page.locator('#health-link').click({ noWaitAfter: true });
-    last = await Promise.race([held.promise, page.waitForURL(url => url.searchParams.has('health'))]);
+    await depart();
+    last = await Promise.race([held.promise, departed()]);
     assert.ok(last, 'the name save starts before leaving the document');
-    assert.equal(page.url(), beforeHealth);
+    assert.equal(page.url(), beforeDepartureLink);
   } finally {
     release.resolve();
   }
-  await page.waitForURL(url => url.searchParams.has('health'));
+  await departed();
   await ready();
   assert.equal((await view('topic', { topic_id: last })).topic.title, title);
   report.verified.push('full-document link waits for the rail save');
@@ -272,12 +278,12 @@ try {
   try {
     await page.getByRole('group', { name: 'Topic selection' }).getByRole('button', { name: 'New folder', exact: true }).click();
     await folderRequested;
-    await page.locator('#health-link').click({ noWaitAfter: true });
+    await depart();
     assert.equal(page.url(), beforeDeparture);
   } finally {
     releaseFolder.resolve();
   }
-  await page.waitForURL(url => url.searchParams.has('health'));
+  await departed();
   await ready();
   const { folders } = await view('workspace_topics', { workspace_id: 'w1', scope: 'root', limit: 20 });
   assert.equal(folders.find(row => row.id === folder.id)?.name, 'Saved after another folder write');
@@ -318,11 +324,11 @@ try {
   try {
     await page.getByRole('group', { name: 'Topic selection' }).getByRole('button', { name: 'New folder', exact: true }).click();
     await unconfirmed;
-    await page.locator('#health-link').click({ noWaitAfter: true });
+    await depart();
   } finally {
     releaseUnconfirmed.resolve();
   }
-  await page.waitForURL(url => url.searchParams.has('health'));
+  await departed();
   await ready();
   assert.deepEqual(renames, [], 'a queued name stays unsent while the create is unconfirmed');
   const kept = await page.evaluate(() => Object.keys(sessionStorage)

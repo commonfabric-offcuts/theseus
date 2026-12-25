@@ -1,3 +1,5 @@
+import { factGroup, wikiFactControl, wikiFactParts } from './wiki-fact-words.mjs';
+
 const statusStyles = new Map([
   ['shortlisted', 'shortlisted'],
   ['quote requested', 'quote-requested'],
@@ -54,7 +56,7 @@ function renderCell(doc, column, cell, openFact, records) {
     button.dataset.factId = fact_id;
     if (style) button.dataset.status = style;
     button.onclick = () => openFact(fact_id, button);
-    values.append(button);
+    values.append(wikiFactControl(doc, button, wikiFactParts(doc, value), 'wiki-table-value'));
   }
   if (cell.more) values.append(node(doc, 'span', 'More values', 'wiki-table-more-values'));
   td.append(values);
@@ -77,7 +79,10 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
     const detail = cells.get(detailColumn)?.values.map(({ value }) => value).join(' · ');
     if (detail) {
       const words = detailColumn.toLowerCase() === 'from' ? 'From ' + detail : detail;
-      link.append(node(doc, 'span', words, 'wiki-record-mobile-detail'));
+      const summary = node(doc, 'span', '', 'wiki-record-mobile-detail');
+      summary.append(...wikiFactParts(doc, words));
+      if (summary.querySelector('a')) name.append(factGroup(doc, summary, link));
+      else link.append(summary);
     }
     link.dataset.recordSubject = item.subject_key;
     const first = item.cells.find(cell => cell.values.length)?.values[0];
@@ -86,7 +91,7 @@ function renderRow(doc, columns, item, records, openFact, openPage) {
     link.dataset.pageId = item.page_id;
     link.onclick = () => openPage(item.page_id);
   }
-  name.append(link);
+  name.prepend(link);
   row.append(name);
   for (const column of columns) row.append(renderCell(doc, column, cells.get(column), openFact, records));
   return row;
@@ -166,22 +171,31 @@ function listRow(doc, item, openFact, openPage) {
   }
   title.append(node(doc, 'span', item.name));
   button.append(title);
+  const fields = [];
   const statusCell = item.cells.find(cell => cell.column.trim().toLowerCase() === 'status');
   const status = statusCell?.values.find(({ value }) => value.trim());
   if (status) {
-    const chip = node(doc, 'span', status.value, 'wiki-record-list-chip');
+    const chip = node(doc, 'span', '', 'wiki-record-list-chip');
+    chip.append(...wikiFactParts(doc, status.value));
     chip.dataset.status = listStatusStyles.get(status.value.trim().toLowerCase()) ?? 'other';
-    button.append(chip);
+    fields.push(chip);
   }
   const details = item.cells.filter(cell => cell !== statusCell)
     .flatMap(cell => cell.values.map(({ value }) => value.trim()).filter(Boolean));
-  if (details.length) button.append(node(doc, 'span', details.join(' · '), 'wiki-record-list-detail'));
+  if (details.length) {
+    const detail = node(doc, 'span', '', 'wiki-record-list-detail');
+    details.forEach((text, i) => {
+      if (i) detail.append(' · ');
+      detail.append(...wikiFactParts(doc, text));
+    });
+    fields.push(detail);
+  }
   for (const dispute of (item.disputed ?? []).slice(0, 2)) {
     const words = dispute.words?.trim() || dispute.value;
     if (!words) continue;
     const line = node(doc, 'span', '', 'wiki-record-list-disputed');
-    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), node(doc, 'span', words));
-    button.append(line);
+    line.append(node(doc, 'span', 'Disputed: ', 'sr-only'), ...wikiFactParts(doc, words));
+    fields.push(line);
   }
   if (item.subject_key !== undefined) button.dataset.recordSubject = item.subject_key;
   if (item.page_id) {
@@ -192,7 +206,15 @@ function listRow(doc, item, openFact, openPage) {
     button.dataset.factId = fact?.fact_id ?? item.fact_id;
     button.onclick = () => openFact(button.dataset.factId, button, item.cells);
   }
-  row.append(button);
+  if (fields.some(field => field.querySelector('a'))) {
+    const group = node(doc, 'span', '', button.className);
+    button.className = 'wiki-record-title-opener';
+    group.append(button, ...fields);
+    row.append(factGroup(doc, group, button));
+  } else {
+    button.append(...fields);
+    row.append(button);
+  }
   return row;
 }
 
@@ -275,12 +297,12 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
   let request, cursor, signature;
   let facts = [];
   let pages = 0, wanted = 1;
-  let active = false;
-  const scope = { wiki_id: wiki.id, page_id: page.id, section, page_subject: true };
+  let records, disposed = false;
+  const scope = { wiki_id: wiki.id, page_id: page.id, section };
 
   async function load(append, read = readPage) {
     const ticket = request = {};
-    const allowed = () => active && host.isConnected && request === ticket;
+    const allowed = () => !disposed && host.isConnected && request === ticket;
     if (!allowed()) return;
     if (append) {
       wanted = pages + 1;
@@ -292,7 +314,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
       let next = append ? cursor : null;
       let loaded = 0;
       do {
-        const answer = await read({ ...scope, ...(next && { cursor: next }) }, allowed);
+        // A record table already displays facts for its row subjects. A
+        // page table links to other pages, so include every direct section fact.
+        const answer = await read({ ...scope, ...(records && { page_subject: true }), ...(next && { cursor: next }) }, allowed);
         if (!allowed()) return;
         if (answer.page.id !== page.id) throw Error('The sentences belong to a different page.');
         items.push(...answer.items);
@@ -322,12 +346,16 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
       more.textContent = 'More sentences';
       more.hidden = !cursor;
       more.onclick = () => load(true);
+      host.hidden = !items.length && !next;
+      // Research pages can check the deadline from this same unfiltered prefix.
+      if (!records) return { page, items, next_cursor: next };
     } catch (error) {
       if (!allowed()) return;
       if (error.details?.error?.code === 'FORBIDDEN') {
         unavailable();
         return;
       }
+      host.hidden = false;
       status.textContent = 'Couldn’t load the page sentences.';
       more.textContent = 'Retry';
       more.hidden = false;
@@ -339,9 +367,9 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
 
   return {
     update(answer, append, backgroundRead) {
-      active = answer.view.rows === 'records';
-      host.hidden = !active;
-      if (!active) {
+      const nextRecords = answer.view.rows === 'records';
+      if (records !== undefined && records !== nextRecords) {
+        host.hidden = true;
         request = cursor = signature = null;
         facts = [];
         pages = 0;
@@ -350,14 +378,16 @@ export function createSentences({ host, page, section, wiki, pressHold, renderSe
         prose.replaceChildren();
         status.textContent = '';
         more.hidden = true;
-      } else if (!append) {
+      }
+      records = nextRecords;
+      if (!append) {
         more.hidden = !cursor;
         const read = backgroundRead && (args => backgroundRead('knowledge_page', args));
         return load(false, read ?? readPage);
       }
     },
     dispose() {
-      active = false;
+      disposed = true;
       closeNames();
     },
   };

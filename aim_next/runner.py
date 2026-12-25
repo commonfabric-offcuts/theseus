@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, queue_wake, wiki_cadence
+from . import action_schedules, codex_quota, day_cover_history, delivery, hosted_connector_health, machine_health, owner_signal, pulse_cadence, queue_wake, wiki_cadence
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from . import request_trace
@@ -14,7 +14,7 @@ from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
-from . import builder_wake
+from . import builder_wake, checks_watch
 from . import runner_faults
 from . import wake_diagnostics
 
@@ -308,6 +308,8 @@ class Runner:
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
             wiki_cadence.tick(self, db, now)
+            action_schedules.tick(self, db, now)
+            pulse_cadence.tick(self, db, now)
             self._tick_day_cover(db, now, refused, runner=state)
             return {"status": "renewed", "lease_until_ms": until}, True
         if getattr(self, "_day_cover_pruning", False):
@@ -388,7 +390,8 @@ class Runner:
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
             ship = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "ship"), None)
-            wake_first = restart or ship
+            check = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "checks"), None)
+            wake_first = restart or check or ship
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here. A
             # sustained inbox at another seat must not starve a restart or ship.
@@ -1062,7 +1065,7 @@ class Runner:
         return self._effect(guard, action)
 
     def runner_schedule(self, recipients, *, signal_sender_revision=None, signal_sender_revisions=None,
-                        queue_hint=False):
+                        queue_hint=False, source_directory=None):
         """Bounded scheduling facts for the routed recipients, not evidence of runner ownership."""
         from .store import _connect
         routed = _routed(recipients)
@@ -1083,8 +1086,13 @@ class Runner:
                                                            restart_skips=restart_skips),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
+                    if source_directory is not None:
+                        from .runner_sources import seat_pins
+                        result["source_pins"] = seat_pins(db, source_directory)
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    if queue_hint:
+                        result.update(checks_watch.schedule(self, db, json.loads(routed)))
                     if restart_skips:
                         result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None
@@ -1110,6 +1118,14 @@ class Runner:
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
         if self._closed(db, topic["workspace_id"]) is not None:
             return False
+        # A read deliverable can still need acceptance. Only a timer wake
+        # follows that wait. Ordinary mentions still require pending delivery.
+        if message["snooze_wake"]:
+            # The owner may have unfollowed since the timer fired. A preview
+            # linked to somebody else's question cannot use its exception.
+            if topic["unfollowed"]:
+                return self._ask_waits(db, topic, message, recipient)
+            return self._snooze_waits(db, topic, message, recipient)
         if message["intent"] == "ask":
             return self._ask_waits(db, topic, message, recipient)
         return db.execute(
@@ -1119,6 +1135,15 @@ class Runner:
             "AND d.state='pending' AND g.active=1",
             (message["id"], recipient),
         ).fetchone() is not None
+
+    def record_checks_poll(self, guard, runner_token, watch, conclusion):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed = checks_watch.observed(self, db, watch, conclusion, now)
+            return {"status": "recorded" if changed else "stale"}, changed
+        return self._effect(guard, action, content_unchanged=True)
 
     def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
         def action(db, now):

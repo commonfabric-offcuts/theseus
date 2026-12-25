@@ -1,8 +1,9 @@
+import { KnowledgeShelf } from '../web/knowledge-shelf.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
-import { ThingsRail } from '../web/things-rail.mjs';
+import { SECTIONS, ThingsRail } from '../web/things-rail.mjs';
 import { DossierTagPanel } from '../web/dossier-tag-panel.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
@@ -70,6 +71,27 @@ test('visible pagination gaps retain priority while a pass is open', async () =>
   assert.deepEqual(calls, ['Links page 1', 'Links page 2', 'dimming']);
 });
 
+test('1353 Knowledge combines shared links while the ordinary rail keeps pull requests separate', () => {
+  const rows = ['PR', 'WEB', 'PREVIEW'].map(kind => ({ kind, url: 'https://example.org/' + kind, topic_first: true }));
+  rows.push({ ...rows[0], topic_first: false });
+  const rendered = {};
+  const rail = Object.assign(Object.create(ThingsRail.prototype), {
+    handles: { bootstrap: {}, sharedLinks: { rows } }, doc: {}, nothing: {},
+    notebookFrom: null, filesFrom: null, buildFrom: null,
+    sections: new Map(SECTIONS.map(([key]) => [key, { details: {}, body: {} }])),
+    links: { section(items) { rendered.links = items.map(row => row.kind); }, focusKey() {}, restoreFocus() {} },
+    linkSection(items) { rendered.prs = items.map(row => row.href); },
+  });
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['WEB', 'PREVIEW'], prs: [rows[0].url] });
+  rail.knowledgeResources = { contains: () => false };
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['PR', 'WEB', 'PREVIEW'], prs: [] });
+  rail.knowledgeResources = null;
+  rail.paint({});
+  assert.deepEqual(rendered, { links: ['WEB', 'PREVIEW'], prs: [rows[0].url] });
+});
+
 const knowledgeFile = (topic, seq) => ({ topic_id: topic.id, cursor: [seq, 'file-' + seq],
   attachment: { id: 'file-' + seq }, source_ref: { kind: 'message', id: 'm-' + seq } });
 
@@ -102,6 +124,130 @@ function knowledgeFilesFixture() {
     return { topic_id: topic.id, items: [knowledgeFile(topic, 1)], next_cursor: null };
   }
 }
+
+function sparseKnowledgeFiles(...windows) {
+  const fixture = knowledgeFilesFixture();
+  const { rail, topic, calls } = fixture;
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    calls.push(cursor ?? null);
+    const index = cursor ? windows.length - cursor[0] / 1000 : 0;
+    const items = windows[index].map(seq => knowledgeFile(topic, seq));
+    return { topic_id: topic.id, items, ...(!cursor && { total_at_least: items.length }),
+      next_cursor: index + 1 === windows.length ? null : [(windows.length - index - 1) * 1000, null] };
+  };
+  return fixture;
+}
+
+test('1353 Files skips text-only windows, stops on a file and skips another gap on Show more', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], [2800], [], [500]);
+  await rail.reload();
+  assert.deepEqual(calls, [null, [4000, null], [3000, null]]);
+  assert.equal(rail.lastFound.filesCount.label, '1+');
+  assert.deepEqual(rail.lastFound.imagesNext, [2000, null]);
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 1);
+  assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [2800, 500]);
+  assert.equal(rail.lastFound.filesCount.label, '2');
+  assert.equal(rail.lastFound.imagesNext, null);
+  assert.equal(calls.length, 5);
+});
+
+test('1353 Files bounds automatic work, resumes on request and caches the exhausted shelf', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], [], [], [], [1]);
+  await rail.reload();
+  await rail.reload();
+  assert.equal(calls.length, 4);
+  assert.equal(rail.lastFound.filesCount.label, '');
+  assert.deepEqual(rail.lastFound.imagesNext, [2000, null]);
+  await rail.moreKnowledgeFiles({ disabled: false }, rail.lastFound.imagesNext, 0);
+  await rail.reload();
+  assert.deepEqual(calls.slice(4), [[2000, null], [1000, null]]);
+  assert.equal(rail.lastFound.filesCount.label, '1');
+  assert.equal(rail.lastFound.images[0].attachment.id, 'file-1');
+});
+
+test('1353 a confirmed empty Files shelf is distinct from one with unchecked older messages', async () => {
+  const { rail, calls } = sparseKnowledgeFiles([], [], []);
+  await rail.reload();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(rail.lastFound.filesCount, { exact: true, count: 0, label: '0' });
+  assert.equal(rail.lastFound.imagesNext, null);
+});
+
+test('1353 leaving Knowledge during an empty window stops the search before the next read', async () => {
+  const { rail, calls, started, release } = sparseKnowledgeFiles([], [], [3]);
+  const view = rail.handles.view;
+  rail.handles.view = async (name, args) => {
+    if (args.cursor) { started.resolve(); await release.promise; }
+    return view(name, args);
+  };
+  const first = rail.reload();
+  await Promise.race([started.promise, first]);
+  rail.serial++;
+  rail.knowledgeResources = null;
+  release.resolve();
+  await first;
+  assert.deepEqual(calls, [null, [2000, null]]);
+  assert.equal(rail.lastFound, undefined);
+  assert.equal(rail.keptKnowledgeFiles, undefined);
+});
+
+function attachFileShelf(rail) {
+  const shelf = rail.knowledgeShelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    rail, owner: {}, paint() {},
+  });
+  rail.paint = found => shelf.update(found, []);
+  return shelf;
+}
+
+test('one Show all follows every exact Files cursor and reuses the completed read', async () => {
+  const { rail, calls, release } = knowledgeFilesFixture();
+  const shelf = attachFileShelf(rail);
+  release.resolve();
+  await rail.reload();
+  assert.equal(shelf.files.length, 24);
+  assert.equal(shelf.fileCount.label, '25');
+  for (let i = 0; i < 2; i++) {
+    await shelf.toggleAll();
+    assert.equal(shelf.files.length, 25);
+    assert.equal(shelf.files.at(-1).attachment.id, 'file-1');
+    assert.equal(shelf.next, null);
+    shelf.toggleAll();
+  }
+  assert.deepEqual(calls, [[1, null], [1, [2, 'file-2']]]);
+});
+
+test('an expanded shelf follows three exact Files pages on refresh but leaves a sparse search bounded', async () => {
+  const { rail, topic, calls } = knowledgeFilesFixture();
+  const shelf = attachFileShelf(rail);
+  let count = 49, exact = true;
+  rail.handles.view = async (name, { cursor }) => {
+    if (name === 'topic_tools') return { linked: [] };
+    assert.equal(name, 'topic_files');
+    calls.push(cursor ?? null);
+    const start = cursor ? cursor[0] - 1 : count;
+    const items = Array.from({ length: Math.min(start, 24) }, (_, i) => knowledgeFile(topic, start - i));
+    return { topic_id: topic.id, items, next_cursor: start > 24 ? items.at(-1).cursor : null,
+      ...(!cursor && (exact ? { total: count } : { total_at_least: count })) };
+  };
+  await rail.reload();
+  await shelf.toggleAll();
+  assert.equal(shelf.files.length, 49);
+  assert.deepEqual(calls.splice(0), [null, [26, 'file-26'], [2, 'file-2']]);
+  count = 50;
+  topic.version++;
+  await rail.reload();
+  assert.equal(shelf.files.length, 50);
+  assert.deepEqual(calls.splice(0), [null, [27, 'file-27'], [3, 'file-3']]);
+  exact = false;
+  topic.version++;
+  await rail.reload();
+  assert.equal(shelf.fileCount.exact, false);
+  // Replay only to the original 24th row, now the 25th after a new post.
+  assert.deepEqual(shelf.next, [26, 'file-26']);
+  assert.deepEqual(calls, [null, [27, 'file-27']]);
+});
 
 test('Knowledge Files keeps a delayed continuation when another commit refreshes the same topic version', async () => {
   const { rail, calls, started, release } = knowledgeFilesFixture();
@@ -241,20 +387,10 @@ test('Knowledge Files honors All opened after Files returns while Pages is still
     return { topic_id: topic.id, items: rows([1]), next_cursor: null };
   };
   await rail.reload();
-  const details = rail.doc.createElement('details'), body = rail.doc.createElement('div');
-  const sum = rail.doc.createElement('span'), rows = rail.doc.createElement('div');
-  sum.textContent = '4';
-  rows.className = 'things-thumbs';
-  for (const image of rail.lastFound.images) {
-    const tile = rail.doc.createElement('a');
-    tile.textContent = image.attachment.id;
-    rows.append(tile);
-  }
-  body.append(rows);
-  details.append(sum, body);
-  rail.paintResourceMore('images', { details, body, sum }, rail.lastFound);
-  const all = body.querySelector('.knowledge-resource-more');
-  assert.equal(all.textContent, 'All 4 ›');
+  // The mixed shelf can be expanded for pages or links even with four files.
+  const shelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    rail, fileCount: rail.lastFound.filesCount, next: rail.lastFound.imagesNext, paint() {},
+  });
 
   topic.version = 2;
   const refresh = rail.reload();
@@ -263,8 +399,8 @@ test('Knowledge Files honors All opened after Files returns while Pages is still
   assert.deepEqual(calls.filter(([version]) => version === 2), [
     [2, 'topic_tools', null], [2, 'memory_items', null], [2, 'topic_files', null], [2, 'memory_items', 1],
   ]);
-  all.click();
-  assert.equal(all.getAttribute('aria-expanded'), 'true');
+  shelf.toggleAll();
+  assert.equal(shelf.expanded, true);
   release.resolve();
   await refresh;
   assert.deepEqual(rail.lastFound.images.map(row => row.cursor[0]), [1000, 999, 998, 1]);
@@ -304,11 +440,9 @@ test('Knowledge Files restores focus when a refresh shortens the list during pag
   rail.doc.body = {};
   rail.doc.activeElement = button;
   const fallback = { focus() { rail.doc.activeElement = fallback; } };
-  rail.sections = new Map([['images', {
-    details: { hasAttribute: () => false },
-    body: { querySelectorAll: () => assert.fail('A collapsed shelf has no visible appended row'),
-      querySelector: selector => selector === '.knowledge-resource-more' ? fallback : null },
-  }]]);
+  rail.knowledgeShelf = Object.assign(Object.create(KnowledgeShelf.prototype), {
+    files: shortShelf, older: { hidden: true }, more: fallback,
+  });
   rail.paint = function (found) {
     this.lastFound = found;
     button.isConnected = false;
@@ -345,7 +479,7 @@ test('the rail starts with a secondary in flight and a refused rail pass release
 
 test('a file change supersedes a cached image and message read at the same topic version', async () => {
   const kept = new Map();
-  const rail = { kept, serial: 0, topicId: 'topic', changed() {} };
+  const rail = { kept, serial: 0, topicId: 'topic', retireReads: ThingsRail.prototype.retireReads, changed() {} };
   const readPlace = ThingsRail.prototype.readPlace.bind(rail);
   const filesChanged = ThingsRail.prototype.filesChanged.bind(rail);
   const place = { id: 'topic', version: 3 };
@@ -385,7 +519,8 @@ test('a Files read overtaken by another rail run cannot repopulate the topic cac
 test('411 an off-topic file change drops only the named pair across page runs', () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'b', kept: new Map([['a', {}], ['b', {}]]), serial: 1,
-    filesChanged: ThingsRail.prototype.filesChanged, changed: () => assert.fail('an off-topic event cannot restart this rail') };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
+    changed: () => assert.fail('an off-topic event cannot restart this rail') };
   shell.follow(rail);
   const checkpoint = after_seq => ({ instance_id: 'instance', actor_id: 'reader', authority_id: 'a', authority_epoch: 'e', after_seq });
   assert.deepEqual(shell.startFileChanges(checkpoint(5)), checkpoint(5));
@@ -419,7 +554,7 @@ test('411 the saved pair waits for actor coverage before it is used on return', 
 test('411 a gap drops every saved pair and fences the in-flight fill', async () => {
   const shell = new Shell({ doc: null, win: null });
   const rail = { topicId: 'a', serial: 1, kept: new Map([['b', {}]]),
-    filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
   shell.follow(rail);
   const images = pending();
   const pendingRead = ThingsRail.prototype.readPlace.call(rail, name =>
@@ -478,7 +613,7 @@ test('411 a workspace access change drops its closed topics and fences its activ
       ['a', { value: { place: place('a', 'x') } }],
       ['c', { value: { place: place('c', 'z') } }],
     ]),
-    filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads, filesChanged: ThingsRail.prototype.filesChanged,
     fileWorkspaceChanged: ThingsRail.prototype.fileWorkspaceChanged,
     changed: () => { reloads++; },
   };
@@ -505,6 +640,7 @@ test('411 a message edit discards only matching saved reads and fences an in-fli
   const rail = { topicId: 'b', serial: 1,
     kept: new Map([['a', { value: { messages: [{ id: 'ma' }] } }], ['c', { value: { messages: [{ id: 'mc' }] } }]]),
     messageEdited: ThingsRail.prototype.messageEdited, filesChanged: ThingsRail.prototype.filesChanged,
+    retireReads: ThingsRail.prototype.retireReads,
     changed: () => { reloads++; },
   };
   shell.follow(rail);
@@ -562,4 +698,17 @@ test('259 a late More tags page cannot displace a new tag page or its selected s
   assert.equal(selected.getAttribute('aria-checked'), 'true');
   selected.onclick();
   assert.deepEqual([...panel.controls.keys()], ['garden']);
+});
+
+test('Knowledge discards the last Notebook and its write permission on a refused read', async () => {
+  const { rail } = knowledgeFilesFixture();
+  rail.readNotebook = async () => ({ items: [{ id: 'note' }], reader_may_write: true });
+  await rail.reload();
+  assert.equal(rail.lastFound.notebook[0].id, 'note');
+  assert.equal(rail.lastFound.notebookMayWrite, true);
+  rail.readNotebook = async () => { throw Object.assign(Error('Denied'), { code: 'FORBIDDEN' }); };
+  await rail.reload();
+  assert.equal(rail.lastFound.notebook, null);
+  assert.equal(rail.lastFound.notebookMayWrite, false);
+  assert.equal(rail.lastFound.images.length, 24);
 });

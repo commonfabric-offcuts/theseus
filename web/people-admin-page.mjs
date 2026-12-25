@@ -1,3 +1,4 @@
+import { checkPendingChange } from './pending-change.mjs';
 import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
 import { dayStart, shownTime } from './times.mjs';
@@ -52,28 +53,38 @@ function button(doc, words, className, activate) {
 }
 
 export class PeopleAdminPage {
-  constructor({ host, add, person = null, instanceId, read, readReceipt, send, current = () => true }) {
-    Object.assign(this, { host, add, instanceId, read, readReceipt, send, current });
+  constructor({ host, add, person = null, instanceId, read, readReceipt, send, pending = new Map(), current = () => true }) {
+    Object.assign(this, { host, add, instanceId, read, readReceipt, send, pending, current });
     this.landingPerson = person;
     this.doc = host.ownerDocument;
     this.people = [];
     this.notices = new Map();
     this.epoch = 0;
     this.summary = el(this.doc, 'p', 'team-summary');
+    this.previous = el(this.doc, 'p', 'people-detail');
+    this.previous.setAttribute('role', 'status');
     this.feedback = el(this.doc, 'p', 'people-error');
     this.feedback.setAttribute('role', 'alert');
     this.retry = button(this.doc, 'Retry People', null, () => void this.load());
     this.retry.hidden = true;
     this.list = el(this.doc, 'div', 'people-list');
-    host.append(this.summary, this.feedback, this.retry, this.list);
+    host.append(this.summary, this.previous, this.feedback, this.retry, this.list);
     add.disabled = true;
     add.onclick = () => this.openAdd();
-    host.closest('main').addEventListener('keydown', event => {
-      if (event.key === 'Escape' && this.open && !this.busy && !event.isComposing) {
-        event.preventDefault();
-        this.close(true);
-      }
-    });
+  }
+
+  // Only Escape dismisses an idle inner form before the whole dialog.
+  keepOpen(dismissForm) {
+    if (this.busy || !dismissForm || !this.open) return false;
+    this.close(true);
+    return true;
+  }
+
+  cancel() {
+    if (!this.busy) return this.close(true);
+    const dialog = this.host.closest('dialog');
+    if (dialog.requestClose) dialog.requestClose();
+    else dialog.close();
   }
 
   async rows(name, args = {}) {
@@ -101,13 +112,15 @@ export class PeopleAdminPage {
     this.add.disabled = true;
     this.retry.disabled = true;
     this.retry.hidden = true;
-    this.feedback.textContent = '';
+    this.previous.textContent = this.feedback.textContent = '';
     let fresh = false;
     try {
       const people = await this.rows('people_admin');
+      if (!this.current() || epoch !== this.epoch) return;
       for (const person of people) {
         const { id: person_id } = person;
         const sessions = await this.rows('people_sessions', { person_id });
+        if (!this.current() || epoch !== this.epoch) return;
         person.keys = (await this.rows('people_passkeys', { person_id }))
           .filter(key => key.revoked_ms === null).sort((a, b) => a.added_ms - b.added_ms);
         const activeKeys = new Set(person.keys.filter(key => key.suspended_ms === null).map(key => key.credential_id));
@@ -124,6 +137,17 @@ export class PeopleAdminPage {
     if (!this.current() || epoch !== this.epoch) return;
     this.retry.disabled = false;
     this.loaded = fresh;
+    if (fresh && !this.busy && this.pending.size) {
+      const messages = [];
+      for (const [slot, attempt] of this.pending) {
+        if (!attempt.notice) continue;
+        messages.push(attempt.notice);
+        this.pending.delete(slot);
+      }
+      this.previous.textContent = messages.join(' ');
+      if (this.pending.size) this.previous.append(el(this.doc, 'span', 'people-pending',
+        ' Open the earlier action to check whether it went through.'));
+    }
     this.paint(focus);
     if (fresh && this.landingPerson !== null) {
       const card = Array.from(this.list.children).find(node => node.dataset.person === this.landingPerson);
@@ -143,7 +167,7 @@ export class PeopleAdminPage {
     this.add.disabled = !this.loaded || Boolean(this.link);
     const size = people.length === 1 ? '1 person' : `${people.length} people`;
     const off = people.filter(person => !person.enabled).length;
-    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this page.`;
+    this.summary.textContent = !this.loaded && !people.length ? '' : `${size}${off ? `, ${off} switched off` : ''} · ${count(people.reduce((n, p) => n + p.keys.length, 0), 'passkey')} · ${count(people.reduce((n, p) => n + p.sessions.length, 0), 'session')}. Only you see this section.`;
     const order = [...people].sort((a, b) => Number(b.operator) - Number(a.operator) || a.name.localeCompare(b.name));
     if (this.link?.added) {
       const index = order.findIndex(person => person.id === this.link.id);
@@ -247,15 +271,19 @@ export class PeopleAdminPage {
     const controls = el(doc, 'div', 'people-buttons');
     const error = el(doc, 'p', 'people-error');
     error.setAttribute('role', 'alert');
-    const confirm = button(doc, action.confirm, 'primary', () => this.commit({ action, target, person, key, error, confirm, cancel }));
-    const cancel = button(doc, 'Cancel', 'quiet', () => this.close(true));
+    const slot = JSON.stringify([action.kind, target, action.args]);
+    const pending = this.pending.get(slot);
+    const confirm = button(doc, action.confirm, 'primary', () => this.commit(change));
+    const cancel = button(doc, 'Cancel', 'quiet', () => this.cancel());
     controls.append(confirm, cancel);
     node.append(el(doc, 'p', null, action.words(person, key, n)), controls, error);
     if (key) host.append(node);
     else row.after(node);
-    this.open = { node, opener, operation: crypto.randomUUID() };
+    const change = { action, target, person, key, error, confirm };
+    this.open = { node, opener, slot, ...(pending ?? { operation: crypto.randomUUID() }) };
     opener.setAttribute('aria-expanded', 'true');
     confirm.focus();
+    if (pending) void this.commit(change, { check: true });
   }
 
   openAdd() {
@@ -270,47 +298,70 @@ export class PeopleAdminPage {
     lab.append(input, el(doc, 'span', 'people-detail', 'As it shows on their messages and on Team.'));
     const error = el(doc, 'p', 'people-error');
     error.setAttribute('role', 'alert');
-    const pending = this.pendingAdd;
+    const slot = 'people.register';
+    const pending = this.pending.get(slot);
     if (pending) {
       input.value = pending.args.name;
       input.readOnly = true;
     }
     const confirm = button(doc, 'Add and make a setup link', 'primary');
-    const cancel = button(doc, 'Cancel', 'quiet', () => this.close(true));
+    const cancel = button(doc, 'Cancel', 'quiet', () => this.cancel());
     const controls = el(doc, 'div', 'people-buttons');
     controls.append(confirm, cancel);
     node.append(el(doc, 'h2', 'team-card-name', 'Add a person'), lab, error, controls);
     confirm.type = 'submit';
     confirm.disabled = !pending;
     input.oninput = () => { confirm.disabled = !input.value.trim(); error.textContent = ''; };
-    const change = { action: { kind: 'people.register' }, target: {}, input, error, confirm, cancel };
+    const change = { action: { kind: 'people.register' }, target: {}, input, error, confirm };
     node.onsubmit = event => {
       event.preventDefault();
       if (input.value.trim()) void this.commit(change);
     };
     this.list.prepend(node);
-    this.open = { node, opener: this.add, ...(pending ?? { operation: crypto.randomUUID() }) };
+    this.open = { node, opener: this.add, slot, ...(pending ?? { operation: crypto.randomUUID() }) };
     this.add.setAttribute('aria-expanded', 'true');
     input.focus();
     if (pending) void this.commit(change, { check: true });
   }
 
-  async commit({ action, target, person, key, input, error, confirm, cancel }, { check = false } = {}) {
+  async commit(change, options) {
     if (this.busy || !this.open || !this.current()) return;
+    this.busy = true;
+    try { await this.submit(change, options); }
+    finally { this.busy = false; }
+  }
+
+  async submit({ action, target, person, key, input, error, confirm }, { check = false } = {}) {
     const edit = this.open;
     const args = input ? { name: input.value.trim() } : action.args ?? {};
     if (edit.args && JSON.stringify(edit.args) !== JSON.stringify(args)) edit.operation = crypto.randomUUID();
     edit.args = args;
-    this.busy = confirm.disabled = cancel.disabled = true;
+    confirm.disabled = true;
     if (input) input.readOnly = true;
-    error.textContent = '';
+    const checking = check || edit.unconfirmed;
+    edit.label ??= confirm.textContent;
+    if (checking) {
+      this.previous.querySelector('.people-pending')?.remove();
+      confirm.textContent = 'Check person';
+    }
+    error.className = 'people-detail';
+    error.setAttribute('role', 'status');
+    error.textContent = checking ? 'Checking the earlier change…' : '';
     let receipt;
     const previouslyUnconfirmed = edit.unconfirmed;
     edit.unconfirmed = true;
+    // Keep only the command identity and a completion signal across Settings
+    // visits. A one-time setup address never enters the session map.
+    const previous = this.pending.get(edit.slot);
+    const attempt = { args, operation: edit.operation, unconfirmed: true, finished: Promise.resolve() };
+    this.pending.set(edit.slot, attempt);
+    const current = () => this.current() && this.open === edit;
     try {
-      receipt = check ? await this.readReceipt(edit.operation)
-        : await this.send(action.kind, target, args, edit.operation);
-      if (!this.current() || this.open !== edit) return;
+      const request = check
+        ? previous.finished.then(() => current() && this.readReceipt(edit.operation))
+        : this.send(action.kind, target, args, edit.operation);
+      attempt.finished = Promise.resolve(request).then(() => {}, () => {});
+      receipt = await request;
       const exact = receipt?.instance_id === this.instanceId && receipt.operation_id === edit.operation && receipt.kind === action.kind;
       if (!exact) throw Error('The change could not be confirmed. Try again.');
       if (receipt.status !== 'committed' || receipt.recorded !== true) {
@@ -319,33 +370,44 @@ export class PeopleAdminPage {
         throw Error(receipt.error?.message || 'The change could not be confirmed. Try again.');
       }
       edit.unconfirmed = false;
+      attempt.notice = action.done ? action.done(person, key, receipt.result.sessions_ended)
+        : 'A setup link was made. Make a new link if you missed it.';
+      if (!current()) return;
     } catch (failure) {
-      if (this.current() && this.open === edit) {
-        error.textContent = input && edit.unconfirmed
-          ? 'Could not confirm the add. Try the same name again to recover its result.'
-          : failure.message;
+      if (!edit.unconfirmed) attempt.notice = failure.message;
+      if (current()) {
+        confirm.textContent = edit.unconfirmed ? 'Check person' : edit.label;
+        if (!edit.unconfirmed) {
+          error.className = 'people-error';
+          error.setAttribute('role', 'alert');
+        }
+        error.textContent = edit.unconfirmed ? checkPendingChange : failure.message;
         if (this.doc.activeElement === this.doc.body) input?.focus();
       }
       return;
     } finally {
-      this.busy = confirm.disabled = cancel.disabled = false;
-      if (input) {
-        input.readOnly = Boolean(edit.unconfirmed);
-        if (this.current() && this.open === edit) {
-          this.pendingAdd = edit.unconfirmed ? { args: edit.args, operation: edit.operation, unconfirmed: true } : null;
+      if (current()) {
+        if (receipt?.status !== 'committed' || edit.unconfirmed) {
+          confirm.disabled = false;
+          if (input) input.readOnly = Boolean(edit.unconfirmed);
+          if (!edit.unconfirmed && this.pending.get(edit.slot) === attempt) this.pending.delete(edit.slot);
         }
       }
     }
     const result = receipt.result;
     const id = result.person_id;
     this.notices.delete(id);
-    this.close();
     if (input) {
       if (!this.people.some(person => person.id === id)) this.people.push({ ...result.person, keys: [], sessions: [] });
     }
-    if (action.done) this.notices.set(id, action.done(person, key, result.sessions_ended));
-    else this.link = { id, url: result.setup_url, expires: result.expires_ms, added: Boolean(input) };
+    if (action.done) this.notices.set(id, attempt.notice);
+    else this.link = { id, url: check ? null : result.setup_url, expires: result.expires_ms, added: Boolean(input) };
+    error.textContent = 'Updating People…';
     await this.load({ focus: id });
+    if (current()) {
+      if (this.pending.get(edit.slot) === attempt) this.pending.delete(edit.slot);
+      this.close();
+    }
   }
 
   linkPanel(person) {
@@ -392,12 +454,11 @@ export class PeopleAdminPage {
     this.epoch++;
     this.close();
     this.link = null;
-    this.pendingAdd = null;
     this.people = [];
     this.notices.clear();
     this.add.disabled = true;
     this.retry.hidden = true;
-    this.summary.textContent = this.feedback.textContent = '';
+    this.summary.textContent = this.previous.textContent = this.feedback.textContent = '';
     this.list.replaceChildren();
   }
 }

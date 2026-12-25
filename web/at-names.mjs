@@ -60,7 +60,9 @@ export function leadingNames(body, members, report, onMention, ignoreBroadcast =
     }
     at = WORD.lastIndex;
   }
-  report?.(problem);
+  // Keep the source position so a later query with the same spelling cannot
+  // silence an earlier unresolved mention.
+  report?.(problem, at);
   return named;
 }
 
@@ -161,7 +163,7 @@ export function proseNames(body, members, onMention, ignoreBroadcast = false) {
 // Preserve explicitly named people. The saved exclusions govern inference only.
 export function addressedTo(body, members, names, report, kept, exclusions = [], ignoreBroadcast = false) {
   if (report) {
-    leadingNames(body ?? '', members ?? [], problem => report(problem && { ...problem, leading: false }), undefined, ignoreBroadcast);
+    leadingNames(body ?? '', members ?? [], (problem, start) => report(problem && { ...problem, leading: false }, start), undefined, ignoreBroadcast);
   }
   const inferred = proseNames(body, members ?? [], undefined, ignoreBroadcast).filter(id => !exclusions.includes(id));
   return [...new Set([...(kept ? [kept] : []), ...names, ...inferred])];

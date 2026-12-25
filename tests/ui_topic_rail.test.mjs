@@ -149,8 +149,8 @@ test('rail coalesces repeated More and preserves native modified-link activation
 });
 
 for (const group of ['done', 'archived']) test(`a locally revealed ${group} group offers More before its first read`, async t => {
-  const status = group === 'done' ? { state: 'done' } : { archived: true };
-  const f = fixture(t, { folds: true }), here = { ...f.item('a'), ...status }, next = { ...f.item('b'), ...status };
+  const status = group === 'done' ? { state: 'done', state_ms: 10 } : { archived: true };
+  const f = fixture(t, { folds: true }), here = { ...f.item('a'), ...status }, next = { ...f.item('b'), ...status, state_ms: 5 };
   const parts = f[group], groups = { done: 0, archived: 0, [group]: 2 };
   f.rail.updateCurrent(here);
   f.queue.push({ ...f.page([]), groups });
@@ -353,12 +353,12 @@ test('done and archived topics fold into lines that say how many they hold and a
   assert.deepEqual(shown(f.done.host), []);
   // Opening the Done line reads the done list, which says done to the server.
   f.done.details.open = true;
-  f.queue.push({ instance_id: 'i1', items: [as(f, 'c', { state: 'done' }), as(f, 'd', { state: 'done' })], next_cursor: null, groups: { done: 2, archived: 1 } });
+  f.queue.push({ instance_id: 'i1', items: [as(f, 'c', { state: 'done', state_ms: 20 }), as(f, 'd', { state: 'done', state_ms: 10 })], next_cursor: null, groups: { done: 2, archived: 1 } });
   f.done.details.handlers.toggle(); await f.rail.loading;
   assert.deepEqual(f.calls.at(-1), { workspace_id: 'w1', done: true, limit: 20 });
   assert.deepEqual(shown(f.done.host), ['c', 'd']);
   // A reload reads every open line again, and only those.
-  f.queue.push(listed(f, ['a', 'b'], { done: 2, archived: 1 }), { instance_id: 'i1', items: [as(f, 'd', { state: 'done' })], next_cursor: null, groups: { done: 1, archived: 1 } });
+  f.queue.push(listed(f, ['a', 'b'], { done: 2, archived: 1 }), { instance_id: 'i1', items: [as(f, 'd', { state: 'done', state_ms: 10 })], next_cursor: null, groups: { done: 1, archived: 1 } });
   await f.rail.load();
   assert.deepEqual(f.calls.slice(-2), [{ workspace_id: 'w1', limit: 20 }, { workspace_id: 'w1', done: true, limit: 20 }]);
   assert.deepEqual(shown(f.done.host), ['d']); assert.equal(f.done.label.textContent, 'Done (1)');
@@ -408,11 +408,11 @@ test('a topic that moved between lists is shown once, where the list read last p
   const f = fixture(t, { folds: true });
   f.done.details.open = true;
   // b was said done between the two reads of one reload: the done list, read last, has it.
-  f.queue.push(listed(f, ['a', 'b'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'b', { state: 'done' }), as(f, 'c', { state: 'done' })], next_cursor: null, groups: { done: 2, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'b'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'b', { state: 'done', state_ms: 30 }), as(f, 'c', { state: 'done', state_ms: 20 })], next_cursor: null, groups: { done: 2, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a']); assert.deepEqual(shown(f.done.host), ['b', 'c']);
   // The open topic, said done on this page, moves to the done line before any list is read again.
-  f.rail.updateCurrent({ ...f.item('z'), list_position: 4e8, state: 'done' });
+  f.rail.updateCurrent({ ...f.item('z'), state: 'done', state_ms: 40 });
   assert.deepEqual(shown(f.host), ['a']); assert.deepEqual(shown(f.done.host), ['z', 'b', 'c']);
 });
 
@@ -421,7 +421,7 @@ test('a topic that moved between lists is shown once, where the list read last p
 test('a closed line whose last topic left it is not shown, with nothing behind it; the open topic said done before the line was read keeps it', async t => {
   const f = fixture(t, { folds: true });
   f.done.details.open = true;
-  f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'c', { state: 'done' })], next_cursor: null, groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), { instance_id: 'i1', items: [as(f, 'c', { state: 'done', state_ms: 20 })], next_cursor: null, groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.done.host), ['c']); assert.equal(f.done.label.textContent, 'Done (1)');
   // The person closes the line; then a message reopens c, the last done topic.
@@ -499,7 +499,7 @@ test('a focused row keeps its focus while rows move around it, and leaves its li
   assert.deepEqual(shown(f.host), ['z', 'b', 'a', 'c']);
   assert.equal(document.activeElement, b, 'the focused row was not taken out to move it');
   // b is said done elsewhere: it stays where it is, focused, until focus moves on.
-  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'b', 'a', 'c']); assert.deepEqual(shown(f.done.host), []);
   assert.equal(document.activeElement, b);
@@ -507,7 +507,7 @@ test('a focused row keeps its focus while rows move around it, and leaves its li
   assert.deepEqual(shown(f.host), ['z', 'a', 'c']); assert.deepEqual(shown(f.done.host), ['b']);
   assert.equal(document.activeElement, a);
   // A topic that leaves every list while focused stays until focus leaves the lists.
-  f.queue.push(listed(f, ['c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a', 'c']); assert.equal(document.activeElement, a);
   document.activeElement = null; f.area.handlers.focusout?.({ relatedTarget: null });
@@ -523,7 +523,7 @@ test('focus going from one row to another moves nothing until it lands, then the
   const empty = { instance_id: 'i1', items: [], next_cursor: null, groups: { done: 0, archived: 0 } };
   f.queue.push(listed(f, ['a', 'b', 'c'], { done: 0, archived: 0 }), empty); await f.rail.load();
   const b = f.host.children.find(x => x.dataset.topicId === 'b'); b.focus();
-  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done' })], groups: { done: 1, archived: 0 } });
+  f.queue.push(listed(f, ['a', 'c'], { done: 1, archived: 0 }), { ...empty, items: [as(f, 'b', { state: 'done', state_ms: 30 })], groups: { done: 1, archived: 0 } });
   await f.rail.load();
   assert.deepEqual(shown(f.host), ['z', 'a', 'b', 'c'], 'b stays while it has the focus');
   // Tab to c: b loses the focus first, toward c, while nothing has it.
@@ -537,7 +537,7 @@ test('focus going from one row to another moves nothing until it lands, then the
 });
 
 test('opening a line under the pointer shows its rows at once, whether it was read before or opens while another read runs', async t => {
-  const f = fixture(t, { folds: true }), done = (...ids) => ({ instance_id: 'i1', items: ids.map(id => as(f, id, { state: 'done' })), next_cursor: null, groups: { done: ids.length, archived: 0 } });
+  const f = fixture(t, { folds: true }), done = (...ids) => ({ instance_id: 'i1', items: ids.map((id, i) => as(f, id, { state: 'done', state_ms: ids.length - i })), next_cursor: null, groups: { done: ids.length, archived: 0 } });
   f.done.details.open = true;
   f.queue.push(listed(f, ['a'], { done: 1, archived: 0 }), done('c')); await f.rail.load();
   assert.deepEqual(shown(f.done.host), ['c']);
@@ -759,4 +759,210 @@ test('918 the root starts with the reader’s old list folds and keeps subsequen
   assert.equal(rail.kept().done, false);
   rail.outline = false;
   assert.equal(rail.kept().done, true);
+});
+
+test('1336 one creation slot survives early and delayed lists, a rename, then a confirmed move', t => {
+  const { rail, host, item } = fixture(t);
+  const ids = () => host.children.map(el => el.dataset.topicId);
+  const entry = { confirmed: false, title: 'New' };
+  rail.creating.set('b', entry);
+  rail.pages.loaded.set('a', item('a'));
+  rail.pages.loaded.set('b', { ...item('b'), title: 'New' });
+  rail.paint(true);
+  assert.deepEqual(ids(), ['z', 'a'], 'a commit arriving before publish cannot duplicate the field');
+  entry.confirmed = true;
+  rail.paint(true);
+  assert.deepEqual(ids(), ['b', 'z', 'a']);
+  const link = host.children[0];
+  assert.equal(entry.needsPlacement, true);
+  rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  rail.pointed = true;
+  rail.updateCurrent(item('a'));
+  assert.equal(link.textContent, 'Edited', 'a held list cannot paint a pre-rename title');
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
+  rail.updateCurrent(null);
+  rail.pages.current = null;
+  rail.paint(true);
+  assert.equal(host.children[0], link);
+  assert.equal(link.textContent, 'Edited');
+  rail.pages.loaded.delete('b');
+  rail.paint(true);
+  assert.equal(host.children[0], link);
+  assert.equal(link.textContent, 'Edited');
+  assert.equal(rail.pages.loaded.has('b'), false);
+  rail.pointed = true;
+  rail.updateCurrent({ ...item('b'), title: 'Edited' });
+  assert.equal(link.attributes['aria-current'], 'page');
+  rail.updateCurrent(item('a'));
+  assert.equal(link.attributes['aria-current'], undefined);
+  assert.equal(rail.title('b'), 'Edited');
+  rail.pointed = false;
+  rail.removePlacements(['b']);
+  assert.deepEqual(ids(), ['a']);
+  assert.equal(rail.creating.size, 0);
+});
+
+for (const confirmed of [true, false]) {
+  test(`1714 a previous topic stays out of its old rail after ${confirmed ? 'a confirmed move' : 'an exhaustive refresh'}`, async t => {
+    const { rail, host, item, page, queue } = fixture(t);
+    rail.pages.accept(page(['a'], 'a'));
+    rail.updateCurrent(item('b'));
+    const previous = rail.links.get('b');
+    rail.visitPrevious = rail.rowItems.get(previous);
+    rail.updateCurrent(item('a'));
+
+    queue.push(page(['a'], 'a'));
+    await rail.load(false, true);
+    assert.deepEqual(shown(host), ['a', 'b'], 'a partial read cannot disprove membership');
+    assert.equal(rail.links.get('b'), previous);
+
+    if (confirmed) {
+      previous.focus();
+      rail.removePlacements(['b']);
+      assert.deepEqual(shown(host), ['a'], 'an acknowledged move releases even a focused retained row');
+      queue.push(page(['a'], 'a'));
+    } else {
+      queue.push(page(['a']));
+    }
+    await rail.load(false, true);
+    assert.deepEqual(shown(host), ['a']);
+    assert.equal(rail.visitPrevious, null);
+  });
+}
+
+test('1336 a local close retires a new link before an outstanding list refresh', t => {
+  const { rail, host } = fixture(t);
+  const owner = { instanceId: 'i1', actor: 'tony', authority: {} };
+  rail.closeProjection.configure(owner);
+  rail.creating.set('new', { confirmed: true, title: 'Fresh' });
+  rail.paint(true);
+  assert.equal(host.children[0].dataset.topicId, 'new');
+  rail.closeProjection.set({ ...owner, workspaceId: 'w1', topic: { id: 'new' }, phase: 'sending', id: 'closing' });
+  assert.equal(rail.creating.size, 0);
+  assert.deepEqual(host.children.map(el => el.dataset.topicId), ['z']);
+});
+
+test('1336 Retry after a failed post-publish read retires a moved topic instead of pinning it', async t => {
+  const { OutlineRail } = await import('../web/outline-rail.mjs');
+  const { host, more, retry, message, area, page } = fixture(t);
+  const outcome = { id: 'w1', fold: { soon() {} }, folders: { project: () => false, selectTopicHome() {}, atLevel: () => [] } };
+  let failed = true;
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    outcomes: new Map([[outcome.id, outcome]]), bootstrap: { actor: 'tony' }, handles: {}, run: 1,
+    paintConversation() {}, scheduleSnapshot() {}, tree: { soon() {} },
+    read: async () => {
+      if (failed) throw Error('Temporarily unavailable');
+      return { ...page([]), folders: [], conversation_topic: null };
+    },
+  });
+  const pages = new TopicPages('i1', outcome.id, null, 'active', true);
+  const rail = outcome.rail = outline.makeRail(outcome, { pages, host, more, retry, message }, area);
+  rail.creating.set('new', { confirmed: true, title: 'Fresh' });
+  rail.paint(true);
+  outline.refreshAfterCreation(outcome.id, 'new');
+  await new Promise(setImmediate);
+  assert.equal(retry.hidden, false);
+  assert.equal(rail.creating.size, 1);
+  failed = false;
+  await retry.onclick();
+  await new Promise(setImmediate);
+  assert.equal(rail.creating.size, 0);
+  assert.equal(host.children.length, 0);
+  assert.equal(outline.createdLists.size, 0);
+});
+
+for (const action of ['Undo', 'move back']) for (const read of ['waiting', 'already painted']) {
+  test(`1484 a rapid move and ${action} restores the source under the pointer with its previous read ${read}`, async t => {
+    const { OutlineRail } = await import('../web/outline-rail.mjs');
+    const { rail, host, queue, page, calls } = fixture(t);
+    rail.pages.folderId = 'inspection';
+    rail.pages.current = rail.selected = null;
+    const original = page(['a', 'b']);
+    const source = { rail, folder: { id: 'inspection' }, body: { hidden: false }, box: { closest: () => null } };
+    const outcome = { id: 'w1', folders: { rows: new Map([['inspection', source]]) } };
+    const outline = Object.assign(Object.create(OutlineRail.prototype), {
+      refreshFolders() {}, isOpen: () => true,
+    });
+    const before = { home: 'inspection', alias: false }, after = { home: 'repairs', alias: false };
+    const move = { workspace_id: 'w1', dest: 'repairs', changes: [{ topic_id: 'a', before, after }] };
+    const back = { ...move, changes: [{ topic_id: 'a', before: after, after: before }] };
+    if (action === 'Undo') back.undo_of = 'move';
+    else back.dest = 'inspection';
+    queue.push(original);
+    await rail.load();
+    rail.pointed = true;
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await outline.reloadTopicPlacements(outcome, move);
+      assert.deepEqual(shown(host), ['b']);
+      const old = Promise.withResolvers();
+      queue.push(() => old.promise);
+      const pending = rail.load(false, true, 'folder-sync');
+      if (read === 'already painted') {
+        old.resolve(page(['b']));
+        await pending;
+      }
+      queue.push(original);
+      const refresh = outline.reloadTopicPlacements(outcome, back);
+      if (read === 'waiting') {
+        assert.deepEqual(shown(host), ['a', 'b']);
+        old.resolve(page(['b']));
+      }
+      await Promise.all([pending, refresh]);
+      assert.deepEqual(shown(host), ['a', 'b']);
+      assert.equal(calls.at(-1).folder_id, 'inspection');
+      assert.equal(rail.pointed, true);
+    }
+  });
+}
+
+for (const action of ['Undo', 're-alias']) {
+  test(`1484 ${action} retires a hidden alias read without opening the folder or changing other placements`, async t => {
+    const { OutlineRail } = await import('../web/outline-rail.mjs');
+    const { rail, host, queue, page, calls } = fixture(t);
+    rail.pages.folderId = 'alias';
+    rail.pages.current = rail.selected = null;
+    queue.push(page(['a', 'b', 'c']));
+    await rail.load();
+    rail.removePlacements(['a', 'b']);
+    const folder = { rail, body: { hidden: true } };
+    const outcome = { id: 'w1', folders: { rows: new Map([['alias', folder]]) } };
+    const outline = Object.assign(Object.create(OutlineRail.prototype), { refreshFolders() {} });
+    const change = { topic_id: 'a', before: { home: 'other', alias: false }, after: { home: 'other', alias: true } };
+    const receipt = { workspace_id: 'w1', dest: 'alias', changes: [change] };
+    if (action === 'Undo') receipt.undo_of = 'remove-alias';
+    await outline.reloadTopicPlacements(outcome, { ...receipt, workspace_id: 'elsewhere' });
+    assert.deepEqual(shown(host), ['c']);
+    const old = Promise.withResolvers();
+    queue.push(() => old.promise);
+    const pending = rail.load(false, false, 'folder-sync');
+    await outline.reloadTopicPlacements(outcome, receipt);
+    old.resolve(page(['c']));
+    await pending;
+    assert.deepEqual(shown(host), ['a', 'c']);
+    assert.equal(calls.length, 2);
+    assert.equal(folder.body.hidden, true);
+  });
+}
+
+for (const level of [false, true]) test(`Done ignores saved ${level ? 'level' : 'flat'} ranks until reopen`, async t => {
+  const f = fixture(t, { folds: true });
+  const ids = ['a', 'z', 'b'];
+  const order = level ? { revision: 1, entries: ids.map(id => ({ kind: 'topic', id })) } : { revision: 1, ids };
+  const groups = { done: 2, archived: 0 };
+  const finished = (id, state_ms) => as(f, id, { state: 'done', state_ms });
+  f.done.details.open = true;
+  f.rail.updateCurrent(as(f, 'z', { state: 'active' }));
+  f.queue.push(listed(f, ['z'], groups, { order }),
+    { ...listed(f, [], groups, { order }), items: [finished('b', 20), finished('a', 10)] });
+  assert.equal(await f.rail.load(), true);
+  assert.deepEqual(shown(f.done.host), ['b', 'a']);
+  f.rail.updateCurrent(finished('z', 30));
+  assert.deepEqual(shown(f.done.host), ['z', 'b', 'a']);
+  f.rail.updateCurrent(as(f, 'z', { state: 'active', state_ms: 40 }));
+  assert.deepEqual(shown(f.done.host), ['b', 'a']);
+  f.queue.push(listed(f, ['a', 'b', 'z'], { done: 0, archived: 0 }, { order }),
+    listed(f, [], { done: 0, archived: 0 }, { order }));
+  assert.equal(await f.rail.load(), true);
+  assert.deepEqual(shown(f.host), ids);
 });

@@ -21,9 +21,8 @@ class WikiCreateRequestCase(ReaderCase):
         self.participation("agent-b", True)
         self.rejected(self.create(self.say(to=("agent-a",))), "WIKI_NOT_ASKED")
         self.rejected(self.create(self.say(actor="agent-a")), "WIKI_NOT_ASKED")
-        joined = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
-        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
-                                    {"workspace_id": "w1"}, {"workspace_revision": joined}))
+        # A person in the topic alone can write here without managing it.
+        self.participation("other-reader", True)
         self.rejected(self.create(self.say(actor="other-reader")), "WIKI_NOT_ASKED")
         whisper = self.committed(self.command("message.post", {
             "body": "Please make a Wiki in this topic.", "addressees": ["agent-b"], "whisper": True,
@@ -35,10 +34,28 @@ class WikiCreateRequestCase(ReaderCase):
         result = self.committed(self.create(self.say()))
         self.assertTrue(result["wiki_id"])
 
+    def test_only_a_person_can_enable_approval_on_either_create_path(self):
+        request = self.say()
+        for actor, asked_in, settings in (("agent-a", None, {}), ("agent-b", request, {"approve_first": False})):
+            with self.subTest(actor=actor):
+                refused = self.create(asked_in, actor=actor, approve_first=True)
+                self.rejected(refused, "FORBIDDEN")
+                for words in ("Only a person", "Wiki settings", "know add", "page new", "fact place", "task add"):
+                    self.assertIn(words, refused["error"]["message"])
+                # A refusal must leave the same request and name available.
+                wiki = self.committed(self.create(asked_in, actor=actor, **settings))["wiki_id"]
+                saved = self.store.view(actor, "knowledge_wiki", {"wiki_id": wiki})
+                self.assertFalse(saved["wiki"]["approve_first"])
+                self.committed(self.command("knowledge.wiki_page_create", {
+                    "name": actor, "kind": "Bicycle", "allow_duplicate": False,
+                    "instructions": "", "attachments": [], "photo_ref": None,
+                }, {"wiki_id": wiki}, actor=actor))
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_wikis"), [(2,)])
+
     def test_one_name_per_request_across_agents_and_retries(self):
         request = self.say(to=("agent-a", "agent-b"))
-        result = self.committed(self.create(request, op="create-bicycles", approve_first=True))
-        replay = self.committed(self.create(request, op="create-bicycles", approve_first=True))
+        result = self.committed(self.create(request, op="create-bicycles"))
+        replay = self.committed(self.create(request, op="create-bicycles"))
         self.assertEqual(result, replay)
         wiki = result["wiki_id"]
         duplicate = self.create(request, actor="agent-a", name=" bicycles ")
@@ -50,7 +67,7 @@ class WikiCreateRequestCase(ReaderCase):
         self.assertEqual({row[0] for row in source}, {wiki, boats})
         saved = self.store.view("owner", "knowledge_wiki", {"wiki_id": wiki})
         self.assertEqual(saved["wiki"]["keeper_id"], "agent-b")
-        self.assertTrue(saved["wiki"]["approve_first"])
+        self.assertFalse(saved["wiki"]["approve_first"])
         version = saved["topic_revision"]
         self.rejected(self.command("wiki.update", {"name": "Rename"}, {"wiki_id": wiki},
                                    {"topic_revision": version}, actor="agent-b"), "FORBIDDEN")
@@ -115,10 +132,11 @@ class WikiCreateRequestCase(ReaderCase):
         self.rejected(self.command("wiki.tell_keeper", {"finish_setup": True}, target), "REVISION_CONFLICT")
 
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
-        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+        # Human outcome members manage the topic. Use an ordinary agent member as the bystander.
+        self.committed(self.command("workspace.member_set", {"actor_id": "outsider", "present": True},
                                     {"workspace_id": "w1"}, {"workspace_revision": version}))
         bystander = self.committed(self.command("knowledge.wiki_questions", {"questions": ["What is a touring bike?"]},
-                                                target, actor="other-reader", op="bystander-question"))
+                                                target, actor="outsider", op="bystander-question"))
         self.assertNotIn("keeper_tell", bystander)
         self.assertIsNone(self.store.view("agent-a", "knowledge_wiki", target)["wiki"]["keeper_tell"])
 
@@ -140,7 +158,7 @@ class WikiCreateRequestCase(ReaderCase):
             "WHERE m.id IN (?,?) ORDER BY m.seq", (setup, start["message_id"]),
         ), [
             ("The wiki **Bicycles** is being set up. Its starting questions are still being prepared.", "agent-a"),
-            ("Please start on the wiki **Bicycles**. Its questions are on its Home page.", "agent-a"),
+            ("Please work on **Bicycles**: answer each open question on its Home page in plain English, then record the run.", "agent-a"),
         ])
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE intent='tell'"), [(2,)])
 

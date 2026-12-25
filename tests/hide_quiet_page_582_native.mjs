@@ -87,7 +87,7 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-look'), look === 'bookends' ? null : look);
       await page.locator(`#messages [data-stack="${shown}"]`).waitFor();
       assert.equal(await page.locator(`#messages [data-stack="${kept}"]`).count(), 0);
-      const end = page.getByRole('button', { name: '1 closed · in the Dock →', exact: true });
+      const end = page.getByRole('button', { name: '1 closed · in Dossiers →', exact: true });
       await end.waitFor();
       assert.equal(await end.evaluate(button => button.closest('nav').nextElementSibling?.id), 'new-message-sheet');
       if (dockMatrix) {
@@ -95,10 +95,10 @@ try {
         await page.screenshot({ path: join(output, `feed-${cell}.png`) });
       }
       const count = page.locator('#open-dossiers-count');
-      assert.match(await count.getAttribute('aria-label'), /^Dock, \d+ dossiers$/);
+      assert.match(await count.getAttribute('aria-label'), /^Dossiers, \d+ dossiers$/);
       assert.equal(await count.getAttribute('title'), null);
       const assertDockHeading = async heading => {
-        assert.equal(await heading.textContent(), 'Dock');
+        assert.equal(await heading.textContent(), 'Dossiers');
         const folder = heading.locator(':scope > svg[data-glyph=dossier]');
         assert.equal(await folder.evaluate(icon => icon.parentElement.firstElementChild === icon), true);
         assert.equal(await folder.getAttribute('aria-hidden'), 'true');
@@ -109,10 +109,10 @@ try {
       const initialReads = [...reads];
       if (phone) {
         await end.tap();
-        const popup = page.getByRole('dialog', { name: 'Dock', exact: true });
+        const popup = page.getByRole('dialog', { name: 'Dossiers', exact: true });
         await popup.waitFor();
         assert.equal(await popup.evaluate(dialog => dialog.matches(':modal')), true);
-        await assertDockHeading(popup.getByRole('heading', { name: 'Dock', exact: true }));
+        await assertDockHeading(popup.getByRole('heading', { name: 'Dossiers', exact: true }));
         await popup.locator(`[data-open-dossier="${kept}"][data-kept]`).waitFor();
         await page.screenshot({ path: join(output, `end-${cell}.png`) });
         await page.keyboard.press('Escape');
@@ -130,9 +130,9 @@ try {
         if (phone) await page.locator('#things-open').tap();
         const rail = page.locator('#things details[data-key=dossiers]');
         await assertDockHeading(rail.locator(':scope > summary .things-section-name'));
-        const fold = rail.getByRole('button', { name: 'Fold Dock', exact: true });
+        const fold = rail.getByRole('button', { name: 'Fold Dossiers', exact: true });
         if (phone) await fold.tap(); else await fold.click();
-        const expand = rail.getByRole('button', { name: 'Open Dock', exact: true });
+        const expand = rail.getByRole('button', { name: 'Open Dossiers', exact: true });
         if (phone) await expand.tap(); else await expand.click();
         await fold.waitFor();
         await rail.locator(`[data-open-dossier="${kept}"][data-kept]`).waitFor();

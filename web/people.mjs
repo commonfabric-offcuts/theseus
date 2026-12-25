@@ -203,6 +203,30 @@ function placeChips(host, chips) {
   chips.forEach((chip, index) => { if (host.children[index] !== chip) host.insertBefore(chip, host.children[index] ?? null); });
 }
 
+// Only the label can be clipped. Keep the color dot, OUTSIDE mark and
+// remove/add controls outside it, and keep the same nodes across repaints.
+function recipientChip(choice) {
+  const chip = choice ? element('button', { type: 'button', className: 'choice-chip' })
+    : element('span', { className: 'chip' });
+  if (!choice) {
+    chip.setAttribute('role', 'group');
+    chip.actorNode = element('span', { className: 'recipient-actor' });
+    chip.append(chip.actorNode);
+  }
+  chip.nameNode = element('span', { className: 'recipient-name' });
+  (chip.actorNode ?? chip).append(chip.nameNode);
+  return chip;
+}
+
+function paintRecipient(chip, id, label, outside, ended) {
+  const actor = chip.actorNode ?? chip;
+  paintActorChoice(actor, id, label, chip.nameNode);
+  appendOutside(actor, outside);
+  markSeatEnded(actor, ended);
+  chip.title = label;
+  chip.setAttribute('aria-label', outsideName(label, outside));
+}
+
 // Who a message is to. The topic's people are names tapped once: aria-pressed
 // says who it is to, and a second tap takes them off. Anyone else it names
 // (typed in the small field beside them) follows with a × to take them off.
@@ -227,10 +251,8 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   };
   const offered = people.filter((id, index) => people.indexOf(id) === index);
   const chips = offered.map(id => {
-    const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
-    paintActorChoice(chip, id, nameOf(id));
-    appendOutside(chip, outsidePerson(id));
-    markSeatEnded(chip, seatEnded(id));
+    const chip = kept(id, 'choice', () => recipientChip(true));
+    paintRecipient(chip, id, nameOf(id), outsidePerson(id), seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
     return chip;
@@ -240,9 +262,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
     const answer = reach?.(name, topicId); answers.set(name, answer);
     const key = JSON.stringify(['named', answer ? [answer.reachable === true, answer.disabled === true, answer.visiting === true, Boolean(answer.add), answer.scope ?? null] : null]);
     const chip = kept(name, key, () => {
-      const fresh = element('span', { className: 'chip' });
-      fresh.nameNode = element('span', { textContent: nameOf(name) });
-      fresh.append(fresh.nameNode);
+      const fresh = recipientChip(false);
       if (remove) {
         fresh.out = element('button', { type: 'button', textContent: '×' });
         fresh.append(fresh.out);
@@ -250,10 +270,9 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
       markReach(fresh, name, reach, answer, nameOf);
       return fresh;
     });
-    paintActorChoice(chip.nameNode, name, nameOf(name));
-    appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name));
-    chip.out?.setAttribute('aria-label', `Remove ${nameOf(name)}`);
+    const label = nameOf(name);
+    paintRecipient(chip, name, label, outsidePerson(name), seatEnded(name));
+    chip.out?.setAttribute('aria-label', `Remove ${label}`);
     if (chip.out) chip.out.onclick = () => remove(name);
     chips.push(chip);
   }
@@ -277,15 +296,14 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded,
     const answer = answers.get(name), away = Boolean(answer && !answer.reachable);
     let chip = was.get(name);
     if (chip?.away !== away) {
-      chip = element('span', { className: away ? 'chip unreachable' : 'chip' });
-      chip.nameNode = element('span', { textContent: nameOf(name) });
+      chip = recipientChip(false);
+      if (away) chip.classList.add('unreachable');
       const out = element('button', { type: 'button', textContent: '×' });
-      chip.append(chip.nameNode, out); Object.assign(chip, { out, away }); chip.dataset.name = name;
+      chip.append(out); Object.assign(chip, { out, away }); chip.dataset.name = name;
     }
-    paintActorChoice(chip.nameNode, name, nameOf(name));
-    appendOutside(chip.nameNode, outsidePerson(name));
-    markSeatEnded(chip.nameNode, seatEnded(name));
-    chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
+    const label = nameOf(name);
+    paintRecipient(chip, name, label, outsidePerson(name), seatEnded(name));
+    chip.out.setAttribute('aria-label', `Remove ${label}`);
     chip.out.onclick = () => remove(name);
     return chip;
   });
@@ -444,7 +462,7 @@ export class PeoplePanel {
     if (open) {
       this.opened();
       this.paintChoices();
-      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.mayAdd ? this.input : this.beforeChoice ?? this.input;
+      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.input;
       target.focus();
     }
     else if (restoreFocus) this.opener.focus();
@@ -519,7 +537,6 @@ export class PeoplePanel {
         : typed ? 'No one by that name yet. Return adds it as typed.' : 'Everyone is already here.';
       chips.push(this.none);
     }
-    if (this.beforeChoice) chips.push(this.beforeChoice);
     for (const choice of this.extraChoices ?? []) chips.push(choice);
     if (this.extraChoice) chips.push(this.extraChoice);
     placeChips(this.choices, chips);
@@ -538,7 +555,7 @@ export class PeoplePanel {
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (this.placement?.active) {
       if (!this.mayAdd && !this.row.hidden) this.toggle(false, false);
-    } else if (this.mayAdd || this.beforeChoice && !this.beforeChoice.hidden) {
+    } else if (this.mayAdd) {
       if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
     }
     else { this.opener.remove(); this.toggle(false, false); }
@@ -648,7 +665,11 @@ export class PeoplePanel {
     const people = new Map(this.people.map(person => [person.actor_id, person]));
     for (const [id, change] of this.topicChanges) {
       if (!change.present) people.delete(id);
-      else if (!people.has(id)) people.set(id, change.person);
+      else {
+        const person = people.get(id) ?? change.person;
+        // The membership receipt does not confirm an outside agent can receive.
+        people.set(id, person.outside === true ? { ...person, receiving: false } : person);
+      }
     }
     return [...people.values()];
   }
@@ -695,7 +716,9 @@ export class PeoplePanel {
   paintTopicUndo(undo) {
     this.clearTopicUndo();
     const remaining = undo.deadline - Date.now();
-    if (remaining <= 0) return;
+    const doc = this.host.ownerDocument;
+    const sheet = doc.getElementById?.('new-message-sheet');
+    if (remaining <= 0 || sheet?.open) return;
     const { person, present, dialog } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
     const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
@@ -711,10 +734,19 @@ export class PeoplePanel {
     };
     const notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
-    undo.toast = mountToast(this.host.ownerDocument, notice, {
-      host: dialog?.isConnected && dialog.open ? dialog : this.host.ownerDocument.body,
+    // Pencil can open from several places. Retire just this notice before
+    // the first modal paint, leaving any Undo already requested in flight.
+    const opening = sheet && new doc.defaultView.MutationObserver(() => {
+      if (sheet.open && this.topicUndo === undo) this.clearTopicUndo();
+    });
+    opening?.observe(sheet, { attributes: true, attributeFilter: ['open'] });
+    undo.toast = mountToast(doc, notice, {
+      host: dialog?.isConnected && dialog.open ? dialog : doc.body,
       duration: remaining, undo: true,
-      expire: () => { if (this.topicUndo === undo) this.topicUndo = null; },
+      removed: () => {
+        opening?.disconnect();
+        if (this.topicUndo === undo) this.topicUndo = null;
+      },
     });
   }
 
@@ -765,98 +797,4 @@ export class PeoplePanel {
 export function listWords(names) {
   if (names.length < 2) return names.join('') || 'nobody';
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
-
-// Item899: choosing one member for an existing outcome role. The page owns
-// the command adapter and its refresh; this row owns only the pending pick
-// and presentation, using the same team names as PeoplePanel.
-export class CoordinatorChoice {
-  constructor({ panel, instanceId, send, binding, current = () => true, failed = () => {} }) {
-    Object.assign(this, { panel, instanceId, send, binding, current, failed });
-    this.workspace = null; this.members = []; this.available = false; this.busy = false; this.epoch = 0;
-    this.opener = element('button', { type: 'button', className: 'choice-chip coordinator-choice', hidden: true });
-    this.opener.setAttribute('aria-expanded', 'false');
-    this.opener.onclick = () => this.toggle();
-    this.list = element('div', { className: 'state-chips coordinator-choices', hidden: true });
-    this.list.setAttribute('role', 'group'); this.list.setAttribute('aria-label', 'Choose coordinator');
-    this.notice = element('p', { className: 'notice coordinator-notice', hidden: true }); this.notice.setAttribute('role', 'status');
-    panel.beforeChoice = this.opener; panel.row.append(this.list); panel.host.append(this.notice);
-    this.opener.onkeydown = event => {
-      if (event.isComposing) return;
-      if (event.key === 'ArrowDown') { event.preventDefault(); event.stopPropagation(); this.toggle(true); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); panel.toggle(false); }
-    };
-    this.list.onkeydown = event => {
-      if (event.isComposing) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.toggle(false); return; }
-      const buttons = [...this.list.children].filter(button => !button.disabled), index = buttons.indexOf(document.activeElement);
-      const next = event.key === 'ArrowDown' ? Math.min(index + 1, buttons.length - 1) : event.key === 'ArrowUp' ? Math.max(0, index - 1)
-        : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
-      if (next !== null) { event.preventDefault(); event.stopPropagation(); buttons[next]?.focus(); }
-    };
-  }
-  paint(workspace = this.workspace, members = this.members, available = this.available) {
-    const binding = this.binding();
-    if (workspace?.id !== this.workspace?.id || binding !== this.paintedBinding) { this.epoch++; this.pending = null; this.busy = false; this.toggle(false, false); this.say(''); }
-    this.paintedBinding = binding;
-    Object.assign(this, { workspace, members, available });
-    const person = members.find(person => person.actor_id === workspace.coordinator_id);
-    const coordinator = workspace.coordinator_id ? person ? this.panel.choiceName(person, members) : nameForId(workspace.coordinator_id) : 'Nobody';
-    // The words stay one phrase; data-name lets the panel set the name apart at the row's end (topic-dense.css).
-    this.opener.textContent = `Coordinator: ${coordinator}`; this.opener.dataset.name = coordinator;
-    this.opener.hidden = !available; this.opener.disabled = this.busy;
-    if (!available) this.toggle(false, false);
-    const old = new Map([...this.list.children].map(button => [button.dataset.coordinator, button]));
-    const choices = available ? [{ actor_id: '', name: 'Nobody' }, ...members] : [];
-    placeChips(this.list, choices.map(person => {
-      const id = person.actor_id;
-      let button = old.get(id);
-      if (!button) { button = element('button', { type: 'button', className: 'choice-chip' }); button.dataset.coordinator = id; button.onclick = () => this.choose(id || null); }
-      paintActorChoice(button, id, id ? this.panel.choiceName(person, members) : 'Nobody'); button.disabled = this.busy;
-      button.setAttribute('aria-pressed', String((workspace.coordinator_id ?? '') === id));
-      return button;
-    }));
-  }
-  toggle(open = this.list.hidden, focus = true) {
-    if (open && (!this.available || this.busy || !this.current())) return;
-    this.list.hidden = !open; this.opener.setAttribute('aria-expanded', String(open));
-    if (focus) (open ? this.list.firstElementChild : this.opener)?.focus();
-  }
-  say(words) { this.notice.textContent = words; this.notice.hidden = !words; }
-  async choose(id) {
-    if (this.busy || !this.available || !this.current() || id !== null && !this.members.some(person => person.actor_id === id)) return;
-    const binding = this.binding(), epoch = this.epoch, workspace = this.workspace;
-    const current = () => this.current() && epoch === this.epoch && binding === this.binding() && workspace.id === this.workspace?.id;
-    if (!this.pending || this.pending.id !== id || this.pending.binding !== binding) this.pending = { id, binding, workspace: { id: workspace.id, version: workspace.version }, operation: crypto.randomUUID() };
-    // Disabling the focused choice can move focus to the body before we settle.
-    const request = this.pending, heldFocus = this.list.contains(document.activeElement);
-    this.busy = true; this.say('Changing coordinator…'); this.paint();
-    let words = '', committed = false;
-    try {
-      const receipt = await this.send(request.workspace, id, request.operation);
-      if (!current()) return;
-      const exact = receipt?.instance_id === this.instanceId && receipt.operation_id === request.operation && receipt.kind === 'workspace.coordinator_set';
-      committed = exact && receipt.recorded === true && receipt.status === 'committed' &&
-        receipt.result?.workspace_id === request.workspace.id && receipt.result.coordinator_id === id && Number.isSafeInteger(receipt.result.version);
-      if (committed || exact && receipt.recorded === true && receipt.status === 'rejected') this.pending = null;
-      if (!committed) words = exact && receipt.recorded === true && receipt.status === 'rejected' && receipt.error?.code === 'REVISION_CONFLICT'
-        ? 'Someone else changed this at the same moment. Try again.'
-        : exact && receipt?.error?.message || 'The coordinator change was not confirmed. Choose again to retry.';
-    } catch (error) { if (!current()) return; words = `The coordinator change was not confirmed: ${error.message}`; }
-    finally {
-      if (current()) {
-        try { await this.refresh(); }
-        catch (error) { words += `${words ? ' ' : ''}The current coordinator could not be read: ${error.message}`; }
-        if (current()) {
-          this.busy = false; this.paint(); this.say(words);
-          if (words) this.failed(words);
-          const returnFocus = this.available && !this.panel.row.hidden &&
-            (this.list.contains(document.activeElement) || heldFocus && document.activeElement === document.body);
-          if (committed && !words) this.toggle(false, returnFocus);
-          else if (returnFocus) (this.list.hidden ? this.opener :
-            [...this.list.children].find(button => !button.disabled) ?? this.opener).focus();
-        }
-      }
-    }
-  }
 }

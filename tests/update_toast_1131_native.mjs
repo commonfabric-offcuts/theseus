@@ -7,10 +7,9 @@ import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { fixtureControl } from './fixture_control.mjs';
-import { RELEASES_TOPIC } from '../web/release-toasts.mjs';
 
 const [output, engine, widthText = '1280', look = 'black', only] = process.argv.slice(2);
-const width = Number(widthText), phone = width < 760;
+const width = Number(widthText), phone = width <= 760;
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const temp = await mkdtemp(join(tmpdir(), 'theseus-update-toast-'));
 const alternate = join(temp, 'web');
@@ -35,6 +34,15 @@ try {
     const record = (event, detail) => report.recovery.push({ event, detail, at: Date.now() });
     evidence.cases.push(report);
     const page = await context.newPage();
+    // Keep the real script policy during recovery. A retried waitForFunction
+    // can evaluate a string in the page and be refused by that policy.
+    const waitForPage = async (predicate, value, timeout = 30000) => {
+      const deadline = performance.now() + timeout;
+      while (!await page.evaluate(predicate, value)) {
+        assert.ok(performance.now() < deadline, 'timed out waiting for ' + predicate);
+        await wait(50);
+      }
+    };
     let opening = true, down = false;
     page.on('request', request => {
       const path = new URL(request.url()).pathname;
@@ -105,7 +113,7 @@ try {
       assert.equal(live, true);
       const reading = page.locator('#outline .ol-row').first();
       const health = page.locator('#health-link');
-      await page.waitForFunction(() => document.querySelector('#health-link').textContent === 'Health');
+      await waitForPage(() => document.querySelector('#health-link').textContent === 'Health');
       await page.waitForLoadState('networkidle');
       const oldHealth = await health.getAttribute('class');
       const oldRail = await reading.evaluate(row => row.getBoundingClientRect().top);
@@ -202,7 +210,7 @@ try {
         await page.clock.resume();
       }
       if (mode !== 'unannounced') {
-        await page.waitForFunction(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, { timeout: 35000 });
+        await waitForPage(token => document.querySelector('meta[name=aim-next-session]').content !== token, token, 35000);
       }
       await page.locator('html:not([data-reconnecting])').waitFor({ state: 'attached' });
       if (real) {
@@ -225,22 +233,21 @@ try {
         assert.equal(await sent(words).count(), 1);
       } else assert.equal(await writing.inputValue(), words);
       if (seconds === 70) {
-        assert.equal((await notice.locator('.connection-copy').innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
+        const copy = notice.locator('.connection-copy');
+        assert.ok(await copy.isVisible());
+        assert.equal((await copy.innerText()).trim(), phone ? 'Updated.' : 'Theseus is updated.');
         assert.equal(await page.locator('#updates-status').isVisible(), false, 'the update message is the only one');
-        const changedLink = notice.getByRole('link', { name: 'What changed' });
-        assert.ok(await changedLink.isVisible());
-        const changed = new URL(await changedLink.getAttribute('href'), origin);
-        assert.equal(changed.searchParams.get('topic'), RELEASES_TOPIC);
-        assert.equal(changed.searchParams.has('message'), false, 'this fixture has no verified release receipt for the new build');
+        assert.equal(await notice.locator('a').count(), 0);
+        assert.ok(await notice.getByRole('button', { name: 'Dismiss update notice' }).isVisible());
         const reload = notice.getByRole('button', { name: 'Reload', exact: true });
         assert.ok(await reload.isVisible());
         await page.screenshot({ path: join(output, name + '-updated.png') });
         await press(reload);
         await page.locator('body[data-ready=true]').waitFor();
-        await page.waitForFunction(() => !globalThis.keptDocument);
+        await waitForPage(() => !globalThis.keptDocument);
         assert.notEqual(await page.locator('script[type=module][src]').first().getAttribute('src'), oldBuild);
         const review = page.locator('#inline-review-versions');
-        await page.waitForFunction(words =>
+        await waitForPage(words =>
           document.querySelector('#inline-writing-body').value === words ||
           !document.querySelector('#inline-review-versions').hidden, words);
         if (await writing.inputValue() !== words) {
@@ -253,7 +260,7 @@ try {
           await press(restore);
           report.restoredFromDevice = true;
         }
-        await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, words);
+        await waitForPage(words => document.querySelector('#inline-writing-body').value === words, words);
       } else await notice.waitFor({ state: 'detached' });
       report.passed = true;
       console.log(engine, width, look, name, 'passes');

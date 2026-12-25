@@ -60,8 +60,9 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
         messages = [row[0] for row in self.sql("SELECT id FROM messages ORDER BY seq")]
         topics = ["t1", "t2", self.conversation, "tTight"]
         deliveries = [row[0] for row in self.sql("SELECT id FROM deliveries WHERE recipient_id=? ORDER BY seq", (actor,))]
-        calls = [("workspace_links", {"workspace_id": "w1"}), ("assessment", {"assessment_id": "a-none"}), ("changes", {}), ("workspace", {"workspace_id": "w1"}), ("workspaces", {}),
+        calls = [("people", {}), ("workspace_links", {"workspace_id": "w1"}), ("assessment", {"assessment_id": "a-none"}), ("changes", {}), ("workspace", {"workspace_id": "w1"}), ("workspaces", {}),
                  ("outcome_light", {"workspace_id": "w1"}), ("workspace_topics", {"workspace_id": "w1"}), ("topic_images", {"topic_id": "t1"}),
+                 ("topic_pulse", {"topic_id": "t1"}), ("outcome_pulse", {"workspace_id": "w1"}),
                  ("memory_items", {"owner_scope": {"kind": "topic", "id": "t1"}}), ("memory_current", {"item_id": "memory-none"}),
                  ("media", {"media_id": "media-none"}), ("editor_state", {"topic_id": "t1"}), ("submission", {"submission_id": "s-none"}),
                  ("submissions", {"topic_id": "t1"}), ("deliveries", {}), ("deliveries", {"limit": 1}), ("opening", {"opening_id": "o-none"}),
@@ -71,9 +72,12 @@ class SweepCase(test_message_exposure.HeldOutcomeCase):
                  ("outcome_checks", {"workspace_id": "w1"}), ("check_readings", {"workspace_id": "w1"}), ("outcome_live", {"workspace_id": "w1"}),
                  ("stars", {}), ("tools", {"workspace_id": "w1"}), ("tool", {"tool_id": "act-ledger"})]
         calls += [("pipeline", {"workspace_id": "w1", "section": section}) for section in ("now", "next", "later", "candidates")]
+        calls.append(("coming_up", {"scope": "reader", "limit": 50}))
         calls.append(("hosted_seat_refresh", {"workspace_id": "w1", "actor_ids": ["agent-a"]}))
+        calls.append(("id_links", {"ids": messages[:LIMITS["id_links"]]}))
         calls += [("pipeline_item", {"workspace_id": "w1", "number": number}) for number in (1, 2, 3)]
         for topic in topics:
+            calls.append(("cover_review", {"topic_id": topic}))
             calls += [("topic", {"topic_id": topic}), ("topic_messages", {"topic_id": topic}), ("topic_messages", {"topic_id": topic, "direction": "before"}),
                       ("topic_messages", {"topic_id": topic, "audience": "reader"}), ("marks", {"topic_id": topic}), ("topic_unread", {"topic_id": topic}),
                       ("message_acts", {"topic_id": topic}), ("assessments", {"topic_id": topic}), ("topic_tools", {"topic_id": topic})]

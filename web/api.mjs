@@ -49,7 +49,15 @@ export const contact = { answered: 0, live: false };
 const listeners = new Set();
 export const heard = listener => { listeners.add(listener); return () => listeners.delete(listener); };
 const learned = () => { for (const listener of [...listeners]) listener(); };
-export function answered() { contact.answered = tick(); learned(); }
+// A JSON read error proves contact but cannot clear a failed refresh.
+// A successful read or the feed reconnecting can, even before its handler runs.
+let refreshed = 0;
+export const refreshedAfter = at => refreshed > at;
+export function answered(recovered = true) {
+  contact.answered = tick();
+  if (recovered) refreshed = contact.answered;
+  learned();
+}
 function liveIs(up) {
   contact.live = up;
   if (up) answered(); else learned();
@@ -67,7 +75,7 @@ export function follow(live) {
     // down that opening it again says first does not.
     if (event.kind === 'commit' || event.kind === 'refused' || event.state === 'down') doubted = false;
     if (event.kind === 'state') liveIs(event.state === 'live');
-    else if (event.kind === 'commit') answered();
+    else if (event.kind === 'commit') answered(false);
   });
 }
 // An attempt that got no answer, when nothing has answered since it began, is
@@ -121,6 +129,28 @@ const stayed = async () => { while (away) await away.back; };
 const out = new WeakMap();
 const deadlineSignals = new WeakSet();
 
+// Diagnostic history belongs to this page load. It never changes contact,
+// retries a request, or stores server text, URLs or the person's writing.
+let lastProblem;
+const problemListeners = new Set();
+export function observeProblems(listener) {
+  problemListeners.add(listener);
+  if (lastProblem) listener(lastProblem);
+  return () => problemListeners.delete(listener);
+}
+function problem(reason) {
+  if (away) return;
+  lastProblem = { time: Date.now(), reason };
+  for (const listener of problemListeners) listener(lastProblem);
+}
+function reportAttempt(error) {
+  if (error.timedOut) return; // Deadline already reported it, including a nested background deadline.
+  if (error.details?.error?.code === 'REQUEST_UNCONFIRMED') problem('Not confirmed');
+  else if (error.status === 503 || isBusy(error)) problem('Theseus was busy');
+  else if (error.status === 0) problem('No answer from Theseus');
+  else if (error.details === null || error.status >= 500) problem('Unexpected reply');
+}
+
 // The server refused this page's session, as a restarted server does, before
 // Core read the request.
 export const sessionRefused = error => error instanceof AttemptError && error.status === 401 &&
@@ -169,6 +199,42 @@ export function isBusy(value) {
 export function unconfirmed(error) {
   const answer = attemptOf(error)?.details;
   return !answer || answer.error?.code === 'REQUEST_UNCONFIRMED';
+}
+// The wire explanation is for clients. Keep the code for recovery, but
+// give both error.message and callers that copy details.error safe words.
+// Only describe the visible resource. Never print a path, arguments or an
+// operation id, including when an inline reader copies the error itself.
+const readSubjects = {
+  topic: 'this topic', topic_opening: 'this topic', topic_messages: 'the feed', topic_dossiers: 'the feed',
+  topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
+  workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
+  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome',
+  topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files',
+  topic_links: 'the links', workspace_links: 'the links', topic_links_by_tag: 'the links',
+  topic_pages_by_tag: 'the Notebook', dossier_tag_names: 'the tags',
+  topic_tools: 'the tools', memory_items: 'the Notebook', memory_current: 'this page', pipeline: 'the pipeline',
+  for_you: 'For you', attention: 'For you', workspace_team: 'the team', workspace_members: 'the team',
+  actors: 'the team', source: 'this item', changes: 'this page', stars: 'your stars',
+};
+export function readSubject(name) {
+  if (/^(outcome_)?knowledge(?:_|$)/.test(name)) return 'Knowledge';
+  return Object.hasOwn(readSubjects, name) ? readSubjects[name] : null;
+}
+// These labels do not opt a view into displayRead's automatic retries.
+const refreshLabels = {
+  people: 'People', person: 'this person’s page', person_shared: 'shared items',
+  topic_pins: 'pinned messages', wakes: 'agent wakes', topic_pulse: 'this topic’s activity',
+  outcome_pulse: 'this outcome’s activity', pipeline_item: 'this item', pipeline_row: 'the pipeline',
+  outline_star_pages: 'your stars', conversation: 'the conversation', topic_dossier_counts: 'the feed',
+  topic_membership: 'this topic', topic_author_history: 'the message history', source_topics: 'the topics',
+  workspace_team_cards: 'the team', health_light: 'Health', health: 'Health', releases: 'the releases',
+  editor_state: 'your writing', search: 'the search results', reactions: 'reactions',
+};
+export const readMessage = name => 'Couldn’t refresh ' + (readSubject(name) ??
+  (Object.hasOwn(refreshLabels, name) ? refreshLabels[name] : 'this page')) + '.';
+function publicAnswer(body, view) {
+  if (body?.error?.code !== 'REQUEST_UNCONFIRMED') return body;
+  return { ...body, error: { ...body.error, message: view ? readMessage(view) : 'Theseus couldn’t confirm the request.' } };
 }
 // What became of a change Core did not commit, from its attempt's failure
 // (error) or Core's receipt, as every act on a card says it (stack-feed.mjs):
@@ -223,8 +289,10 @@ export class Deadline {
   failure() {
     for (const attempt of out.get(this.signal) ?? []) this.began = Math.max(this.began ?? attempt.began, attempt.began);
     if (this.began !== undefined) unansweredAttempt(this.began);
+    // The resulting fetch abort must not replace this with "No answer".
+    if (!this.signal.aborted) problem('Took too long');
     this.controller.abort(new DOMException('The request deadline passed.', 'AbortError'));
-    return Object.assign(new AttemptError(this.words, 0, null), this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
+    return Object.assign(new AttemptError(this.words, 0, null), { timedOut: true }, this.began === undefined ? {} : { began: this.began }, this.code ? { code: this.code } : {});
   }
   // What the wait settles with, or this deadline's failure once it passes.
   async bound(wait) {
@@ -234,7 +302,7 @@ export class Deadline {
   }
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
-const answerOf = response => response.json().catch(() => null);
+const answerOf = response => response.json().then(publicAnswer).catch(() => null);
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -255,16 +323,21 @@ async function attempted(api, attempt, signal, read = null) {
   try {
     const result = await attempt();
     if (result !== PEOPLE_CHECKING) {
-      doubted = false; answered(); api.connectionAnswered?.(result, connection);
+      if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
+      doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
     return result;
   }
   catch (error) {
+    if (error instanceof AttemptError) {
+      if (away || signal?.aborted) error.cancelled = true;
+      else reportAttempt(error);
+    }
     if (away) { out.get(signal)?.delete(entry); await stayed(); if (error instanceof AttemptError) error.began = began; throw error; }
     if (read && sessionRefused(error) && api.canRetryPeopleRead(read)) throw error;
     if (error instanceof AttemptError) {
       error.began = began;
-      if (!unreached(error)) { doubted = false; answered(); }
+      if (!unreached(error)) { doubted = false; answered(false); }
       else if (!signal?.aborted && contact.answered <= began) {
         unansweredAttempt(began); api.connectionMissed?.();
       }
@@ -470,20 +543,30 @@ export class Api {
         };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
+      // A rail turn covers one dispatch, including admission. Neither the
+      // reconnect wait nor a busy retry delay owns the shared rail queue.
+      const dispatch = read && !foreground ? () => backgroundRead(attempt, signal, options?.batch) : attempt;
       let answer;
-      try { answer = await (read && !foreground ? backgroundRead(attempt, signal, options?.batch) : attempt()); }
+      try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
-        const back = replay && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        // The reply journal reconciles its own operations. Reconnecting
+        // must not redeliver an interrupted publication behind its back.
+        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
         if (!back) throw error;
+        // A reconnect can replay the saved command inside request(), before
+        // its owner sees the interrupted attempt. Show that wait as well.
+        if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
         await waitForConnection(back, options, error);
         return send(reading, false);
       }
       // A private read queued before the check must yield its foreground slot to confirmation.
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
     };
-    const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
-      read: true, current: options?.whileBusy,
-    });
+    // A background projection with its own retry timer owns busy replies too.
+    const retryBusyRead = !foreground && options?.retryBusy === false ? send
+      : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
+        read: true, current: options?.whileBusy,
+      });
     const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name, options?.openingTrigger);
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
@@ -495,7 +578,8 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
+  async attempt(path, data, { signal, readClass, timing, passiveSession, reader } = {}) {
+    const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
     const receive = operation => {
@@ -531,7 +615,9 @@ export class Api {
         ...(signal ? { signal } : {}),
       }));
     } catch (error) {
-      throw interrupted('Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      const failure = interrupted(view ? readMessage(view) : 'Connection interrupted. Confirmation is unknown; your writing is kept.', error);
+      if (view) failure.view = view;
+      throw failure;
     }
     timingCall(timing, 'mark', 'response_headers', fields);
     try {
@@ -543,7 +629,9 @@ export class Api {
     } catch { /* Optional observations cannot refuse an action. */ }
     let body;
     try { body = await receive(() => response.json()); } catch (error) {
-      throw new AttemptError('Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      const failure = new AttemptError(view ? readMessage(view) : 'Theseus returned an unreadable response. Confirmation is unknown.', response.status, null, { cause: error });
+      if (view) failure.view = view;
+      throw failure;
     }
     timingCall(timing, 'mark', 'response_decoded', fields);
     try {
@@ -551,7 +639,15 @@ export class Api {
       if (exact?.length === 1 && exact[0].requestStart > 0 && exact[0].fetchStart > 0)
         timingCall(timing, 'mark', 'resource_stall', { ...fields, duration_ms: Math.max(0, exact[0].requestStart - exact[0].fetchStart) });
     } catch { /* Missing/evicted entries are unavailable, never estimated. */ }
-    if (!response.ok) throw new AttemptError(body.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+    body = publicAnswer(body, view);
+    // A busy view can also be a JSON answer with HTTP 200. Reader page
+    // validation must not mistake it for a malformed page or a lost draft.
+    if (!response.ok || reader && view && busyCode(body?.error?.code) ||
+        (path === '/api/command' || view) && body?.error?.code === 'REQUEST_UNCONFIRMED') {
+      const error = new AttemptError(body?.error?.message ?? `This connection attempt was refused (${response.status}).`, response.status, body);
+      if (view) error.view = view;
+      throw error;
+    }
     return body;
   }
 
@@ -570,8 +666,10 @@ export class Api {
     const saved = JSON.parse(JSON.stringify(envelope));
     const changesContent = saved.kind !== 'performance.record';
     if (changesContent) this.invalidateViews();
-    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => { if (changesContent) this.invalidateViews(); });
+    const send = () => this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+      { current: options?.whileBusy });
+    const result = changesContent && !options?.journaledSend && this.commandChecks ? this.commandChecks.run(saved, send, options) : send();
+    return result.finally(() => { if (changesContent) this.invalidateViews(); });
   }
   // Readers already waiting may finish. A new reader must not join a view
   // sent before a write or before the page heard about a relevant commit.
@@ -600,9 +698,13 @@ export class Api {
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
     // Keep busy ownership, Deadline's contact tracking and other individual timings.
-    const read = (timing && !observingTeam) || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = (timing && !observingTeam) || whileBusy || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger, timing);
+    if (name === 'operation' && this.commandChecks) return read.then(answer => {
+      this.commandChecks.observe(args.operation_id, answer, args);
+      return answer;
+    });
     return positions ? read.then(expandPositions) : read;
   }
 
@@ -665,8 +767,9 @@ export class Api {
       if (opening) await waitForConnection(opening, options);
       return attempted(this, () => this.sendUpload(saved, blob, options), options?.signal);
     };
-    return this.retryBusy(send, options?.signal, options?.timing,
-      { current: options?.whileBusy }).finally(() => this.invalidateViews());
+    const publish = () => this.retryBusy(send, options?.signal, options?.timing, { current: options?.whileBusy });
+    const result = this.commandChecks ? this.commandChecks.run(saved, publish, options) : publish();
+    return result.finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {
@@ -708,7 +811,9 @@ export class Api {
     let body;
     try { body = await response.json(); }
     catch (error) { throw new AttemptError('Image confirmation is unreadable.', response.status, null, { cause: error }); }
-    if (!response.ok) throw new AttemptError(body.error?.message ?? 'Image upload was refused.', response.status, body);
+    body = publicAnswer(body);
+    if (!response.ok || body?.error?.code === 'REQUEST_UNCONFIRMED')
+      throw new AttemptError(body?.error?.message ?? 'Image upload was refused.', response.status, body);
     return body;
   }
 

@@ -34,7 +34,7 @@ export async function endOperatorGrant(api, bootstrap, grant) {
 export function operatorWriting(host, { api, bootstrap, topic, writerName, current, refresh }) {
   host.querySelector('.operator-writing-button')?.remove();
   host.querySelector('.operator-writing')?.remove();
-  if (!bootstrap.operator_delegation || topic.owner_id === bootstrap.actor || topic.archived) return;
+  if (!bootstrap.operator_delegation || topic.workspace_id === 'w-people' || topic.owner_id === bootstrap.actor || topic.archived) return;
 
   const doc = host.ownerDocument, trigger = doc.createElement('button'), dialog = doc.createElement('dialog');
   trigger.type = 'button';
@@ -89,7 +89,7 @@ export function operatorWriting(host, { api, bootstrap, topic, writerName, curre
       }
       grant = result;
       status.textContent = pending ? 'The original action is saved. Retry it to get its confirmation.' :
-        grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in the account menu and can stop it.`;
+        grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in Settings under You and can stop it.`;
     } catch (error) {
       grant = null;
       status.textContent = error.message;

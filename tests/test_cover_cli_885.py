@@ -34,11 +34,11 @@ class CoverCLI885Case(ReaderCase):
     def refresh(self):
         return self.store.view("agent-a", "dossier_cover", {"message_id": self.root})["refresh"]
 
-    def cli(self, *options, warning=""):
+    def cli(self, *options, warning="", source=None):
         argv = [sys.executable, "-I", "-X",
                 "pycache_prefix=" + str(Path(self.temp.name) / ("cache-" + uuid.uuid4().hex)),
                 str(Path(__file__).resolve().parents[1] / "bin/aim-next"),
-                "--profile", str(self.profile), "cover", self.root, *options]
+                "--profile", str(self.profile), "cover", source or self.root, *options]
         result = subprocess.run(argv, text=True, capture_output=True, timeout=15)
         print(json.dumps({"case": self._testMethodName, "argv": argv, "exit": result.returncode,
                           "stdout": result.stdout, "stderr": result.stderr}), flush=True)
@@ -100,6 +100,10 @@ class CoverCLI885Case(ReaderCase):
         self.assertEqual(self.refresh()["state"], "pending")
 
     def test_echoes_shared_cover_shape_fixtures(self):
+        source = self.committed(self.command("message.post", {
+            "body": "Choose a review time.", "reply_to": self.root,
+            "reply_without_quote": "The review is for the whole dossier.",
+        }, target={"topic_id": "t1"}, actor="agent-a"))["message_id"]
         fixtures = Path(__file__).with_name("cover_shapes")
         revision = 1
         for shape in ("checks", "track", "strip", "bars"):
@@ -116,7 +120,7 @@ class CoverCLI885Case(ReaderCase):
                         options.extend(["--waits", wait["text"], "--default", wait["default"]])
                     else:
                         options.append("--no-waits")
-                    output = self.cli("--expected", str(revision), *options,
+                    output = self.cli("--expected", str(revision), *options, source=source if wait else None,
                                       warning="" if field in {"stands", "settled"} else MISSING)
                     revision += 1
 

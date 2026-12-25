@@ -1,16 +1,16 @@
 # A dossier below More (355)
 
-Swipe right on a dossier title to close it into the Dock for you.
+Swipe right on a dossier title to close it into Dossiers for you.
 On a laptop, swipe 80 pixels across with two fingers on the trackpad.
 Hold Command to archive or Shift and Command to move the dossier to Trash.
 On a phone, swipe the title at least 80 pixels to the right and lift.
-Use the menu for Archive or Trash. A closed Dock row
+Use the menu for Archive or Trash. A closed row in Dossiers
 flashes on a right swipe and returns to the feed and lands at its title on
 a left swipe of at least 80 pixels. An open row springs back after a left swipe.
 
-Click or press Return on a Dock row to reach its title. When the
+Click or press Return on a row in Dossiers to reach its title. When the
 title is already fully visible below the pinned header, the press closes
-the dossier for you, keeping its row in the Dock. A press on the closed row
+the dossier for you, keeping its row in Dossiers. A press on the closed row
 brings the dossier back and lands at its title. A popup covering the feed
 closes for the jump or return. The unread count still lands at the oldest
 unread message. Quiet and Bring back update the feed and row before the
@@ -20,10 +20,10 @@ A refused write restores the previous state. The card flies to its row in
 440 ms and returns in 300 ms. With reduced motion
 the move happens at once.
 Swiping a starred message closes its dossier. Swiping another message folds it for you. The menu offers Archive
-and Bring back. In a topic, the Reader's More menu describes the Archive
-action for a starred dossier as “Close · it stays in the Dock”. Command-Z
-reverses the act. More works even with no older page. On desktop with the
-Dock open, swiping a dossier into the Dock from the feed makes its rail row current
+and Bring back. The dossier menu describes what happens to a starred
+dossier when closed. The Reader’s ⋯ omits this action. Command-Z
+reverses the act. More works even with no older page. On desktop with Dossiers
+open, swiping a dossier into Dossiers from the feed makes its rail row current
 at release. Focus moves to that row when the flight lands, using only the
 rail's scroll. A newer press, key or focus change keeps its own focus while
 the swiped row remains current. Archive, moving to or out of Trash, and removing the star that kept a dossier on show use one-line
@@ -44,10 +44,10 @@ never change. Links, search and Waiting can reveal a message without removing
 the choice. Explicit Bring back clears it. A star changes where the archived
 dossier is listed while preserving the archive boundary.
 
-Command–Right Arrow closes a dossier into the Dock from its chevron, a
+Command–Right Arrow closes a dossier into Dossiers from its chevron, a
 message card, or a folded message row in a topic feed. With a reply picked,
 it closes its containing dossier. Press Command–Right Arrow on a closed
-Dock row to archive it. In a Conversation the shortcut archives the dossier.
+row in Dossiers to archive it. In a Conversation the shortcut archives the dossier.
 Writing, open menus, other controls and the Reader keep their keys.
 Command-Z undoes the last action from the feed or rail, including Archive,
 Trash or a move.
@@ -139,7 +139,7 @@ can also choose Bring back to return it.
 
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic, an archive
-leaves a starred dossier in its place in the Dock. The feed and Archived
+leaves a starred dossier in its place in Dossiers. The feed and Archived
 exclude it, and its tagged row carries the same kept state. Unstarring its last
 star moves it to Archived. The Conversation keeps its existing Archive star
 ordering.

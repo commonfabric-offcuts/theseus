@@ -180,7 +180,8 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
   assert.equal(pill6h.textContent, 'Still needed?');
   assert.equal(pill6h.classList.contains('for-you-still-needed-aged'), false);
   const reply6h = r6h.querySelector('.ask-choice-other');
-  assert.equal(reply6h.nextElementSibling, pill6h, 'Still needed? sits immediately after Reply… inside choice group');
+  assert.equal(reply6h.nextElementSibling, r6h.querySelector('.ask-snooze'));
+  assert.equal(reply6h.nextElementSibling.nextElementSibling, pill6h, 'Still needed? sits immediately after Snooze inside choice group');
   assert.equal(r6h.querySelector('.for-you-check-corner'), null);
   assert.equal(r6h.querySelector('.for-you-dismiss'), null);
 
@@ -190,7 +191,8 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
   assert.ok(pill2d);
   assert.equal(pill2d.textContent, 'Still needed?');
   const reply2d = [...r2d.querySelectorAll('button.ask-choice-chip')].find(b => b.textContent === 'Reply…');
-  assert.equal(reply2d.nextElementSibling, pill2d, 'yellow Still needed? sits immediately after Reply…');
+  assert.equal(reply2d.nextElementSibling, r2d.querySelector('.ask-snooze'));
+  assert.equal(reply2d.nextElementSibling.nextElementSibling, pill2d, 'yellow Still needed? sits immediately after Snooze');
   assert.equal(r2d.textContent.includes('Stale?'), false);
   assert.equal(r2d.querySelector('.for-you-check-corner'), null);
   assert.equal(r2d.querySelector('.for-you-dismiss'), null);
@@ -334,22 +336,27 @@ test('781: racing load() while for_you.check is in flight preserves receipt, ans
   const row = env.fy.rows.get('root-a-race').element;
   const chips = [...row.querySelectorAll('button.ask-choice-chip')];
   const labelOf = c => c.textContent || [...c.children].map(x => x.textContent).join('');
-  assert.deepEqual(chips.map(labelOf), ['Approve\u00a0· default', 'Hold', 'Reply…', 'Still needed?']);
+  assert.deepEqual(chips.map(labelOf), ['Approve\u00a0· default', 'Hold', 'Reply…', 'Snooze', 'Still needed?']);
 
-  // Roving ArrowRight from Reply… lands on Still needed?
+  // Roving ArrowRight passes through Snooze before Still needed?
   chips[2].focus();
   chips[2].onkeydown({ key: 'ArrowRight', stopPropagation() {}, preventDefault() {} });
   assert.equal(env.doc.activeElement, chips[3]);
+  chips[3].onkeydown({ key: 'ArrowRight', stopPropagation() {}, preventDefault() {} });
+  assert.equal(env.doc.activeElement, chips[4]);
 
   // Answer in flight ('sending' / 'uncertain') disables and dims Still needed?
   const fb = startAnswerFeedback(env.doc, 'a-race', 'tony', 1, 0, () => {}, row);
   assert.equal(chips[3].disabled, true);
-  assert.equal(chips[3].dataset.result, 'other');
+  assert.equal(chips[4].disabled, true);
+  assert.equal(chips[4].dataset.result, 'other');
   finishAnswerFeedback(fb, 'uncertain');
   assert.equal(chips[3].disabled, true);
+  assert.equal(chips[4].disabled, true);
   finishAnswerFeedback(fb, 'clear');
   assert.equal(chips[3].disabled, false);
-  assert.equal(chips[3].dataset.result, undefined);
+  assert.equal(chips[4].disabled, false);
+  assert.equal(chips[4].dataset.result, undefined);
 
   // Confirmed Ask return (confirmed_ms) wakes a previously closed window
   await env.fy.close();
@@ -636,3 +643,49 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
 });
 
 
+
+test('1588 fresh For you choices include Snooze in arrow navigation and disable it while answering', async t => {
+  const env = setupEnv([makeAsk('a-fresh', { sentMs: BASE_NOW - 1 })]);
+  t.after(() => env.fy.dispose());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row = env.fy.rows.get('root-a-fresh').element;
+  const chips = [...row.querySelectorAll('button.ask-choice-chip')];
+  assert.equal(chips.length, 4);
+  assert.equal(row.querySelector('.ask-snooze'), chips[3]);
+  chips[2].focus();
+  for (const [key, index] of [['ArrowRight', 3], ['ArrowRight', 0], ['ArrowLeft', 3], ['ArrowLeft', 2]]) {
+    env.doc.activeElement.onkeydown({ key, stopPropagation() {}, preventDefault() {} });
+    assert.equal(chips.indexOf(env.doc.activeElement), index);
+  }
+  const fb = startAnswerFeedback(env.doc, 'a-fresh', 'tony', 1, 0, () => {}, row);
+  assert.equal(chips[3].disabled, true);
+  finishAnswerFeedback(fb, 'clear');
+  assert.equal(chips[3].disabled, false);
+});
+
+test('1692 a stale refresh cannot restart the collapse of an in-flight choice', async t => {
+  const item = makeAsk('pending', { sentMs: BASE_NOW - 1 });
+  const env = setupEnv([item]);
+  t.after(() => env.fy.dispose());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row = () => env.fy.rows.get(item.root_id);
+  const first = row();
+  const fb = startAnswerFeedback(env.doc, 'pending', 'tony', 1, 0, () => {}, first.element);
+  assert.ok(first.collapsing);
+  env.fireTimersWhere(timer => timer.ms === 220);
+  assert.equal(first.element.hidden, true);
+  // Stale Ask data with an updated dossier title forces a fresh row node.
+  env.setAnswer({ count: 1, next_cursor: null, items: [{ ...item, title: 'A new title' }] });
+  await env.fy.load();
+  assert.notEqual(row(), first);
+  assert.equal(row().element.hidden, true);
+  assert.equal(row().element.inert, true);
+  assert.ok(!row().collapsing);
+  finishAnswerFeedback(fb, 'uncertain');
+  assert.equal(row().element.hidden, false);
+  assert.equal(row().element.inert, false);
+});

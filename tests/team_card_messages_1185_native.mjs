@@ -202,8 +202,9 @@ try {
   await goAhead.focus();
   await goAhead.evaluate(node => { window.previousAgentAskControl = node; });
   await fixture.control({ method: 'agent-day-refresh' });
-  await team.waitForFunction(() => !window.previousAgentAskControl.isConnected);
-  assert.ok(await goAhead.evaluate(node => document.activeElement === node), 'the Ask button keeps focus through a card repaint');
+  await teamLatest.getByText('Refresh the agent page', { exact: true }).waitFor();
+  assert.ok(await goAhead.evaluate(node => document.activeElement === node && node === window.previousAgentAskControl),
+    'the new reply arrives without replacing or blurring the Ask button');
   await press(goAhead);
   await teamAsks.getByRole('heading', { name: 'Asks you · 2', exact: true }).waitFor();
   assert.equal(await teamAsks.locator(`[data-agent-card-ask="${ids.other_ask}"]`).count(), 0);

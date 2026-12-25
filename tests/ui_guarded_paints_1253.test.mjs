@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HealthLight, CHECKING_WORDS, UNREAD_WORDS, LIT_WORDS } from '../web/health-light.mjs';
-import { OutlineRail } from '../web/outline-rail.mjs';
+import { OutlineRail, asksIn } from '../web/outline-rail.mjs';
 import { validWaitCounts, waitTotal, waitWords } from '../web/dossier-waits.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
-const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),outline=readFileSync(new URL('../web/outline-rail.mjs',import.meta.url),'utf8');
+const app=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
 const from=app.indexOf('function paintStarredStatus()'),until=app.indexOf('// The fallback is a real canonical dossier route',from);assert.ok(from>=0&&until>from);const starredCode=app.slice(from,until);
-const a=outline.indexOf('  paint() {'),b=outline.indexOf('  waitingCountFor(items)',a);assert.ok(a>=0&&b>a);const outlineCode='function paint()'+outline.slice(a+'  paint()'.length,b);
+// Isolate paint itself, regardless of which method follows it in the class.
+const outlineCode='function '+OutlineRail.prototype.paint.toString();
 // Count requested setters, not style recalculation, exact pixels or native focus.
 function target(text=''){
  let words=text,hidden=false;const writes=[],attrs=new Map(),classes=new Set();
@@ -30,14 +31,16 @@ test('1253 actual Health feed takes newer facts without duplicate paints or read
 function rail(){
  const r=renderer799(),doc=r.list.ownerDocument,node=()=>doc.createElement('span'),topics=target(),item={id:'outcome',title:'Outcome',unread:0,provisional:true},flags={open:true};
  const row={li:node(),topics,disclosure:node(),own:node(),name:node(),title:node(),standing:node(),fold:{dispose(){},soon(){}}};
- const controls={handles:{route:{kind:'topic'}},doc,list:r.list,outcomes:new Map([[item.id,row]]),pages:{items:[item],started:true,next:null},filter:null,shownItems:()=>[item],outcome:()=>row,isOpen:()=>flags.open,phoneQuestionControl(){},nameTarget:()=>({kind:'workspace',id:item.id}),newCount:node(),waitingCount:node(),onlyNew:node(),onlyWaiting:node(),host:node(),empty:node(),message:node(),retry:node(),more:node(),paintHeader(){},paintWaitingCount(){},dossiers:{sync(){}},notebookStars:{sync(){}},publishTopics(){},dimming:{paintRows(){}},scheduleSnapshot:OutlineRail.prototype.scheduleSnapshot};
+ const controls={handles:{route:{kind:'topic'}},doc,list:r.list,outcomes:new Map([[item.id,row]]),pages:{items:[item],started:true,next:null},filter:null,shownItems:()=>[item],outcome:()=>row,isOpen:()=>flags.open,phoneQuestionControl(){},nameTarget:()=>({kind:'workspace',id:item.id}),newCount:node(),waitingCount:node(),onlyNew:node(),onlyWaiting:node(),host:node(),empty:node(),message:node(),retry:node(),more:node(),paintHeader(){},paintWaitingCount(){},dossiers:{sync(){}},notebookStars:{sync(){}},imageStars:{sync(){}},publishTopics(){},dimming:{paintRows(){}},scheduleSnapshot:OutlineRail.prototype.scheduleSnapshot};
  controls.restoreSnapshotScroll=OutlineRail.prototype.restoreSnapshotScroll;
  row.unfollowedMark=node();
+ // Let the first paint populate its own cache, including labels for the creation buttons.
+ row.newTopic=node(); row.newFolder=node();
  controls.paintStandIn=OutlineRail.prototype.paintStandIn;
  controls.followedItems=OutlineRail.prototype.followedItems;
- const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,rowCount:()=>0,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
+ const ports={validWaitCounts,waitTotal,waitWords,arrangeItems:x=>x,book:{ids:()=>[]},scopeOf:()=>null,shownUnder:()=>true,outcomeColors:{forDisplay:()=>null},count:n=>n??0,waitingIn:()=>0,asksIn,routeHref:()=>'',arrange(){},totals:()=>({fresh:0,waiting:0})};
  const paint=new Function(...Object.keys(ports),outlineCode+';return paint;')(...Object.values(ports));
- const run=()=>{row.said=JSON.stringify([item.title,item.title_truncated,0,item.light,flags.open,true]);return paint.call(controls);};return {row,topics,flags,controls,run};
+ const run=()=>paint.call(controls);return {row,topics,flags,controls,run};
 }
 test('1253 actual outline owner preserves topics hidden without repeated identical assignments',()=>{
  const f=rail();f.run();f.topics.reset();for(let i=0;i<100;i++)f.run();assert.deepEqual(f.topics.writes,[]);f.flags.open=false;f.run();assert.equal(f.topics.hidden,true);assert.deepEqual(f.topics.writes,[['hidden',true]]);f.topics.reset();for(let i=0;i<50;i++)f.run();assert.deepEqual(f.topics.writes,[]);

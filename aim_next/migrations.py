@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
+from .people import PEOPLE_DOWN, PEOPLE_OCCUPIED, PEOPLE_UP
 from .message_links import MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, backfill_message_links
 from .dossier_move import IMAGE_EDIT_DOWN, IMAGE_EDIT_UP, MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
 from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
@@ -85,6 +86,8 @@ from .cover_refresh import WRITER_SCHEMA, WRITER_BACKFILL
 from .piece_freeze import FREEZE_SCHEMA, FREEZE_DOWN, FREEZE_OCCUPIED
 from .source_item_covers import SOURCE_COVER_SCHEMA
 from .rail_dimming import DIM_SCHEMA, DIM_DOWN, DIM_OCCUPIED
+from .topic_pulse import PULSE_UP, PULSE_DOWN, PULSE_OCCUPIED
+from .outcome_pulse import OUTCOME_PULSE_UP, OUTCOME_PULSE_DOWN, OUTCOME_PULSE_OCCUPIED
 from .topic_folders import FOLDER_SCHEMA, FOLDER_DOWN, FOLDER_OCCUPIED
 from .knowledge import KNOWLEDGE_DOWN, KNOWLEDGE_OCCUPIED, KNOWLEDGE_UP
 from .knowledge import KNOWLEDGE_HISTORY_DOWN, KNOWLEDGE_HISTORY_OCCUPIED, KNOWLEDGE_HISTORY_UP
@@ -322,6 +325,9 @@ STEPS = (
     ("102", "103", WIKI_UP, WIKI_DOWN, WIKI_OCCUPIED),
     ("103", "104", WIKI_LATER_UP, WIKI_LATER_DOWN, WIKI_LATER_OCCUPIED),
     ("104", "105", WIKI_PLACEMENT_INDEX_UP, WIKI_PLACEMENT_INDEX_DOWN, None),
+    ("105", "106", PULSE_UP, PULSE_DOWN, PULSE_OCCUPIED),
+    ("106", "107", OUTCOME_PULSE_UP, OUTCOME_PULSE_DOWN, OUTCOME_PULSE_OCCUPIED),
+    ("107", "108", PEOPLE_UP, PEOPLE_DOWN, PEOPLE_OCCUPIED),
 )
 
 

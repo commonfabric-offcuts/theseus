@@ -176,17 +176,20 @@ test('1260 a reply card offers Pin and Unpin alongside Reader, with no dossier a
   assert.deepEqual(calls, ['Pin to top', 'Unpin']);
 });
 
+// Keep the original case names for release comparisons (1347).
+// Reader includes only message and layout actions even when handed dossier descriptors.
 test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds the selected Layout pair', t => {
   const order = ['reply', 'retract-message', 'star', 'Mark unread', 'Ask for update', 'Edit', 'Copy Link', 'Copy text',
-    'floating-window', 'open-tab', 'open-window', 'keep-dossier', 'mark-done', 'aside', 'trash', 'File to wiki…', 'Tags…',
-    'pin-dossier', 'pin-cover', 'pin-message', 'Start a new dossier', 'Start a topic from this',
-    'Move dossier to a new topic', 'Move to topic…', 'Quote selection', 'Add to pipeline', 'Discarded reply drafts',
-    'Withdraw question', 'layout-wide', 'layout-stacked', 'reader-above', 'reader-below', 'reader-close', 'reader-reply'];
-  const labels = { 'pin-dossier': 'Whole dossier', 'pin-cover': 'Cover card', 'pin-message': 'This message' };
-  const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵' };
+    'floating-window', 'open-tab', 'open-window', 'pin-message', 'Start a new dossier', 'Start a topic from this',
+    'File to wiki…', 'layout-wide', 'layout-stacked', 'Quote selection', 'Withdraw question',
+    'reader-above', 'reader-below', 'reader-close', 'reader-reply', 'fold'];
+  const excluded = ['Discarded reply drafts', 'keep-dossier', 'mark-done', 'aside', 'trash', 'Tags…', 'pin-dossier', 'pin-cover',
+    'Move dossier to a new topic', 'Move to topic…', 'Add to pipeline', 'Mark topic done', 'Archive topic', 'split', 'rename'];
+  const labels = { 'pin-message': 'This message' };
+  const keys = { 'reader-above': '↑', 'reader-below': '↓', 'reader-close': 'esc', 'reader-reply': '⌘↵', fold: 'x' };
   for (const action of [...Object.keys(labels), ...Object.keys(keys), 'layout-wide', 'layout-stacked']) {
     const calls = [];
-    const items = [...order, 'Mark topic done', 'Archive topic'].reverse().map(k => item(k, labels[k] ?? k, 'link', {
+    const items = [...order, ...excluded].reverse().map(k => item(k, labels[k] ?? k, 'link', {
       keys: keys[k], checked: k.startsWith('layout-') ? k === 'layout-wide' : undefined, act: () => calls.push(k),
     }));
     const { menu } = opening(t, { items, reader: true });
@@ -194,7 +197,7 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
     assert.ok(root.classList.contains('dossier-palette'));
     assert.deepEqual(buttons(root).map(b => b.dataset.menuKey), order);
     assert.deepEqual(root.querySelectorAll('.palette-pair').map(pair => pair.getAttribute('aria-label')),
-      ['Open in', 'Pin to top', 'Quote in', 'Move dossier to', 'Layout']);
+      ['Open in', 'Pin to top', 'Quote in', 'Layout']);
     assert.deepEqual(buttons(root.querySelector('.palette-marks')).map(b => b.dataset.menuKey), order.slice(2, 8));
     assert.deepEqual(root.querySelectorAll('kbd').map(cap => cap.textContent), Object.values(keys));
     const find = k => buttons(root).find(b => b.dataset.menuKey === k);
@@ -206,6 +209,7 @@ test('1307 Reader reuses dossier rows, keeps three pin targets distinct and adds
   }
 });
 
+// 1347 — Reader keeps Ask for update and drops the dossier cover request.
 test('1307 a first cover request stays distinct from the Reader message update', t => {
   for (const label of ['Ask for a cover', 'Open the cover request']) {
     const calls = [];
@@ -213,8 +217,52 @@ test('1307 a first cover request stays distinct from the Reader message update',
       item('Ask for update', 'Ask for update', 'refresh', { act: () => calls.push('message') }),
       item('cover-refresh', label, 'coverplus', { act: () => calls.push('cover') }),
     ] });
-    assert.deepEqual(names(menu.root), ['Ask for update', label]);
-    press(buttons(menu.root)[1]);
-    assert.deepEqual(calls, ['cover']);
+    assert.deepEqual(names(menu.root), ['Ask for update']);
+    press(buttons(menu.root)[0]);
+    assert.deepEqual(calls, ['message']);
   }
+});
+
+test('1495 the opening card and dossier palettes offer three ordered pin choices, even when all pinned', t => {
+  for (const options of [{ card: true }, { label: 'This dossier' }, { label: 'This message' }]) {
+    for (const pinned of [false, true]) {
+      const calls = [];
+      const labels = pinned ? ['Unpin whole dossier', 'Unpin cover card', 'Unpin this card'] :
+        ['Whole dossier', 'Cover card', 'This card'];
+      const items = ['dossier', 'cover', 'message'].map((kind, i) => item('pin-' + kind, labels[i],
+        pinned ? 'unpin' : 'pin', { openingPin: true, act: () => calls.push(kind) }));
+      const { menu } = opening(t, { ...options, items: items.reverse() });
+      const group = menu.root.querySelector('.palette-pair');
+      assert.equal(group?.getAttribute('aria-label'), 'Pin to top');
+      assert.deepEqual(names(group), labels);
+      press(buttons(group)[2]);
+      assert.deepEqual(calls, ['message']);
+    }
+  }
+});
+
+for (const [label, glyph] of [['Update cover', 'refresh'], ['Ask for a cover', 'coverplus'], ['Open the cover request', 'link']]) {
+  test('1650 dossier presents one labeled cover action before filing and tags: ' + label, t => {
+    const calls = [];
+    const { menu } = opening(t, { label: 'This dossier', items: [
+      item('star', 'Star for me', 'star'), item('Tags…'), item('File to wiki…'),
+      item('cover-refresh', label, glyph, { act: () => calls.push(label) }),
+    ] });
+    assert.deepEqual(names(menu.root.querySelector('.palette-marks')), ['Star for me']);
+    const rows = menu.root.querySelector('.palette-rows');
+    assert.deepEqual(names(rows), [label, 'File to wiki…', 'Tags…']);
+    assert.equal(buttons(rows)[0].textContent, label);
+    press(buttons(rows)[0]);
+    assert.deepEqual(calls, [label]);
+  });
+}
+
+test('1650 a pending cover cannot be requested from the dossier menu again', t => {
+  const { menu } = opening(t, { label: 'This dossier', items: [item('Tags…'),
+    item('cover-refresh', 'Awaiting Sam’s new cover', 'refresh', { awaiting: true, act: assert.fail })] });
+  const row = buttons(menu.root.querySelector('.palette-rows'))[0];
+  assert.equal(row.textContent, 'Awaiting Sam’s new cover');
+  assert.equal(row.getAttribute('aria-disabled'), 'true');
+  press(row);
+  assert.ok(menu.root.isConnected);
 });

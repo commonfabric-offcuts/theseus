@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
 const engine = process.env.AIM_ENGINE ?? 'chromium';
+const folderBadgesOnly = process.argv.includes('--folder-badges-only');
 const playwright = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
 const out = process.argv[2];
 await mkdir(out, { recursive: true });
@@ -31,7 +32,7 @@ try {
     body: 'An unread message inside the long-named folder.' }));
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  for (const width of [1280, 390]) {
+  for (const width of folderBadgesOnly ? [1280] : [1280, 390]) {
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: 'light',
       ...(phone ? { isMobile: true, hasTouch: true } : {}) });
@@ -73,7 +74,9 @@ try {
         assert.deepEqual(await Promise.all(labels.map(opacity)), [expected, expected]);
         const [plus, pen] = await Promise.all(labels.map(label => button(label).boundingBox()));
         assert(plus.x + plus.width <= pen.x, 'folder plus precedes the pencil without overlap');
-        if (phone) assert([plus, pen].every(({ width, height }) => width >= 44 && height >= 44));
+        if (phone && labels === controls.outcome) {
+          for (const box of [plus, pen]) assert.deepEqual([box.width, box.height], [40, 36]);
+        } else if (phone) assert([plus, pen].every(({ width, height }) => width >= 44 && height >= 44));
         assert.deepEqual(await Promise.all(labels.map(label => button(label).getAttribute('title'))), [null, null]);
         assert.deepEqual(await Promise.all(labels.map(label => button(label).locator('svg').getAttribute('data-glyph'))), ['folder-plus', 'pencil']);
       };
@@ -84,14 +87,17 @@ try {
         await count.waitFor();
         const measure = () => name.evaluate(el => {
           const title = el.querySelector('.ol-folder-title'), marks = el.querySelector('.ol-folder-marks');
+          const topic = el.closest('.ol-topics').querySelector('a.nav-item:has(>.topic-rail-title)');
+          const topicStyle = getComputedStyle(topic);
+          const topicInset = parseFloat(topicStyle.paddingInlineEnd) + parseFloat(topicStyle.borderInlineEndWidth);
           const right = el.getBoundingClientRect().right, titleBox = title.getBoundingClientRect();
-          return { inset: right - marks.getBoundingClientRect().right, titleWidth: titleBox.width,
-            maxTitleWidth: right - 8 - titleBox.left - marks.getBoundingClientRect().width - parseFloat(getComputedStyle(el).gap),
+          return { inset: right - marks.getBoundingClientRect().right, topicInset, titleWidth: titleBox.width,
+            maxTitleWidth: right - topicInset - titleBox.left - marks.getBoundingClientRect().width - parseFloat(getComputedStyle(el).gap),
             clipped: title.scrollWidth > title.clientWidth };
         });
         const check = async density => {
           const facts = await measure();
-          assert(Math.abs(facts.inset - 8) < 0.5, `${density} unread count sits 8 px from the row end`);
+          assert(Math.abs(facts.inset - facts.topicInset) < 0.5, `${density} unread count shares the topic inset`);
           assert(facts.clipped && Math.abs(facts.titleWidth - facts.maxTitleWidth) < 0.5,
             `${density} long title uses the space up to the count`);
           await checkControls(labels, '0');
@@ -100,10 +106,10 @@ try {
         const checkActive = async (density, state) => {
           const badge = await count.boundingBox();
           const actions = await Promise.all(labels.map(label => button(label).boundingBox()));
-          assert(actions.every(action => action.x + action.width <= badge.x),
-            `${density} ${state} puts both creation targets left of the unread count`);
-          const surface = state === 'editor' ? button(labels[1])
-            : row.locator(':scope > .ol-folder-actions > .ol-folder-create-buttons');
+          assert(actions[0].x <= badge.x && actions[1].x + actions[1].width >= badge.x + badge.width - 0.5,
+            `${density} ${state} covers the unread count with the creation targets`);
+          assert.equal(await count.evaluate(node => getComputedStyle(node.parentElement).opacity), '0');
+          const surface = row.locator(':scope > .ol-folder-actions > .ol-folder-create-buttons');
           const fill = await surface.evaluate(el => getComputedStyle(el).backgroundColor);
           assert.notEqual(fill, 'rgba(0, 0, 0, 0)', 'a filled surface keeps the text clear of the controls');
           await shot('folder-' + density.toLowerCase() + '-' + state);
@@ -119,11 +125,21 @@ try {
           await checkActive(density, 'focus');
           await activate(button(labels[1]));
           await page.mouse.move(650, 180);
-          await checkActive(density, 'editor');
-          await row.locator(':scope > .rail-line input').press('Escape');
+          const editor = row.getByRole('textbox', { name: `Title of the new topic in ${spacingName}`, exact: true });
+          await editor.waitFor();
+          assert.equal(await name.getAttribute('aria-expanded'), 'true');
+          assert.equal(await count.count(), 0, 'opening the folder clears its aggregate unread badge');
+          await editor.press('Escape');
+          await name.locator('.glyph').click();
+          await count.waitFor();
         };
         const spacing = page.getByRole('group', { name: 'Rail spacing' });
-        const choose = density => spacing.getByRole('button', { name: density, exact: true }).click();
+        const choose = async density => {
+          await page.locator('#settings-open').click();
+          await page.locator('#settings-dialog [data-section="Side rail"]').click();
+          await spacing.getByRole('button', { name: density, exact: true }).click();
+          await page.keyboard.press('Escape');
+        };
         run.spacing = [];
         for (const [density, width] of [['Compact', 264], ['Regular', 280]]) {
           await choose(density);
@@ -188,7 +204,7 @@ try {
         await button(`New topic in ${spacingName}`).click();
         await page.mouse.move(650, 180);
         const open = await verifyOutline('editor');
-        await folder.locator(':scope > .rail-line input').press('Escape');
+        await folder.getByRole('textbox', { name: `Title of the new topic in ${spacingName}`, exact: true }).press('Escape');
         await page.getByRole('button', { name: 'Clear selection' }).click();
         run.selectedFolder = { badge: badgeStyle.color, hover, open };
         assert.deepEqual(run.selectedFolder, {
@@ -354,6 +370,10 @@ try {
         await page.mouse.move(650, 180);
         await checkRestingFolder();
         await checkSelectedFolder();
+        if (folderBadgesOnly) {
+          assert.deepEqual(run.pageErrors, []);
+          continue;
+        }
         await checkControls(controls.outcome, '0');
         await checkControls(controls.folder, '0');
         await outcomeName.hover();
@@ -407,7 +427,9 @@ try {
       await activate(disclosure);
       await folderName.waitFor({ state: 'hidden' });
       const outcomeMenu = await menu(outcomeName, 'This outcome');
-      await checkMenu(outcomeMenu, 4, outcomeMenuOrder);
+      await checkMenu(outcomeMenu, 5, [
+        [phone ? 'Open in new tab' : 'Open in new tab⌘-click', 'openpage'], ...outcomeMenuOrder,
+      ]);
       await shot('outcome-menu');
       await rename(await command('folder.create',
         () => activate(outcomeMenu.getByRole('menuitem', { name: 'New folder', exact: true }))),

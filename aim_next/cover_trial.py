@@ -92,7 +92,7 @@ def _updated_fields(value, update):
     return fields
 
 
-def check_reply(store, db, actor, topic, parent, snapshot, intent, selection, *, eligible, decision):
+def check_reply(store, db, actor, topic, parent, selection, *, eligible):
     if selection is not None:
         check_values(selection)
     if not eligible:
@@ -113,13 +113,8 @@ def check_reply(store, db, actor, topic, parent, snapshot, intent, selection, *,
                          "WHERE a.message_id=? AND a.kind='cover' AND a.owner='' ORDER BY a.revision DESC LIMIT 1",
                          (root,)).fetchone()
     value = stored_value(json.loads(current["value"]) if current else None)
-    if not has_cover_words(value) and selection is None:
-        return None
     if selection is None:
-        opens_wait = intent == "ask" and any(recipient != actor for recipient in snapshot["addressees"])
-        if (current["writer"] == actor or store._actor_kind(db, parent["author_id"]) == "human"
-                or opens_wait or (store._reply_settles_ask(db, topic, parent, actor, None, snapshot.get("part", False), decision)
-                                  and store._ask_waits(db, topic, parent, actor))):
+        if has_cover_words(value) and current["writer"] == actor:
             raise CheckStopped(actor, workspace_id, _cover_summary(root, current["revision"], value))
         return None
     revision = current["revision"] if current else 0
@@ -132,9 +127,9 @@ def check_reply(store, db, actor, topic, parent, snapshot, intent, selection, *,
 
 def apply_reply_check(store, db, actor, checked):
     if checked is None:
-        return None, []
+        return None, [], []
     settings, workspace_id, root, revision, value, update = checked
-    action, affected = "ok", []
+    action, affected, warnings = "ok", [], []
     if update is not None:
         fields = written(_updated_fields(value, update))
         proposed = dict(value, stands=fields.get("stands", value["stands"]),
@@ -142,10 +137,14 @@ def apply_reply_check(store, db, actor, checked):
         summary = _cover_summary(root, revision, value)
         if summary == _cover_summary(root, revision, proposed):
             raise CheckStopped(actor, workspace_id, summary)
+        if "sections" in fields:
+            fields.pop("sections")
+            fields["steps"] = {key: update[key] for key in ("now", "next") if key in update}
         changed, affected = store._command_stack_cover(db, actor, {
             "target": {"message_id": root}, "args": fields, "expected": {"cover_revision": revision}})
         action = "updated"
         revision = changed["cover_revision"]
+        warnings = changed.get("warnings", [])
     trial = settings[workspace_id]
     pending = trial.get("pending_roots")
     if pending:
@@ -154,7 +153,7 @@ def apply_reply_check(store, db, actor, checked):
             trial["pending_roots"] = remaining
             save(db, actor, settings)
     return {"action": action, "actor_id": actor, "workspace_id": workspace_id,
-            "root_id": root, "cover_revision": revision}, affected
+            "root_id": root, "cover_revision": revision}, affected, warnings
 
 
 class CoverTrial:

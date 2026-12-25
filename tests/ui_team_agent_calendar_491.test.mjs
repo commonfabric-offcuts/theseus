@@ -104,7 +104,7 @@ test('a Saturday range response received on Sunday advances current calendars', 
       requests.push(args);
       if (requests.length === 1) await beforeMidnight.promise;
       return { start_date: args.start_date, records_begin: '2026-11-26', today: sunday,
-        items: args.actor_ids.map(actor_id => ({ actor_id, days: [] })) };
+        items: args.actor_ids.map(actor_id => ({ actor_id, days: [{ date: saturday, post_count: 4, output_count: 0 }] })) };
     },
   });
   calendar.zone = 'America/Los_Angeles';
@@ -119,12 +119,18 @@ test('a Saturday range response received on Sunday advances current calendars', 
   past.ranges.set(pastStart, { started: now });
   calendar.paint(past);
   assert.equal(current.grid.children[0].dataset.calendarDate, oldStart);
+  const shared = current.buttons.get(saturday);
+  current.ranges.set(current.start, { days: [{ date: saturday, post_count: 4, output_count: 0 }], started: -Infinity });
+  calendar.paint(current);
+  shared.focus();
   const pending = calendar.refresh();
   assert.equal(requests[0].start_date, oldStart);
   now += 1_000;
   beforeMidnight.resolve();
   await pending;
   assert.equal(calendar.today, sunday);
+  assert.equal(current.buttons.get(saturday) === shared, true);
+  assert.equal(doc.activeElement === shared, true);
   assert.equal(current.start, newStart);
   assert.equal(current.grid.children[0].dataset.calendarDate, newStart);
   assert.equal(current.grid.children.at(-1).dataset.calendarDate, '2026-12-19');
@@ -145,4 +151,40 @@ test('a Saturday range response received on Sunday advances current calendars', 
   past.forward.listeners.click();
   assert.equal(past.start, newStart);
   await new Promise(resolve => setImmediate(resolve));
+});
+
+test('an activity refresh keeps overlapping hour bars and writes only changed shares', () => {
+  const doc = miniDocument();
+  const create = doc.createElement;
+  const writes = [];
+  doc.createElement = tag => {
+    const node = create(tag);
+    node.style = { setProperty(name, value) { writes.push([node, name, value]); } };
+    return node;
+  };
+  const calendar = new TeamCardCalendar({ host: { ownerDocument: doc } });
+  const view = { grid: create('ul'), section: create('section'), range: create('span'), summary: create('p'), hours: new Map() };
+  const hours = Array.from({ length: 12 }, (_, index) => ({ start_ms: index * 3600000, act_count: index }));
+  const state = { activityView: view, activity: { hours, act_count: 66, work_ms: 0 } };
+  calendar.paintActivity(state);
+  const original = [...view.grid.children];
+  assert.equal(writes.length, 12);
+  writes.length = 0;
+  state.activity = structuredClone(state.activity);
+  calendar.paintActivity(state);
+  assert.ok(original.every((node, index) => node === view.grid.children[index]));
+  assert.equal(writes.length, 0);
+  state.activity.hours[2].act_count++;
+  state.activity.act_count++;
+  calendar.paintActivity(state);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], original[2]);
+  assert.equal(writes[0][2], String(3 / 11));
+  assert.match(original[2].getAttribute('aria-label'), /3 acts$/);
+  state.activity.hours.shift();
+  state.activity.hours.push({ start_ms: 12 * 3600000, act_count: 0 });
+  calendar.paintActivity(state);
+  assert.ok(original.slice(1).every((node, index) => node === view.grid.children[index]));
+  assert.equal(original[11].getAttribute('data-today'), null);
+  assert.equal(view.grid.children.at(-1).getAttribute('data-today'), '');
 });

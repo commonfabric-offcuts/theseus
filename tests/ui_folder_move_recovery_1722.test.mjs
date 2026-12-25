@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setImmediate as settled } from 'node:timers/promises';
+import { FolderSelection } from '../web/folder-selection.mjs';
+import { FolderMoveRecovery } from '../web/folder-move-recovery.mjs';
+
+const authority = { authority_id: 'host', authority_epoch: 4 };
+const unknown = operation_id => ({ instance_id: 'i', operation_id, recorded: false, status: 'unknown' });
+const committed = envelope => ({ ...unknown(envelope.operation_id), status: 'committed',
+  kind: envelope.kind, recorded: true, result: { changes: [] } });
+const move = (id = 'op', topics = ['one'], folders = []) => ({
+  outcome: { id: 'w' }, mode: 'move', name: 'Research',
+  envelope: { v: 1, operation_id: id, instance_id: 'i', kind: 'folder.place', target: { workspace_id: 'w' },
+    args: { mode: 'move', dest: 'dest', topic_ids: topics, folder_ids: folders, before: 'topic:a' },
+    expected: { authority, order_revision: 7 } },
+});
+const moveFolder = () => ({
+  outcome: { id: 'w' }, mode: 'move-folder', name: 'Research',
+  envelope: { v: 1, operation_id: 'folder-op', instance_id: 'i', kind: 'folder.move',
+    target: { workspace_id: 'w', folder_id: 'folder' }, args: { parent_id: 'dest', before_id: 'neighbour' },
+    expected: { authority, folder_revision: 8 } },
+});
+
+function scenario(t, saved = null) {
+  const trace = [], writes = [], finished = [], offered = new Set();
+  let listen;
+  const handles = {
+    bootstrap: { actor: 'a', instance_id: 'i', authority },
+    live: { listen(fn) { listen = fn; return () => { listen = null; }; } },
+    api: { async command(envelope, options) {
+      assert.equal(options.journaledSend, true);
+      assert.equal(options.whileBusy(), true);
+      trace.push('write ' + envelope.operation_id);
+      writes.push(JSON.stringify(envelope));
+      if (writes.length === 1) throw Error('lost response');
+      return committed(envelope);
+    } },
+    async view(name, { operation_id }, priority) {
+      assert.equal(name, 'operation');
+      assert.equal(priority, 'foreground');
+      trace.push('check ' + operation_id);
+      return unknown(operation_id);
+    },
+  };
+  const outline = { handles, sessionFenced: () => false, outcomes: new Map(), tabStorage: {
+    setItem(_, value) { saved = JSON.parse(value); },
+    getItem() { return JSON.stringify(saved); },
+    removeItem() { saved = null; },
+  } };
+  const selection = Object.assign(Object.create(FolderSelection.prototype), {
+    outline, identity: JSON.stringify(['i', 'a', authority.authority_id, authority.authority_epoch]),
+    deferredRenames: [], ids: new Set(), folderIds: new Set(),
+    bar: {}, paint() {}, say() {}, mountCurrent() {}, presentUndo() {},
+    finish(action, answer, sameRun) { finished.push([action.mode, answer.status, sameRun && !action.recovered]); },
+  });
+  const moves = selection.moves = new FolderMoveRecovery(selection);
+  moves.offer = entry => {
+    offered.add(entry);
+    entry.toast = { dismiss: () => offered.delete(entry) };
+  };
+  selection.restore();
+  moves.bind(handles);
+  t.after(() => moves.reset());
+  return { moves, selection, handles, trace, writes, finished, offered, saved: () => saved,
+    reconnect: () => listen({ kind: 'state', state: 'live' }) };
+}
+
+test('the green light races the timer and sends the exact snapshot only once after unknown', async t => {
+  const { selection, saved, writes, trace, finished, reconnect, offered } = scenario(t);
+  const action = move('op', ['one', 'two'], ['f']);
+  const original = JSON.stringify(action.envelope);
+  await selection.submit(action);
+  action.envelope.args.topic_ids.pop();
+  assert.equal(JSON.stringify(saved().moves[0].envelope), original);
+  assert.equal(selection.ready(selection.outline.handles), true);
+  reconnect();
+  reconnect();
+  await settled();
+  assert.deepEqual(trace, ['write op', 'check op', 'write op']);
+  assert.deepEqual(writes, [original, original]);
+  assert.deepEqual(finished, [['move', 'committed', false]]);
+  assert.equal(offered.size, 0);
+  assert.equal(saved(), null);
+});
+
+test('a recorded move, including a recorded refusal, never goes back over the wire', async t => {
+  for (const status of ['committed', 'rejected']) {
+    const { moves, handles, writes, finished, reconnect } = scenario(t);
+    const action = moveFolder();
+    handles.view = async () => {
+      const details = { ...committed(action.envelope), status };
+      if (status === 'rejected') throw Object.assign(Error('refused'), { details });
+      return details;
+    };
+    await moves.start(action);
+    reconnect();
+    await settled();
+    assert.equal(writes.length, 1);
+    assert.deepEqual(finished, [['move-folder', status, false]]);
+    assert.equal(moves.locked.size, 0);
+  }
+});
+
+test('a failed automatic attempt waits for a deliberate retry, even across another reconnect', async t => {
+  const { moves, handles, trace, writes, reconnect, offered } = scenario(t);
+  const send = handles.api.command;
+  handles.api.command = async (...args) => { await send(...args); throw Error('lost'); };
+  await moves.start(moveFolder());
+  reconnect();
+  await settled();
+  reconnect();
+  assert.equal(offered.size, 1);
+  assert.deepEqual(trace, ['write folder-op', 'check folder-op', 'write folder-op']);
+  handles.api.command = send;
+  const [entry] = offered;
+  await Promise.all([moves.run(entry, true), moves.run(entry, true)]);
+  assert.equal(offered.size, 0);
+  assert.deepEqual(trace.slice(3), ['check folder-op', 'write folder-op']);
+  assert.equal(new Set(writes).size, 1);
+});
+
+test('reload restores mixed and single folder moves manually, including the old single slot', async t => {
+  const before = scenario(t);
+  await before.moves.start(move('op', ['one'], ['f']));
+  const snapshot = before.saved();
+  const folder = moveFolder();
+  const after = scenario(t, { pending: snapshot.moves[0], moves: [{ ...folder, workspaceId: 'w' }] });
+  assert.equal(after.selection.pending, null);
+  after.selection.recover();
+  after.reconnect();
+  after.moves.resume();
+  assert.deepEqual(after.trace, []);
+  assert.equal(after.offered.size, 2);
+  const [entry] = after.offered;
+  await after.moves.run(entry, true);
+  assert.deepEqual(after.trace, ['check op', 'write op']);
+  assert.equal(after.writes[0], before.writes[0]);
+  assert.equal(after.offered.size, 2);
+  await after.moves.run(entry, true);
+  assert.equal(after.offered.size, 1);
+  assert.equal(after.saved().moves[0].mode, 'move-folder');
+});
+
+test('a pending selection blocks overlapping sources but leaves unrelated moves independent', async t => {
+  const { moves, trace, saved, finished } = scenario(t);
+  await moves.start(move('a', ['one', 'two'], ['folder']));
+  await moves.start(move('b', ['two']));
+  await moves.start(moveFolder());
+  await moves.start(move('c', ['three']));
+  assert.deepEqual(trace, ['write a', 'write c']);
+  assert.deepEqual(finished, [['move', 'committed', true]]);
+  assert.deepEqual(saved().moves.map(each => each.envelope.operation_id), ['a']);
+  assert.equal(moves.locked.get('w').size, 3);
+});
+
+test('inconclusive or unrelated receipts never authorize resend', async t => {
+  for (const receipt of [null, unknown('other'), { ...unknown('op'), instance_id: 'other' },
+    { ...unknown('op'), recorded: true }, { ...unknown('op'), status: 'retryable' },
+    { ...committed(move().envelope), kind: 'folder.create' }]) {
+    const { moves, handles, reconnect, writes, offered } = scenario(t);
+    handles.view = async () => receipt;
+    await moves.start(move());
+    reconnect();
+    await settled();
+    assert.equal(writes.length, 1);
+    assert.equal(offered.size, 1);
+  }
+});
+
+test('an authority change or a stale receipt from the previous page cannot revive a move', async t => {
+  const { selection, handles, moves, reconnect, writes, saved } = scenario(t);
+  let release;
+  handles.view = () => new Promise(resolve => { release = resolve; });
+  await moves.start(move());
+  const snapshot = saved();
+  reconnect();
+  moves.reset();
+  release(unknown('op'));
+  await settled();
+  assert.equal(writes.length, 1);
+  assert.equal(moves.entries.size, 0);
+  handles.bootstrap.authority = { ...authority, authority_epoch: 5 };
+  selection.restore();
+  assert.equal(moves.entries.size, 0);
+  assert.equal(snapshot.moves.length, 1);
+});
+
+test('each receipt arriving between page runs finishes once when the same identity can read again', async t => {
+  const { selection, handles, moves, finished, saved } = scenario(t);
+  const replies = [];
+  handles.api.command = envelope => new Promise(resolve =>
+    replies.push(status => resolve({ ...committed(envelope), status })));
+  const first = moves.start(move()), second = moves.start(moveFolder());
+  selection.begin();
+  selection.outline.handles = null;
+  replies[0]('rejected');
+  replies[1]('committed');
+  await Promise.all([first, second]);
+  assert.deepEqual(finished, []);
+  const next = selection.outline.handles = { ...handles, readable: () => false };
+  selection.bind(next);
+  assert.deepEqual(finished, []);
+  next.readable = () => true;
+  selection.resumeCompleted();
+  selection.resumeCompleted();
+  assert.deepEqual(finished, [['move', 'rejected', false], ['move-folder', 'committed', false]]);
+  assert.equal(moves.entries.size, 0);
+  assert.equal(saved(), null);
+});
+
+test('a deferred refusal never appears for a different identity', async t => {
+  const { selection, handles, moves, finished } = scenario(t);
+  handles.api.command = async envelope => ({ ...committed(envelope), status: 'rejected' });
+  const pending = moves.start(move());
+  selection.outline.handles = null;
+  await pending;
+  const next = selection.outline.handles = { ...handles, bootstrap: { ...handles.bootstrap, actor: 'someone-else' } };
+  selection.outline.tabStorage = null;
+  selection.bind(next);
+  assert.deepEqual(finished, []);
+  assert.equal(moves.entries.size, 0);
+});
+
+test('outcome cards skip a pending topic in ranges and direct selection only in its own workspace', async t => {
+  const { selection, moves, writes } = scenario(t);
+  const cards = ['a', 'b', 'c'].map(topicId => ({
+    dataset: { topicId }, matches: () => false, hasAttribute: () => false, getClientRects: () => [{}],
+  }));
+  const surface = { stops: () => cards, items: new Map(cards.map(({ dataset: { topicId: id } }) =>
+    [id, { id, home: null, aliases: [] }])) };
+  Object.assign(selection, { mac: true, mount(host) { this.surface = host; } });
+  selection.outline.bootstrap = { limits: { folder_topic_ids: 3 } };
+  selection.outline.tree = { say() {} };
+  const outcome = { id: 'w' };
+  const select = (index, gesture, workspace = outcome) => selection.click(workspace,
+    surface.items.get(cards[index].dataset.topicId), cards[index], { button: 0, preventDefault() {}, ...gesture }, { surface });
+  await moves.start(move('waiting', ['b']));
+  select(0, { metaKey: true });
+  select(2, { shiftKey: true });
+  assert.deepEqual([...selection.ids], ['a', 'c']);
+  select(1, { metaKey: true });
+  assert.deepEqual([...selection.ids], ['a', 'c']);
+  selection.place('move', 'dest', 'Research');
+  await settled();
+  assert.deepEqual(writes.map(bytes => JSON.parse(bytes).args.topic_ids), [['b'], ['a', 'c']]);
+  select(1, { metaKey: true }, { id: 'another' });
+  assert.deepEqual([...selection.ids], ['b']);
+});

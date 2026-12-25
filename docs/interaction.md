@@ -1,11 +1,9 @@
 # How Theseus answers the pointer, keys and taps
 
-One short page of the rules every screen follows. The page itself is in the
-app: press ? anywhere outside writing, or the small "? Pointer, keys and taps"
-under who you are at the foot of the side rail, below its last section, at
-the end of what "☰ Outcomes" or "☰ Topics" opens on a phone, and at the end of
-the page on a page with no rail (`web/interaction-guide.mjs`, the same words;
-docs/rails.md, "The rail's foot"). Each rule there names
+Press **?** anywhere outside writing, or open Settings from your monogram
+at the foot of the rail and choose **Pointer, keys and taps** under Help
+(`web/interaction-guide.mjs`, [rail foot](rails.md#the-rails-foot)).
+Each rule there names
 the pointer's way, the keys' and the phone's.
 
 ## Dimming the left rail
@@ -87,11 +85,17 @@ the usual marks and waits. Follow restores the global counts immediately.
 ## The topic page
 
 - **The light.** The message under the pointer lights, as a passage lights in
-  the Reader, and a bar sits over its top corner: 👍, ✅ and 🚫 when it asks you
-  for a go-ahead, Reply, and ⋯, the message's menu (Copy Link, Mark read or
-  unread; docs/links.md; in the Reader also Start a topic from this and Add to
-  pipeline, as a sheet from the bottom on a phone), which a right-click on the
-  message also opens. The bar is only as wide as its buttons (one taking more
+  the Reader. Its floating bar offers ✅ and 🚫 for a go-ahead, Ask for
+  update when available, Show full message on clipped cards, Pin to top and ⋯.
+  A reply pins or unpins directly.
+  An opening offers Whole dossier, Cover card and This card from both
+  the bar and ⋯. The pin stays pressed while any of the three is pinned.
+  The Reader offers This message for the opening or a reply. Only the
+  opening of a thread with replies gets a Close shortcut on the bar.
+  Where available, Close or Put away is also
+  in ⋯ on standalone cards and replies. Right-click opens the message menu
+  where the pointer is (docs/links.md). On a phone the menu opens as a
+  sheet from the bottom. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
   wider than the window less 8px each side. The ⋯ menu offers Open in Reader
   and Show full message where available. The bar keeps clear of
@@ -104,14 +108,31 @@ the usual marks and waits. Follow restores the global counts immediately.
   and their bar, or focusing another pane, clears the feed's light. Its last
   message is still remembered for returning with the keys. A rail's old DOM
   focus never draws a second ring while the pointer selects a message;
-  using the rail keys gives the light back to that rail. A click on a lit message opens
-  it in the Reader.
+  using the rail keys gives the light back to that rail. Press another sender’s
+  message text to open an inline reply. Press the text again to open the Reader.
+  The excerpt link opens the full message in the Reader. Links and controls
+  keep their own actions. Card padding and gaps between Ask
+  buttons or reactions leave the reply closed.
+  In the message foot, Reply sits between the reaction chips and the tools.
+  Press the pill, the Reply tool, or R with focus in the card to open the
+  inline reply. Escape and × fold it and keep drafts.
+  A closed draft shows as Draft and the add panel offers Clear reply.
+  In Single Dossier the centered card’s pill and strip offer the same
+  pencil and Edit action as ⋯ when you can edit your message.
+  R still replies. The pill keeps its width and holds its label under
+  the pointer. If Edit becomes unavailable, pressing it replies.
+  Reply on the opening message brings the existing docked sheet into
+  view, focuses its field and draws a ring around the sheet. Replies to
+  other messages keep their own inline editor.
+  On a phone the lit card shows the touch-sized pill. Reduced motion opens
+  and folds the reply immediately.
   On a lit message the passage under the pointer lights too, as in the Reader,
   on a topic's card and a dossier's alike: a sentence of a paragraph, or a
   heading, a list item, a quote, a code block or a table, read as the Reader
   reads them (`passageSpans` in `web/message-format.mjs`). The empty space
   beside a short line takes the same light up to the edge of its words block.
-  When several passages share one row, the one Return quotes is underlined.
+  When passages share a row, the whole row lights without an underline.
+  Return quotes only the passage under the pointer.
   In a paragraph gap or on the author's line, the passage lit last stays lit.
   Moving with Shift held, or a Shift-click, grows the light
   from the passage lit first to the one under the pointer, from words dragged
@@ -127,8 +148,8 @@ the usual marks and waits. Follow restores the global counts immediately.
   card's own words (`web/feed-passages.mjs`), so nothing on the card, and
   nothing stored, changes for it; the keys lighting a message light no
   passage of it, and a passage lights only where Return would quote it: the
-  focus moving where Return does something else (the message's ☆, its bar's
-  👍, Reply and ⋯, writing, a pop-up, the Reader) puts the light out, as in
+  focus moving where Return does something else (the message's ☆, Pin,
+  ⋯, Reply, writing, a pop-up, the Reader) puts the light out, as in
   the Reader, and back on the card the pointer resting on the words lights a
   passage again.
 
@@ -140,7 +161,9 @@ the usual marks and waits. Follow restores the global counts immediately.
   A click or a tap in a message, or on its bar, moves the keys' place to that
   message, and one on a dossier's header to the dossier, so ↑ ↓, Return and the
   stack keys go on from there; the pointer moving onto a message or a header
-  does the same. Neither scrolls the page. Neither takes the focus from
+  does the same. A pointer press leaves the dossier without a focus ring.
+  Keyboard navigation draws a one-pixel line around the folder and its tab
+  in the card border color. Neither scrolls the page. Neither takes the focus from
   writing, a composer's own controls and panels (its who chip and Who sees
   this message, say), an open menu or the Reader, the places the page's keys
   leave alone (`writing` in `web/pane-keys.mjs`); a press on a message's bar
@@ -191,16 +214,19 @@ the usual marks and waits. Follow restores the global counts immediately.
   selected copies the lit message's words as written: the message the pointer
   or the keys lit last, the one Return answers, and a cut-off message whole.
   They are the words the Reader's ⇧⌘C copies of the message it shows. While a
-  passage of it is lit, ⌘C copies exactly that passage's words as written (the
+  passage of it is lit, ⌘C copies that passage's words (the
   passages lit, when Shift grew the light), as ⌘C does in the Reader on a lit
   passage. Words
   selected anywhere copy as the browser copies them, and in writing or a
   pop-up ⌘C is theirs; with nothing lit it does nothing of the page's. Nothing
   is said when it copies, as in the Reader; a refusal says how else to copy.
   Source-only text-display preview exception: a selection wholly inside a
-  message drawn with a display rule on copies the exact existing quote projection
-  at its mapped ends; the rule's layout adds no characters. Off restores native
+  message drawn with a display rule on copies the source passage at its
+  mapped ends. The rule's layout adds no characters. Off restores native
   selected Copy. See [the preview contract](text-display-rules-preview.md).
+  Clipboard copies of a selected or lit blockquote omit its Markdown quote
+  prefixes. Literal comparison signs and code stay as written. Return uses
+  the exact source passage and its original coordinates.
 - **A cut-off message** (the first 1,024 bytes are shown) reads on in place:
   once the pointer rests on it, the keys light it or a finger taps it, the whole
   card scrolls under the wheel, trackpad or a finger, keeping its height (a
@@ -240,7 +266,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   Return saves and Escape discards the edit.
   A refusal keeps the typed title in the line. If the outcome changed while
   editing, the rename is checked against the revision the line opened with.
-- **New message.** A quiet ✎ beside the topic's title opens the topic's
+- **New message.** The folder-plus button beside Dossiers opens the topic's
   composer floating at the bottom, with the page behind it clear and unblurred,
   no message above it and the cursor in its one-line field, which grows with
   the text. Send or Cmd-Return closes it once the send is confirmed; an empty,
@@ -261,7 +287,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   the label and the subtitle stay where they were. The subtitle keeps at least
   6rem beside it: a Team that would leave it less wraps its pills, so the
   topic's state stays words, not a column one letter wide. They are among the header's buttons, so ←
-  and → move along them with Topic settings and New message (below), and Tab
+  and → move along them with Topic settings (below), and Tab
   reaches them in that order. (item 465)
   The "Team" label opens the outcome's Team page. Once the existing member read
   confirms a member, their name opens and focuses that card. A topic-only
@@ -281,7 +307,7 @@ the usual marks and waits. Follow restores the global counts immediately.
   can jump to its oldest waiting question, open its page or card, or show it
   in Agents. Any signed-in reader of an ordinary topic can add a person or
   agent. The dashed visitor pill offers to have that agent follow the topic.
-  The topic creator, outcome owner or coordinator can remove another
+  A [topic manager](topic-settings.md#rename-at-the-title-item-656) can remove another
   participant and has six seconds to Undo. Escape
   or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
@@ -329,6 +355,19 @@ the usual marks and waits. Follow restores the global counts immediately.
 
 ## Writing
 
+- ⇧⌘-click a topic or Conversation balloon to write to it in the pencil sheet.
+  You can also hover over it and press ⇧⌘Return outside writing and dialogs.
+  Escape returns focus to the previous control, or to the hovered link if
+  the page itself had focus.
+- **Send history.** Up in an empty main pencil or cover Ask field recalls
+  a confirmed send on this device. Keep pressing Up for older sends. Down
+  moves toward newer sends and back to the empty field. Escape clears recalled
+  text and keeps the field open. A phone offers the latest send as a chip when
+  you focus an empty field. The chip
+  fills the field for editing. History keeps up to 20 entries per pencil topic
+  and tab or per cover, scoped to the instance, account and authority epoch.
+  The Pencil uses the destination topic. Whispers have their own history.
+  The writing's mentions and Option-arrow line movement keep their usual keys.
 - **Composer width.** Drag the left or right outer edge of the Reader or New
   message sheet: both sides grow or shrink equally, staying centred, with no
   vertical resize or movement. Returning to the starting position in the same
@@ -338,7 +377,7 @@ the usual marks and waits. Follow restores the global counts immediately.
 - On a desktop with a fine pointer, drag the top edge of the pencil sheet to
   set its starting height on this device. The bottom stays put. The sheet can
   grow for a taller mode and keeps that room until it closes or you resize
-  it again. The height applies across Dossier, Note, Search and Conversation.
+  it again. The height applies across Dossier, Note and Search.
   Tab to Sheet height and use Up or Down to move it by 24 pixels, or Home and
   End to reach its limits. Double-click the edge to clear the device height
   and bring back the draft's own Taller Writing choice.
@@ -410,8 +449,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   individual fold afterwards is kept as an exception. Arriving opens the
   current outcome without folding any other. ⌘↑ and ⌘↓ move an outcome, or a topic within its outcome, one
   place, the reader's own order kept wherever they sign in
-  (docs/outline-order.md); ⌘Z right after puts the last move back. "Keys"
-  under the outline lists them.
+  (docs/outline-order.md); ⌘Z right after puts the last move back. Settings → Keyboard shortcuts lists them.
 - **Between the panes.** → on a topic, on a pencil, or on a row that
   opens nothing moves into the messages, onto the message last lit there, else the oldest one not read (just above the New
   line), else the first in view; ↑ and ↓ then move the light, and Return
@@ -430,10 +468,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   place the outline keeps its place and the messages' is the new page's.
   Escape in the Reader gives the focus back to the message, so the arrows
   work again. However the Reader closes, what opened it gets the focus back
-  wearing the ring it wore as the Reader opened, read at each opening: Waiting
-  on you, pressed or chosen with the keys in the outline, is ringed again when
-  the question it opened is closed, and a message the keys opened once and the
-  mouse opens next wears no ring when the mouse closes it.
+  with the ring it wore at this opening. Waiting on you in the outline
+  gets its ring back after a keyboard opening. Opening by mouse or tap
+  leaves it without a ring when the Reader closes.
 - **Selection in Notebook, Files and Links.** Shift+Up and Shift+Down start
   or extend a set within one section. In Files they add the whole adjacent
   grid row and move focus to its matching column, or its last tile if the
@@ -445,7 +482,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and the 100-target limit when reached. Rows keep selection through a
   redraw by identity and leave the set when they leave the section.
 - **The buttons at the top of the feed.** These are rows: the
-  header's buttons (Rename topic where permitted, Topic settings, New message, the Team's pills and "+ Add",
+  header's buttons (Rename topic where permitted, Topic settings, the Team's pills and "+ Add",
   and the others drawn there, such as "Pipeline & pages" below 1181px), on a phone the line under the
   header saying what is new in the other outcomes, and under them the view filters
   in the row just over the messages ("Read it", Only new), when any shows.
@@ -455,8 +492,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   show, else the header's, with the keys' ring on the button they are on.
   ↑ from the filters goes on up to the header's buttons, and ↑ there, the
   top row, goes on to what lies above it in the column, if anything (on a
-  phone the header wraps, and ↑ from Topic settings or New message reaches
-  "Pipeline & pages" above them); ↓ goes back down a row, and from the filters (or
+  phone the header wraps, and ↑ from Topic settings reaches
+  "Pipeline & pages" above it). ↓ goes back down a row, and from the filters (or
   the header's buttons, with no filter shown) selects the first visible card
   or stack in the feed (with a filter on, the first it shows), or with no
   message yet goes on down the column to the reply. Coming to a
@@ -475,12 +512,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   outcome's row, its Conversation; anywhere else on a topic or a
   Conversation, the right rail included, the page's own place. In writing
   it stays Send, and it never opens a second box.
-- **Option-D, Option-N, Option-S, Option-C and Option-M** select a mode in the topic's pencil
+- **Option-D, Option-N, Option-S and Option-M** select a mode in the topic's pencil
   composer, including while typing. Option-D opens Dossier. Option-N opens
-  Note. Option-S opens Search within the outcome. Option-C addresses the outcome’s
-  Conversation. Option-M also opens Dossier.
-  An outcome’s home pencil has Search and Conversation. On that page,
-  Option-C, Option-D and Option-M all open Conversation.
+  Note. Option-S opens Search within the outcome. Option-M also opens Dossier.
+  The home pencil on a legacy outcome has Dossier and Search. Dossier opens
+  with that outcome’s Conversation selected unless the draft has a destination.
+  Clear the chip to pause sending or type # to choose another destination.
+  A confirmed post offers Open dossier. For an unconfirmed post from the
+  former Conversation tab, the pencil links to the Conversation for checking.
   The writing tabs share a field and keep its selection and Notebook destination.
   The topic pencil remembers the Notebook page you pick in this browser, for
   your account and that topic. Note restores it once the page list loads.
@@ -495,32 +534,32 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   and searches across outcomes. Command-Return opens the selected search
   result in a new tab. A screen reader
   announces the selected mode when it changes.
-  Conversation keeps the writing until Theseus confirms the post. The sheet then
-  offers Open in Conversation and New question.
-  The shortcuts use physical KeyD, KeyN, KeyS, KeyC and KeyM with Alt. The Mac's dead key,
-  ∂, ß, ç and µ stay out of the pencil's text even when a guard holds the mode change.
+  The shortcuts use physical KeyD, KeyN, KeyS and KeyM with Alt. The Mac's dead key,
+  ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
   Tab and Shift-Tab cycle modes from Search and from the main writing field
   after the mention and image pickers have had their turn. Tab on other controls moves
   focus as usual. With a collapsed caret, ↑ at the start of the draft goes to
   the selected tab, and ↓ at the end goes to the controls below.
-  After clicking Dossier, Note or Conversation, Return and Command-Return use the usual
+  After clicking Dossier or Note, Return and Command-Return use the usual
   Send guards while focus stays on the tab. Return on the composer's non-text
   controls uses the Send guards. Outside the composer, Return uses the focused
   control's action. Return in text remains a newline and Command-Return sends.
   Page pickers and nested naming dialogs keep their own Return.
 - **Where a move leaves the focus.** Return on a row keeps the keys on that
   row, drawn again for the page reached, and so does a click or a tap on a
-  row of the outline: the page opens and the row wears the keys' ring, so ↑
-  and ↓ go on from it and → goes into the messages. A press on such a row
+  row of the outline. ↑ and ↓ go on from it and → goes into the messages.
+  Keyboard focus outlines the full outcome, folder or topic row. Each
+  button beside its name has its own small ring. Clicks and taps leave
+  focus without a ring. A press on such a row
   whose move goes nowhere (the place already being read, or a move the guard
   refuses) keeps the keys on it too. A press on a control inside a row keeps
   its own way, and what a row opens itself (a pencil's title line, the
   Reader on a waiting question) has the focus as after Return on the row. On
   a phone the drawer closes as the page moves, so the focus is on the page's
-  heading, and the drawer opens again on the row tapped, ringed; after a move
-  begun elsewhere (back, forward, a link in the page) it opens on the place
-  being read, with no ring, as a fresh page has it. A row drawn again (a
+  heading. The drawer opens again on the row tapped. After a move begun
+  elsewhere (back, forward, a link in the page) it opens on the place
+  being read. Only opening with the keyboard rings the row. A row drawn again (a
   section of the right rail after Unstar, say) takes the focus back wearing
   the ring the row that went wore, so a press that rang nothing rings nothing
   after it either. A press or a
@@ -535,7 +574,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  ⌘→ closes the selected dossier into Dossiers. A selected message closes
   its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
@@ -544,24 +583,38 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+- **Dossiers.** Choose New dossier beside Dossiers in the right rail or phone
+  sheet. Command-N also opens the Dossier tab when the browser passes the key
+  to the page. You can still write at the foot of the feed.
+  On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
   in the feed. ⌘→ closes an open row and archives a closed row. For a
   selection, it first closes any open rows, then archives the closed set.
   ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  Trash or a move. After clicking or tapping a row in Dossiers, press ⇧↓
   on its feed title to select that row and the next.
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
-  80 pixels to the right and lift. The dossier closes into the Dock.
+  80 pixels to the right and lift. The dossier closes into Dossiers.
   Hold ⌘ while swiping to archive it or ⇧⌘ to move it to Trash.
   Swiping right on a starred message also closes
-  its dossier. Swiping right on a closed Dock row flashes that row.
-  The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
+  its dossier. Swiping right on a closed row in Dossiers flashes that row.
+  The dossier contains Archive and Bring back in its ⋯ menu.
+  On the opening message of a dossier with replies,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  Press a kept row in the Dock or swipe it left to return it to the feed.
+  On the Notices page, each card has Dossier, Archive and ⋯ in its corner.
+  The card lights without a floating toolbar. Open ⋯ for the message menu
+  with a click, a tap or the keyboard. 👍 and Reply stay below the post.
+  Dossier closes just that notice into Dossiers.
+  Archive moves it straight to Archived and offers Undo, even after you
+  clear the last notice. Remove a notice’s star first if you want to archive
+  it individually. While Archive is pending, that notice’s star is disabled.
+  If you leave before Archive is confirmed, you can still retry the same
+  request. The buttons at the top still apply to all visible notices.
+  Put away clears their New marks and Archive moves them together.
+  Press a kept row in Dossiers or swipe it left to return it to the feed.
   ⌘Z undoes the last action.
   In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). An Ask, mention, or reply directed to you brings a closed or
@@ -569,7 +622,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   as new under the usual New rules. Other messages still swipe to fold
   individually.
   In a topic, an archived dossier with any starred message stays listed
-  in the Dock. Removing the last star moves it to Archived if it
+  in Dossiers. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
@@ -597,8 +650,7 @@ rule above. (`web/arrow-reach.mjs`)
 - **Past a pane's edge.** ↑ above the outline's first row, New outcome (the
   Outcomes heading's pencil), goes on up the side rail: "N new" and "N waiting
   on you", then the logo block (the wordmark, Turn on notifications); ↓ below
-  its last row reaches Keys, and below Keys the rail's foot: "? Pointer, keys
-  and taps", then Health. → from
+  its last row reaches the Settings monogram. → from
   New outcome, a row with nothing under it, goes on into the messages, as
   from a topic. ↑ above the right rail's first section
   moves to the nearest control above it; there is no name row or scope switch. ↓ past the
@@ -619,7 +671,7 @@ rule above. (`web/arrow-reach.mjs`)
   ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
   Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
-- **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
+- **In a pane, off its keys.** On the logo block, the outline's chips,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that
   pane, and ← and → too; past the pane's edge ← and → go on to the pane beside,
   as from the messages.
@@ -655,15 +707,14 @@ rule above. (`web/arrow-reach.mjs`)
   leaves the message where it was read to. The arrows reach such a control
   from the box: the box scrolls, and → goes to the link once it shows. A box
   that takes no focus is no such way in, so what it has scrolled out of sight
-  lies where it is drawn, and is scrolled toward: in a reply's review, with
-  versions taller than its box, ↓ from Keep both for now below scrolls the
-  versions toward the acknowledgement and Prepare this reply again, and ↑
-  then reaches them. From a control
+  lies where it is drawn. In a tall Check recovery dialog, ↓ from Close
+  scrolls toward the acknowledgement and Prepare this reply again. Then ↑
+  reaches them. From a control
   in a box that scrolls, the box scrolls toward the next one out of sight in
   it, and the focus scrolled out of the box meanwhile is where it went out, on
   the box's edge, never over what lies past it.
 - **A control pressed, not typed in.** A checkbox ("Mark it reached anyway"
-  in the reach box, the acknowledgement in a reply's review) holds no arrow,
+  in the reach box, the acknowledgement in Check recovery) holds no arrow,
   as a button holds none: each goes on to the control that way. A select (the
   agent a card's ask goes to) keeps ↑ and ↓, which choose among its options;
   ← and → go on along its line. A radio group and a slider keep their own.
@@ -828,7 +879,7 @@ outline as a tree …", "rail ⇧⌘← and ⇧⌘→ fold and open every outcom
 "rail ⌘↑ ⌘↓ move an outcome, and a topic within its outcome, …" and "rail
 → and ← move between the outline, the messages and the right rail, …"; where
 a move leaves the focus: "rail a press on an outline row opens its place in
-place with the keys kept on the row, wearing their ring: …", "rail a press on
+place with the keys kept on the row without a ring: …", "rail a press on
 the row of the page being read moves nothing and keeps the keys on the row,
 …", "rail a press on a row whose move the page refuses keeps the keys on the
 row pressed, …", "rail a press in the outline on what opens there keeps its
@@ -855,7 +906,7 @@ The arrows everywhere are pressed by `tests/outcome_rail_native.mjs`
 and pressing every arrow from each, natively, to show the arrows reach them
 all and none loses the focus to the page: past the outline's edges, "rail
 arrows ↑ above the outline's first row goes on up the side rail …" (↓ below
-Keys reaches the rail's foot, the guide's ? and then Health); the right
+the last row reaches the Settings monogram); the right
 rail, "rail arrows ↑ above the right rail's first section reaches …" (its
 old name-row and scope-chip expectation is retired by 788; native repointing
 is tracked separately, and that case is not current proof of the new rail);

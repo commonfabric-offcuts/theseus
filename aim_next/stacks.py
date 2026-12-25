@@ -55,7 +55,8 @@ import json
 import math
 import re
 
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
+from .operation_records import NOT_RUN_NOTICE
 from .delivery import _now_ms
 from .dossier_attachment_titles import AttachmentTitles, wordless_sql
 from .whispers import VISIBLE, visible
@@ -75,7 +76,7 @@ def _act_table(kinds):
 
 # SQL for an aside that can appear on the Archived shelf. The caller still
 # selects the reader's latest act and checks whether a newer reply returned it.
-ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true'"
+ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true' AND json_extract(a.value,'$.until_ms') IS NULL"
 
 
 ACT_INDEXES = ["CREATE INDEX topic_acts ON message_acts(topic_id,seq)", "CREATE INDEX reader_stars ON message_acts(owner,kind,id)"]
@@ -247,6 +248,22 @@ def _value(kind, args):
     return {"into": into}
 
 
+def _manual_done(prior, through, operation_id):
+    """Keep a repeated mark's identity and a delegated archive's original attribution."""
+    existing = prior.get("done") or {}
+    if existing.get("manual") and prior["through"] == through:
+        # An acknowledgement can advance the revision of this same action.
+        done, undo_request = existing, prior.get("done_undo_request")
+    else:
+        done = {"manual": True, "operation_id": operation_id}
+        undo_request = ({"through": prior["through"], "request": prior["request"]}
+                        if "request" in prior else None)
+    value = {"through": through, "done": done}
+    if prior["through"] == through and "request" in prior:
+        value["request"] = prior["request"]
+    return value, undo_request
+
+
 def _shown(kind, row):
     """An act's row as a reader reads it, in the item's `acts` fields."""
     value = json.loads(row["value"])
@@ -255,11 +272,17 @@ def _shown(kind, row):
     if kind == "aside":
         by = (value.get("request") or {}).get("agent_id")
         shown = {"aside": value["through"]}
+        if "until_ms" in value:
+            if value["until_ms"] <= _now_ms():
+                return {"aside": None}
+            shown["aside_until_ms"] = value["until_ms"]
         if value.get("keep") is True:
             shown["aside_keep"] = True
         if value.get("done"):
             shown["aside_done"] = value["done"]
-        if by:
+        # A reader can mark an agent archive Done. Its request then credits
+        # the archive Undo will restore, not the current Done.
+        if by and not value.get("done_undo_request"):
             shown["archived_by"] = by
         return shown
     if kind == "star":
@@ -305,6 +328,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)",
         bindings).fetchall()
     owners, shipment_topics, preview_topics, settlement_waits = {}, {}, {}, {}
+    heroes = set()
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -316,12 +340,17 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                     "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN actors a ON a.id=w.owner_id WHERE t.id=?",
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
-            value = cover_values.stored_value(row["value"])
+            raw = json.loads(row["value"])
+            credit = raw.get("revision_entry", {}).get("credit", {})
+            value = cover_values.stored_value(raw)
             if section_times and value.get("sections") and "section_written_ms" not in value:
                 value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
-            acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
-                                               row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
+            acts["cover"] = cover_values.shown(db, actor, value, credit.get("by", row["actor_id"]),
+                                               credit.get("at_ms", row["at_ms"]), owner["owner_id"], archived=bool(owner["archived"]),
                                                root=row["message_id"], owner_name=owner["owner_name"])
+            if acts["cover"] and value.get("hero"):
+                hero = value["hero"]
+                heroes.add((row["message_id"], hero["message_id"], hero["media_id"]))
             if actor == owner["owner_id"] and acts["cover"] and cover_values.item_shipment_payload(acts["cover"]["payload"]):
                 shipment_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
                 settlement_waits[row["message_id"]] = value["waiting"]
@@ -355,6 +384,16 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
     from .source_item_covers import bulk_sequence, payload_releases, project, release_destination, source_sequences_by_root, sources_by_root
     from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
+    # Keep the saved reference out of every response unless the same picture
+    # is still visible on that message in this dossier. Removing a picture
+    # or moving a reply out of the dossier must not substitute a new hero.
+    if heroes:
+        sources = sorted({mid for _, mid, _ in heroes if not withheld(mid)})
+        roots.prefetch(sources)
+        for mid, image in cover_values.cover_pictures(db, actor, sources):
+            root = roots.root(mid)
+            if (root, mid, image["id"]) in heroes:
+                found[root]["cover"]["hero"] = {"message_id": mid, "image": image}
     live_payloads = payload_releases(db, actor, shipment_topics, roots)
     for mid, answer in preview_answers(db, actor, preview_topics).items():
         found[mid]["cover"] = cover_values.shown_preview_answer(found[mid]["cover"], settlement_waits[mid], mid, answer)
@@ -464,7 +503,8 @@ def awaiting_fields(db, actor, topic, items):
             "WHERE d.message_id IN (%s) AND d.revision=1 AND a.kind='agent'" % marks, ids)}
         answered = {row[0] for row in db.execute(
             "SELECT DISTINCT m.reply_to FROM messages m INDEXED BY message_reply_links WHERE m.reply_to IN (%s) "
-            "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE),
+            "AND m.author_id<>:actor AND %s" % (",".join(":m%d" % n for n in range(len(ids))), VISIBLE)
+            + " AND " + NOT_RUN_NOTICE.format(m="m"),
             dict({"actor": actor}, **{"m%d" % n: mid for n, mid in enumerate(ids)}))}
         answered |= {row[0] for row in db.execute(
             "SELECT DISTINCT r.message_id FROM message_reactions r JOIN actors a ON a.id=r.actor_id "
@@ -513,6 +553,9 @@ def awaiting_fields(db, actor, topic, items):
 
 _LATEST_STACK_JOIN = ("(SELECT json_extract(a.value,'$.into') FROM message_acts a WHERE a.message_id=m.id "
                       "AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1)")
+# A reader's effective parent. No match means m opens its own dossier.
+VISIBLE_STACK_PARENT = ("p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
+                        "AND p.topic_id=m.topic_id AND " + VISIBLE.replace("m.", "p."))
 _MIN_ROOT_BATCH = 8
 
 
@@ -548,8 +591,7 @@ class StackRoots:
         if mid in self.parents:
             return self.parents[mid]
         row = self.db.execute(
-            "SELECT p.id FROM messages m JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
-            "AND p.topic_id=m.topic_id WHERE m.id=:child AND " + VISIBLE.replace("m.", "p."),
+            "SELECT p.id FROM messages m JOIN messages p ON " + VISIBLE_STACK_PARENT + " WHERE m.id=:child",
             {"child": mid, "actor": self.actor}).fetchone()
         return row["id"] if row is not None else None
 
@@ -796,9 +838,11 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
             {"actor": actor, "topic": topic_id})
 
 
-def dossier_unread_by_author(db, actor, topic_id):
+def dossier_unread_by_author(db, actor, topic_id, *, eligible=None):
     counts = {}
-    for row in dossier_unread_rows(db, actor, topic_id):
+    if eligible is None:
+        eligible = dossier_unread_rows(db, actor, topic_id)
+    for row in eligible:
         author = row["author_id"]
         counts[author] = counts.get(author, 0) + 1
     return counts
@@ -1015,7 +1059,7 @@ def stack_positions(db, actor, items, *, context=None):
             positions[root] = {**move_fields(db, actor, root), **trash,
                                **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
-                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done") if field in acts},
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done", "aside_until_ms") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -1034,8 +1078,8 @@ def stack_positions(db, actor, items, *, context=None):
     return result
 
 
-# The complete directive is checked so an example, quoted command or
-# ambiguous title cannot be mistaken for a request.
+# Only a complete directive names a dossier explicitly. An example, quote
+# or ambiguous title cannot grant access outside the request's topic.
 _ARCHIVE_ID = r"m-[A-Za-z0-9_-]{1,198}"
 _ARCHIVE_LINK = r"/?\?topic=[A-Za-z0-9_-]{1,200}&message=" + _ARCHIVE_ID + r"(?:&land=dossier)?"
 _ARCHIVE_TARGET = rf"(?:{_ARCHIVE_ID}|\x60{_ARCHIVE_ID}\x60|{_ARCHIVE_LINK}|\[[^\[\]\r\n]{{1,200}}\]\({_ARCHIVE_LINK}\))"
@@ -1147,7 +1191,7 @@ class Stacks:
             at = row[0]
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
-    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None):
+    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None, snoozed_cards=None):
         """Read this actor's visible dossier through the observed boundary.
 
         Called only after all placement, root, access and revision fences, within
@@ -1160,6 +1204,10 @@ class Stacks:
         params = {"actor": actor, "root": message["id"], "through": through}
         eligible = (" m.seq<=:through AND m.author_id<>:actor AND NOT EXISTS ("
                     "SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')")
+        if snoozed_cards is not None:
+            # A timer acknowledges only the snoozed cards' deliveries.
+            params["only"] = json.dumps(snoozed_cards)
+            eligible += " AND m.id IN (SELECT value FROM json_each(:only))"
         roots = StackRoots(db, actor)
         receipt_roots = roots if receipt_actor == actor else StackRoots(db, receipt_actor)
 
@@ -1183,6 +1231,9 @@ class Stacks:
                 continue
             self._acknowledge(db, actor, row)
             deliveries += reportable(row, row["message_id"])
+        if snoozed_cards is not None:
+            # Even on those cards, a personal mark is a separate reminder.
+            return {"through": through, "deliveries": deliveries, "marks": 0}
         marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                             "JOIN message_marks k ON k.message_id=m.id AND k.actor_id=:actor "
                             "WHERE k.revision%2=1 AND " + eligible, params).fetchall()
@@ -1210,7 +1261,8 @@ class Stacks:
 
     def _command_stack_archive_for(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id", "reader_id"} or set(args) != {"request_id"}:
+        if (set(target) != {"message_id", "reader_id"} or set(args) not in ({"request_id"}, {"request_id", "done"})
+                or ("done" in args and args["done"] is not True)):
             raise Refusal("INVALID_ARGUMENT", "Name one dossier, the requesting reader and their request")
         reader = _identifier(target["reader_id"], "reader_id")
         request = _identifier(args["request_id"], "request_id")
@@ -1219,7 +1271,7 @@ class Stacks:
         source = self._source(db, actor, {"kind": "message", "id": request}, for_quote=True)
         if envelope["expected"]["request_revision"] != source["revision"]:
             raise Refusal("REVISION_CONFLICT", "The archive request changed; read it again")
-        row = db.execute("SELECT m.author_id,m.writer_id,m.private_to,m.addressees,m.seq,m.sent_ms,a.kind FROM messages m "
+        row = db.execute("SELECT m.topic_id,m.author_id,m.writer_id,m.private_to,m.addressees,m.seq,m.sent_ms,a.kind FROM messages m "
                          "JOIN actors a ON a.id=m.author_id WHERE m.id=?", (request,)).fetchone()
         from .removal import value as removal_value
         addressed = row["private_to"] == actor if row["private_to"] is not None else actor in json.loads(row["addressees"])
@@ -1231,11 +1283,10 @@ class Stacks:
         root = _identifier(target["message_id"], "message_id")
         body, current_revision, edited_ms = current_words(db, request, plain=True)
         targets = _archive_request_targets(body, actor)
-        if not any(message_id == root for message_id, _ in targets):
-            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The reader’s request must explicitly name this dossier")
         message, topic = self._acted_message(db, actor, {"message_id": root})
-        if (root, None) not in targets and (root, topic["id"]) not in targets:
-            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The request’s link must point to this dossier in its topic")
+        named = (root, None) in targets or (root, topic["id"]) in targets
+        if not named and (topic["id"] != row["topic_id"] or message["seq"] >= row["seq"]):
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The request must name this dossier or follow it in the same topic")
         self._acted_message(db, reader, {"message_id": root})
         if any(StackRoots(db, each).root(root) != root for each in (actor, reader)):
             raise Refusal("STACK_CHANGED", "This is no longer the first message of the requested dossier")
@@ -1243,9 +1294,11 @@ class Stacks:
             raise Refusal("ARCHIVE_UNAVAILABLE", "The requested dossier is in the reader’s Trash")
         if db.execute("SELECT 1 FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                       "AND json_extract(value,'$.request.id')=? LIMIT 1", (root, reader, request)).fetchone():
-            raise Refusal("ARCHIVE_REQUEST_USED", "This request already archived the named dossier")
+            raise Refusal("ARCHIVE_REQUEST_USED", "This request was already used for this dossier")
+        # Only an explicit name can carry its own edit boundary. A topic
+        # request always stops at the original send, including after edits.
         grant_revision, request_seq, request_act, grant_ms, legacy_edit = _archive_grant(
-            db, request, current_revision, edited_ms, row, actor, root, topic["id"])
+            db, request, current_revision if named else 1, edited_ms, row, actor, root, topic["id"])
         latest = db.execute("SELECT id,at_ms,revision FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                             "ORDER BY revision DESC LIMIT 1", (root, reader)).fetchone()
         # Without a recorded act boundary, a tie cannot prove the reader decided before the grant.
@@ -1262,7 +1315,10 @@ class Stacks:
         revision = (latest["revision"] if latest else 0) + 1
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         cleared_new = self._clear_archive_new(db, reader, message, through, receipt_actor=actor)
-        version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
+        value = {"through": through, "request": proof}
+        if args.get("done"):
+            value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
+        version = self._record_act(db, "aside", message, reader, actor, value, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
         self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
@@ -1299,7 +1355,13 @@ class Stacks:
             if into["id"] == message["id"] or self._join_loop(db, message, into["id"]):
                 raise Refusal("INVALID_ARGUMENT", "A stack cannot join a stack inside itself")
         owner = actor if personal else ""
-        current = self._act_revision(db, message["id"], kind, owner)
+        if kind == "trash":
+            # Fetch both fields together so stamping the receipt costs no extra statement.
+            latest = db.execute("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='trash' "
+                                "AND owner=? ORDER BY revision DESC LIMIT 1", (message["id"], owner)).fetchone()
+            current = latest["revision"] if latest else 0
+        else:
+            current = self._act_revision(db, message["id"], kind, owner)
         if envelope["expected"][expected_name] != current:
             raise Refusal("REVISION_CONFLICT", "This changed since it was read; nothing was changed", {expected_name: current})
         if value.get("minted"):
@@ -1307,26 +1369,16 @@ class Stacks:
             if namer != actor:
                 code, words = NOT_THE_NAMER[why]
                 raise Refusal(code, words % namer if "%s" in words else words)
-        prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
+        if kind == "trash":
+            prior = json.loads(latest["value"]) if latest else NONE[kind]
+        else:
+            prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
         done_undo_request = None
         if kind == "aside":
             prior = dict(prior)
-            undo_request = prior.pop("done_undo_request", None)
             if value.get("done"):
-                # An acknowledgement can advance the revision of this same
-                # action. Undo must distinguish it from a later Mark done.
-                existing_done = prior.get("done") or {}
-                if existing_done.get("manual") and prior["through"] == through:
-                    value["done"] = existing_done
-                    done_undo_request = undo_request
-                else:
-                    value["done"] = {"manual": True, "operation_id": envelope["operation_id"]}
-                    if "request" in prior:
-                        done_undo_request = {"through": prior["through"], "request": prior["request"]}
-                # A delegated archive names its original observed boundary.
-                # Keep that attribution visible only at the same boundary.
-                if prior["through"] == through and "request" in prior:
-                    value["request"] = prior["request"]
+                value, done_undo_request = _manual_done(prior, through, envelope["operation_id"])
+            undo_request = prior.pop("done_undo_request", None)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
             current_place = "place_revision" in envelope["expected"]
@@ -1370,6 +1422,9 @@ class Stacks:
             same = same and dossier_order.rank(db, actor, message["topic_id"], message["id"])["key"] == value["key"]
         if same:
             return dict(result, **value, **{expected_name: current, "changed": False}), []
+        if kind == "trash":
+            # The write advances this sequence once. Replays retain the original stamp.
+            result["trash_commit_seq"] = self._commit_seq(db) + 1
         revision = current + 1
         # The newest act in the topic its reader had heard of before this one: a page that read the topic's places at
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
@@ -1622,9 +1677,39 @@ class Stacks:
         return [{'kind': 'acts', 'id': message['topic_id'], 'version': version}]
 
     def _view_message_acts(self, db, actor, args):
-        """The acts as they stand for the reader on one topic's messages, newest message first, paged by sequence:
-        only messages with any, and only messages the reader may see. `version` is the newest act the reader hears of."""
+        """Read visible acts by message ID, by exact version, or newest first on messages with acts.
+        `version` is the newest act the reader hears of."""
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "message_ids" in args:
+            from .message_edit import plain
+            ids = args["message_ids"]
+            if (set(args) - {"topic_id", "message_ids"} or not isinstance(ids, list)
+                    or not 1 <= len(ids) <= LIMITS["page_max"]
+                    or len({_identifier(mid, "message_id") for mid in ids}) != len(ids)):
+                raise Refusal("INVALID_ARGUMENT", "Name one to 100 distinct message IDs and the topic alone")
+            # Seek by ID even for scattered originals. The tag clock survives
+            # removal of a reader's last tag, which must send an explicit [].
+            rows = db.execute(
+                "SELECT m.id,m.seq,g.act_version FROM json_each(:ids) requested "
+                "CROSS JOIN messages m ON m.id=requested.value "
+                "LEFT JOIN target_tags g INDEXED BY target_tags_act_owner "
+                "ON g.target_kind='dossier' AND g.target_id=m.id AND g.topic_id=:topic "
+                "AND g.actor_id=:actor AND g.act_version IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
+                "WHERE m.topic_id=:topic AND " + VISIBLE,
+                {"topic": topic["id"], "actor": actor, "ids": json.dumps(ids)}).fetchall()
+            found = current_acts(db, actor, [row["id"] for row in rows], page_lookup=True)
+            items = []
+            for row in rows:
+                acts = found.get(row["id"], dict(EMPTY))
+                if row["act_version"] is not None:
+                    acts.setdefault("tags", [])
+                items.append({"message_id": row["id"], "seq": row["seq"], "acts": acts})
+            answer = {"instance_id": self.instance_id, "topic_id": topic["id"],
+                      "version": _seen_acts(db, actor, topic["id"]), "items": items}
+            if len(_json(plain(answer)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                raise Refusal("VIEW_TOO_LARGE", "The named acts cannot fit in one bounded response")
+            return answer
         if "versions" in args:
             versions = args["versions"]
             if (set(args) - {"topic_id", "versions"} or type(versions) is not list or not 1 <= len(versions) <= 50

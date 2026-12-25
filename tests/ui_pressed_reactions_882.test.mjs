@@ -32,6 +32,7 @@ function fixture() {
   const messages = new Map([['m', source]]);
   const menu = Object.assign(Object.create(MessageMenu.prototype), {
     doc, viewer: 'owner', kind: 'human', lit: card,
+    pinChoices: item => [{ key: 'pin-message', glyph: item.pinned ? 'unpin' : 'pin' }],
     item: id => messages.get(id), barless: () => false, clipped: () => false, place() {},
   });
   menu.bar = menu.buildBar();
@@ -53,17 +54,17 @@ test('882 one pressed-only rule shares the global light/dark inset token for bar
     assert.equal(rule.declarations['box-shadow'], undefined, 'hover keeps its fill without an embossed shadow');
 });
 
-test('882 actual bar thumb, Go ahead, Don’t and Reader thumb emboss only their recorded pressed state', () => {
+test('882 actual bar Pin, Go ahead, Don’t and Reader thumb emboss only their recorded pressed state', () => {
   const f = fixture();
   assert.equal(f.menu.bar.parent, f.doc.body, 'the fixed bar lives outside reply-stack');
-  for (const control of [f.menu.buttons.thumb, f.menu.buttons.yes, f.menu.buttons.no, f.reader]) {
+  for (const control of [f.menu.buttons.pin, f.menu.buttons.yes, f.menu.buttons.no, f.reader]) {
     assert.equal(control.getAttribute('aria-pressed'), 'false'); assert.equal(embosses(control, true), false);
   }
-  f.messages.set('m', { ...f.source, reactions: reaction([{ actor_id: 'owner' }], [{ actor_id: 'owner', answer: 'yes' }], 2) }); f.paint(false);
-  assert.equal(embosses(f.menu.buttons.thumb), true); assert.equal(embosses(f.reader), true);
+  f.messages.set('m', { ...f.source, pinned: true, reactions: reaction([{ actor_id: 'owner' }], [{ actor_id: 'owner', answer: 'yes' }], 2) }); f.paint(false);
+  assert.equal(embosses(f.menu.buttons.pin), true); assert.equal(embosses(f.reader), true);
   assert.equal(embosses(f.menu.buttons.yes), true); assert.equal(embosses(f.menu.buttons.no), false);
   f.messages.set('m', { ...f.source, reactions: reaction([], [{ actor_id: 'owner', answer: 'no' }], 3) }); f.paint(false);
-  assert.equal(embosses(f.menu.buttons.thumb), false); assert.equal(embosses(f.reader), false);
+  assert.equal(embosses(f.menu.buttons.pin), false); assert.equal(embosses(f.reader), false);
   assert.equal(embosses(f.menu.buttons.yes), false); assert.equal(embosses(f.menu.buttons.no), true);
 });
 
@@ -73,16 +74,26 @@ test('882 pending and refused thumbs keep the prior look; only learned confirmat
     api: { command: () => new Promise(resolve => { settle = resolve; }),
       view: async () => ({ instance_id: 'fixture882', message_id: 'm', go_ahead: true, reactions: held }) },
     learned: value => { learnReactions(f.messages, value); f.paint(client.busy.has('m')); } });
-  const visible = () => [embosses(f.menu.buttons.thumb), embosses(f.reader)];
+  const visible = () => embosses(f.reader);
   for (const [on, accepted, before, after] of [[true, false, false, false], [true, true, false, true], [false, false, true, true], [false, true, true, false]]) {
     const sending = client.thumb(f.messages.get('m'), on); f.paint(client.busy.has('m'));
     assert.equal(client.busy.has('m'), true); assert.equal(f.reader.disabled, true);
-    assert.deepEqual(visible(), [before, before], 'pending does not invent an applied act');
+    assert.deepEqual(visible(), before, 'pending does not invent an applied act');
     if (accepted) held = reaction(on ? [{ actor_id: 'owner' }] : [], [], ++version);
     settle(accepted ? { status: 'committed', recorded: true, result: { message_id: 'm', thumbed: on } }
       : { status: 'rejected', recorded: true, error: { code: 'FORBIDDEN', message: 'Fixture refused' } });
     if (accepted) await sending; else await assert.rejects(sending);
     f.paint(client.busy.has('m'));
-    assert.equal(f.reader.disabled, false); assert.deepEqual(visible(), [after, after]);
+    assert.equal(f.reader.disabled, false); assert.deepEqual(visible(), after);
   }
+});
+
+test('1550 the recorded Pin uses the highlight palette and a filled glyph', () => {
+  const pressed = '.message-bar button[data-act=pin][aria-pressed=true]';
+  const declarations = selector => rules(css).find(rule => rule.selectors.includes(selector))?.declarations;
+  const pin = declarations(pressed);
+  assert.equal(pin?.['box-shadow'], 'none');
+  assert.equal(pin?.color, 'var(--highlight-text)');
+  assert.equal(pin?.background, 'var(--highlight-soft)');
+  assert.equal(declarations(pressed + ' .glyph path')?.fill, 'var(--highlight)');
 });

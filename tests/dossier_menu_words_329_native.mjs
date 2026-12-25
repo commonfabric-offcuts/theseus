@@ -10,8 +10,8 @@ const matrix = closeMatrix
   ? ['light', 'dark'].flatMap(scheme => ['bookends', 'paper', 'black'].map(look =>
     [engine === 'webkit' ? 390 : 1280, scheme, look]))
   : [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']];
-const titleClose = 'Close · it stays in the Dock';
-const cardClose = 'Close · it stays in the Dock';
+const titleClose = 'Close · stays in Dossiers';
+const cardClose = 'Close · stays in Dossiers';
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -97,7 +97,7 @@ try {
     await menuFor(a);
     const keep = menu.locator('[data-menu-key=keep-dossier]');
     await keep.waitFor();
-    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in the Dock');
+    assert.equal(await keep.getAttribute('data-menu-label'), 'Close · stays in Dossiers');
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');
@@ -113,10 +113,9 @@ try {
     if (closeMatrix) {
       await page.goto(`${origin}/?topic=${topic_id}&message=${reply.message_id}`);
       await press(page.locator('#reader-menu'));
-      const starredClose = messageMenu.getByRole('menuitem', { name: titleClose, exact: true });
-      assert.equal(await starredClose.evaluate(button => button.closest('.palette-rows') !== null), true);
-      await assertCloseGlyph(starredClose);
-      await snap('starred-close-menu');
+      await messageMenu.locator('[data-menu-key="star"]').waitFor();
+      assert.equal(await messageMenu.locator('[data-menu-key="keep-dossier"], [data-menu-key="aside"]').count(), 0);
+      await snap('starred-message-menu');
       await page.keyboard.press('Escape');
       await press(page.locator('#reader-close'));
     }
@@ -178,8 +177,13 @@ try {
     await backToFeed();
 
     const member = section(d).locator(`.message-card[data-id="${weatherReply.message_id}"]`);
-    const lightMember = () => phone ? member.locator('.message-author').tap()
-      : member.hover({ position: { x: 22, y: 14 } });
+    const lightMember = async () => {
+      if (phone) return member.locator('.message-author').tap();
+      // Returning from the Dock focuses the dossier. Move focus into
+      // the message before asking its toolbar to follow the pointer.
+      await member.focus();
+      await member.hover({ position: { x: 22, y: 14 } });
+    };
     await lightMember();
     const barKeep = page.getByRole('toolbar', { name: 'This message' })
       .getByRole('button', { name: cardClose, exact: true });

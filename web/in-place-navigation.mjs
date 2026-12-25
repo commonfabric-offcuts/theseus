@@ -1,3 +1,4 @@
+import { linkHref, railLinkGestures } from './rail-links.mjs';
 // Moving between topics, Conversations, outcomes and Outcomes home without the
 // page loading again (items 272 and 901; docs/rails.md). The outline on the left
 // stays the same element, with its folds and its scroll; only the middle and
@@ -25,7 +26,7 @@
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { Api, Deadline, repeatBusyRead, waitForRead, depart, stay } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, sessionRefused, waitForRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
@@ -41,7 +42,7 @@ const sameFileReader = (left, right) => Boolean(left && right &&
 // home keeps its full-main list while retaining the outline for the next move.
 export const FEEDS = new Set(['topic', 'conversation']);
 export const isFeed = route => Boolean(route && FEEDS.has(route.kind));
-export const hasRails = route => isFeed(route) || route?.kind === 'workspace';
+export const hasRails = route => isFeed(route) || route?.kind === 'workspace' || route?.kind === 'person';
 const isPlace = route => hasRails(route) || route?.kind === 'root';
 export const movesInPlace = (from, to) => isPlace(from) && isPlace(to);
 
@@ -122,6 +123,7 @@ const RAILS = '#rail, #things';
 const inRails = el => Boolean(el?.closest?.(RAILS));
 // The outline, where a press on a row keeps the keys on it (key-tree.mjs).
 const inOutline = el => Boolean(el?.closest?.('#outline'));
+const wayIsTopicCreation = (popped, target) => !popped && target?.kind === 'topic' && target.act === 'topic-write';
 // The keys that only change another key: pressed alone, they say nothing of how the person moves.
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn']);
 const selectorOf = node => node.nodeType === 1 ? [...HOLDERS, ...KEPT, ...AS_READ].find(selector => node.matches(selector)) ?? null : null;
@@ -197,6 +199,13 @@ export async function servedBuild(fetcher = (...args) => globalThis.fetch(...arg
   } catch { return undefined; }
 }
 
+function buildPause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 export class Shell {
   // reads: { depart, stay }, the page asking Theseus nothing more while it
   // loads another, and again once it stays (api.mjs).
@@ -206,7 +215,7 @@ export class Shell {
   // check's own document), a move reads nothing first.
   constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
-    pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    pause = buildPause } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
@@ -264,6 +273,7 @@ export class Shell {
       if (shell.scope && listener && page) shell.scope.add(this, type, listener, options);
       return nativeAdd.call(this, type, listener, options);
     };
+    railLinkGestures(doc, listen);
     this.places = new Places(this.win.history);
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
@@ -284,21 +294,25 @@ export class Shell {
     });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
-    listen(this.win, 'click', event => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const link = event.target?.closest?.('a[href]');
-      if (!link || link.hasAttribute('download') || link.target && link.target !== '_self' || !pendingRailNameWrites(doc)) return;
-      let href;
-      try { href = new URL(link.href); } catch { return; }
-      if (!['http:', 'https:'].includes(href.protocol)) return;
-      const here = new URL(this.win.location.href);
-      if (href.hash && href.origin === here.origin && href.pathname === here.pathname && href.search === here.search) return;
-      event.preventDefault();
-      this.leave(href.href);
-    });
+    listen(this.win, 'click', event => this.followLink(event));
     this.heed();
     this.drawer = railDrawer(doc, this.win, listen, pointer => Boolean(this.drawerFocus?.(pointer)));
     for (const make of this.makers) make(doc, this.win);
+  }
+  // A rail row without its own in-place handler needs a plain navigation.
+  // Native links need interception only while a quick-create write is pending.
+  followLink(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const link = event.target?.closest?.('a[href], a[data-href]');
+    if (!link || link.hasAttribute('download') || link.target && link.target !== '_self') return;
+    if (!link.dataset?.href && !pendingRailNameWrites(this.doc)) return;
+    let href;
+    try { href = new URL(linkHref(link), this.win.location.href); } catch { return; }
+    if (!['http:', 'https:'].includes(href.protocol)) return;
+    const here = new URL(this.win.location.href);
+    if (href.hash && href.origin === here.origin && href.pathname === here.pathname && href.search === here.search) return;
+    event.preventDefault();
+    this.leave(href.href);
   }
   // A run of app.mjs starts: from here, what it adds is its own. The place it
   // reads is the address as it starts; the rails forget the place before it.
@@ -330,6 +344,18 @@ export class Shell {
     if (owed?.pop) this.leave();
     else if (owed) { this.leave(routeHref(owed.go ?? owed.open)); owed.resolve?.(false); }
   }
+  // A newer rail choice reached the shell after admission but before the
+  // topic run became ready. No new writing can exist on the skipped run.
+  skipSupersededTopic(page, route) {
+    const next = this.owed, target = next?.open ?? next?.go;
+    if (page !== this.page || this.handles || !this.inPlaceRun || !this.cachedRun ||
+        route?.act || !openingTopic(route) || (!target && !next?.pop)) return false;
+    this.owed = null;
+    if (next.pop) this.leave();
+    else this.leave(routeHref(target), { replace: this.arrivalWasPushed });
+    next.resolve?.(false);
+    return true;
+  }
   // The run's page is up. handles: what the shell keeps (the outline, the
   // right rail) reads and opens through, for as long as this run is the page.
   // A read the run asked for that reaches its turn once a newer run is the
@@ -347,10 +373,20 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true, openingTrigger) => repeatBusyRead(() => own(() => {
-      if (!wanted()) throw new Superseded();
-      return handles.view(name, args, readClass, openingTrigger);
-    }), () => current() && wanted(), () => new Superseded()) });
+    const view = (name, args, readClass, wanted, openingTrigger, signal) => {
+      const active = () => current() && !signal?.aborted && (!wanted || wanted());
+      const turn = job => own(() => {
+        if (!active()) throw new Superseded();
+        return job();
+      });
+      // The right rail can retry for the lifetime of its load. Queue each
+      // attempt separately so a menu can open while the rail backs off.
+      const read = wanted && signal
+        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn)
+        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
+      return repeatBusyRead(read, active, () => new Superseded());
+    };
+    Object.assign(mine, handles, { route, current, inTurn: own, view });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     const waiting = this.up; this.up = null; waiting?.resolve();
@@ -378,6 +414,9 @@ export class Shell {
       await this.up.promise;
     }
     const handles = this.handles;
+    // The outline survives page changes. Keep its busy retries outside
+    // the shared turn so a busy folder sync cannot block the other rail.
+    const read = () => this.read(name, args, readClass, undefined, openingTrigger);
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
     // The API still gives the list read its usual foreground turn.
@@ -386,10 +425,16 @@ export class Shell {
       const wanted = () => this.handles === handles && current();
       return repeatBusyRead(() => {
         if (!wanted()) throw new Superseded();
-        return this.read(name, args, readClass, openingTrigger);
+        return read();
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass, openingTrigger); }), current, () => new Superseded());
+    const attempt = () => this.inTurn(() => {
+      if (!current()) throw new Superseded();
+      return read();
+    });
+    // The outline owns busy backoff for star batches. Retrying inside
+    // the shell would hide the miss and keep a manual Retry waiting.
+    return name === 'outline_star_pages' ? attempt() : repeatBusyRead(attempt, current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address
@@ -427,18 +472,19 @@ export class Shell {
   // has put the focus itself as it started, it stays.
   land() {
     const doc = this.doc, at = doc?.activeElement, heading = doc?.querySelector('#main h1');
-    if (!heading || (at && at !== doc.body && !inRails(at))) return;
+    // Starting another title during the read owns focus. Blurring it on
+    // arrival would submit the partially written name as an outside save.
+    if (!heading || (at && at !== doc.body && (!inRails(at) || at.closest?.('.rail-topic-line')))) return;
     if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
   // Whether the person's last act was a press on a row of the outline that
-  // selected it as the keys would (key-tree.mjs), so the keys stay on it,
-  // ringed: not in the phone's drawer, which closes as the page moves and
-  // shows none of its rows then.
+  // selected it (key-tree.mjs). The keys stay on the row without a ring
+  // unless the phone drawer closes as the page moves.
   keptByPress(at) { return this.by === 'pointer' && inOutline(this.pressed) && inOutline(at) && !this.drawer?.isOpen(); }
   // A press on a row whose move went nowhere (the place already being read,
   // or a move the guard refused) lands as a move does: on a row of the
-  // outline the keys stay there, ringed; elsewhere (the right rail) the
+  // outline the keys stay there without a ring; elsewhere (the right rail) the
   // focus is on the page's heading, so the row keeps none for the next key
   // to ring. Return on it keeps the keys there.
   stayed() { if (this.handles && !this.moving && this.by === 'pointer' && !this.keptByPress(this.doc.activeElement)) this.land(); }
@@ -456,6 +502,7 @@ export class Shell {
   // The page's New message, as its button opens it; the drawer over the page
   // put away first. Answers whether its box is open.
   compose() {
+    if (this.openingNotice) return false;
     const doc = this.doc, button = doc?.getElementById('new-message');
     if (!button) return false;
     this.drawer?.close();
@@ -548,6 +595,7 @@ export class Shell {
     // Between runs the retained rails still belong to the previous writer.
     // Keep them covered through the account change, then reopen from the server.
     this.peopleReloading = true;
+    this.cancelTopicCreationPaint();
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
     this.win.clearTimeout(this.peopleReloadTimer);
@@ -558,6 +606,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.cancelTopicCreationPaint();
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
     this.confirming?.abort();
@@ -571,6 +620,45 @@ export class Shell {
   // While a move or a history correction is under way, choices wait on the
   // current run, as they do while a new run is starting.
   get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || this.deferredNavigation || (!this.handles && Boolean(this.page))); }
+  showOpening(way) {
+    const line = this.doc.getElementById('topic-switch-status');
+    const host = line?.parentNode, after = line?.nextSibling;
+    const root = this.doc.documentElement;
+    const title = way.title && way.title !== way.target.id && way.title !== way.target.kind ? way.title : null;
+    const rows = [...(this.doc.getElementById('outline')?.querySelectorAll('a[data-topic-id]') ?? [])]
+      .filter(row => row.dataset.topicId === way.target.id);
+    // The selected row responds right away. The page and its current-topic
+    // semantics keep belonging to the authorized source until admission.
+    for (const row of rows) row.setAttribute('data-topic-opening', '');
+    root.setAttribute('data-topic-switch-pending', '');
+    const opening = this.openingNotice = { line, shown: false, show: near => {
+      opening.shown = true;
+      if (!line) return;
+      const dialog = near?.closest('dialog[open]');
+      if (dialog) near.before(line);
+      line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
+      line.hidden = Boolean(this.waitingToOpen);
+    } };
+    const slow = setTimeout(opening.show, 500);
+    return () => {
+      clearTimeout(slow);
+      for (const row of rows) row.removeAttribute('data-topic-opening');
+      if (line) {
+        line.hidden = true;
+        line.textContent = '';
+        if (host && line.parentNode !== host) host.insertBefore(line, after?.parentNode === host ? after : null);
+      }
+      if (this.openingNotice === opening) {
+        root.removeAttribute('data-topic-switch-pending');
+        this.openingNotice = null;
+      }
+    };
+  }
+  pausesSend(near) {
+    if (!this.openingNotice) return false;
+    this.openingNotice.show(near);
+    return true;
+  }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
@@ -593,6 +681,8 @@ export class Shell {
     for (const listener of this.listeners) listener.leaving?.(began);
     const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null);
     const way = { target, popped, still, title, timing, noteOpening, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const openingTopicId = openingTopic(target);
+    way.keepSource = Boolean(openingTopicId && !target.act && !way.writing && !noteOpening?.confirm);
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -608,7 +698,9 @@ export class Shell {
     this.drawer?.close();
     const body = this.doc?.body;
     way.ready = body?.dataset.ready;
-    if (body) delete body.dataset.ready;
+    if (!way.keepSource) {
+      if (body) delete body.dataset.ready;
+    }
     this.checkMove(way);
     return true;
   }
@@ -617,10 +709,10 @@ export class Shell {
     this.checkingBuild = true;
     const confirm = way.noteOpening?.confirm;
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
-    const controller = this.confirming = confirm ? new AbortController() : null;
+    const controller = this.confirming = confirm || way.keepSource ? new AbortController() : null;
     const page = this.page;
-    let build, allowed, failure, sourceReads, sourceReadTimer;
-    let waitingForBuild = true;
+    let build, allowed, failure, sourceReads, sourceReadTimer, finishOpening;
+    let waitingForBuild = true, sessionLost = false;
     const releaseSource = () => {
       clearTimeout(sourceReadTimer);
       if (this.peopleFenced || epoch !== this.peopleMoveEpoch) sourceReads?.cancel();
@@ -633,14 +725,34 @@ export class Shell {
       buildWait.abort();
     };
     controller?.signal.addEventListener('abort', cancelMove, { once: true });
+    const watchOpeningIdentity = (opening, snapshot) => {
+      if (!way.keepSource || !opening) return;
+      const fence = () => {
+        if (sessionLost || this.page !== page || opening !== this.opening || !current() || controller.signal.aborted) return;
+        sessionLost = true;
+        waitingForBuild = false;
+        this.dropOpening();
+        controller.abort();
+        page?.sessionRefused?.();
+      };
+      const refused = error => { if (sessionRefused(error)) fence(); };
+      // Either response can revoke the current session. A stalled build or a
+      // refused destination must not keep the old identity on screen.
+      void opening.bootstrap.then(fresh => {
+        if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) fence();
+      }, refused);
+      void snapshot.catch(refused);
+    };
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
         sourceReads = way.noteOpening?.holdSourceReads?.();
         // Keep the source usable when a read hangs after the build answers.
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
-        const snapshot = this.prepareOpening(way);
-        const opening = this.opening;
+        let snapshot = this.prepareOpening(way);
+        let opening = this.opening;
+        if (way.keepSource && opening) finishOpening = this.showOpening(way);
+        watchOpeningIdentity(opening, snapshot);
         let retried = false;
         const buildCheck = this.waitForBuild(() => {
           retried = true;
@@ -651,7 +763,7 @@ export class Shell {
         // An access refusal can settle a click without a build. Keep the read
         // alive through retries, but require the usual fences for success.
         let refusal;
-        if (buildWait) snapshot?.catch(error => {
+        if (confirm) snapshot?.catch(error => {
           if (waitingForBuild && !buildWait.signal.aborted && unavailableTopicLink(error) &&
               error.details?.instance_id === opening.binding.instance_id) {
             refusal = error;
@@ -665,7 +777,26 @@ export class Shell {
           this.reconnecting(false);
         }
         waitingForBuild = false;
-        if (retried) this.dropOpening();
+        if (retried) {
+          this.dropOpening();
+          if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
+            snapshot = this.prepareOpening(way);
+            opening = this.opening;
+            watchOpeningIdentity(opening, snapshot);
+          }
+        }
+        if (way.keepSource && opening && build === this.build && current() && !controller.signal.aborted) {
+          // Admit the topic before replacing the displayed run. The same
+          // cancellation also stops a wait for a response that never arrives.
+          const [fresh, destination] = await waitForRead(
+            Promise.allSettled([opening.bootstrap, snapshot]), controller.signal);
+          if (destination.status === 'rejected') throw destination.reason;
+          if (fresh.status === 'rejected') throw fresh.reason;
+          if (fresh.value.build !== this.build) {
+            this.dropOpening();
+            build = fresh.value.build ?? null;
+          }
+        }
         if (confirm && !controller.signal.aborted && current()) {
           const prepared = snapshot && opening === this.opening;
           let confirmed = false;
@@ -673,7 +804,7 @@ export class Shell {
             if (refusal) throw refusal;
             const answer = await snapshot;
             if (!answer) return null;
-            const fresh = await opening.bootstrap;
+            const fresh = await opening.bootstrap.catch(() => null);
             confirmed = build === this.build && fresh?.build === this.build &&
               Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key]);
             return confirmed ? answer : null;
@@ -697,13 +828,15 @@ export class Shell {
     // The newest choice takes its own guard. A newer history entry owns the address.
     const queuedOpeningHold = this.owed?.noteOpening?.holdSourceReads;
     try {
-      if (this.owed) this.stay({ ready: way.ready });
+      if (sessionLost) this.moving = false;
+      else if (this.owed) this.stay({ ready: way.ready });
       else if (!current() || !allowed || failure) {
         this.stay(way);
         if (failure && current()) this.page?.refused?.(failure);
       } else this.decide(way, build);
     } finally {
-      if (this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
+      finishOpening?.();
+      if (sessionLost || this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
       // stay() schedules the queued choice. Give it a turn to hold its
       // source reads before this opening lets them go.
       else if (queuedOpeningHold && sourceReads) queueMicrotask(releaseSource);
@@ -717,7 +850,10 @@ export class Shell {
     const api = new Api(token), cancel = new AbortController();
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
-    const bootstrap = api.bootstrap(options).catch(() => null);
+    const bootstrap = api.bootstrap(options);
+    // A pending ordinary move needs the actual failure to distinguish a
+    // refused session from an unavailable combined view.
+    void bootstrap.catch(() => {});
     const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
@@ -746,7 +882,7 @@ export class Shell {
     const matches = (fresh, binding = opening.binding) => current() && fresh.build === this.build &&
       Object.entries(bindingOf(fresh)).every(([key, value]) => value === binding[key]);
     return {
-      bootstrap: opening.bootstrap.then(answer => current() ? answer : null),
+      bootstrap: opening.bootstrap.then(answer => current() ? answer : null, () => null),
       authored: fresh => opening.confirmed && matches(fresh),
       // Pass the authorized content only into the matching in-place run.
       note: fresh => opening.noteOpening?.token === token && matches(fresh, opening.noteOpening.binding)
@@ -754,7 +890,7 @@ export class Shell {
       snapshot: async fresh => {
         if (!matches(fresh)) return undefined;
         const answer = await opening.snapshot;
-        return current() && (answer || opening.authored) ? answer : undefined;
+        return current() ? answer : undefined;
       },
     };
   }
@@ -767,10 +903,16 @@ export class Shell {
   reconnecting(waiting, title) {
     const status = this.doc?.getElementById?.('topic-reconnecting');
     if (!status) return;
-    if (title) {
-      const words = 'Reconnecting… ' + title + ' opens when the server is back.';
-      if (status.textContent !== words) status.textContent = words;
+    this.waitingToOpen = waiting;
+    const opening = this.openingNotice;
+    if (opening?.line) opening.line.hidden = waiting || !opening.shown;
+    const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
+    // Keep the first-load line until the page can present its own warning.
+    if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {
+      status.hidden = true;
+      return;
     }
+    if (words && status.textContent !== words) status.textContent = words;
     status.hidden = !waiting;
   }
   async waitForBuild(interrupted = () => this.reconnecting(true), timing, wanted = () => true) {
@@ -786,7 +928,12 @@ export class Shell {
       finally { ended?.(); }
       if (!current() || build !== undefined) break;
       interrupted();
-      await this.pause(delay);
+      // Try now can shorten the backoff. The normal loop still checks the
+      // request gate, current move and server build before continuing.
+      const pause = new AbortController();
+      this.retryBuild = () => pause.abort();
+      try { await this.pause(delay, pause.signal); }
+      finally { this.retryBuild = null; }
     }
     if (wanted()) this.reconnecting(false);
     return build;
@@ -794,6 +941,7 @@ export class Shell {
   // The previous module or its bootstrap could not finish. Confirm contact
   // again before handing this address to the browser.
   async recoverLoad() {
+    this.cancelTopicCreationPaint();
     if (this.build) {
       this.reconnecting(true);
       await this.waitForBuild();
@@ -820,16 +968,70 @@ export class Shell {
   }
   mayLeave(way) {
     if (!way.still()) return false;
-    // Notebook writing also registers here when there is no editor registry.
-    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    this.checkWriting();
     return true;
   }
+  checkWriting() {
+    // Cover Asks and Notebook writing can be held outside the editor registry.
+    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+  }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing, timing }, cached) {
-    this.enteringTiming = timing;
-    if (!popped) this.places.push(routeHref(target));
-    this.landing = landing; this.writing = writing;
-    this.move(cached);
+  proceed(way, cached) {
+    this.cancelTopicCreationPaint();
+    const { target, popped, landing, writing, timing } = way;
+    const newTopic = wayIsTopicCreation(popped, target);
+    const enter = () => {
+      this.enteringTiming = timing;
+      this.arrivalWasPushed = !popped;
+      if (!popped) this.places.push(routeHref(target));
+      this.landing = newTopic ? null : landing;
+      this.writing = writing;
+      return this.move(cached);
+    };
+    if (!newTopic || !cached || !this.doc?.startViewTransition) { enter(); return; }
+    // Keep the old paint until startup resolves, or until the reader
+    // leaves this arrival. The browser owns the snapshot, never a DOM copy.
+    const source = this.page;
+    const paint = { interruption: new AbortController(), transition: null };
+    this.topicCreationPaint = paint;
+    this.doc.documentElement.setAttribute('data-topic-creation-paint', '');
+    const update = async () => {
+      if (this.page !== source || this.leaving) return;
+      try {
+        if (this.peopleFenced || this.owed || !this.mayLeave(way)) { this.stay(way); return; }
+      } catch (error) {
+        this.stay(way);
+        this.page?.refused?.(error);
+        return;
+      }
+      const run = this.runs + 1;
+      await enter();
+      if (this.runs === run && this.topicCreationPaint === paint) await this.page?.started;
+    };
+    try {
+      paint.transition = this.doc.startViewTransition(update);
+    } catch {
+      this.cancelTopicCreationPaint();
+      void update();
+      return;
+    }
+    const release = () => { if (this.topicCreationPaint === paint) this.cancelTopicCreationPaint(); };
+    void paint.transition.ready.catch(() => {});
+    void paint.transition.finished.then(release, release);
+  }
+  cancelTopicCreationPaint() {
+    const paint = this.topicCreationPaint;
+    if (!paint) return;
+    this.topicCreationPaint = null;
+    this.doc.documentElement.removeAttribute('data-topic-creation-paint');
+    paint.interruption.abort(new DOMException('The new topic paint was interrupted.', 'AbortError'));
+    paint.transition?.skipTransition();
+  }
+  waitForTopicCreationView(view) {
+    const signal = this.topicCreationPaint?.interruption.signal;
+    if (signal) return waitForRead(Promise.resolve(view), signal).catch(error => {
+      if (error !== signal.reason) throw error;
+    });
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
@@ -860,21 +1062,34 @@ export class Shell {
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
-  stay({ popped, ready }) {
+  stay({ popped, ready, noteOpening, target }) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
+    if (!this.owed) this.outline?.finishTopicArrival?.();
+    if (wayIsTopicCreation(popped, target)) this.outline?.finishTopicVisit?.(target.id);
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
+    // A monogram has already switched the list while the build was read.
+    // A newer choice or a session change owns the rail now, if either occurred.
+    const move = noteOpening?.railMove;
+    if (move && !this.peopleFenced && !this.owed) {
+      const restored = move.restore();
+      if (restored && move.drawerOpen) this.drawer?.open(move.pointer);
+    }
     this.settleOwed();
   }
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
-  open(target, title) {
+  open(target, title, restore) {
     if (this.peopleFenced) return Promise.resolve(false);
+    // Capture the drawer at the press, before editor saves or a queued move.
+    const options = restore && { railMove: { restore, drawerOpen: this.drawer?.isOpen(), pointer: this.by === 'pointer' } };
     if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
-      return Promise.resolve(this.page.open(target, title));
+      return Promise.resolve(this.page.open(target, title, options));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
+    if (options) return new Promise(resolve => this.owe({ open: target, title, options, resolve }));
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
   // The run's guard on leaving: while holds() is true (writing not yet
@@ -905,6 +1120,7 @@ export class Shell {
       return;
     }
     this.railNameDeparture = null;
+    this.cancelTopicCreationPaint();
     this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
@@ -926,11 +1142,12 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.cancelTopicCreationPaint();
     this.dropOpening();
     this.confirming?.abort();
     this.owed?.resolve?.(false);
     this.owed = ask;
-    if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
+    if (this.checkingBuild && this.waitingToOpen) {
       this.reconnectingTo(ask);
     }
   }
@@ -947,7 +1164,7 @@ export class Shell {
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
-    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
+    if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title, owed.options)); return; }
     if (owed.topicView) {
       const { route, ...options } = owed.topicView;
       this.rememberTopicView(route, options);
@@ -969,10 +1186,29 @@ export class Shell {
     const said = this.places.popped(event.state), to = this.route();
     if (said.ignore) { this.settleOwed(); return; }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
+    const sheet = this.railSheet;
+    if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {
+      // The reply editor can refuse dismissal while it saves a draft.
+      if (!await sheet.dismiss() && this.railSheet === sheet) this.refuse(said);
+      return;
+    }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
     if (this.at === routeKey(to) && !this.popping) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
+  }
+  // Give a sheet opened from the drawer a single Back step at the same URL.
+  // Other dismissals unwind it through Places so navigation can wait for
+  // that traversal, just as it waits for a refused move.
+  railSheetHistory(dismiss) {
+    const places = this.places, back = places.index;
+    places.push(this.win.location.href);
+    const sheet = this.railSheet = { back, dismiss };
+    return () => {
+      if (this.railSheet !== sheet) return;
+      this.railSheet = null;
+      if (places.index === back + 1) places.restore(back);
+    };
   }
   // A back or forward the page did not take: the address goes back, once.
   refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }
@@ -1012,7 +1248,7 @@ export class Shell {
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
     this.inPlaceRun = true;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
+    return this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }
 

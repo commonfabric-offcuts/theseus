@@ -15,6 +15,7 @@ import json
 from unittest import mock
 
 from test_agent_verbs import AgentVerbCase
+import test_topic_images
 
 
 MISSING_LEAD = "TLDR_MISSING: add --stands: one sentence the reader needs first\n"
@@ -175,7 +176,7 @@ class WritingCase(CoverCase):
             self.assertEqual(cover["waiting"], [{"text": "Book the cabin?", "default": "booked Friday if nothing is said"}])
             payload = {"text": "The second weekend, with the lake open", "message_id": answer, "seq": seq,
                        "link": "https://example.test/cabin", "kind": "answer", "done": None,
-                       "author_id": "agent-a", "sent_ms": sent_ms, "has_other_attachments": False}
+                       "author_id": "agent-a", "sent_ms": sent_ms, "source_seq": seq, "has_other_attachments": False}
             if reader == "owner":
                 payload["choice_context"] = self.choice_context
             self.assertEqual(cover["payload"], payload, reader)
@@ -396,6 +397,96 @@ class DoneCase(CoverCase):
         self.assertIsNone(moved["cover"]["payload"]["done"])
 
 
+class HeroCase(CoverCase):
+    def test_hero_alone_clears_and_a_held_picture_stays_unavailable(self):
+        test_topic_images.TopicImagesCase.ready(self, "roof", "one.png")
+        root = self.post(attachments=[{"id": "roof"}])
+        self.committed(self.cover(root, {"hero_from": root}))
+        self.assertEqual(self.shown(root)["hero"]["image"]["id"], "roof")
+        self.assertIsNone(self.committed(self.cover(root, {"hero_from": None}, 1))["cover"])
+        picture = self.post(reply_to=root, attachments=[{"id": "roof"}])
+        self.committed(self.cover(root, {"hero_from": picture, "payload": self.payload(picture)}, 2))
+        self.committed(self.command("message.edit_open", {"holder": "desk"}, target={"message_id": picture}))
+        self.assertNotIn("hero", self.shown(root, "agent-b"))
+        self.rejected(self.cover(root, {"hero_from": picture}, 3), "INVALID_ARGUMENT")
+        receipt = self.committed(self.cover(root, {"stands": "Update"}, 3))
+        self.assertNotIn("hero", receipt["cover"])
+        self.assertNotIn("image", receipt["cover"]["payload"])
+        self.assertFalse(receipt["cover"]["payload"]["has_other_attachments"])
+
+    def test_hero_from_cli_pins_the_first_picture_and_clear_preserves_payload(self):
+        ready = test_topic_images.TopicImagesCase.ready
+        ready(self, "hero-file", "note.txt", content_type="text/plain", data=b"note")
+        ready(self, "hero-one", "one.png")
+        ready(self, "hero-two", "one.gif", content_type="image/gif")
+        root = self.post()
+        reply = self.post("Album", reply_to=root, attachments=[{"id": "hero-file"}, {"id": "hero-one"}])
+        code, out, err = self.run_cli("cover", root, "--nature", "Build", "--stands", "Ready",
+                                      "--hero-from", reply, "--payload", "Album", "--from", reply)
+        self.assertEqual(code, 0, err)
+        self.assertIn("hero: one.png", out)
+        cover = self.shown(root, "agent-b")
+        self.assertEqual(cover["hero"], {"message_id": reply, "image": cover["payload"]["image"]})
+        self.assertEqual(cover["hero"]["image"]["id"], "hero-one")
+        self.assertFalse(self.committed(self.cover(root, {"hero_from": reply}, 1))["changed"])
+        self.rejected(self.cover(root, {"hero_from": None}, 0), "REVISION_CONFLICT")
+        self.committed(self.cover(root, {"stands": "Revised"}, 1))
+        placed = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [reply]})
+        self.assertEqual(placed["items"][0]["stack_position"]["cover"]["hero"], cover["hero"])
+        album = [{"id": "hero-file"}, {"id": "hero-one"}, {"id": "hero-two"}]
+        self.committed(self.command("message.edit", {"body": "Another picture", "attachments": album},
+                                    target={"message_id": reply}, expected={"message_revision": 1}))
+        self.assertEqual(self.shown(root)["hero"], cover["hero"])
+        self.sql("INSERT INTO attachment_removals VALUES ('hero-one','owner',1,'remove-hero')")
+        self.assertNotIn("hero", self.shown(root))
+        self.assertNotIn("hero-one", json.dumps(self.store.view("owner", "dossier_cover", {"message_id": root})))
+        self.assertEqual(self.shown(root)["payload"]["image"]["id"], "hero-two")
+        self.assertEqual(self.shown(root)["payload"]["removed_file_indices"], [1])
+        code, out, err = self.run_cli("cover", root, "--no-hero")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("hero:", out)
+        self.assertEqual(self.shown(root)["stands"], "Revised")
+        self.assertNotIn("hero", self.rows()[-1][0])
+        self.assertEqual(self.rows()[-1][0]["revision_entry"]["changed_fields"], ["hero"])
+
+    def test_hero_and_separate_payload_record_only_the_picture_sources_returned(self):
+        ready = test_topic_images.TopicImagesCase.ready
+        ready(self, "picture-a", "one.png")
+        ready(self, "picture-b", "screen.png")
+        root = self.post()
+        hero = self.post(reply_to=root, attachments=[{"id": "picture-a"}])
+        plan = self.post(reply_to=root, attachments=[{"id": "picture-b"}])
+        unrelated = self.post(reply_to=root, attachments=[{"id": "picture-b"}])
+        receipt = self.committed(self.cover(root, {"hero_from": hero, "payload": self.payload(plan)}))
+        self.assertEqual(receipt["cover"]["hero"]["image"]["id"], "picture-a")
+        self.assertEqual(receipt["cover"]["payload"]["image"]["id"], "picture-b")
+        for table in ("message_exposures", "message_first_exposures"):
+            actual = self.sql("SELECT message_id FROM " + table + " WHERE message_id IN (?,?,?)", (hero, plan, unrelated))
+            self.assertCountEqual(actual, [(hero,), (plan,)])
+
+    def test_hero_refuses_private_unavailable_and_unrelated_sources(self):
+        test_topic_images.TopicImagesCase.ready(self, "hero", "one.png")
+        picture = [{"id": "hero"}]
+        root = self.post()
+        source = self.post("Picture", reply_to=root, attachments=picture)
+        private = self.post("Private", reply_to=root, whisper=True, addressees=["agent-a"], attachments=picture)
+        other = self.post("Another dossier", attachments=picture)
+        self.rejected(self.cover(root, {"hero_from": private}), "WHISPER_STAYS_PRIVATE")
+        self.rejected(self.cover(root, {"hero_from": private}, actor="agent-b"), "INVALID_ARGUMENT")
+        for invalid in (root, other, "missing", {"message_id": source, "image": picture[0]}):
+            self.rejected(self.cover(root, {"hero_from": invalid}), "INVALID_ARGUMENT")
+        self.rejected(self.cover(root, {"hero": {"message_id": source, "media_id": "hero"}}), "INVALID_ARGUMENT")
+        self.assertEqual(self.rows(), [])
+        self.committed(self.cover(root, {"hero_from": source, "stands": "Shared"}))
+        # The receipt has already exposed the picture, before any subsequent view.
+        self.assertEqual(self.sql("SELECT revision FROM message_exposures WHERE actor_id='agent-a' AND message_id=?",
+                                  (source,)), [(1,)])
+        self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
+        self.committed(self.command("message.retract", target={"message_id": source}))
+        self.assertNotIn("hero", self.shown(root, "agent-b"))
+        self.rejected(self.cover(root, {"hero_from": source}, 1), "INVALID_ARGUMENT")
+
+
 class WhisperCase(CoverCase):
     def test_a_whispered_dossiers_cover_is_read_by_its_two_people_alone(self):
         root = self.post("Can you check the cabin's price quietly?", whisper=True, addressees=["agent-a"])
@@ -455,7 +546,8 @@ class PositionCase(CoverCase):
 
     def test_every_message_of_a_dossier_carries_its_cover_so_a_page_of_replies_alone_shows_it(self):
         root, answer, note = self.dossier()
-        newest = [self.post("Reply %d" % n, actor="agent-a", reply_to=root) for n in range(3)]
+        newest = [self.post("Reply %d" % n, actor="agent-a", reply_to=root, exchange="Weekend plans")
+                  for n in range(3)]
         self.committed(self.cover(root, {"stands": "Answered: the second weekend", "payload": self.payload(answer)}))
         for reader in ("owner", "agent-b"):
             held, read = self.placed(newest[-1], reader, limit=2)
@@ -520,7 +612,7 @@ class VerbCase(CoverCase):
         stands = "Discussed: cabin\nDecisions: none\nNext: choose"
         code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--stands", stands, "--waits", "Choose?", "--default", "wait",
                                       "--payload", "Cabin plan", "--from", answer)
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, err), (0, "Try Status table for this comparison. See aim-next cover --parts.\n"))
         self.assertIn("  stands: " + stands + "\n", out)
         self.assertEqual(self.rows()[-1][0]["stands"], stands)
         before = self.shown(root)

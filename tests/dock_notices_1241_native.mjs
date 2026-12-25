@@ -121,7 +121,7 @@ try {
     await notices.getByText('49 posts, no replies').waitFor();
     const pinned = page.locator('.pinned-dock-button');
     const dockCount = (await dock.locator('button[data-open-dossier]').count()) + 1;
-    const pinnedName = `Dock, ${dockCount} dossiers`;
+    const pinnedName = `Dossiers, ${dockCount} dossiers`;
     assert.equal(await pinned.getAttribute('aria-label'), pinnedName, 'the pinned Dock name counts the grouped Notices row once');
     assert.equal(await pinned.getAttribute('title'), null, 'the pinned Dock uses its accessible name without a native tooltip');
     for (const [view, name] of [['one', 'One dossier at a time'], ['feed', 'Every dossier in the feed']]) {

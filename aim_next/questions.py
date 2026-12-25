@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import snoozes
 from .cover_values import stored_value
 from .contract import Refusal
 from .delivery import _now_ms
@@ -52,6 +53,12 @@ def record_question_back(db, message_id, parent, actor, private, intent, address
 
 
 class Questions(AskReview):
+    def _command_ask_snooze(self, db, actor, envelope):
+        return snoozes.set_timer(self, db, actor, envelope)
+
+    def _command_ask_unsnooze(self, db, actor, envelope):
+        return snoozes.set_timer(self, db, actor, envelope, remove=True)
+
     def _reply_settles_ask(self, db, topic, parent, actor, private, part, decision):
         from .stale_asks import silence_closed
 
@@ -76,7 +83,8 @@ class Questions(AskReview):
         message = db.execute("SELECT id,topic_id,seq,author_id,private_to,intent,addressees,sent_ms,go_ahead FROM messages WHERE id=?", (message_id,)).fetchone()
         if message is None or message['intent'] != 'ask' or message['private_to'] is not None or removal_value(db, message_id):
             return None
-        topic = db.execute("SELECT * FROM topics WHERE id=?", (message['topic_id'],)).fetchone()
+        topic = db.execute("SELECT t.*,w.coordinator_id AS coordinator FROM topics t JOIN workspaces w "
+                           "ON w.id=t.workspace_id WHERE t.id=?", (message['topic_id'],)).fetchone()
         value = dict(state='answered', waiting_on=[], may_resolve=False, by=None, at_ms=None, superseded_by=None,
                      archived=bool(topic['archived']))
         closed = self._question_closed(db, message_id)
@@ -93,13 +101,27 @@ class Questions(AskReview):
         if self._closed(db, topic['workspace_id']) is not None:
             return value
         waiting = [who for who in json.loads(message['addressees']) if self._ask_waits(db, topic, message, who)]
-        coordinator = db.execute("SELECT coordinator_id FROM workspaces WHERE id=?", (topic['workspace_id'],)).fetchone()[0]
-        may_resolve = bool(waiting) and actor in (message['author_id'], coordinator)
+        may_resolve = bool(waiting) and actor in (message['author_id'], topic['coordinator'])
+        now = _now_ms()
+        timers = {}
+        for pair, until, woke in snoozes.for_pairs(db, ((who, message_id) for who in waiting)):
+            if until > now:
+                timers[pair] = until
+            elif pair[0] == actor and woke is not None:
+                value["snooze"] = {"until_ms": until, "woke_ms": woke}
+        if timers:
+            value["snoozed"] = [{"actor_id": who, "until_ms": timers[who, message_id]}
+                                for who in waiting if (who, message_id) in timers]
         may_reply = actor in waiting and not message['go_ahead']
         if (may_resolve or may_reply) and record_ask(db, message_id, topic['workspace_id'], topic['id']):
             may_resolve = may_reply = False
         if may_reply:
             value['can_answer_by_reply'] = True
+            from .no_response import close_fields
+            value.update(close_fields(db, actor, message, topic))
+        if not message["go_ahead"] and self._actor_kind(db, message["author_id"]) == "human":
+            from .no_response import closed_fields
+            value.update(closed_fields(db, actor, message, topic, waiting))
         return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=may_resolve)
 
     def _question_fields(self, db, actor, items):

@@ -103,12 +103,12 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(counts(), {"questions": 0, "to_accept": 1})
         self.ship(1, first)
         self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
-        self.post("Check the words too?", actor="agent-a", topic="piece-work", reply_to=root,
-                  intent="ask", addressees=["owner"],
-                  ask_wait={"root_id": root, "cover_revision": pending["cover_revision"], "questions": [
-                      {"actor_id": "owner", "text": "Check the words too?", "options": ["Keep the words", "Change the words"],
-                       "default": "Keep the words", "reason": None},
-                  ]})
+        ask = self.post("Check the words too?", actor="agent-a", topic="piece-work", reply_to=root,
+                        intent="ask", addressees=["owner"],
+                        ask_wait={"root_id": root, "cover_revision": pending["cover_revision"], "questions": [
+                            {"actor_id": "owner", "text": "Check the words too?",
+                             "options": ["Keep the words", "Change the words"], "default": "Keep the words", "reason": None},
+                        ]})
         authored_revision = self.shown(root)["cover_revision"]
         self.ship(2, last)
         for _ in range(2):
@@ -118,6 +118,14 @@ class ShippedPreviewCase(Fixture):
             entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "piece-work"})["items"]
             row = next(entry for entry in entries if entry["root_id"] == root)
             self.assertEqual((row["waits"], row["stage"]), (True, "Live · Release 2"))
+        until = int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp() * 1000)
+        self.committed(self.command("ask.snooze", {"until_ms": until}, {"message_id": ask}))
+        self.committed(self.command("stack.tag", {"name": "Wording", "applied": True}, {"message_id": root},
+                                    {"tag_revision": 0}))
+        for name, args in (("topic_open_dossiers", {}), ("topic_open_dossiers_by_tag", {"name": "Wording"})):
+            entries = self.store.view("owner", name, dict(args, topic_id="piece-work"))["items"]
+            row = next(entry for entry in entries if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"], row["snoozed_until_ms"]), (False, "Live · Release 2", until))
         self.assertEqual(self.shown(root)["cover_revision"], authored_revision)
 
     def test_piece_payload_sent_between_shipments_and_after_both(self):

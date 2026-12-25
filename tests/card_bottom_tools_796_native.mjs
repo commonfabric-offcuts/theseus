@@ -95,7 +95,7 @@ try {
       const aligned = await row(second).evaluate(line => {
         const pill = line.querySelector('.message-card-tools').getBoundingClientRect();
         const reply = line.querySelector('.message-card-reply').getBoundingClientRect();
-        return pill.right <= reply.left && Math.abs((pill.top + pill.bottom - reply.top - reply.bottom) / 2) <= 1;
+        return reply.right <= pill.left && Math.abs((pill.top + pill.bottom - reply.top - reply.bottom) / 2) <= 1;
       });
       assert.equal(aligned, true, 'the pill and reply sit next to each other in the row');
       await row(second).screenshot({ path: join(output, `${width}-${colorScheme}-show-all-row.png`) });
@@ -146,9 +146,9 @@ try {
             return el.dataset.cardTool || '';
           });
           if (stop) visited.push(stop);
-          if (stop === 'reply') break;
+          if (stop === 'pop') break;
         }
-        assert.deepEqual(visited, ['thumb', 'emoji', 'add', 'full', 'pop', 'reply']);
+        assert.deepEqual(visited, ['thumb', 'emoji', 'add', 'reply', 'full', 'pop']);
         await pill.screenshot({ path: join(output, `${width}-${colorScheme}-pill.png`) });
         if (colorScheme === 'dark') await show.press('Enter');
         else await show.click();

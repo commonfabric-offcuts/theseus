@@ -8,7 +8,7 @@ export function dossierSwipeChoice(band, doc, { trash, modifiers = true, dock = 
   let action = 'Dock', tracking = false;
   function words() {
     const icon = action === 'Trash' ? 'trash' : action === 'Archive' ? 'archive' : 'dossier';
-    const label = action === 'Dock' && !dock ? "Can't dock this one" : action;
+    const label = action === 'Dock' ? (dock ? 'Close' : "Can't close this one") : action;
     band.replaceChildren(glyph(icon, doc, 16), label);
   }
   function modifier(meta, shifted) {
@@ -88,11 +88,13 @@ export function oneDossierSwipe(section, { current, capture, putAway, desktop, p
   const act = () => {
     if (!current()) { clear(); return; }
     const { action } = choice;
-    const departure = action === 'Dock' ? capture(section) : null;
-    clear();
-    const trash = action === 'Trash' ? prepareTrash() : null;
-    if (action === 'Trash' && !trash) return;
-    putAway({ archived: action === 'Archive', trash, departure });
+    const departure = capture(section);
+    // Hand the shifted section to the flight before releasing the pull.
+    try {
+      const trash = action === 'Trash' ? prepareTrash() : null;
+      if (action === 'Trash' && !trash) return;
+      putAway({ archived: action === 'Archive', trash, departure });
+    } finally { clear(); }
   };
   return Object.assign(act, { horizontal: true, threshold: 80,
     drag: { end, move, modifier: choice.modifier, stopPreview: end } });

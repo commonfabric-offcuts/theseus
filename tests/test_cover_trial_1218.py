@@ -151,26 +151,53 @@ class CoverTrialTest(AgentVerbCase):
         self.committed(self.reply(parent=other, cover_check=self.check(self.current()["cover_revision"])))
         self.assertEqual(self.counts()["given_up"], 0)
 
-    def test_trigger_distinguishes_writer_author_and_a_wait_from_an_ordinary_note(self):
-        writer = self.committed(self.reply())["message_id"]
+    def test_replies_under_another_writers_cover_do_not_stop_or_count_as_checked(self):
+        parent = self.committed(self.reply())["message_id"]
         self.cover(actor="agent-b")
         self.committed(self.setting())
-        self.assertNotIn("cover_check", self.committed(self.reply(parent=writer)))
-        opens = dict(intent="ask", go_ahead=False, addressees=["agent-b"])
-        self.rejected(self.reply(parent=writer, **opens), "COVER_CHECK_NEEDED")
-        self.committed(self.setting("agent-b"))
-        ask = self.committed(self.reply(parent=writer, actor="agent-b",
-                                        intent="ask", go_ahead=False, addressees=["agent-a"],
-                                        cover_check=self.check(1)))["message_id"]
-        self.rejected(self.reply(parent=ask, intent="tell", addressees=["agent-b"]), "COVER_CHECK_NEEDED")
-        self.committed(self.reply(parent=ask, intent="tell", addressees=["agent-b"], cover_check=self.check(1)))
-        question = self.store.view("agent-a", "source", {"source_ref": {"kind": "message", "id": ask}})["question"]
-        self.assertEqual(question["waiting_on"], [])
-        self.assertNotIn("cover_check", self.committed(self.reply(parent=ask)))
-        self.rejected(self.reply(), "COVER_CHECK_NEEDED")
+
+        with self.subTest(reply_to="a person"):
+            self.assertNotIn("cover_check", self.committed(self.reply()))
+
+        with self.subTest(reply_opens="a wait"):
+            result = self.committed(self.reply(parent=parent, intent="ask", go_ahead=False, addressees=["agent-b"]))
+            self.assertNotIn("cover_check", result)
+            question = self.store.view("agent-b", "source", {
+                "source_ref": {"kind": "message", "id": result["message_id"]},
+            })["question"]
+            self.assertEqual(question["waiting_on"], ["agent-b"])
+
+        with self.subTest(reply_settles="a wait"):
+            ask = self.committed(self.reply(parent=parent, actor="agent-b", intent="ask",
+                                            go_ahead=False, addressees=["agent-a"]))["message_id"]
+            source = {"source_ref": {"kind": "message", "id": ask}}
+            self.assertEqual(self.store.view("agent-a", "source", source)["question"]["waiting_on"], ["agent-a"])
+            result = self.committed(self.reply(parent=ask, intent="tell", addressees=["agent-b"],
+                                               no_exchange="Settle the waiting question once."))
+            self.assertNotIn("cover_check", result)
+            self.assertEqual(self.store.view("agent-a", "source", source)["question"]["waiting_on"], [])
+
+        self.assertEqual(self.current()["cover_revision"], 1)
+        self.assertEqual(self.counts(), {"stopped": 0, "given_up": 0, "updated": 0, "ok": 0})
         self.committed(self.command("stack.cover", {"stands": "Agent A rewrote the cover."},
                                     {"message_id": self.root}, {"cover_revision": 1}, actor="agent-a"))
-        self.rejected(self.reply(parent=writer), "COVER_CHECK_NEEDED")
+        self.rejected(self.reply(parent=parent), "COVER_CHECK_NEEDED")
+
+    def test_cli_reply_under_a_persons_cover_keeps_the_ordinary_post_send_reminder(self):
+        self.cover(actor="owner")
+        command = ("reply", self.root, "--without-quote", "Status fixture.", "The work has moved.")
+        code, out, err = self.run_cli(*command)
+        self.assertEqual(code, 0, err)
+        reminder = next(line for line in out.splitlines() if line.startswith("Cover next"))
+        self.assertIn("Review.", reminder)
+
+        self.committed(self.setting())
+        code, out, err = self.run_cli(*command)
+        self.assertEqual(code, 0, err)
+        trial_reminder = next(line for line in out.splitlines() if line.startswith("Cover next"))
+        self.assertEqual(trial_reminder.rsplit(" · ", 1)[0], reminder.rsplit(" · ", 1)[0])
+        self.assertIn("posted ", out)
+        self.assertEqual(self.counts(), {"stopped": 0, "given_up": 0, "updated": 0, "ok": 0})
 
     def test_owner_done_revision_does_not_change_the_editorial_writer(self):
         other_agent = self.committed(self.reply(actor="agent-b"))["message_id"]

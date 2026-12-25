@@ -48,7 +48,7 @@ export function laterActs(known, answer) {
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
   const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
-  for (const field of ['archived_by', 'aside_keep', 'aside_done']) {
+  for (const field of ['archived_by', 'aside_keep', 'aside_done', 'aside_until_ms']) {
     if (aside?.[field] === undefined) delete acts[field];
     else acts[field] = aside[field];
   }
@@ -318,7 +318,7 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
 
 // An arrival takes one snapshot of the visible conversation. Read receipts
 // between arrivals can release a card for the next snapshot, never this one.
-export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false }) {
+export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false, waiting = () => false }) {
   const recent = [stack.head, ...stack.replies];
   if (!recent.some(item => arrivals.has(item.id))) return null;
   recent.sort((a, b) => b.seq - a.seq);
@@ -327,7 +327,9 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
   const authors = new Set(), newestRead = new Set(), keep = new Set([newest.id]);
   for (const item of recent) {
     const fresh = unread(item);
-    if (fresh || inUse(item)) keep.add(item.id);
+    // A pending question is lifted from the archive only while it waits.
+    // It still counts as unread when picking the author's newest read row.
+    if (fresh && !waiting(item) || inUse(item)) keep.add(item.id);
     if ((own && item.seq <= own.seq) || item.author_id === viewer) continue;
     if (authors.size < 3) authors.add(item.author_id);
     if (authors.has(item.author_id) && !fresh && !newestRead.has(item.author_id)) {
@@ -356,7 +358,7 @@ function replySelection(stack, options) {
   for (const item of all) {
     const heldReply = writing(item) || item.yours?.note === true;
     const openReply = record !== null
-      ? record || reading(item) || peeked(item) || actsOf(item).starred === true
+      ? record || newReply(item) || reading(item) || peeked(item) || actsOf(item).starred === true
       : stack.filled?.has(item.id) && revealed(item) ||
         (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
         (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
@@ -430,9 +432,10 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
     if (!selected.has(item.id) && !context.has(item.id)) { if (!earlierIds.has(item.id)) run.push(item); continue; }
     flush(); before = false;
     if (stack.joins.has(item.id)) rows.push({ kind: 'join', item, join: stack.joins.get(item.id) });
-    const recordRow = record === true && !writing(item) && item.yours?.note !== true &&
+    const whole = level === 'folded' && newReply(item);
+    const recordRow = record === true && !whole && !writing(item) && item.yours?.note !== true &&
       actsOf(item).starred !== true && !reading(item) && !peeked(item);
-    const folded = recordRow || !writing(item) && rowFolded(item, { peeked }) || context.has(item.id) && !peeked(item);
+    const folded = !whole && (recordRow || !writing(item) && rowFolded(item, { peeked }) || context.has(item.id) && !peeked(item));
     rows.push({ kind: 'reply', item, folded, context: context.has(item.id),
       ...(recordRow && { record: true }), ...(earlierIds.has(item.id) && { earlier: true }) });
   }

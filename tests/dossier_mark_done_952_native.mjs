@@ -52,6 +52,13 @@ try {
     const key = await say('key', 'A focused card can be marked done.');
     const next = await say('next', 'Another dossier remains in the feed.');
     const kept = await say('kept', 'A closed dossier in the Dock.');
+    // Give both Dock targets a reply so they remain individual dossiers
+    // instead of being grouped with one-message agent notices.
+    for (const root of [rail, kept]) {
+      await control({ method: 'agent_message', topic_id: topic, operation_id: 'reply-' + root,
+        sender: 'person', body: 'Checking the schedule.', reply_to: root,
+        reply_without_quote: 'Responding to the whole dossier.' }).then(committed);
+    }
     const reader = await say('reader', 'Mark done while reading a dossier.');
     const view = (name, args = {}, actor = facts.actor) => control({ method: 'agent_view', name, args, actor });
     await api.command({ v: 1, instance_id: facts.instance_id, operation_id: topic + '-star',
@@ -99,21 +106,31 @@ try {
     const notice = markedNotice();
     const undo = () => press(notice.getByRole('button', { name: /Undo/ }));
     const shot = name => page.screenshot({ path: output + '/' + width + '-' + name + '.png' });
-    const seeShelf = async () => {
+    const seeShelf = async icon => {
       const observer = page.locator('#things-open');
       if (phone && await observer.getAttribute('aria-expanded') !== 'true') await press(observer);
+      const toggle = page.locator('#archive-shelf .shelf-' + icon + '-toggle');
+      await toggle.waitFor();
+      if (await toggle.getAttribute('aria-expanded') === 'false') await press(toggle);
     };
-    const chooseDone = () => press(option(/^Mark done/));
+    const chooseDone = async () => {
+      try { await press(option(/^Mark done/)); }
+      catch (error) { await shot('menu-' + cell.phase.replaceAll(' ', '-')); throw error; }
+    };
+    // Moving a menu anchor while its menu is open dismisses the menu.
+    // Settle the scroll and focus on the actual target before sending input.
+    const settleAnchor = async (trigger, focus) => {
+      await trigger.scrollIntoViewIfNeeded();
+      if (focus) await trigger.focus();
+      else await trigger.hover();
+      await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
     const cardMenu = async id => {
       const header = stack(id).locator('.stack-head:visible').first();
-      if (!phone) return header.click({ button: 'right' });
-      const trigger = more(id);
-      await trigger.scrollIntoViewIfNeeded();
-      await trigger.focus();
-      // Scrolling the anchor closes any open menu. Let that scroll settle
-      // before the touch opens its sheet.
-      await trigger.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await press(trigger);
+      const trigger = phone ? more(id) : header;
+      await settleAnchor(trigger, phone);
+      if (phone) await press(trigger);
+      else await header.click({ button: 'right' });
     };
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
@@ -140,8 +157,8 @@ try {
     assert.equal((await view('dossier_cover', { message_id: ask })).cover.waiting[0].ask_id, ask);
     assert.deepEqual(await otherSnapshot(), otherBefore);
     assert.equal(cell.requests.filter(row => row.kind === 'message.choose').length, 0);
-    await seeShelf();
-    await shelf(ask).locator('.shelf-done').waitFor();
+    await seeShelf('topics-done');
+    await shelf(ask).and(page.locator('#done-panel .shelf-dossier')).waitFor();
     await shot('shelf');
     const askRestored = asideReceipt(ask, args => Boolean(args.undo_done));
     await undo();
@@ -167,12 +184,13 @@ try {
     }
 
     cell.phase = 'hand-archived';
+    await page.waitForLoadState('networkidle');
     await cardMenu(next);
     const archived = asideReceipt(next, args => args.through !== null && !args.done);
     await press(option('Archive'));
     const prior = await archived;
     await page.locator('.kept-dossier-toast:visible').filter({ hasText: /Archived .*Another dossier/ }).waitFor();
-    await seeShelf();
+    await seeShelf('archive');
     await shelf(next).waitFor();
     const shelfButton = shelf(next).locator('..').locator('.shelf-menu');
     if (phone) await press(shelfButton);
@@ -186,7 +204,7 @@ try {
     if (phone) await press(shelfDone);
     else await shelfDone.press('Enter');
     assert.equal((await marked).through, prior.through);
-    await shelf(next).locator('.shelf-done').waitFor();
+    await shelf(next).and(page.locator('#done-panel .shelf-dossier')).waitFor();
     await notice.waitFor();
     const unmarked = asideReceipt(next, args => Boolean(args.undo_done));
     if (phone) await undo();
@@ -200,8 +218,12 @@ try {
       await page.keyboard.press('Enter');
     }
     await unmarked;
-    await shelf(next).locator('.shelf-done').waitFor({ state: 'hidden' });
+    await shelf(next).and(page.locator('#archive-panel .shelf-dossier')).waitFor();
     await shelf(next).and(page.locator(':focus')).waitFor();
+    // Focus can return before the new counts have repainted the rail.
+    // Finish Undo before scrolling the next menu anchor into view.
+    await page.locator('#archive-shelf .shelf-topics-done-toggle').waitFor({ state: 'hidden' });
+    await page.locator('#archive-shelf .shelf-archive-toggle .ol-footer-count').filter({ hasText: /^1$/ }).waitFor();
     const hand = await position(next);
     assert.equal(hand.through, prior.through);
     assert.equal(hand.aside_done, undefined);
@@ -236,12 +258,12 @@ try {
       cell.phase = 'closed Dock menu';
       await cardMenu(kept);
       const closed = asideReceipt(kept, args => args.keep === true);
-      await press(option('Close'));
+      await press(menu().locator('[data-menu-key=keep-dossier]'));
       await closed;
       await press(page.locator('#open-dossiers-count'));
       const keptRow = dock.locator(`[data-open-dossier="${kept}"][data-kept]`);
-      await keptRow.focus();
-      await page.keyboard.press('Shift+F10');
+      await settleAnchor(keptRow, true);
+      await keptRow.press('Shift+F10');
       const keptMarked = asideReceipt(kept, args => args.done === true);
       await chooseDone();
       await keptMarked;
@@ -289,7 +311,14 @@ try {
       await readerMore.waitFor();
       if (id === detachedReader) assert.equal(await stack(id).count(), 0);
       await press(readerMore);
-      await option(/^Mark done/).waitFor();
+      await menu().locator('[data-menu-key="reply"]').waitFor();
+      assert.equal(await option(/^Mark done/).count(), 0);
+      await press(menu().locator('[data-menu-key="reader-close"]'));
+      await page.locator('#reader[open]').waitFor({ state: 'detached' });
+      // Explicitly land an older opening that wasn't in the initial feed.
+      if (id === detachedReader) await page.goto(facts.origin + routeHref({ kind: 'topic', id: topic, message: id, land: 'dossier' }));
+      await stack(id).waitFor();
+      await cardMenu(id);
       const readerMarked = asideReceipt(id, args => args.done === true);
       await chooseDone();
       assert.ok((await readerMarked).through > 0);
@@ -298,7 +327,7 @@ try {
       const readerRestored = asideReceipt(id, args => Boolean(args.undo_done));
       await press(readerNotice.getByRole('button', { name: /Undo/ }));
       await readerRestored;
-      await readerMore.and(page.locator(':focus')).waitFor();
+      await stack(id).waitFor();
       assert.equal((await position(id)).through, null);
     }
     assert.deepEqual(cell.errors, []);
