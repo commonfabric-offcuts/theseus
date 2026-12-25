@@ -315,7 +315,8 @@ class TopicDossiersCase(StackCase):
         self.archive(self.opening["id"])
         root = self.post("Dossier with saved writing", actor="owner")
         for index in range(10):
-            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell",
+                      long_reason="Keep the complete multi-byte preview for the feed size limit.")
         recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
         draft = "Saved topic draft " + "x" * 109983
         self.committed(self.save_draft("long-topic-draft", {"kind": "topic", "id": "t1"}, "t1", draft))
@@ -351,7 +352,8 @@ class TopicDossiersCase(StackCase):
         self.sql("INSERT INTO attachment_removals VALUES (?, ?, ?, ?)",
                  ("preview-file", "owner", 1234, "remove-preview-file"))
         for index in range(9):
-            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell")
+            self.post("Older unread %d " % index + "é" * 900, reply_to=root, addressees=["owner"], intent="tell",
+                      long_reason="Keep the complete multi-byte preview for the feed size limit.")
         recent = [self.post("New reply", actor="owner", reply_to=root) for _ in range(2)]
 
         source = {"kind": "topic", "id": "t1"}
