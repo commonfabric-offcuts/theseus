@@ -26,7 +26,7 @@ class AskChoiceCase(fixtures.ReaderCase):
                 self.assertEqual(_ask_wait_text(body), expected)
 
     def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a",
-            default=None, body="Which option?", closes=None):
+            default=None, body="Which option?", closes=None, exchange=None):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
             "body": body, "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
@@ -41,6 +41,8 @@ class AskChoiceCase(fixtures.ReaderCase):
                 ],
             },
         }
+        if exchange is not None:
+            args["exchange"] = exchange
         if parent:
             args.update(reply_to=parent, reply_without_quote="The question concerns this whole fixture.")
         return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor=sender))["message_id"]
