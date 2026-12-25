@@ -3135,6 +3135,51 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         reading = json.loads((self.evidence / "02-checks.json").read_text())["run"]["readings"][0]
         self.assertEqual(reading["detail"]["runs"], [150, 160, 170])
 
+    def test_hard_timing_reads_shadow_margin_without_changing_the_deploy_verdict(self):
+        check = next(row for row in speed_checks.definitions() if row["check_id"] == "speed-outcome-card")
+        source = check["source"]
+        view = dict(live_view(), checks=[check], readings={})
+        trees = dict.fromkeys(deploy.release_speed.RUNTIME_TREES, HEAD)
+        for live, candidate, hard_hold, shadow in (
+            (220, 220, False, "pass"),
+            (220, 225, False, "pass"),
+            (220, 230, False, "pass"),
+            (237, 237, False, "pass"),
+            (237, 241.5, True, "pass"),
+            (237, 242, True, "pass"),
+            (237, 242.5, True, "hold"),
+            (237, 247, True, "hold"),
+            (232, 237.25, False, "pass"),
+            (232, 237.5, False, "pass"),
+            (232, 237.75, True, "hold"),
+            (240, 240, True, "pass"),
+        ):
+            with self.subTest(live=live, candidate=candidate):
+                host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+                pair = self.pair({source: [candidate - 1, candidate, candidate + 1]},
+                                 {source: [live - 1, live, live + 1]})
+                with mock.patch.object(deploy.release_speed, "runtime_trees", return_value=trees), \
+                        mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure:
+                    if hard_hold:
+                        self.assertIn("exceeds the hard limit of 237.5 ms", self.refused(host))
+                    else:
+                        self.planned(host)
+                self.assertEqual(measure.call_count, 2 if hard_hold else 1)
+                comparison = json.loads((self.evidence / "02-checks.json").read_text())
+                self.assertEqual(bool(comparison["worse"]), hard_hold)
+                self.assertEqual(comparison["shadow_speed_5ms"], {check["check_id"]: {
+                    "candidate_median_ms": candidate, "live_median_ms": live, "delta_ms": candidate - live,
+                    "ceiling_ms": 237.5, "shadow_verdict_5ms": shadow,
+                }})
+                self.assertNotIn("shadow", json.dumps(comparison["run"]))
+                if hard_hold:
+                    [recorded] = host.recorded_runs
+                    self.assertNotIn("shadow", json.dumps(recorded))
+                else:
+                    release = json.loads((self.evidence / "02-release.json").read_text())["record"]
+                    self.assertNotIn("shadow", json.dumps(release["measurements"]))
+                self.assertEqual(self.kills, [])
+
     def test_release_speed_does_not_waive_equal_git_trees_with_different_archives(self):
         timing = speed_checks.definitions()[0]
         values = {timing["source"]: [100, 110, 120]}

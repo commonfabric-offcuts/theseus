@@ -78,6 +78,39 @@ def confirmed_runs(check, first, replay):
     return first
 
 
+def shadow_timing_margins(checks, readings):
+    """Describe a hypothetical five-millisecond margin for paired hard timings."""
+    details = {reading["check_id"]: reading["detail"] for reading in readings}
+    margins = {}
+    for check in checks:
+        if check["source"] not in HARD_TIMINGS or check.get("retired_why"):
+            continue
+        detail = details.get(check["check_id"], {})
+        if detail.get("speed_gate") not in (MATCHING_TREES, CONFIRM_TIMINGS):
+            continue
+        ceiling = check.get("target_value")
+        candidate, live = detail.get("runs"), detail.get("live_runs")
+        repeats = check.get("repeats") or 1
+        if ceiling is None or not (complete_runs(candidate, repeats) and complete_runs(live, repeats)):
+            continue
+        if hard_timing_trips(check, candidate):
+            candidate_replay = detail.get("replay_runs")
+            live_replay = detail.get("live_replay_runs")
+            if not (complete_runs(candidate_replay, repeats) and complete_runs(live_replay, repeats)):
+                continue
+            candidate, live = candidate + candidate_replay, live + live_replay
+        candidate_ms, live_ms = median(candidate), median(live)
+        delta_ms = candidate_ms - live_ms
+        margins[check["check_id"]] = {
+            "candidate_median_ms": candidate_ms,
+            "live_median_ms": live_ms,
+            "delta_ms": delta_ms,
+            "ceiling_ms": ceiling,
+            "shadow_verdict_5ms": "hold" if candidate_ms > ceiling and delta_ms > 5.0 else "pass",
+        }
+    return margins
+
+
 def hard_limit(baseline, unit, spread=0):
     if unit == "reads":
         return baseline
