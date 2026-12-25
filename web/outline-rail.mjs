@@ -1,7 +1,7 @@
 import { railLink } from './rail-links.mjs';
 import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
-import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
+import { SoftMonograms, startMonograms, homeMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
@@ -117,6 +117,8 @@ export function shownUnder(filter, item, following) {
 // One fold per outcome, kept for this reader and instance on this device.
 // Before an all command, new outcomes start folded except the current one.
 // Filters open matching outcomes without replacing remembered choices.
+const disclosureKey = (instance, actor) => `aim-next.outline-open.${JSON.stringify([instance, actor])}`;
+
 export class Opened {
   constructor(storage = null, key = null) {
     Object.assign(this, { storage, key }); this.marks = new Map(); this.every = null;
@@ -295,7 +297,10 @@ export class OutlineRail {
         scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
       }
     }
-    this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
+    this.dimming = new RailDimming({ host, storage, doc, enabled: () => {
+      const home = this.menus?.home?.handles;
+      return Boolean(this.handles || home?.bootstrap.actor_kind === 'human' && home.current());
+    } });
     this.menus = new OutlineMenus(this);
     this.starMove = 0;
     this.starPages = new OutlineStarPages(this);
@@ -403,6 +408,12 @@ export class OutlineRail {
     if (this.monogramNavigation) {
       this.monogramStart = startMonograms(this, handles, this.monogramNavigation);
       this.monogramNavigation = null;
+    }
+    if (handles.route?.kind === 'root' && handles.homeOutcomes) {
+      const { instance_id, actor } = handles.bootstrap;
+      const opened = new Opened(this.storage, disclosureKey(instance_id, actor));
+      this.menus.bindHome(handles, opened);
+      return;
     }
     if (!['topic', 'conversation', 'workspace', 'person'].includes(handles.route?.kind)) return;
     this.handles = handles;
@@ -657,7 +668,7 @@ export class OutlineRail {
     this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
     this.following = bootstrap.actor_kind === 'human' ? new OutcomeFollowing() : null;
     this.listRead = false; this.failed = false;
-    this.opened = new Opened(this.storage, `aim-next.outline-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
+    this.opened = new Opened(this.storage, disclosureKey(bootstrap.instance_id, bootstrap.actor));
     this.folderOpened = new Opened(this.storage, `aim-next.folder-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
     this.restored = Boolean(this.savedProjection);
     this.pages = this.savedProjection?.outcomes ?? new WorkspacePages(bootstrap.instance_id);
@@ -944,11 +955,11 @@ export class OutlineRail {
     // A changed count already requested a fresh preview during paint.
     if (this.forYou && this.forYou.version === previewVersion &&
         (wants('counts') || wants('outcomes') || wants('topics'))) this.forYou.refresh();
-    // Reuse the invalidation window. An ordinary in-place navigation can
-    // keep the already drawn folder projection and does not start these reads.
+    // A new run starts with a full read. Its baseline can already include
+    // a read-through or archive that the retained folder rows haven't seen.
     for (const outcome of this.outcomes.values()) {
-      const changed = (dirty?.has('topics') || dirty?.has('counts')) &&
-        (!dirty.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
+      const changed = (wants('topics') || wants('counts')) &&
+        (!dirty?.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
       if (changed || newlyOpen(outcome.id) || !outcome.folders.projected && this.pages.loaded.has(outcome.id)) this.refreshFolders(outcome);
     }
     // Share a sync read begun during this pass, but follow any older read
@@ -1234,6 +1245,23 @@ export class OutlineRail {
       // These expanded rows skipped topic refreshes while New hid them.
       this.reload(Object.assign(new Set(['topics']), { topicWorkspaces: this.following.ids, sidebar: true }));
     }
+  }
+  outcomeVisibility(id, home = null) {
+    const item = this.outcomes.get(id);
+    const order = home?.handles.homeOutcomes.pages.items.map(row => row.id);
+    if (this.oneOutcome) {
+      const selection = home ? homeMonograms(this, home.handles.bootstrap, order) : this.single;
+      const shown = selection ? selection.open.has(id) : Boolean(item && !item.li.hidden);
+      const available = home ? order.includes(id) : selection?.order.includes(id);
+      return { key: shown ? 'hide-rail' : 'show-rail', label: shown ? 'Hide from rail' : 'Show in rail',
+        glyph: 'layout', disabled: !available || shown && selection.open.size === 1,
+        act: () => home ? selection.toggle(id) : this.pressMonogram(id, 'toggle') };
+    }
+    if (home) home.opened.read();
+    const expanded = home ? home.opened.isOpen(id) : this.isOpen(id);
+    return { key: expanded ? 'collapse' : 'expand', label: expanded ? 'Collapse' : 'Expand',
+      glyph: expanded ? 'fold' : 'unfold', disabled: home ? !order.includes(id) : !item,
+      act: () => home ? home.opened.set(id, !expanded) : this.setOpen(item, !expanded) };
   }
   async pressMonogram(id, mode) {
     const strip = this.single;
@@ -2035,6 +2063,14 @@ export class OutlineRail {
       };
       if (countable.length) this.peopleRail?.refresh(handles);
       try {
+        // Closed-folder totals and open topic lists have independent answers.
+        // Let the active outcome enter the shared background queue first.
+        const active = visible.findIndex(each => each.id === this.here);
+        if (active > 0) visible.unshift(...visible.splice(active, 1));
+        const lists = visible.map(async each => {
+          try { return await each.folders.load(null, () => owns(each), pending.get(each)); }
+          catch (error) { if (owns(each)) reportScriptFault(error); return false; }
+        });
         for (let start = 0; start < countable.length && current(); start += max) {
           const outcomes = countable.slice(start, start + max);
           try {
@@ -2052,12 +2088,10 @@ export class OutlineRail {
             }
           } catch (error) { if (current()) reportScriptFault(error); }
         }
-        for (const each of visible) {
-          if (!current()) return;
-          if (!owns(each)) continue;
-          const loaded = await each.folders.load(null, () => owns(each), pending.get(each));
-          if (owns(each)) each.folders.projected = loaded && counted.has(each);
-        }
+        const loaded = await Promise.all(lists);
+        visible.forEach((each, index) => {
+          if (owns(each)) each.folders.projected = loaded[index] && counted.has(each);
+        });
       } finally {
         if (current()) {
           reading.delete(pending);

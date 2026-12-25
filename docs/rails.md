@@ -64,8 +64,8 @@ need you in that outcome and disappears at zero. On a phone it has a 44 px
 target and stays beside the shortened name.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
-can press initials to show just that tree. ⌘-click or a long touch toggles
-one tree. ⇧-click adds the range from the last press. At least one stays
+can press initials to show just that tree. ⌘-click toggles one tree. A long touch opens
+its menu. ⇧-click adds the range from the last press. At least one stays
 open. ↑ and ↓ move focus between initials. Return shows just that tree,
 and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
 A closed outcome with new activity has a pip at the strip edge. A gold
@@ -116,7 +116,11 @@ focus. On a phone both controls show on an open outcome. Right from an open
 outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
-In the outcome row menu, New topic and New folder follow Open in new tab.
+Right-click or press and hold an outcome name, its initials or its entry
+on Outcomes home. Open in new tab comes first. With initials on, Show in
+rail and Hide from rail change the same selection as ⌘-click. The last
+visible outcome cannot be hidden. With initials off, Expand and Collapse
+change the tree disclosure. New topic and New folder follow these choices.
 The folder menu starts with New topic inside and New folder inside.
 
 With focus on a left rail topic, folder or selection, press ⌘⌫ on Mac or
@@ -188,8 +192,12 @@ The left rail requests the root tree and unfiled topics in the same
 truncated. Opening a folder reads its `folder_id` directly. Unavailable
 placement metadata cannot place a row at the root. Folder changes refresh
 the outcome's list, and the folder totals are read after the primary outline
-paint. The outcome home's card grid also reads unfiled topics, with the same
-flat fallback when Core truncates the tree. See [the list and count contracts](topic-list.md#workspace_topics).
+paint. Navigation and reconnect refresh retained open folders. Reading or
+archiving updates root and open-folder topic badges in the affected outcome.
+Open lists start with the current topic's folder and can refresh while sibling
+lists and closed-folder totals are still loading. The outcome home's card grid
+also reads unfiled topics, with the same flat fallback when Core truncates
+the tree. See [the list and count contracts](topic-list.md#workspace_topics).
 
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds. Every topic that waits on the reader, has unread
