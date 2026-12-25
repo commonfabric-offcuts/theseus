@@ -1,3 +1,4 @@
+import { emojiCatalog, emojiKey, loadEmojiCatalog } from './emoji-catalog.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
 import { glyph } from './glyphs.mjs';
 
@@ -11,7 +12,6 @@ const categoryIcons = ['🕘', '😀', '👋', '🐻', '🍎', '🚗', '⚽', '�
 const openPickers = new WeakMap();
 const columns = 8;
 const words = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const emojiKey = emoji => emoji.replaceAll('\ufe0f', '');
 const node = (doc, tag, className, text = '') => Object.assign(doc.createElement(tag), { className, textContent: text });
 
 export function emojiMatches(entries, query) {
@@ -81,7 +81,7 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
     }
   };
 
-  let priorFocus, priorScroll = 0, interacted = false, focused = null;
+  let priorFocus, priorScroll = 0, focused = null;
   let catalog = null, loadFailed = false;
   const groups = [];
   const labels = new WeakMap();
@@ -95,11 +95,11 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
     choice.scrollIntoView({ block: 'nearest' });
     showName(choice);
   };
-  const refresh = () => {
+  const refresh = (container = root) => {
     const { selected, saving } = state();
     const blocked = saving.size > 0;
     root.setAttribute('aria-busy', String(blocked));
-    for (const choice of root.querySelectorAll('.emoji-choice')) {
+    for (const choice of container.querySelectorAll('.emoji-choice')) {
       const key = emojiKey(choice.dataset.emoji);
       const picked = selected.has(key);
       choice.setAttribute('aria-pressed', String(picked));
@@ -159,7 +159,14 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
   const frequent = group('Frequent');
   groups.push(frequent);
   browse.append(frequent.section);
-  frequent.grid.replaceChildren(...defaults.map(choice));
+  // Take one snapshot. Late suggestions belong to the next picker, even
+  // while the pointer is moving toward a button and no press has begun.
+  const row = new Map();
+  for (const entry of [...(suggest?.() ?? []), ...defaults]) {
+    row.set(emojiKey(entry[0]), entry);
+    if (row.size === columns) break;
+  }
+  frequent.grid.append(...[...row.values()].map(choice));
   refresh();
   toolbar.append(...tabs, searchButton);
 
@@ -177,8 +184,7 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
     if (results.firstElementChild) results.firstElementChild.tabIndex = 0;
     scroll.scrollTop = 0;
     footer.textContent = '';
-    refresh();
-    place();
+    refresh(results);
   }
   function startSearch(seed) {
     if (search.hidden) {
@@ -201,10 +207,8 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
     scroll.scrollTop = priorScroll;
     if (restore && !touch) setFocus(priorFocus?.isConnected ? priorFocus : frequent.grid.firstElementChild);
     else if (restore) searchButton.focus({ preventScroll: true });
-    place();
   }
   search.oninput = paintResults;
-  root.onpointerdown = () => { interacted = true; };
   root.addEventListener('focusin', event => {
     if (!labels.has(event.target)) return;
     focused?.setAttribute('tabindex', '-1');
@@ -217,7 +221,6 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
   });
   root.onkeydown = event => {
     if (event.isComposing) return;
-    interacted = true;
     const at = event.target;
     if (at === search) {
       if (event.key === 'ArrowDown' || event.key === 'Enter') {
@@ -239,6 +242,28 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
     event.preventDefault();
     setFocus(visible[Math.max(0, Math.min(visible.length - 1, visible.indexOf(at) + step))]);
   };
+
+  function addCatalog({ entries, categories }) {
+    catalog = entries;
+    const fragment = doc.createDocumentFragment();
+    for (const [title, choices] of categories) {
+      const section = group(title);
+      section.grid.append(...choices.map(choice));
+      fragment.append(section.section);
+      groups.push(section);
+    }
+    refresh(fragment);
+    browse.append(fragment);
+    tabs.forEach(tab => { tab.disabled = false; });
+    if (!search.hidden) paintResults();
+  }
+  if (emojiCatalog) addCatalog(emojiCatalog);
+  else loadEmojiCatalog().then(data => {
+    if (root.isConnected) addCatalog(data);
+  }, () => {
+    loadFailed = true;
+    if (!search.hidden && root.isConnected) paintResults();
+  });
 
   const dismissal = dismissPopoverOnPress(doc, root, target => target === backdrop || root.contains(target) || anchor.contains(target),
     restore => picker.close(restore), event => {
@@ -281,40 +306,6 @@ export function openEmojiPicker(anchor, { suggest, state, choose }) {
   place();
   frequent.grid.firstElementChild.tabIndex = 0;
   if (!touch) setFocus(frequent.grid.firstElementChild);
-
-  const data = import('./data/emoji-picker-data.mjs').then(({ categories }) => {
-    if (!root.isConnected) return [];
-    catalog = categories.flatMap(([, entries]) => entries);
-    for (const [title, entries] of categories) {
-      const section = group(title);
-      section.grid.replaceChildren(...entries.map(choice));
-      browse.append(section.section);
-      groups.push(section);
-    }
-    tabs.forEach(tab => { tab.disabled = false; });
-    if (!search.hidden) paintResults();
-    else refresh();
-    place();
-    return catalog;
-  }).catch(() => {
-    loadFailed = true;
-    if (!search.hidden && root.isConnected) paintResults();
-    return [];
-  });
-  Promise.all([data, Promise.resolve().then(suggest).catch(() => [])]).then(([entries, popular]) => {
-    if (!root.isConnected || interacted || !entries.length) return;
-    const byEmoji = new Map(entries.map(entry => [emojiKey(entry[0]), entry]));
-    const choices = new Map();
-    for (const emoji of [...popular, ...defaults.map(([symbol]) => symbol)]) {
-      const key = emojiKey(emoji);
-      if (byEmoji.has(key)) choices.set(key, byEmoji.get(key));
-    }
-    const restore = frequent.grid.contains(doc.activeElement);
-    frequent.grid.replaceChildren(...[...choices.values()].slice(0, columns).map(choice));
-    frequent.grid.firstElementChild.tabIndex = 0;
-    refresh();
-    if (restore) setFocus(frequent.grid.firstElementChild);
-  });
 }
 
 export function refreshEmojiPicker(anchor) {

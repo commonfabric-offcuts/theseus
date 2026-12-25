@@ -11544,6 +11544,7 @@ function start() {
   if (!startup) startup = initialize().then(() => {
     notebookDeleting?.start();
     if (!retired && document.body.dataset.ready === 'true') {
+      if (reactions?.current()) void reactions.refreshSuggestions();
       const route = shell.route();
       if (['topic', 'conversation', 'team', 'workspace'].includes(route?.kind))
         window.requestAnimationFrame(() => {

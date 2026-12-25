@@ -32,6 +32,79 @@ test('emoji search uses name and CLDR word prefixes across the nine categories',
   assert.deepEqual(emojiMatches(catalog, '❤').map(([emoji]) => emoji), ['❤️']);
 });
 
+test('personal emoji are cached per viewer and instance, including their accessible names on cold opens', async () => {
+  const stored = new Map();
+  const doc = { defaultView: { localStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) } } };
+  const reads = [];
+  const api = { view(name, args, options) {
+    assert.equal(name, 'emoji_suggestions');
+    assert.equal(options.readClass, 'background');
+    const gate = Promise.withResolvers();
+    reads.push(gate);
+    return gate.promise;
+  } };
+  const owner = (viewer = 'tony', instanceId = 'one') => new Reactions({ viewer, instanceId, api, doc });
+  const client = owner();
+  const stale = client.refreshSuggestions();
+  const warm = client.refreshSuggestions();
+  assert.deepEqual(client.suggestions(), [], 'opening never waits for the network');
+  reads[1].resolve({ instance_id: 'one', emoji: ['🐙', '❤', '❤️', 'bogus'] });
+  await warm;
+  const saved = [['🐙', 'octopus'], ['❤️', 'red heart']];
+  assert.deepEqual(client.suggestions(), saved);
+  reads[0].resolve({ instance_id: 'one', emoji: ['🌻'] });
+  await stale;
+  assert.deepEqual(client.suggestions(), saved, 'a slow startup read cannot undo a newer refresh');
+  assert.deepEqual(owner().suggestions(), saved);
+  assert.deepEqual(owner('other').suggestions(), []);
+  assert.deepEqual(owner('tony', 'two').suggestions(), []);
+  assert.equal(reads.length, 2, 'only explicit refreshes read the server');
+  for (const answer of [null, { instance_id: 'two', emoji: [] }, { instance_id: 'one', emoji: [1] }]) {
+    const read = client.refreshSuggestions();
+    reads.at(-1).resolve(answer);
+    await read;
+    assert.deepEqual(client.suggestions(), saved);
+  }
+  stored.set([...stored.keys()][0], '{');
+  assert.deepEqual(owner().suggestions(), []);
+  assert.deepEqual(client.suggestions(), saved, 'the in-memory row survives storage damage');
+  const empty = client.refreshSuggestions();
+  reads.at(-1).resolve({ instance_id: 'one', emoji: [] });
+  await empty;
+  assert.deepEqual(client.suggestions(), [], 'a valid empty response clears old suggestions');
+});
+
+test('emoji commits refresh in the background even with storage blocked, refused writes do not', async () => {
+  const item = { id: 'm', reactions: reactions({ emoji_revisions: {} }) };
+  let committed = true;
+  const reads = [];
+  const client = new Reactions({ instanceId: 'i', viewer: 'tony', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
+    doc: { defaultView: { get localStorage() { throw Error('Blocked'); } } },
+    api: {
+      command: async request => ({ ...request, recorded: true, status: committed ? 'committed' : 'refused',
+        result: { message_id: 'm', emoji: '🌻', reacted: true, emoji_revision: 1 } }),
+      view(name) {
+        if (name === 'reactions') return Promise.reject(Error('Lost confirmation read'));
+        assert.equal(name, 'emoji_suggestions');
+        const gate = Promise.withResolvers();
+        reads.push(gate);
+        return gate.promise;
+      },
+    } });
+  assert.deepEqual(client.suggestions(), []);
+  const refresh = client.refreshSuggestions.bind(client);
+  let background;
+  client.refreshSuggestions = () => (background = refresh());
+  await client.react(item, '🌻', true);
+  assert.equal(reads.length, 1);
+  reads[0].resolve({ instance_id: 'i', emoji: ['🌻'] });
+  await background;
+  assert.deepEqual(client.suggestions(), [['🌻', 'sunflower']]);
+  committed = false;
+  await assert.rejects(client.react(item, '🌻', false));
+  assert.equal(reads.length, 1);
+});
+
 test('an acknowledged emoji stays painted through a lost confirmation read and supplies its revision to the next press', async () => {
   const authority = { authority_id: 'a', authority_epoch: 1 };
   const item = { id: 'm', reactions: reactions({ emoji: [], emoji_revisions: {} }) };
