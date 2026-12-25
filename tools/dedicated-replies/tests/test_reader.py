@@ -22,6 +22,7 @@ START = 1_800_000_000_000
 DAY = 86_400_000
 HANDLE = "sailor@example.invalid"
 CHAT = "iMessage;-;" + HANDLE
+ANY_CHAT = "any;-;" + HANDLE
 ACCOUNT = "synthetic-account"
 SECRET = "private reply content"
 
@@ -188,7 +189,25 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.source.exists())
 
     def test_filters_before_body(self):
+        self.check_direct_chat(CHAT, ANY_CHAT)
+
+    def test_any_direct_chat_filters_before_body(self):
+        self.check_direct_chat(ANY_CHAT, CHAT)
+
+    def check_direct_chat(self, selected, other):
+        self.configure(chat=selected)
+        self.db.execute("UPDATE chat SET guid=? WHERE guid=?", (selected, CHAT))
+        self.db.commit()
         self.activate()
+        # Even the other supported prefix must not match the configured chat.
+        for chat, identifier, service in [
+            (other, HANDLE, "iMessage"), (selected + ".other", HANDLE, "iMessage"),
+            ("SMS;-;" + HANDLE, HANDLE, "iMessage"), ("any;+;" + HANDLE, HANDLE, "iMessage"),
+            (selected, HANDLE.upper(), "iMessage"), (selected, HANDLE, "SMS"),
+        ]:
+            index = self.db.execute("INSERT INTO chat VALUES(?,?,?,45)", (chat, identifier, service)).lastrowid
+            self.db.execute("INSERT INTO chat_handle_join VALUES(?,1)", (index,))
+            self.append(chats=(index,))
         for fields in [
             dict(chats=()), dict(chats=(1, 2)), dict(chats=(2,)), dict(chats=(3,)), dict(chats=(4,)),
             dict(chats=(5,), handle_id=2), dict(chats=(5,)), dict(handle_id=2), dict(is_from_me=1),
@@ -200,6 +219,38 @@ class Intake(unittest.TestCase):
         ]:
             self.append(**fields)
         self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.db.execute("UPDATE handle SET service='SMS' WHERE ROWID=1")
+        self.append()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.db.execute("UPDATE handle SET service='iMessage' WHERE ROWID=1")
+        sent = self.now + 1
+        key = self.append()
+        self.tick("ready")
+        self.assertEqual(self.records(), {key: dict(v=1, guid=key, alias="sailor", generation=1,
+                                                   sent_ms=sent, text=SECRET)})
+
+    def test_reject_non_direct_or_inexact_chat_policy(self):
+        for chat in [
+            "SMS;-;" + HANDLE, "RCS;-;" + HANDLE, "iMessage;+;" + HANDLE, "any;+;" + HANDLE,
+            "*;-;" + HANDLE, "Any;-;" + HANDLE, "any;-;*", "any;-;" + HANDLE.upper(),
+            CHAT + ".other", "any;-;other@example.invalid",
+        ]:
+            with self.subTest(chat=chat):
+                self.configure(chat=chat)
+                self.tick("invalidPolicy", metadata=True, disabled=True)
+                self.assertFalse(self.records())
+
+    def test_chat_handle_matches_bytes_even_for_equivalent_unicode(self):
+        self.configure(handle="K@example.invalid", chat="any;-;\N{KELVIN SIGN}@example.invalid")
+        self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+
+    def test_direct_chat_prefix_change_requires_fresh_consent(self):
+        self.activate()
+        self.configure(chat=ANY_CHAT)
+        self.tick("changedIdentity", metadata=True, disabled=True)
         self.assertFalse(self.records())
 
     def test_supported_streams_and_text(self):
