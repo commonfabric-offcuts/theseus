@@ -23,6 +23,7 @@ from aim_next.host_work import owned_scratch_directory
 from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
+from aim_next.store import _connect
 from fixtures.ui_attachments import publish_attachments
 from fixtures.ui_posts import whole_topic_fields
 from fixtures.source_item_757 import native_control as item_757_control
@@ -727,6 +728,24 @@ def main():
             return command("knowledge.place", key + "-place", {
                 "page_id": page, "field": title, "section": "About",
             }, {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
+
+        def stack_acts(sender, message_id):
+            # A cover can read the words of its source. Use Core's registered
+            # SQLite functions and close the read before issuing the command.
+            with contextlib.closing(_connect(path)[0]) as db:
+                return current_acts(db, sender, [message_id]).get(message_id, {})
+
+        def ask_fields(request, body, sender):
+            # Defaults belong only to the two positive setup controls. Pass
+            # explicit fields, including deliberate invalid values, through.
+            fields = {key: request[key] for key in ("ask_wait", "go_ahead", "divergence_reason") if key in request}
+            if "ask_wait" not in fields and any(a["id"] == sender and a["kind"] == "agent" for a in actors):
+                question = {"actor_id": actor, "text": body, "options": ["Yes", "No"],
+                            "default": "Yes", "reason": None}
+                if fields.get("go_ahead"):
+                    question.update(options=[], default=None, reason="Please confirm before proceeding.")
+                fields["ask_wait"] = {"root_id": None, "cover_revision": 0, "questions": [question]}
+            return dict(fields, body=body, intent="ask", addressees=[actor])
 
         def agent_message(request):
             operation = request["operation_id"]
@@ -2198,9 +2217,7 @@ def main():
                                          {"workspace_id": request["workspace"]}, {"workspace_revision": revision})
                     elif request["method"] == "item715_act":
                         field = STACK_KINDS[request["kind"]][1]
-                        with sqlite3.connect(str(path)) as db:
-                            db.row_factory = sqlite3.Row
-                            revision = current_acts(db, actor, [request["message_id"]]).get(request["message_id"], {}).get(field, 0)
+                        revision = stack_acts(actor, request["message_id"]).get(field, 0)
                         answer = command(request["kind"], request["operation_id"], request["args"], {"message_id": request["message_id"]}, {field: revision})
                     elif request["method"] == "item650_runtime":
                         answer = item650_runtime.select(server, request["phase"])
@@ -2570,9 +2587,7 @@ def main():
                             expected = {"source_topic_id": source["topic_id"],
                                         "move_revision": source["dossier"]["move_revision"]}
                         elif request["kind"] == "stack.birth":
-                            with sqlite3.connect(str(path)) as db:
-                                db.row_factory = sqlite3.Row
-                                acts = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {})
+                            acts = stack_acts(request["sender"], request["message_id"])
                             expected = {key: acts.get(key, 0) for key in ("name_revision", "cover_revision")}
                         elif request["kind"] == "action.run":
                             cover = store().view(request["sender"], "dossier_cover", {"message_id": request["message_id"]})
@@ -2589,9 +2604,7 @@ def main():
                             expected = {"tag_revision": (names.get("exact") or {}).get("tag_revision", 0)}
                         else:
                             field = "cover_revision" if request["kind"] in ("stack.cover", "stack.cover_refresh") else STACK_KINDS[request["kind"]][1]
-                            with sqlite3.connect(str(path)) as db:
-                                db.row_factory = sqlite3.Row
-                                revision = current_acts(db, request["sender"], [request["message_id"]]).get(request["message_id"], {}).get(field, 0)
+                            revision = stack_acts(request["sender"], request["message_id"]).get(field, 0)
                             expected = {field: revision}
                         answer = command(request["kind"], request["operation_id"], request["args"], {"message_id": request["message_id"]},
                                          expected, sender=request["sender"], refusable=True)
@@ -2937,16 +2950,26 @@ def main():
                         agent, prefix = "fixture-notebook-agent", request["operation_id"]
                         workspace, topic_id = prefix + "-w", prefix + "-t"
                         command("workspace.create", prefix + "-workspace", {"id": workspace, "title": request.get("title", "Elsewhere"), "team": []}, sender=agent)
-                        command("draft.save", prefix + "-save", {
-                            "source_ref": {"kind": "new_topic", "id": prefix + "-opening", "workspace_id": workspace},
-                            "topic_id": topic_id, "generation": prefix + "-generation", "body": request["body"],
-                            "addressees": [actor], "intent": "tell" if request.get("tell") else "ask",
-                            "opening": {"workspace_id": workspace, "title": "Asked elsewhere", "participants": [actor]}},
-                            {"draft_id": prefix + "-draft"}, {"draft_revision": 0}, sender=agent)
-                        command("submission.prepare", prefix + "-prepare", {"draft_id": prefix + "-draft", "submission_id": prefix + "-submission",
-                                                                           "send_operation_id": prefix + "-send"},
-                                {"topic_id": topic_id}, {"draft_revision": 1}, sender=agent)
-                        command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=agent)
+                        opening = {"workspace_id": workspace, "title": "Asked elsewhere", "participants": [actor]}
+                        fields = ({"body": request["body"], "intent": "tell", "addressees": [actor]}
+                                  if request.get("tell") else ask_fields(request, request["body"], agent))
+                        if "go_ahead" in fields:
+                            # Only message.post records go_ahead. Open the topic
+                            # without a message, then post the one requested Ask.
+                            target = {"opening_id": prefix + "-opening"}
+                            command("opening.save", prefix + "-save", dict(opening, topic_id=topic_id, body="", attachments=[]),
+                                    target, {"opening_revision": 0}, sender=agent)
+                            command("opening.publish", prefix + "-publish", {}, target, {"opening_revision": 1}, sender=agent)
+                            command("message.post", prefix + "-send", fields, {"topic_id": topic_id}, sender=agent)
+                        else:
+                            command("draft.save", prefix + "-save", {
+                                "source_ref": {"kind": "new_topic", "id": prefix + "-opening", "workspace_id": workspace},
+                                "topic_id": topic_id, "generation": prefix + "-generation", "opening": opening, **fields},
+                                {"draft_id": prefix + "-draft"}, {"draft_revision": 0}, sender=agent)
+                            command("submission.prepare", prefix + "-prepare", {"draft_id": prefix + "-draft", "submission_id": prefix + "-submission",
+                                                                               "send_operation_id": prefix + "-send"},
+                                    {"topic_id": topic_id}, {"draft_revision": 1}, sender=agent)
+                            command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=agent)
                         answer = {"workspace_id": workspace, "topic_id": topic_id}
                     elif freshness and request["method"] == "opening_save":
                         # The person saves an opening of theirs elsewhere, as their CLI
@@ -3046,16 +3069,13 @@ def main():
                         # pipeline.* command fenced on the revision that sender reads
                         # now. "sender": "agent" is the fixture's agent, on w1's team;
                         # otherwise the person, w1's owner. With "ask", the sender
-                        # first asks the person in t1, as an owner-gated stage needs.
+                        # first asks the person in the piece's topic, as an owner-gated stage needs.
                         kind, operation, target = request["kind"], request["operation_id"], request["target"]
                         assert kind.startswith("pipeline."), kind
                         selected = request.get("sender")
                         sender = on_team(operation) if selected == "agent" else actor if selected in (None, "person") else selected
                         args, workspace = dict(request.get("args") or {}), request.get("workspace_id", "w1")
-                        if request.get("ask"):
-                            asked = agent_message({"operation_id": operation + "-ask", "sender": sender, "body": request["ask"],
-                                                   "addressees": [actor], "intent": "ask"})
-                            args["ask_message_id"] = asked["result"]["message_id"]
+                        ask_topic = args.get("topic_id", "t1")
                         if kind in ("pipeline.configure", "pipeline.stages_set"):
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "limit": 1})["pipeline"]
                             expected = {"pipeline_revision": current["version"] if current else 0}
@@ -3068,9 +3088,15 @@ def main():
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})
                             open_pieces = current["pieces"] + ([current["release_piece"]] if current["release_piece"] else [])
                             [piece] = [piece for piece in open_pieces if piece["id"] == target["piece_id"]]
+                            ask_topic = piece["topic"]["id"]
                             expected = {"piece_revision": piece["version"]}
                         else:
                             expected = {}
+                        if request.get("ask") and "ask_message_id" not in args:
+                            fields = ask_fields(request, request["ask"], sender)
+                            fields.setdefault("divergence_reason", "A separate pipeline stage needs owner review.")
+                            asked = command("message.post", operation + "-ask", fields, {"topic_id": ask_topic}, sender=sender)
+                            args["ask_message_id"] = asked["result"]["message_id"]
                         if "at_ms" in request:
                             # The isolated test clock supplies historical stage durations to the real pipeline commands.
                             from unittest.mock import patch

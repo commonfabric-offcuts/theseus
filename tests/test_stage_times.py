@@ -8,6 +8,7 @@ import sqlite3
 import unittest
 
 from aim_next import outcome_rules
+from test_posting_fixtures import create_piece_topic
 from test_pipeline_steering import PipelineCase
 
 MIN = 60000
@@ -31,6 +32,7 @@ class TypicalRuleCase(unittest.TestCase):
 
 class TypicalReadCase(PipelineCase):
     """Past visits written as finished entries: the ones that count, and the ones beside them that must not."""
+    create_topic = create_piece_topic
 
     def setUp(self):
         super().setUp()
