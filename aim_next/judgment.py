@@ -23,6 +23,7 @@ DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_ch
                "tools/landing/land.py", "tools/landing/release_group.py", "tools/landing/verify_published_release.py",
                "tools/landing/backup_live.py", "tools/landing/backup_space.py", "tools/landing/cleanup_released_work.py",
                "tools/landing/config.py", "tools/landing/shipping_instance.py", "tools/landing/publish.sh",
+               "tools/landing/recover_publication.py", "tools/landing/dossier_evidence.py",
                "tools/landing/release_backup_cleanup.py", "tools/landing/released_evidence_archive.py",
                "aim_next/audit_copies.py", "aim_next/host_work.py",
                "aim_next/speed_checks.py", "tests/fixtures/scale_history.py", "tests/fixtures/scale_1250.py")

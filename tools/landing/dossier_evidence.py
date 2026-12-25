@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR [--verified-group]
+"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR [--verified-group|--recover-record]
 
 The Evidence paragraph of an ordinary (page-only) landing, written from that landing's own receipts in ATTEMPT_DIR,
 never kept from a draft: node-suite.out (node-suite-check.sh: each side's counts and its no-new-failure verdict, which
@@ -9,6 +9,8 @@ attempts/ATTEMPT_DIR), whose proof is the lane's, read in Review, and is named a
 approval, or one given before that head was frozen, is not this landing's.
 The paragraph runs from the line starting "Evidence:" to the next blank line. Anything it cannot read refuses with
 exit 2 and leaves the dossier unchanged; the draft's "Evidence: EVIDENCE_TO_FILL" then makes post-dossier.sh refuse."""
+from __future__ import annotations
+
 import hashlib, json, re, subprocess, sys
 from pathlib import Path
 
@@ -34,6 +36,9 @@ if attempt.resolve().parent.name != 'attempts':
 folder = attempt.resolve().parent.parent
 spec = json.loads((folder / 'SPEC.json').read_text())
 verified = None
+recovery = sys.argv[4:] == ['--recover-record']
+if sys.argv[4:] and not recovery and sys.argv[4:] != ['--verified-group']:
+    refuse('unknown evidence mode')
 land = (attempt / 'land.out').read_text() if (attempt / 'land.out').exists() else ''
 if sys.argv[4:] == ['--verified-group']:
     from release_group import Refused, verified_release
@@ -45,7 +50,7 @@ if sys.argv[4:] == ['--verified-group']:
         refuse(str(error))
     schema = verified['schema']
 else:
-    if not re.search(r'^DEPLOY EXIT0', land, re.M):
+    if not recovery and not re.search(r'^DEPLOY EXIT0', land, re.M):
         refuse('land.out lacks DEPLOY EXIT0')
     schema = migrate_record.read(land)
 if schema is None:
@@ -62,7 +67,14 @@ if not (isinstance(spec.get('piece'), str) and (group or isinstance(spec.get('ap
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
 if out.returncode != 0 or not out.stdout.strip():
     refuse('item %s unreadable' % item)
-record = json.loads(out.stdout.splitlines()[0]); record = record.get('item') or record
+answer = json.loads(out.stdout.splitlines()[0])
+record = answer.get('item') or answer
+if recovery:
+    from recover_publication import check_recovery, RECOVERY_ERRORS
+    try:
+        check_recovery(config.load(), spec, attempt, int(item), answer, land)
+    except RECOVERY_ERRORS as error:
+        refuse(str(error))
 # The approval sits on the build piece (kind 'piece') this landing carries, given after its current freeze of the head
 # the landing merges; the release piece carries none.
 mine = [p for p in (record.get('pieces') or []) if p.get('id') == spec['piece']]
@@ -189,6 +201,8 @@ if (attempt / 'viewport.exit').exists():
                  % (phone, desktop, viewport['seconds']))
     except (KeyError, TypeError, ValueError) as error:
         refuse(str(error))
+if recovery:
+    line += ' The release record was recovered after the verified deploy reported DATABASE_BUSY.'
 lines = dossier.read_text().split('\n')
 start = next((i for i, x in enumerate(lines) if x.startswith('Evidence:')), None)
 if start is None:
@@ -196,5 +210,12 @@ if start is None:
 end = start + 1
 while end < len(lines) and lines[end].strip():
     end += 1
-dossier.write_text('\n'.join(lines[:start] + [line] + lines[end:]))
+body = '\n'.join(lines[:start] + [line] + lines[end:])
+saved = dossier.parent / ('release-%s.post.txt' % spec['release']) if recovery else None
+if saved is not None and (saved.exists() or saved.is_symlink()):
+    expected = body.replace('Release NNN is live', 'Release %s is live' % spec['release'])
+    if saved.is_symlink() or saved.read_bytes() != expected.encode('utf-8'):
+        refuse('the saved request differs from the verified recovery dossier')
+else:
+    dossier.write_text(body)
 print(line)

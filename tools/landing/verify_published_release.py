@@ -221,8 +221,8 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         return proof or None
 
 
-def verify(settings, folder, item, release):
-    recorder = Recorder(settings)
+def verify(settings, folder, item, release, *, recovered=None, recorder=None):
+    recorder = recorder or Recorder(settings)
     live = Path(settings['live']).resolve(strict=True)
     spec = read_json(folder / 'SPEC.json')
     items = spec['items']
@@ -236,6 +236,11 @@ def verify(settings, folder, item, release):
     require(record is not None and record['items'] == items and record['evidence'] == str(evidence)
             and evidence == evidence.resolve(),
             'The board has no matching verified deployment for this publication')
+    if recovered is not None:
+        # A later hosted judgment may be attached independently of record-release.
+        require(record is ordered[0] and json.dumps(dict(record, hosted_judgment=None), sort_keys=True)
+                == json.dumps(recovered, sort_keys=True),
+                'The latest bound release is not the exact recovered record')
     start = read_json(folder / 'DEPLOY-START.json')
     train = read_json(folder / 'TRAIN.json')
     merge, base, source, tree = record['commit'], spec['base'], spec['source'], spec['tree']

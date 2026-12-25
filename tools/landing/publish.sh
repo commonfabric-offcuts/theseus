@@ -1,5 +1,5 @@
 #!/bin/bash
-# publish.sh ITEM ATTEMPT_DIR [--verified-group], or ITEM LANDING_FOLDER --judged.
+# publish.sh ITEM ATTEMPT_DIR [--verified-group|--recover-record], or ITEM LANDING_FOLDER --judged.
 # Publishes a live release from its landing's own receipts: the dossier's
 # Evidence paragraph (dossier_evidence.py), the dossier itself, posted once the release record shows the item, the card
 # on the seat's cards page, then the seat's on_live command. land_ordinary.sh runs it once the deploy succeeds; run it
@@ -21,6 +21,9 @@ EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$
 if [ "$MODE" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2
   EVIDENCE+=(--verified-group)
+elif [ "$MODE" = --recover-record ]; then
+  [ "$#" = 3 ] || { echo "STOP: expected ITEM ATTEMPT --recover-record"; exit 2; }
+  EVIDENCE+=(--recover-record)
 elif [ "$MODE" = --judged ]; then
   [ "$(spec "$F" kind)" = judged-first ] || { echo "STOP: the folder must hold a judged landing"; exit 2; }
   EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/dossier-$ITEM.txt")
@@ -64,9 +67,19 @@ for marker in "$F"/publish-*/published-release; do
     break
   fi
 done
-if [ "$PUBLISHED" = no ]; then
-  if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
+# Recovery rechecks the sealed attempt, Core and the serving release even on a
+# retry with a saved request or a completed publication. Neither is authority.
+if [ "$MODE" = --recover-record ]; then
+  if [ "$PUBLISHED" = yes ] && [ ! -f "$POSTS/release-$REL.post.txt" ]; then
+    finish "STOP: a publication marker has no saved request; see $P" 3
+  fi
+elif [ -f "$POSTS/release-$REL.post.txt" ]; then
+  EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt")
+fi
+if [ "$PUBLISHED" = no ] || [ "$MODE" = --recover-record ]; then
   step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
+fi
+if [ "$PUBLISHED" = no ]; then
   step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
   step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
   if [ -n "$EXTRA" ]; then
