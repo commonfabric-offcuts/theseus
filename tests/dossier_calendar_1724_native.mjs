@@ -16,6 +16,7 @@ const { control, exit, errors } = fixtureControl(child);
 const now = Date.parse('2026-12-25T17:00:00-08:00');
 const longTopic = 'calendar-long';
 const shortTopic = 'calendar-short';
+const hoverTopic = 'calendar-hover';
 const report = [];
 let browser;
 
@@ -32,6 +33,7 @@ try {
   const topics = await control({ method: 'navigation_topics', topics: [
     { id: longTopic, title: 'Trail maintenance' },
     { id: shortTopic, title: 'Garden plans' },
+    { id: hoverTopic, title: 'Bridge inspection' },
   ] });
   for (const topic of topics) assert.equal(topic.status, 'committed');
   const opening = await post(longTopic, 'Weekly check-in', '2026-12-02T08:00:00');
@@ -48,6 +50,8 @@ try {
   await post(longTopic, 'Bridge checked this morning', '2026-12-25T09:05:00', { reply_to: opening });
   for (let index = 0; index < 18; index++)
     await post(shortTopic, 'Garden note ' + (index + 1), '2026-12-18T08:30:00');
+  await post(hoverTopic, 'Opening inspection', '2026-12-25T10:00:00');
+  const hoverTarget = await post(hoverTopic, 'Older bridge inspection', '2026-12-18T15:00:00');
 
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, look] of [[1440, 'black'], [1440, 'paper'], [390, 'black'], [390, 'paper']]) {
@@ -161,6 +165,26 @@ try {
       await open(shortTopic);
       await headings.first().waitFor();
       assert.equal(await calendar.getAttribute('aria-pressed'), 'true', 'explicit Calendar belongs to its own topic');
+      if (!phone && look === 'black') {
+        sample.phase = 'live arrival while hovering';
+        await open(hoverTopic);
+        await press(calendar);
+        const older = dockRows.locator(`[data-open-dossier="${hoverTarget}"]`);
+        await older.hover();
+        const before = await older.boundingBox();
+        const heading = await headings.first().elementHandle();
+        const arrived = await post(hoverTopic, 'New bridge measurement', '2026-12-25T16:00:00');
+        await date(arrived).waitFor();
+        assert.equal(await date(arrived).textContent(), '4:00 PM');
+        assert.equal(await dockRows.locator('[data-open-dossier]').last().getAttribute('data-open-dossier'), arrived);
+        assert.equal(await headings.first().evaluate((node, saved) => node === saved, heading), true);
+        assert.ok(Math.abs((await older.boundingBox()).y - before.y) < 1, 'nothing moves above the hovered row');
+        await shot('hover-arrival');
+        await page.mouse.move(700, 750);
+        await page.waitForFunction(id => document.querySelector('#things .open-dossiers-rows [data-open-dossier]')
+          ?.dataset.openDossier === id, arrived);
+        await shot('hover-released');
+      }
       await page.waitForLoadState('networkidle');
       assert.deepEqual(sample.faults, []);
       sample.phase = 'passed';

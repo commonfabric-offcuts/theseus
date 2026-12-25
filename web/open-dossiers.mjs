@@ -367,7 +367,7 @@ export class OpenDossiers {
       if (page.moreRequest) {
         view.calendarMore = this.calendarEnabled;
         page.moreRequest.focus = this.doc.activeElement === more ? {
-          list, more, prior: this.calendarEnabled ? new Set(page.items.keys()) : null,
+          list, more, prior: new Set(page.items.keys()),
         } : null;
       }
       if (page.busy) this.paint();
@@ -1232,8 +1232,7 @@ export class OpenDossiers {
         }
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body)) {
-          const next = focus.prior ? [...focus.list.querySelectorAll(ROW)]
-            .find(row => !focus.prior.has(row.dataset.openDossier)) : focus.list.children[request.offset]?.firstElementChild;
+          const next = [...focus.list.querySelectorAll(ROW)].find(row => !focus.prior.has(row.dataset.openDossier));
           next?.focus();
         }
       }
@@ -1989,6 +1988,10 @@ export class OpenDossiers {
       });
       if (view.orderDeferred) {
         const rows = held.map(record => ({ ...record, row: shown.get(record.row.root_id) }));
+        const ids = new Set(rows.map(({ row }) => row.root_id));
+        // Paint new rows below the held rows. A read should not take a row
+        // away from the pointer, even when the newcomer is newer.
+        rows.push(...sorted.filter(({ row }) => !ids.has(row.root_id)));
         view.calendarLayout = { page, rows };
         return rows;
       }
@@ -2123,7 +2126,8 @@ export class OpenDossiers {
       displayed = held;
     }
     let next = list.firstElementChild;
-    let dateIndex = 0, lastHeading = null;
+    let dateIndex = 0;
+    const placedHeadings = headings && new Set();
     for (const saved of displayed) {
       const row = this.projectPlacement(saved);
       const id = row.root_id;
@@ -2135,10 +2139,10 @@ export class OpenDossiers {
       if (controls.item.hidden !== folded) controls.item.hidden = folded;
       const date = calendar ? dates[dateIndex++] : null;
       const heading = !folded && headings?.get(date?.group);
-      if (heading && heading !== lastHeading) {
+      if (heading && !placedHeadings.has(heading)) {
         if (heading !== next) list.insertBefore(heading, next);
         next = heading.nextElementSibling;
-        lastHeading = heading;
+        placedHeadings.add(heading);
       }
       this.paintCalendarTime(controls, date);
       controls.button.toggleAttribute('data-kept', row.kept === true);
