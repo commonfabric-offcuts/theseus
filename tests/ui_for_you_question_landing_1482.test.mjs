@@ -13,11 +13,11 @@ function run(code, env) {
   return new Function(...Object.keys(env), code)(...Object.values(env));
 }
 const handlers = between('function landOn(id,', '// The header New act');
-function fixture({ row = true, visible = true, projected = 'ask', resident = true } = {}) {
+function fixture({ row = true, visible = true, height = 330, projected = 'ask', resident = true } = {}) {
   const calls = [];
   const target = (name, shown) => ({
     dataset: { id: projected }, getClientRects: () => shown ? [{}] : [],
-    getBoundingClientRect: () => ({ top: 570, bottom: 900 }),
+    getBoundingClientRect: () => ({ top: 570, bottom: 570 + height, height: shown ? height : 0 }),
     focus: () => calls.push('focus ' + name), classList: { add: () => calls.push('light ' + name) },
     name,
   });
@@ -60,6 +60,7 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
 
 test('1719 a folded visit targets the cover, an uncovered visible Ask, or the header for a missing Ask', async () => {
   for (const [options, name] of [[{}, 'cover'], [{ row: false }, 'card'],
+    [{ row: false, height: 0 }, 'header'],
     [{ row: false, visible: false }, 'header'], [{ row: false, projected: 'other' }, 'header']]) {
     const f = fixture(options);
     assert.equal(await f.jump(true), true);

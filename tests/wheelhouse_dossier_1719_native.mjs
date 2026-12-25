@@ -161,6 +161,18 @@ try {
         await row(ask).waitFor({ state: 'detached' });
         assert.equal(page.url(), workspace);
         await row(second).waitFor();
+        // A link copied before answering can outlive its cover row.
+        const savedLink = await row(second).locator('a.wh-ask').getAttribute('href');
+        await press(row(second).locator('button[data-option="Today"]'));
+        await row(second).waitFor({ state: 'detached' });
+        await page.close();
+        page = await context.newPage();
+        await page.goto(new URL(savedLink, origin).href);
+        const answered = page.locator('#messages [data-dossier="' + second + '"][data-fold="folded"]');
+        await answered.locator('.stack-head:focus.waiting-landing').waitFor();
+        assert.equal(await page.locator('#reader[open]').count(), 0);
+        await shot('answered');
+        results.push({ width, gesture: 'answered', id: second, target: 'header' });
       }
       assert.deepEqual(writes, []);
       results.push({ width, inline: map, subtitle: name, answered: phone, writes });

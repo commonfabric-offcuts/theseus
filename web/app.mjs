@@ -5870,7 +5870,8 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
       // An unframed Ask can already be visible in the folded view. Never
       // expand the Record or substitute another reply for a missing Ask.
       const entry = stackFeed.landingEntry(id);
-      target = entry?.dataset.id === id && entry.getClientRects().length ? entry : dossierHandle(section);
+      // A folded opening can keep a zero-height box after it is answered.
+      target = entry?.dataset.id === id && entry.getBoundingClientRect().height > 0 ? entry : dossierHandle(section);
       if (!target?.getClientRects().length) return false;
     }
     if (!target?.getClientRects().length) {
