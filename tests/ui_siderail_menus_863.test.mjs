@@ -1210,6 +1210,7 @@ test('1716 a changed selection, removed row or switched page cannot reverse an o
     await f.menus.open(f.row);
     const { items } = f.shown[0];
     assert.deepEqual(items.slice(0, 4).map(x => x.key), ['open-link-tab', 'hide-rail', 'new-topic', 'new-folder']);
+    assert.equal(items[1].separator, false, 'visibility stays grouped with Open in new tab');
     assert.ok(items[2].separator);
     if (stale === 'disabled') disabled = true;
     if (stale === 'opposite') shown = false;

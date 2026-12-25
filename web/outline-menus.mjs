@@ -140,7 +140,7 @@ export class OutlineMenus {
     const open = { key: 'open-link-tab', label: 'Open in new tab', glyph: 'openpage',
       ...(!drawerMedia?.matches && !tile && { keys: '⌘-click' }),
       act: () => { if (current()) doc.defaultView.open(href, '_blank', 'noopener'); } };
-    if (items.length && !row.dataset.workspaceId) items[0] = { ...items[0], separator: true };
+    if (items.length) items[0] = { separator: true, ...items[0] };
     return [open, ...items];
   }
   showFolderMenu(row, at, items, label, options = {}) {
@@ -536,7 +536,7 @@ export class OutlineMenus {
             : this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision))) });
         if (visibility) {
           items[0].separator = true;
-          items.unshift({ ...visibility, act: () => {
+          items.unshift({ ...visibility, separator: false, act: () => {
             if (!current()) return;
             const latest = outline.outcomeVisibility(workspaceId, home);
             if (!latest.disabled && latest.key === visibility.key) latest.act();
