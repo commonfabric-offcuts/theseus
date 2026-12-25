@@ -133,7 +133,8 @@ On desktop, press the For you title to fold or reopen the window. Drag the
 header to move it or the strip above the header to resize from the top.
 The bottom edge stays put. Focus the strip and use Up or Down for 24 px
 steps. Double-click to use the available height or return to the previous
-height. The strip and corner grip share the height saved on this device.
+height, even after a reload. The strip and corner grip share the height
+saved on this device.
 The corner button and Escape minimize an open window and close a folded
 bar. After the last answer is saved, the window folds or the phone sheet
 closes in about 600 ms. A new ask or an open reply keeps it open. The

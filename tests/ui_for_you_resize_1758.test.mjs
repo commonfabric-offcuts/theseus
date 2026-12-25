@@ -4,12 +4,16 @@ import { FloatingWindow } from '../web/floating-window.mjs';
 import { ForYouWindow } from '../web/for-you-window.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
-function windowAt({ y = 584, height = 300, rowHeight = 126, scoped = false } = {}) {
+function windowAt({ y = 584, height = 300, rowHeight = 126, scoped = false, storage = new Map() } = {}) {
   const doc = miniDocument(), layer = doc.byId('layer');
   layer.ownerDocument = doc;
   const saved = [];
   const win = doc.defaultView = { innerHeight: 900, innerWidth: 1280,
-    localStorage: { setItem: (...entry) => saved.push(entry) } };
+    localStorage: {
+      setItem: (name, value) => { saved.push([name, value]); storage.set(name, value); },
+      getItem: name => storage.get(name) ?? null,
+      removeItem: name => storage.delete(name),
+    } };
   const list = doc.createElement('div');
   const row = doc.createElement('div');
   row.className = 'for-you-list-row';
@@ -110,4 +114,23 @@ test('a row taller than the opening body fits at the lower stop without losing a
   key('ArrowDown');
   assert.equal(frame.state.height, 311);
   assert.equal(frame.state.y + frame.state.height, 884);
+});
+
+test('a reload while full keeps the last chosen height until either grip sets a new one', () => {
+  const storage = new Map();
+  const original = windowAt({ height: 450, y: 434, storage });
+  original.grip.listeners.dblclick();
+  const { frame, grip, window } = windowAt({ y: 0, storage });
+  window.loadHeight();
+  frame.place({ height: window.windowHeight });
+  assert.equal(frame.state.height, 884);
+  grip.listeners.dblclick();
+  assert.equal(frame.state.height, 450);
+  assert.equal(frame.state.y, 434);
+  assert.equal(storage.has('device:restore'), false);
+  grip.listeners.dblclick();
+  window.saveHeight(380);
+  window.loadHeight();
+  assert.equal(window.windowHeight, 380);
+  assert.equal(window.restoreHeight, null);
 });

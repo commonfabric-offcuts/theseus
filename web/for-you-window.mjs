@@ -1475,14 +1475,22 @@ export class ForYouWindow {
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
 
-  create() {
+  loadHeight() {
     this.windowHeight = openingHeight;
+    this.restoreHeight = null;
     if (this.heightKey) {
       try {
         const height = Number(this.win.localStorage.getItem(this.heightKey));
-        if (Number.isFinite(height) && height >= 44) this.windowHeight = height;
+        if (!Number.isFinite(height) || height < 44) return;
+        this.windowHeight = height;
+        const restore = Number(this.win.localStorage.getItem(this.heightKey + ':restore'));
+        if (restore >= 44 && restore < height) this.restoreHeight = restore;
       } catch { /* Device storage is optional. */ }
     }
+  }
+
+  create() {
+    this.loadHeight();
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
       margin: dockMargin, topMargin: dockTop, minimumWidth: dockMinimumWidth,
@@ -1527,11 +1535,17 @@ export class ForYouWindow {
     return frame;
   }
 
-  saveHeight(height) {
+  saveHeight(height, restore = null) {
     this.windowHeight = height;
+    this.restoreHeight = restore;
     if (this.heightKey) {
-      try { this.win.localStorage.setItem(this.heightKey, String(height)); }
-      catch { /* Keep the height for this window when storage is unavailable. */ }
+      try {
+        const storage = this.win.localStorage;
+        storage.setItem(this.heightKey, String(height));
+        // A normal resize from either grip supersedes the last full-height toggle.
+        if (restore === null) storage.removeItem(this.heightKey + ':restore');
+        else storage.setItem(this.heightKey + ':restore', String(restore));
+      } catch { /* Keep both heights in memory if storage is unavailable. */ }
     }
   }
 
@@ -1559,7 +1573,7 @@ export class ForYouWindow {
     grip.setAttribute('aria-label', 'For you height');
     grip.title = 'Drag or use ↑ and ↓ to resize. Double-click for full height or to restore.';
     frame.panel.prepend(grip);
-    let drag, previous;
+    let drag;
     frame.layout = () => {
       if (frame.state.folded) return;
       const { min, max } = drag ?? this.topBounds();
@@ -1571,8 +1585,7 @@ export class ForYouWindow {
     };
     const commit = ({ height, max }) => {
       if (frame.state.height === height) return;
-      if (frame.state.height === max) previous = height;
-      this.saveHeight(frame.state.height);
+      this.saveHeight(frame.state.height, frame.state.height === max ? height : null);
     };
     const resize = (bounds, target) => {
       const next = clamp(target, bounds.min, bounds.max);
@@ -1617,7 +1630,7 @@ export class ForYouWindow {
       const bounds = this.topBounds();
       if (bounds.height < bounds.max) return resize(bounds, bounds.max);
       // Restore even a compact starting height that the corner grip allowed.
-      const restore = previous < bounds.max ? previous : openingHeight;
+      const restore = this.restoreHeight && this.restoreHeight < bounds.max ? this.restoreHeight : openingHeight;
       resize({ ...bounds, min: frame.minimumHeight() }, restore);
     });
   }

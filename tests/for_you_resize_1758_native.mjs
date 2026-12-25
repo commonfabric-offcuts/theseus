@@ -97,6 +97,17 @@ try {
     await page.reload();
     await title.click();
     near((await box()).height, taller.height, 'reload after top resize');
+    await drag(grip, 0, taller.height - 450);
+    near((await box()).height, 450, 'chosen height before maximizing');
+    await grip.dblclick();
+    near((await box()).height, 884, 'maximized before reload');
+    await page.reload();
+    await title.click();
+    near((await box()).height, 884, 'reload while maximized');
+    await grip.dblclick();
+    const restored = await box();
+    near(restored.height, 450, 'restore the last height after reload');
+    near(restored.bottom, initial.bottom, 'restored bottom after reload');
     const smallest = await drag(grip, 0, 700);
     near(smallest.bottom, initial.bottom, 'minimum bottom');
     near(smallest.height, Number(await grip.getAttribute('aria-valuemin')), 'minimum');
@@ -132,7 +143,7 @@ try {
     await title.click();
     near((await box()).height, corner.height, 'corner reload');
     assert.deepEqual(errors, []);
-    results.push({ look, idle, hover, before, initial, taller, smallest, largest, floating, corner });
+    results.push({ look, idle, hover, before, initial, taller, restored, smallest, largest, floating, corner });
     await page.close();
   }
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
