@@ -87,3 +87,17 @@ test('moving a card supersedes the pending typing frame but other typing still c
     }
   } finally { stop(); }
 });
+
+test('a tap holds the page before the old card loses its action row, while keys reveal their selection', () => {
+  const host = {scrollTop: 993};
+  const page = Object.assign(Object.create(NotebookPage.prototype), {
+    deck: {cards: [{title:'First', words:''}, {title:'Next', words:''}]}, host,
+    pick(index) { assert.equal(index, 1); host.scrollTop -= 44; },
+    edit() { this.openedAt = host.scrollTop; },
+  });
+  for (const keyed of [false, true]) {
+    page.keyed = keyed;
+    page.editAt('Next', 1, 0);
+    assert.equal(page.openedAt, keyed ? 949 : 993);
+  }
+});
