@@ -164,6 +164,48 @@ async function check(width) {
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('#outcome-title-input:visible').count(), 0);
       log.steps.push('no-replay');
+      // On a cold visit there is no previous outline. Delay its preference
+      // read so a choice cannot accidentally run against uninitialized state.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await page.goto(origin + '/');
+        await home('harbor').waitFor();
+        await gesture(home('harbor'));
+        await press(action('Dim'));
+        await gesture(home('harbor'));
+        await press(action('Undim'));
+        await gesture(home('harbor'));
+        let release;
+        const hold = new Promise(resolve => { release = resolve; });
+        let preview = false;
+        const intercept = async route => {
+          const { name } = route.request().postDataJSON();
+          if (name === 'unfollowed_outcomes') await hold;
+          if (name === 'unfollow_preview') preview = true;
+          await route.continue();
+        };
+        await page.route('**/api/view', intercept);
+        const picker = page.locator('dialog.question-handover[open]');
+        try {
+          const blocked = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            request.postDataJSON().name === 'unfollowed_outcomes');
+          await press(action('Unfollow…'));
+          await blocked;
+          await page.waitForURL('**/?workspace=harbor');
+          await page.waitForTimeout(250);
+          assert.equal(preview, false);
+          assert.equal(await picker.count(), 0);
+          release();
+          await picker.waitFor();
+          assert.equal(preview, true);
+          if (!attempt) await shot('home-handover');
+          await press(picker.getByRole('button', { name: 'Cancel' }));
+          await picker.waitFor({ state: 'detached' });
+          log.steps.push('home-dim-undim-unfollow-cancel');
+        } finally {
+          release();
+          await page.unroute('**/api/view', intercept);
+        }
+      }
     }
     assert.deepEqual(log.errors, []);
     console.log(key, log.steps, log.tabs, log.menus.length);

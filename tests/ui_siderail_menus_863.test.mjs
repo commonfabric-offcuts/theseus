@@ -7,6 +7,7 @@ import { cardIn } from '../web/fold.mjs';
 import { OnboardingPrompt } from '../web/onboarding.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
+import { RailDimming } from '../web/rail-dimming.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
@@ -1219,4 +1220,47 @@ test('1716 a changed selection, removed row or switched page cannot reverse an o
     items[1].act();
     assert.equal(calls, Number(stale === 'current'), stale);
   }
+});
+
+test('1716 Home respects disabled dimming when opening and when acting', async () => {
+  const f = railFixture(), workspace = { id: 'garden', title: 'Garden' };
+  f.handles.current = () => true;
+  f.handles.bootstrap.actor_kind = 'human';
+  f.handles.view = async name => name === 'workspace' ? { instance_id: 'instance', workspace } :
+    { instance_id: 'instance', outcomes: [], unfollow_revision: 3 };
+  f.row.dataset.workspaceId = workspace.id;
+  f.row.dataset.href = '?workspace=garden';
+  let enabled = false, paints = 0, toggles = 0;
+  f.outline.dimming = { enabled: () => enabled, paint: () => paints++, bind() {},
+    dimmedOutcome: RailDimming.prototype.dimmedOutcome, toggleOutcome: RailDimming.prototype.toggleOutcome,
+    choices: { key: 'reader', dimmed: () => false, toggle: () => ++toggles } };
+  const open = async () => {
+    await f.menus.open(f.row, null, { home: { handles: f.handles } });
+    return f.shown.at(-1).items.find(item => item.key === 'dim');
+  };
+  assert.equal(await open(), undefined);
+  enabled = true;
+  const choice = await open();
+  enabled = false;
+  await choice.act();
+  assert.deepEqual([toggles, paints], [0, 0]);
+  enabled = true;
+  await (await open()).act();
+  assert.deepEqual([toggles, paints], [1, 1]);
+  f.handles.bootstrap.actor_kind = 'agent';
+  assert.equal(await open(), undefined);
+});
+
+test('1716 a tile whose outcome vanished during the read cannot open a menu', async () => {
+  const f = railFixture(), workspace = { id: 'garden', title: 'Garden' };
+  f.row.dataset.workspaceId = workspace.id;
+  f.row.matches = selector => selector === 'button.ol-tile';
+  f.outline.outcomes.set(workspace.id, { name: f.row });
+  f.handles.view = async () => {
+    f.outline.outcomes.delete(workspace.id);
+    return { instance_id: 'instance', workspace };
+  };
+  await f.menus.open(f.row);
+  assert.equal(f.shown.length, 0);
+  assert.equal(f.outline.message.textContent, '');
 });

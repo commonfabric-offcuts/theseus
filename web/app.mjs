@@ -14754,9 +14754,16 @@ async function initializeOutcomePage(route) {
     const chosen = current() && shell.handles?.outcomeChoice;
     if (chosen && permitted && chosen.id === route.id && !shell.between &&
         JSON.stringify(chosen.binding) === JSON.stringify(bindingOf(bootstrap))) {
+      // reload awaits changes.notify, including the outline's first read.
+      // A failed read can leave a retained row or preference on screen.
+      const outline = shell.outline;
+      const follows = ['unfollow', 'follow', 'stand-in'].includes(chosen.key);
+      const needsRow = ['up', 'down', 'new-folder'].includes(chosen.key);
       const choice = outcomeChoices(onboarding.workspace).find(item => item.key === chosen.key);
-      if (!choice || choice.disabled || (['unfollow', 'follow', 'stand-in'].includes(chosen.key) &&
-          chosen.revision !== shell.outline.following?.revision)) status('The outcome changed. Open its menu again.');
+      if (!choice || choice.disabled ||
+          ((follows || needsRow) && (outline?.handles !== shell.handles || outline.failed)) ||
+          (follows && chosen.revision !== outline.following?.revision) ||
+          (needsRow && !outline.outcomes.get(chosen.id)?.li.isConnected)) status('The outcome changed. Open its menu again.');
       else choice.act();
     }
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {

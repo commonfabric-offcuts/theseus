@@ -297,7 +297,10 @@ export class OutlineRail {
         scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
       }
     }
-    this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
+    this.dimming = new RailDimming({ host, storage, doc, enabled: () => {
+      const home = this.menus?.home?.handles;
+      return Boolean(this.handles || home?.bootstrap.actor_kind === 'human' && home.current());
+    } });
     this.menus = new OutlineMenus(this);
     this.starMove = 0;
     this.starPages = new OutlineStarPages(this);
