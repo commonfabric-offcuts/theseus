@@ -3811,3 +3811,13 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
   dialog.ask-snooze-menu::before { content:''; flex:none; width:2.5rem; height:4px; background:var(--line); border-radius:3px; align-self:center; }
   dialog.ask-snooze-menu button.snooze-cancel { display:flex; justify-content:center; border:1px solid var(--line); margin-block-start:.4rem; }
 }
+
+/* Ask openings are measured in their own column once it has a width. */
+.ask-opening, .ask-prompt:not([hidden]) {
+  display:block; min-inline-size:0; overflow-wrap:anywhere; white-space:normal;
+}
+.ask-opening {font-weight:600;line-height:1.45}
+.cover-reader-wait > .ask-opening {font-size:.9rem}
+.agent-card-wait-row > .ask-opening {font-size:.93rem}
+.ask-prompt[hidden] {display:none}
+.agent-card-wait-source:is(.ask-opening,.ask-prompt) {overflow:visible;-webkit-line-clamp:unset}

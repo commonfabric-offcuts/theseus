@@ -13,13 +13,13 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { ForYouArrivals } from './for-you-arrivals.mjs';
-import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords, mergeQuestionCode } from './for-you-row.mjs';
+import { forYouPayloadLink, forYouRow, forYouSourceLinks, forYouWords } from './for-you-row.mjs';
 import { resizeForYouSheet } from './for-you-sheet.mjs';
 import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
-import { fenceOpen } from './fences.mjs';
+import { askPreview, fitAskOpening } from './ask-preview.mjs';
 import { wireCodeWords, withoutInlineEmphasis } from './message-format.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
@@ -147,11 +147,11 @@ function canFinishAsk(item, source, reader) {
     question.waiting_on?.includes(reader) && !question.choice_rows?.some(row => row.actor_id === reader && row.options?.length);
 }
 
-function projectedLinks(doc, wait, heading, summary) {
+function projectedLinks(doc, wait, heading, opening, summary) {
   const links = [];
   const payload = forYouPayloadLink(doc, wait.link);
   if (payload) links.push(payload);
-  for (const part of [heading, summary]) {
+  for (const part of [heading, opening, summary]) {
     for (const link of part?.querySelectorAll('.for-you-link') ?? []) {
       const label = link.firstChild;
       if (label?.querySelector('.md-code')) {
@@ -168,30 +168,11 @@ function projectedLinks(doc, wait, heading, summary) {
   return links;
 }
 
-function forYouContext(doc, wait, heading, title) {
-  const context = wait.ask_context;
-  const body = context?.body?.trim();
-  if (!body || body === wait.text) return null;
-  const render = (text, partial = false) => {
-    const summary = node(doc, 'p', 'for-you-context');
-    summary.append(...forYouWords(doc, text, { partial }));
-    return summary;
-  };
-  const signature = element => JSON.stringify([
-    element.textContent.replace(/\s+/gu, ' ').trim(),
-    [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
-  ]);
-  const caption = signature(heading), dossier = signature(node(doc, 'span', '', title));
-  const repeated = part => {
-    const key = signature(part);
-    if (key === caption) return mergeQuestionCode(heading, part);
-    return key === dossier && !part.querySelector('.md-code') && !part.querySelector('.md-fence');
-  };
-  const firstBreak = body.indexOf('\n');
-  const unique = firstBreak >= 0 && !fenceOpen(body.slice(0, firstBreak)) && repeated(render(body.slice(0, firstBreak)))
-    ? body.slice(firstBreak + 1).trimStart() : body;
-  const summary = render(unique, context.truncated);
-  return repeated(summary) ? null : summary;
+function forYouContext(doc, context, title) {
+  if (!context?.body.trim()) return null;
+  const summary = node(doc, 'p', 'for-you-context');
+  summary.append(...forYouWords(doc, context.body.trim(), { partial: context.truncated }));
+  return summary.textContent.trim() === title && !summary.querySelector('a, .md-code, .md-fence') ? null : summary;
 }
 
 export class ForYouWindow {
@@ -2427,7 +2408,10 @@ export class ForYouWindow {
     const href = routeHref(target);
     const dossierName = node(doc, 'a', 'agent-card-wait-dossier', title);
     dossierName.href = href;
-    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text },
+    const excerpt = wait.edited_ms != null || (!wait.options?.length && !wait.go_ahead &&
+      wait.ask_context?.body.trim().replace(/\s+/gu, ' ').startsWith(wait.text) && wait.text !== wait.ask_context.body);
+    const preview = wait.ask_context && askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : preview?.caption ?? wait.text },
       null, place, dossierName);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
@@ -2463,20 +2447,31 @@ export class ForYouWindow {
       confirmed.append(timeNode(wait.confirmed_ms, doc));
       heading.before(confirmed);
     }
-    const summary = forYouContext(doc, wait, heading, title);
+    const opening = preview?.opening ? node(doc, 'strong', 'ask-opening') : null;
+    if (opening) {
+      opening.append(...forYouWords(doc, preview.opening));
+      heading.before(opening);
+      heading.classList.add('ask-prompt');
+    } else if (preview) heading.classList.add('ask-opening');
+    const summary = forYouContext(doc, preview?.rest, title);
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     entry.status = status;
     if (summary) card.append(summary);
     if (!release && wait.message_id && this.readSource) {
       const strip = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
-      const links = projectedLinks(doc, wait, heading, summary);
+      const links = projectedLinks(doc, wait, heading, opening, summary);
       entry.sourcePreview = { strip, links };
       this.paintResources(entry, links);
       card.append(strip);
     }
     wireCodeWords(heading, { doc });
-    if (summary) wireCodeWords(summary, { doc });
+    if (opening) wireCodeWords(opening, { doc });
+    if (preview) fitAskOpening(opening || heading, preview.repeated ? heading : null);
+    if (summary) {
+      wireCodeWords(summary, { doc });
+      fitAskOpening(summary);
+    }
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = async opener => {

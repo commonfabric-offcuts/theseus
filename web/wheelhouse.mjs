@@ -4,6 +4,8 @@ import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-fee
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { askPreview, fitAskOpening } from './ask-preview.mjs';
+import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
 import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
@@ -245,15 +247,30 @@ function firstSummaryWords(data, lightScope) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
-  const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null) {
+  const words = ask.withheld ? 'Question unavailable' : preview?.caption || prompt || ask.excerpt || 'Question';
   // A bare address at the preview boundary still has no reliable end.
   // A choice or original cover prompt is complete, even at 280+ characters.
   const partial = !prompt || [...words].length >= 280;
   const question = doc.createElement('div');
   question.className = 'wh-question';
   const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
-  question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  if (preview && !ask.withheld) {
+    const opening = doc.createElement('span');
+    opening.className = 'ask-opening';
+    question.append(opening);
+    if (preview.opening) {
+      opening.append(...forYouWords(doc, preview.opening));
+      const caption = doc.createElement('span');
+      caption.className = 'ask-prompt';
+      caption.append(...formatted);
+      question.append(caption);
+      fitAskOpening(opening, preview.repeated ? caption : null);
+    } else {
+      opening.append(...formatted);
+      fitAskOpening(opening);
+    }
+  } else question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
@@ -347,8 +364,12 @@ function cardFor(doc, data, context) {
     const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId);
-    const plainWords = description.textContent;
+    const projected = item?.preview && item.reply_words_preview;
+    const body = item?.body && replyWords(item.body, item.reply_basis, item.author_kind === 'agent' && !!item.reply_to);
+    const content = (body ?? '') + (projected?.tail ?? '');
+    const preview = content && askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
@@ -389,7 +410,7 @@ function cardFor(doc, data, context) {
       entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
-      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, preview });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
       const chip = snoozeChip(doc, ask.message_id, owner, controls.current);

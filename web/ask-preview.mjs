@@ -1,0 +1,165 @@
+import { askNodes, inlineWords, markSourceDecoration, parseBlocks, sourcePosition } from './message-format.mjs';
+
+const normalized = words => words.replace(/\s+/gu, ' ').trim();
+const plain = source => normalized(inlineWords(source));
+const word = /[\p{L}\p{N}_]/u;
+
+function includesQuestion(opening, question) {
+  if (!question) return false;
+  for (let at = opening.indexOf(question); at >= 0; at = opening.indexOf(question, at + 1)) {
+    const end = at + question.length;
+    if (!(word.test(question[0]) && word.test(opening[at - 1] ?? '')) &&
+        !(word.test(question.at(-1)) && word.test(opening[end] ?? ''))) return true;
+  }
+  return false;
+}
+
+// The same label needn't be the same link. When only one version marks
+// code, prefer that version so the remaining question can still be copied.
+function resources(doc, source) {
+  const host = doc.createElement('span');
+  host.append(...askNodes(source, { doc }));
+  return {
+    links: [...host.querySelectorAll('a')].map(node => node.href),
+    code: [...host.querySelectorAll('.md-code')].map(node => node.textContent || node.text),
+  };
+}
+
+const preserves = (a, b) => ['links', 'code'].every(key => b[key].every(value => a[key].includes(value)));
+
+// Only whole prose paragraphs are candidates. A quote, table, list or
+// fenced example that happens to say the same thing is still evidence.
+export function askPreview(doc, context, prompt) {
+  const { body, truncated } = context;
+  if (prompt && !truncated && body.trim() === prompt.trim())
+    return { caption: prompt, opening: '', repeated: false, rest: null };
+  const question = plain(prompt);
+  let caption = prompt, opening = '', removed = 0, rest = '';
+  const blocks = parseBlocks(body, { partial: truncated });
+  const first = blocks.find(block => block.kind !== 'quote');
+  // A folded excerpt (notably after an edit) isn't a separate question.
+  // Use the current paragraph instead of repeating a cut-down copy of it.
+  if (!prompt && first?.kind !== 'paragraph') return null;
+  let assets;
+  for (const block of blocks) {
+    if (block.kind !== 'paragraph') continue;
+    const text = body.slice(block.start, block.end);
+    const partial = truncated && block.end === body.length;
+    if (question && !partial && plain(text) === question) {
+      const incoming = resources(doc, text);
+      assets ??= resources(doc, caption);
+      if (preserves(incoming, assets) && !preserves(assets, incoming)) {
+        assets = incoming;
+        caption = text;
+      }
+      if (!preserves(assets, incoming)) continue;
+    } else if (block === first) {
+      opening = partial ? text.replace(/\S*$/u, '').trimEnd() + '…' : text;
+    } else continue;
+    rest += body.slice(removed, block.start);
+    removed = block.end;
+  }
+  const tail = (rest + body.slice(removed)).replace(/^(?:[^\S\r\n]*\r?\n)+/, '');
+  if (!prompt) {
+    caption = opening;
+    opening = '';
+  }
+  const words = plain(opening);
+  let repeated = includesQuestion(words, question);
+  if (repeated) {
+    assets ??= resources(doc, caption);
+    const original = resources(doc, opening);
+    if (!preserves(original, assets)) {
+      // A plain opening can borrow the question's code or named link, but
+      // never overwrite an existing destination or change the visible text.
+      const marked = opening.replace(question, () => caption);
+      const merged = resources(doc, marked);
+      if (plain(marked) === words && preserves(merged, original) && preserves(merged, assets)) opening = marked;
+      else repeated = false;
+    }
+  }
+  return { opening, caption, repeated, rest: tail.trim() || truncated ? { ...context, body: tail } : null };
+}
+
+// Keep code and link labels atomic. Flatten only to find word boundaries,
+// so a word that crosses an emphasis boundary isn't mistaken for two.
+function boundaries(element) {
+  const runs = [];
+  let text = '';
+  function visit(node) {
+    if (node.nodeType === 3 || node.matches('a,code')) {
+      runs.push({ node, start: text.length });
+      text += node.nodeType === 3 ? node.data : '\uFFFC';
+    } else for (const child of node.childNodes) visit(child);
+  }
+  visit(element);
+  const ends = [null];
+  let index = 0;
+  for (const match of text.matchAll(/\S(?=\s)/gu)) {
+    while (runs[index + 1]?.start <= match.index) index++;
+    const { node, start } = runs[index];
+    ends.push({ node, offset: match.index + match[0].length - start });
+  }
+  return ends;
+}
+
+// Detach the overflow reversibly. Reusing the actual nodes preserves the
+// Markdown source maps, link targets, focus keys and wired Copy buttons.
+function shorten(element, end) {
+  const restore = [];
+  let node = end?.node;
+  const at = node ? sourcePosition(node, end.offset, true, false) : 0;
+  if (node?.nodeType === 3) {
+    const original = node.data;
+    node.data = original.slice(0, end.offset);
+    restore.push(() => { end.node.data = original; });
+  }
+  if (node?.nextSibling?.classList?.contains('linked-code-controls')) node = node.nextSibling;
+  do {
+    const parent = node?.parentNode ?? element;
+    const tail = [];
+    while (parent.lastChild !== (node ?? null)) tail.push(parent.removeChild(parent.lastChild));
+    if (tail.length) restore.push(() => parent.append(...tail.reverse()));
+    node = parent;
+  } while (node !== element);
+  const ellipsis = markSourceDecoration(element.ownerDocument.createTextNode('…'), at ?? 0);
+  element.append(ellipsis);
+  return () => { ellipsis.remove(); for (const undo of restore) undo(); };
+}
+
+// CSS line-clamp can cut anywhere inside a word. Measure in the actual
+// card after layout, then refit on width or font changes, including phones.
+export function fitAskOpening(element, repeatedPrompt = null) {
+  if (repeatedPrompt) repeatedPrompt.hidden = true;
+  const view = element.ownerDocument?.defaultView;
+  if (!view?.ResizeObserver || element.querySelector('.md-fence')) return;
+  let undo, last;
+  const fit = () => {
+    if (!element.isConnected || !element.clientWidth) return;
+    const style = view.getComputedStyle(element);
+    const key = [element.clientWidth, style.font, style.lineHeight].join('|');
+    if (last === key) return;
+    last = key;
+    undo?.();
+    undo = null;
+    const fits = () => element.scrollHeight <= parseFloat(style.lineHeight) * 3 + 1;
+    if (!fits()) {
+      const ends = boundaries(element);
+      let low = 0, high = ends.length;
+      while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        const restore = shorten(element, ends[mid]);
+        if (fits()) low = mid;
+        else high = mid;
+        restore();
+      }
+      undo = shorten(element, ends[low]);
+    }
+    if (repeatedPrompt) repeatedPrompt.hidden = !undo ||
+      includesQuestion(normalized(element.textContent.slice(0, -1)), normalized(repeatedPrompt.textContent));
+  };
+  // Changing the observed box during delivery produces a resize loop in WebKit.
+  new view.ResizeObserver(() => view.requestAnimationFrame(fit)).observe(element);
+  if (element.ownerDocument.fonts?.status === 'loading')
+    element.ownerDocument.fonts.ready.then(() => { last = null; fit(); });
+}
