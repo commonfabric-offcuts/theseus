@@ -210,6 +210,13 @@ try {
       await pressPointer(card.locator('.message-preview strong'), 'formatted words');
       await checkReply(card, 'formatted words');
       await snap('text');
+      if (!before) {
+        const docked = card.locator(':scope > .message-fold-header');
+        assert.equal(await card.getAttribute('data-card-reply'), '');
+        assert.equal(await docked.evaluate(el => getComputedStyle(el).cursor), dragHeader ? 'grab' : 'pointer');
+        assert.equal(await docked.locator('.author-name').evaluate(el => getComputedStyle(el).cursor), 'pointer');
+        record('docked reply', 'fold and author controls retained');
+      }
 
       const design = await dossier(designed);
       await press(design.section.locator(':scope > .stack-toggle'));
@@ -295,6 +302,18 @@ try {
         await pressPointer(earlier.locator('.message-earlier'), 'earlier row');
         await section.locator('.message-card[data-id="' + id + '"] > .message-preview:visible').waitFor();
         record('earlier row', 'expanded');
+
+        const human = await commit({ method: 'agent_message', sender: 'fixture-other-person', join: true, topic_id: topic,
+          whole_topic: true, read: true, body: 'The keys are ready.', post_args: { divergence_reason: 'Key pickup.' } });
+        await ready({ topic, message: human.message_id, land: 'dossier' });
+        const person = page.locator('#messages .message-card[data-id="' + human.message_id + '"]');
+        const name = person.locator(':scope > .message-author .author-name');
+        // A human name opens the color picker without role=button. Light it first on touch.
+        if (phone) await gap(person, 'padding', 'human card padding');
+        await pressPointer(name, 'human name');
+        await page.locator('.color-picker .swatch').first().waitFor();
+        record('human name', 'color picker opened');
+        await snap('human');
       }
       assert.deepEqual(errors, []);
       await writeFile(join(out, width + '-results.json'), JSON.stringify({ results, errors, leaving, cursors }, null, 2));

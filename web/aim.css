@@ -58,13 +58,15 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 /* A message with a private note shows it on the note's tile: the soft yellow --note fill, light and dark. */
 #toggle-note[data-has-note]{background:var(--note);border-color:color-mix(in srgb,var(--note),var(--ink) 18%)}#toggle-note[data-has-note]:hover{background:color-mix(in srgb,var(--note),var(--ink) 7%)}
 
-/* The feed card stays a keyboard button, but a pointer press only opens
-   its words or the excerpt cue. A docked reply gives the card role=group.
-   Keep the card rule weaker than folded and earlier rows. */
-.message-card:where([role=button]:not(.own-message)){cursor:default}
-:where(.message-card[role=button]:not(.own-message)) :where(.message-fold-header,.author-name[role=button]){cursor:pointer}
-.message-card:where([role=button],[data-card-reply]):not(.own-message) > :is(.message-preview,.message-preview-cue),
-.message-card:where([role=button],[data-card-reply]):not(.own-message) > .designed-card [data-designed-words]{cursor:pointer}
+/* Space activates the card. Pointer presses open its words or excerpt cue.
+   A docked Reader changes the role to group. DM bubbles use their own Reply
+   button. Keep these rules weaker than the folded, earlier and drag styles. */
+.message-card:where([role=button]:not(.own-message,.dm-bubble)){cursor:default}
+:where(.message-card:is([role=button],[data-card-reply]):not(.own-message,.dm-bubble)){
+  > :is(.message-preview,.message-preview-cue,.message-fold-header),
+  > .designed-card [data-designed-words],
+  > .message-author:not(:has(.delegated-for)) > .author-name{cursor:pointer}
+}
 .message-preview-cue{display:block;margin-top:.5rem;font-size:.8rem;color:var(--accent)}
 /* Topic links use the same targets and focus treatment on every screen. */
 #topics a.nav-item,.topic-list a.nav-item{min-height:44px;padding:.55rem .65rem;border:1px solid transparent;border-radius:.5rem;text-decoration:none;overflow-wrap:anywhere;font-size:.9rem}
