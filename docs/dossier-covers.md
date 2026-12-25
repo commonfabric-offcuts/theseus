@@ -501,9 +501,12 @@ the topic and have an available keeper other than themselves with no
 unread Tell for this Wiki. Send `wiki.tell_keeper` with the row's target
 and `ask_again: true`. Pause remains independent of keeper availability.
 
-Each `workspace_topics` row includes a `coming_up` list with the first three
-entries from now until just before 24 hours from now. These entries carry
-only `what`, `next_ms`, `waiting` and the waiting Ask's ID when present.
+On `workspace_topics` pages and incremental `changes` rows, `coming_up` lists
+the first three entries from now until just before 24 hours from now.
+Each entry carries `kind`, `what`, `next_ms` and `waiting`. A waiting action
+also carries its confirmation’s `ask_id`. Only a `snooze` entry includes
+`snooze_kind` (`ask` or `preview`), copied from the target without exposing
+the rest of the target.
 
 ### Running a cover action
 

@@ -108,10 +108,27 @@ class ComingUpCase(ScheduleCase):
         for scope in ("w1", "t1", "reader"):
             limited = self.upcoming(scope=scope, limit=2)
             self.assertEqual((limited["total"], limited["items"]), (5, items[:2]))
-        self.assertEqual(self.rail(), [{key: row[key] for key in ("what", "next_ms", "waiting")} for row in items[:3]])
+        self.assertEqual(self.rail(), [
+            dict(kind="snooze", snooze_kind="ask", what="agent-a: Time to leave?", next_ms=NOW + 15 * MINUTE, waiting=False),
+            dict(kind="research", what="Currents", next_ms=NOW + 30 * MINUTE, waiting=False),
+            dict(kind="action", what=CHECK["text"], next_ms=NOW + HOUR, waiting=False)])
         self.member("other-reader", True)
         self.assertEqual([row["kind"] for row in self.upcoming("other-reader")["items"]], ["research", "action", "wiki"])
         self.assertNotIn("Review", str(self.rail("other-reader")))
+
+    def test_rail_distinguishes_same_words_before_and_during_confirmation(self):
+        title = "agent-a: Check the draft?"
+        self.committed(self.cover(self.root, {"actions": [dict(CHECK, text=title)]}, 1))
+        self.committed(self.config(dict(HOURLY, confirm_first=True), revision=2))
+        ask = questions.QuestionResolution932.ask(self, body="Check the draft?")
+        self.snooze(ask, NOW + 2 * HOUR)
+        snooze = dict(kind="snooze", snooze_kind="ask", what=title, next_ms=NOW + 2 * HOUR, waiting=False)
+        due = NOW + HOUR
+        self.assertEqual(self.rail(), [dict(kind="action", what=title, next_ms=due, waiting=False), snooze])
+        self.tick(due)
+        confirmation = self.action(due)["ask_id"]
+        self.assertEqual(self.rail(now=due), [
+            dict(kind="action", what=title, next_ms=due, waiting=True, ask_id=confirmation), snooze])
 
     def test_risky_removed_paused_skipped_and_polling_plans_are_not_runs(self):
         for plan in (dict(HOURLY, paused=True), dict(HOURLY, paused=False, skip_next_ms=NOW + HOUR),
@@ -135,7 +152,8 @@ class ComingUpCase(ScheduleCase):
         self.assertTrue(item["waiting"] and item["can_run"] and item["can_skip"])
         self.assertFalse(item["can_pause"])
         self.assertEqual(item["ask_id"], ask)
-        self.assertEqual(self.rail(now=now), [dict(what=CHECK["text"], next_ms=now, waiting=True, ask_id=ask)])
+        self.assertEqual(self.rail(now=now),
+                         [dict(kind="action", what=CHECK["text"], next_ms=now, waiting=True, ask_id=ask)])
         self.assertEqual(self.upcoming("agent-b", now)["items"], [])
         with self.clock(now):
             self.committed(self.command("message.choose", {"ordinal": 1}, {"message_id": ask}, {"message_revision": 1}))
@@ -400,7 +418,8 @@ class ComingUpCase(ScheduleCase):
         self.committed(self.config(dict(kind="once", once_at=due, tz="UTC")))
         self.assertEqual(self.upcoming()["total"], 1)
         self.assertEqual(self.rail(), [])
-        self.assertEqual(self.rail(now=NOW + 1), [dict(what=CHECK["text"], next_ms=due, waiting=False)])
+        self.assertEqual(self.rail(now=NOW + 1),
+                         [dict(kind="action", what=CHECK["text"], next_ms=due, waiting=False)])
         self.assertEqual(self.rail(now=due), self.rail(now=NOW + 1))
         self.assertEqual(self.rail(now=due + 1), [])
 
@@ -435,17 +454,21 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.upcoming(scope="w1")["total"], 2)
         self.assertEqual([r["kind"] for r in self.upcoming(scope="t2")["items"]], ["wiki"])
         self.assertEqual([r["kind"] for r in self.upcoming(scope="t1")["items"]], ["action"])
+        self.preview_timer()
         with self.clock(NOW):
             scope = {"kind": "workspace", "id": "w1"}
             cursor = self.store.view("owner", "changes", {"scope": scope})["checkpoint"]
             self.post("A fresh update")
             delta = self.store.view("owner", "changes", dict(windows=[dict(scope=scope, cursor=cursor)], project=True))
             changed, = delta["topics"]
+            self.assertEqual(changed["coming_up"], [
+                dict(kind="action", what=CHECK["text"], next_ms=NOW + HOUR, waiting=False),
+                dict(kind="snooze", snooze_kind="preview", what="agent-a: Review", next_ms=NOW + HOUR, waiting=False)])
             self.assertEqual(changed["coming_up"], self.rail())
             page = self.store.view("owner", "workspace_topics", dict(workspace_id="w1", limit=1, build=False))
             first, = page["items"]
             self.assertEqual(first["id"], "t2")
-            self.assertEqual([row["what"] for row in first["coming_up"]], ["Ships"])
+            self.assertEqual([(row["kind"], row["what"]) for row in first["coming_up"]], [("wiki", "Ships")])
             self.assertEqual(page["conversation_topic"]["coming_up"], [])
 
     def test_topic_only_access_does_not_grant_wiki_access(self):
