@@ -1,4 +1,5 @@
 import { linkHref, railLink } from './rail-links.mjs';
+import { appendRailClock, clockLines } from './coming-up-clock.mjs';
 import { waitTotal, validWaitCounts, needsYou, needWords } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
@@ -44,7 +45,7 @@ export function routeKey(route) {
   const fields = {root:[],health:[],people:[],person:['id'],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   const validField = key => {
-    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover'].includes(route[key]);
+    if (key === 'land') return [true, 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(route[key]);
     if (key === 'wikiSection') {
       const section = route[key];
       return typeof section === 'string' && section.trim().length > 0 && [...section].length <= 500;
@@ -117,7 +118,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover'].includes(p.get('land')))
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question', 'cover', 'preview'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
@@ -257,7 +258,11 @@ const readerFields = ['wait_counts', 'waiting_roots', 'waiting_on', 'asks', 'cov
   'unread', 'addressed', 'needs_you'];
 function currentRow(retained, current) {
   const row = { ...retained, ...current };
+  // Only the topic list projects clocks. A retained navigation snapshot
+  // must not mask a new list answer, even when its wait counts are newer.
   if (!retained) return row;
+  if (retained.coming_up) row.coming_up = retained.coming_up;
+  else delete row.coming_up;
   if (!(current.wait_counts_at > (retained.read_ms ?? 0))) {
     for (const key of readerFields) {
       if (Object.hasOwn(retained, key)) row[key] = retained[key];
@@ -819,7 +824,8 @@ export class TopicRail {
     const need = needsYou(item, fallback);
     // The outline does not draw work or state descriptions. A newer version
     // of those facts must not replace its title or badges.
-    const labels = [alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
+    const upcoming = clockLines(item.coming_up);
+    const labels = [upcoming, alias, aliasesTruncated, item.title, item.unread ?? 0, item.addressed ?? 0];
     const shows = JSON.stringify(this.outline ? [...labels, need, showWaitBadge] : [
       ...labels, item.needs_you, waiting, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts,
       waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null,
@@ -827,11 +833,12 @@ export class TopicRail {
     ]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      if (this.outline || showWaitBadge || alias || aliasesTruncated) {
+      if (upcoming || this.outline || showWaitBadge || alias || aliasesTruncated) {
         const title = document.createElement('span');
         title.className = 'topic-rail-title';
         title.textContent = item.title;
         link.replaceChildren(title);
+        if (upcoming) appendRailClock(link, upcoming);
         if (alias) {
           const mark = document.createElement('span');
           mark.className = 'ol-alias-arrow'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = ' ↗';
