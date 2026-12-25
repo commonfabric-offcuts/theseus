@@ -99,8 +99,14 @@ try {
       };
       const fresh = async symbol => {
         reads.at(-1).resolve(symbol);
-        await page.waitForFunction(symbol => Object.keys(localStorage).some(key =>
-          key.startsWith('theseus-emoji:') && localStorage.getItem(key).includes(symbol)), symbol);
+        // Playwright's waitForFunction evaluates a string, which this page's
+        // Content Security Policy disallows. Read the committed copy directly.
+        for (let i = 0; i < 150; i++) {
+          if (await page.evaluate(symbol => Object.keys(localStorage).some(key =>
+            key.startsWith('theseus-emoji:') && localStorage.getItem(key).includes(symbol)), symbol)) return;
+          await delay(20);
+        }
+        assert.fail('The background read did not cache ' + symbol);
       };
       const clickOriginal = async initial => {
         const { left, top, width, height } = initial.boxes[1];
