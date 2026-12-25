@@ -336,8 +336,10 @@ class SignIn(InviteCase):
         root = self.folder / "Theseus checkout"
         with patch("aim_next.invite.CODE_ROOT", root):
             receipt = invite(self.store, "owner", request, folder)
+            replay = invite(self.store, "owner", request, folder)
         self.assertEqual(receipt["status"], "committed", receipt)
         self.assertEqual(receipt["result"]["harness"], "carbon")
+        self.assertEqual(self.sign_in(replay)["prompt"], self.sign_in(receipt)["prompt"])
         path = folder / "carbon-helper.profile.json"
         self.assertEqual(self.sign_in(receipt)["path"], str(path))
         self.assertTrue(self.sign_in(receipt)["written"])
@@ -363,6 +365,10 @@ class SignIn(InviteCase):
             "IsDaemon: false",
             "NotificationTimeoutSeconds",
             "watch --once",
+            "`*/20 * * * *`, `IsDaemon: true`",
+            "call `manage_task(list)` once",
+            "If the watch is running, end the turn immediately",
+            "If it is missing, drain `inbox` and restart one `watch --once`",
         ):
             self.assertIn(said, words)
         for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal",
