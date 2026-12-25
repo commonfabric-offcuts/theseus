@@ -378,12 +378,23 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       const p = await sized(`nb-card-excerpt-${label}`, `/?topic=${room.topic_id}`, size, scheme);
       const CARD = await revealTile(p, until, id);
       await p.evaluate(`document.querySelector('${CARD}').scrollIntoView({block:'center',behavior:'instant'})`);
-      await p.point(CARD + ' .topic-pin-title');
-      const preview = knowledge + ' .topic-pin-panel:not([hidden]) .topic-pin-preview';
-      await until(() => p.evaluate(`document.querySelector('${preview}')?.checkVisibility()`), 'the page excerpt opens');
-      assert.equal(await p.evaluate(`document.querySelector('${preview}').textContent`),
-        `## Shown\n\nAn image from the page.\n🖼 wide.png\n\n## Gone\n\n🖼 gone.png\n\n## Words\n\n\`![code.png](attachment:${id}-media-0)\`\n![web.png](https://example.invalid/web.png)\n`,
-        `${label}: each image line reads as its name after the glyph, and the lines that are words stay words`);
+      if (await p.evaluate(`document.querySelector('${CARD}').getAttribute('aria-expanded')==='false'`)) await p.point(CARD + ' .topic-pin-title');
+      const panel = knowledge + ' .topic-pin-panel:not([hidden])';
+      await until(() => p.evaluate(`document.querySelector('${CARD}').getAttribute('aria-expanded')==='true' &&
+        [...document.querySelectorAll('${panel}')].some(n=>n.querySelector('.topic-pin-heading')?.textContent==='Excerpt images'&&n.querySelector('.topic-pin-preview')?.checkVisibility())`), 'the selected excerpt opens');
+      const excerpt = await p.evaluate(`(()=>{
+        const visible=[...document.querySelectorAll('${panel}')].find(n=>n.querySelector('.topic-pin-heading')?.textContent==='Excerpt images');
+        const preview=visible.querySelector('.topic-pin-preview');
+        return {headings:[...preview.querySelectorAll('.md-heading,h2')].map(h=>h.textContent),text:preview.textContent};
+      })()`);
+      assert.deepEqual(excerpt.headings,['Shown','Gone','Words']);
+      assert.ok(excerpt.text.includes('An image from the page.'));
+      assert.ok(excerpt.text.includes(`![code.png](attachment:${id}-media-0)`),'code stays literal');
+      assert.ok(excerpt.text.includes('![web.png](https://example.invalid/web.png)'),'web image stays literal');
+      for (const name of ['wide.png','gone.png']) {
+        assert.ok(excerpt.text.includes('🖼 '+name),`${label}: the image line shows the glyph and ${name}`);
+        assert.ok(!excerpt.text.includes(`![${name}](attachment:`),'no attachment markup in an image line');
+      }
       await p.evaluate(`document.querySelector(${JSON.stringify(CARD)}).scrollIntoView({block:'center',behavior:'instant'})`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
       await shot(p, `notebook-card-image-excerpt-${label}`);

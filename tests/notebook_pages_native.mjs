@@ -1,4 +1,4 @@
-import { showTopicRail, topicRow, knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
+import { notebookRail, showTopicRail, topicRow, knowledge, tileFor, workspaceRow, showWorkspace, showKnowledge, revealTile, chooseSheetAction, pageAction, showSheetCards, sheetPage } from './notebook_view_native.mjs';
 import { notebookDraft827Checks } from './notebook_menu_draft_827_native.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -488,6 +488,9 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await p.key('Escape');
       }
       assert.equal(await visible(p,NEW_PAGE),false,'no workspace creation control in a topic');
+      await showTopicRail(p,until);
+      await until(() => visible(p,topicRow(theirs)),'the reader can see the topic page in the rail');
+      assert.equal(await visible(p,notebookRail+' .notebook-window-create'),false,'the reader cannot create a topic page from the rail');
       await shot(p, 'notebook-no-pencil-' + label);
       assert.deepEqual(p.errors, []); await p.close();
       // The page opens to read: no Draft, no Edit, New card or Undo, no Add image, no ask, its words not writable.
@@ -935,13 +938,14 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await q.send('Page.addScriptToEvaluateOnNewDocument', {source: `
           const state=${JSON.stringify(state)}, originalFetch=fetch.bind(globalThis);
           globalThis.fetch=async(...args)=>{let e;try{e=JSON.parse(args[1]?.body)}catch{}
-            if(e?.kind==='memory.revise') {
+            if(e?.kind==='memory.revise' && e.target?.item_id===${JSON.stringify(id)}) {
+              window.item644Attempt=e;
               if(state==='saving')await new Promise(done=>window.item644Release=done);
               if(state==='error'){
                 if(!window.item644Missed){window.item644Missed=true;throw Error('Item 644 isolated network refusal');}
                 return new Response(JSON.stringify({error:{code:'REQUEST_UNCONFIRMED',message:'Item 644 isolated network refusal'}}),{status:503,headers:{'Content-Type':'application/json'}});
               }
-              if(state==='refused')return new Response(JSON.stringify({instance_id:e.instance_id,operation_id:e.operation_id,kind:e.kind,status:'rejected',recorded:false,error:{code:'FORBIDDEN',message:'Item 644 isolated permission refusal'}}),{headers:{'content-type':'application/json'}});
+              if(state==='refused'&&!window.item644Granted)return new Response(JSON.stringify({instance_id:e.instance_id,operation_id:e.operation_id,kind:e.kind,status:'rejected',recorded:false,error:{code:'FORBIDDEN',message:'Item 644 isolated permission refusal'}}),{headers:{'content-type':'application/json'}});
             }
             return originalFetch(...args);
           };`});
@@ -952,6 +956,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       if (surface === 'sheet') await showSheetCards(p, until);
       const host = surface === 'page' ? '#deck-page' : sheetPage;
       const evaluate = expression => p.evaluate(expression.replaceAll('#deck-page', host));
+      const status = (surface === 'sheet' ? '#notebook-sheet-dialog .notebook-sheet-status' : host) + ' .deck-status';
+      const recovery = () => p.evaluate(`[...document.querySelectorAll('${status} button')].filter(b=>!b.disabled && b.checkVisibility({opacityProperty:true,visibilityProperty:true})).map(b=>b.textContent)`);
       await until(() => evaluate("document.body.dataset.ready==='true' && Boolean(document.querySelector('#deck-page .deck-card'))"), 'the card shows');
       if (surface === 'sheet') {
         // B1: prove the instrument sees the actual overflow owner, including a
@@ -1023,30 +1029,47 @@ export async function notebookChecks({ check, page, until, control, view, facts,
         await evaluate('(item644Release(),true)');
       }
       let retained;
+      const choices = state === 'refused' ? ['Try again','Discard my writing'] : ['Try again'];
       if (state === 'refused' || state === 'error') {
-        await until(() => evaluate("Boolean(document.querySelector('#deck-page .deck-status .deck-again'))"), 'the refusal offers recovery');
+        await until(async () => (await recovery()).length === choices.length, 'a failed save offers recovery');
+        assert.deepEqual(await recovery(),choices,'the recovery choices are visible and enabled');
+        assert.equal(await p.evaluate("window.item644Attempt.target.item_id"),id);
+        assert.ok(await p.evaluate("window.item644Attempt.args.body.includes('Kept words')"),'the attempted save carries the typing');
         assert.equal((await view('memory_current', {item_id:id})).body, body, 'refused writing never becomes a recorded revision');
         retained = await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value");
         assert.ok(retained.includes('Kept words'), 'refusal keeps the words');
-        if (state === 'refused') assert.equal(await evaluate("document.querySelectorAll('#deck-page .deck-status button').length"), 2, 'both recovery controls show');
       } else await until(async () => (await view('memory_current', {item_id:id})).body.includes('Kept words'), 'the words save without leaving the card');
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-saved`);
       // Done commits the rendered editor. Escape is cancellation (524fcaa56).
       await p.key('Enter', 4);
-      await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"), 'the card composer closes');
+      if (state === 'refused') {
+        // FORBIDDEN makes the editor read-only. Done must leave recovery intact.
+        await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+        assert.deepEqual(await evaluate("((f)=>[f.readOnly,f.value])(document.querySelector('#deck-page .deck-writing .deck-editor'))"),[true,retained]);
+      } else await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"), 'the card composer closes');
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-after`);
       const trail = await evaluate('(item644.running=false,item644)');
       assert.ok(cardScrollHeld(trail), `the page holds on every frame: ${JSON.stringify(trail)}`);
       const after = await view('memory_current', {item_id:id});
       if (state === 'refused' || state === 'error') {
         assert.equal(after.body,body,'Done never records refused writing');
-        assert.equal(await evaluate("document.querySelector('#deck-page .deck-status .deck-again')?.checkVisibility()"),true,'recovery survives Done');
-        if (state === 'refused') assert.equal(await evaluate("document.querySelectorAll('#deck-page .deck-status button').length"),2,'both recovery choices remain');
+        assert.deepEqual(await recovery(),choices,'Done preserves the recovery choices');
+        if (state === 'refused') {
+          await p.evaluate('window.item644Granted=true');
+          const retry = status + ' .deck-again';
+          await p.evaluate(`document.querySelector('${retry}').scrollIntoView({block:'center',behavior:'instant'})`);
+          await p.point(retry);
+          await until(async () => (await view('memory_current',{item_id:id})).body.includes('Kept words'), 'Try again records the writing once permission returns');
+          assert.equal(await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value"),retained);
+          await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').focus({preventScroll:true})");
+          await p.key('Enter',4);
+          await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"),'Done closes after permission returns');
+        }
         const title = host + ' .deck-card .deck-title';
         await p.evaluate(`document.querySelector('${title}').scrollIntoView({block:'center',behavior:'instant'})`);
         await p.point(title);
-        await until(() => evaluate("document.querySelector('#deck-page .deck-writing .deck-editor')?.checkVisibility()"), 'refused work can be reopened');
-        assert.equal(await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value"),retained,'all refused words survive Done and reopen');
+        await until(() => evaluate("document.querySelector('#deck-page .deck-writing .deck-editor')?.checkVisibility()"), 'unsent work can be reopened');
+        assert.equal(await evaluate("document.querySelector('#deck-page .deck-writing .deck-editor').value"),retained,'all unsent words survive Done and reopen');
       } else assert.ok(after.body.includes('Kept words'),'Done keeps the saved words');
       if (state !== 'empty') assert.ok(after.body.includes('Untouched.'), 'another card never changes');
       assert.deepEqual(p.errors, []); await p.close();

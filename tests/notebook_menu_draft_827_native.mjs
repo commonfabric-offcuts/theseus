@@ -25,13 +25,13 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     await until(()=>p.evaluate(`(b=>b&&!b.disabled&&b.getClientRects().length)(document.querySelector(${JSON.stringify(more)}))`),'page menu available');
     await press(more);
     await until(()=>p.evaluate(`document.querySelector('${pageAction('draft')}')?.getClientRects().length`),'page menu opens');
-    const [text,cards]=await p.evaluate(`['.notebook-text','.deck-card'].map(s=>Boolean(document.querySelector('${host} '+s)?.checkVisibility()))`);
+    const [text,cards]=await p.evaluate(`['.notebook-text','.deck-card'].map(s=>Boolean(document.querySelector('${host} '+s)?.checkVisibility({visibilityProperty:true,opacityProperty:true})))`);
     assert.notEqual(text,cards,'exactly one Notebook view is visible');
     const selected=text?'text':'cards';
     if(!initial)assert.equal(selected,mode,'menu actions preserve the chosen view');
     const controls=await p.evaluate(`['draft','text','cards'].map(key=>{
       const b=document.querySelector('.message-menu-list.notebook-palette [data-notebook-action='+key+']');
-      return [b.getAttribute('aria-label')??b.textContent.trim(),b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'),b.disabled,b.checkVisibility()];
+      return [b.getAttribute('aria-label')??b.textContent.trim(),b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'),b.disabled,b.checkVisibility({visibilityProperty:true,opacityProperty:true})];
     })`);
     assert.deepEqual(controls,[['Private draft',String(draft),false,true],['Text',String(selected==='text'),false,true],['Cards',String(selected==='cards'),false,true]],'menu matches the visible view and actual Draft state');
    };

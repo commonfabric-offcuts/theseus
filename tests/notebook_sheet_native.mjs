@@ -16,7 +16,7 @@ import { notebookPageTitle1159Checks } from './notebook_page_title_1159_native.m
 // Serialized for both the single-state probes and every painted typing frame.
 function sheetBoxes642() {
   const d = document.querySelector('#notebook-sheet-dialog');
-  const boxes = selector => [...d.querySelectorAll(selector)].filter(b => b.getClientRects().length).map(b => {
+  const boxes = selector => [...d.querySelectorAll(selector)].filter(b => b.getClientRects().length && b.checkVisibility({visibilityProperty:true,opacityProperty:true})).map(b => {
     const {x, y, width, height} = b.getBoundingClientRect();
     return {words:b.getAttribute('aria-label') || b.textContent, x, y, width, height};
   });
@@ -117,7 +117,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const RAIL_NOTEBOOK = '#things .things-sec[data-key="notebook"]';
   const shelf = '#topic-knowledge .knowledge-resources';
   const card = id => `${shelf} a[data-page-id="${id}"]`, row = id => `#outcome-references-list .reference[data-id="${id}"]`;
-  const outcomeLink = async (id, scope = 'workspace=w1') => {
+  const postPageLink = async (id, scope = 'workspace=w1') => {
     const posted = await control({method:'agent_message',operation_id:'link-'+id,topic_id:'t1',
       reply_without_quote:'This is the whole page.',body:`The plan: ${facts.origin}/?${scope}&page=${id} as it stands.`});
     assert.equal(posted.status,'committed',JSON.stringify(posted));
@@ -328,7 +328,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await until(() => p.evaluate("Boolean(document.querySelector('.notebook-palette [data-notebook-action=cards]'))"), 'the View menu opens');
     const states = await p.evaluate(`['text','cards','draft'].map(key=>{
       const b=document.querySelector('.notebook-palette [data-notebook-action='+key+']');
-      return [b.getAttribute('aria-label')??b.textContent.trim(), b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'), b.disabled, b.getClientRects().length>0];
+      return [b.getAttribute('aria-label')??b.textContent.trim(), b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'), b.disabled, b.getClientRects().length>0 && b.checkVisibility({visibilityProperty:true,opacityProperty:true})];
     })`);
     assert.deepEqual(states, [['Text',String(mode==='text'),false,true],['Cards',String(mode==='cards'),false,true],['Private draft','false',readOnly,true]]);
     await p.key('Escape');
@@ -520,7 +520,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   await check('notebook in the composer: a page opened from the right rail\'s whole outcome, the topic\'s Notebook, the right rail and the outcome\'s page comes up in the New message sheet over the feed, with its title, Text and Cards, Full page and ✕, at a laptop\'s width and a phone\'s', async () => {
     const plan = await outcomePage('sheet-entry-plan', 'Sheet plan', cardsBody);
     const notes = await topicPage('Sheet notes', '## First\n\nThe topic\'s own page.\n\n## Second\n\nMore.\n');
-    const linkPlan = await outcomeLink(plan);
+    const linkPlan = await postPageLink(plan);
     let p = await page('notebook-sheet-entries', null, true);
     await prepareLink(p, linkPlan);
     await p.point(linkPlan);
@@ -559,6 +559,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await opened(p, 'Sheet notes', ['First', 'Second']);
     await p.key('Escape');
     await closed(p);
+    await settle(p);
+    const focusReturned = await p.evaluate(`document.activeElement===document.querySelector('${card(notes)}')`);
     // The right rail's Notebook, which lists the topic's own pages.
     await showTopicRail(p, until);
     const link = topicRow(notes);
@@ -601,6 +603,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       assert.deepEqual(p.errors, []);
       await p.close();
     }
+    assert.equal(focusReturned,true,'closing the Knowledge page returns focus to its own tile');
   });
 
   // The head at every width: each part stays clear; item 642 gives the saving sign
@@ -655,6 +658,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     };
     // One page at every width: Discard my writing at the end of each leaves nothing of it kept on the device.
     const id = await topicPage('Sheet head refused', cardsBody);
+    const before = await view('memory_current',{item_id:id});
     for (const [width, touch] of [[320, true], [360, true], [375, true], [390, true], [414, true], [761, false], [1024, false]]) {
       const p = await page(`notebook-sheet-refused-${width}`, null, true, { beforeNavigate: async q => {
         await q.send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSE });
@@ -691,6 +695,9 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       await press(`${SHEET} .notebook-sheet-status .deck-status button:last-of-type`);
       await until(() => p.evaluate(`document.querySelectorAll(${JSON.stringify(SHEET + ' .notebook-sheet-status .deck-status button')}).length===0`), 'Discard my writing leaves nothing to send');
       await waitFor(p, s => JSON.stringify(s.cards) === '["Plan","Steps","Notes"]', { cards: ['Plan', 'Steps', 'Notes'] }, 'the page is as Core holds it');
+      assert.equal(await words(p),cardsBody,'Discard restores all the original words');
+      const after = await view('memory_current',{item_id:id});
+      assert.deepEqual([after.source_ref.revision,after.body],[before.source_ref.revision,cardsBody],'Discard never saves refused writing');
       assert.deepEqual(p.errors, []);
       await p.close();
     }
@@ -699,19 +706,19 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
 
   await check('notebook in the composer: a card being written survives ✕, a press outside and Escape, which first finishes it; the feed comes back where it was, the focus on what opened the page, and the box is open again on reopening', async () => {
     const id = await topicPage('Sheet kept', cardsBody);
+    const entry = await postPageLink(id, 'topic=t1');
     const { step, kept } = tracer(id);
     const p = await page('notebook-sheet-close', null, true, traced(laptop));
     await kept(p, async () => {
-    await listed(p, card(id), 'the topic\'s Notebook lists its page');
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
-    const launch = await prepareTile(p, card(id));
+    await prepareLink(p, entry);
+    const launch = () => p.point(entry);
     const at = await rested(p);
-    assert.ok(at > 0, 'the feed is scrolled down to the page preview');
+    assert.ok(at > 0, 'the feed is scrolled down to the page link');
     const back = async how => {
       await closed(p);
       await settle(p);
-      assert.deepEqual(await p.evaluate(`({y:scrollY,focus:document.activeElement===document.querySelector(${JSON.stringify(card(id))})})`), { y: at, focus: true },
-        `${how}: the feed is where it was read and the focus is on the card that opened the page`);
+      assert.deepEqual(await p.evaluate(`({y:scrollY,focus:document.activeElement===document.querySelector(${JSON.stringify(entry)})})`), { y: at, focus: true },
+        `${how}: the feed is where it was read and the focus is on the link that opened the page`);
     };
     const reopen = async () => { await launch(); await waitFor(p, s => s.open && s.title === 'Sheet kept' && !s.reader, { open: true, title: 'Sheet kept', reader: false }, 'the page opens again in the sheet'); };
     await reopen();
@@ -769,9 +776,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // On a phone, by touch: a card written, ✕, and open again on reopening.
     const q = await page('notebook-sheet-close-phone', null, true, traced(phone));
     await kept(q, async () => {
-    await listed(q, card(id), 'the topic\'s Notebook lists its page');
-    await q.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
-    const launchPhone = await prepareTile(q, card(id), tap);
+    await prepareLink(q, entry);
+    const launchPhone = () => tap(q, entry);
     const phoneAt = await rested(q);
     await launchPhone();
     await step(q, 'opened on a phone');
@@ -798,15 +804,16 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   // The topic's New message composer where it rests in the feed and a Notebook page share the sheet. Closing the page folds the
   // composer back to its one line, its writing kept, as every close of the sheet does, whatever the composer was when
   // the page opened: a line, being written, or being written with its + panel open (fold's three branches). The focus
-  // goes back to the card that opened the page, not to New message. At a laptop's width, the page opened by the keys,
+  // goes back to the link that opened the page, not to New message. At a laptop's width, the page opened by the keys,
   // and on phones 320, 375 and 390 wide, by touch.
   await check('notebook in the composer: closing a page folds the topic\'s New message composer back to its line, its writing kept and the focus on the card, whether the composer was a line, being written or had its + panel open, at a laptop\'s width and on phones 320, 375 and 390 wide', async () => {
     const id = await topicPage('Sheet and composer', cardsBody);
+    const entry = await postPageLink(id, 'topic=t1');
     const composer = p => p.evaluate(`(()=>{const r=document.querySelector('#inline-composer'),v=e=>Boolean(e?.checkVisibility()),a=document.activeElement;
       return {compose:r.dataset.compose,panel:r.dataset.panel??null,panels:[...r.querySelectorAll('.compose-panel')].filter(v).map(e=>e.id),
         expanded:[...r.querySelectorAll('#inline-who-chip,#inline-plus-button')].filter(e=>e.getAttribute('aria-expanded')==='true').map(e=>e.id),
         send:v(document.querySelector('#inline-send')),words:document.querySelector('#inline-writing-body').value,
-        focus:a===document.querySelector(${JSON.stringify(card(id))})?'the card':(a?.id||a?.tagName||null)}})()`);
+        focus:a===document.querySelector(${JSON.stringify(entry)})?'the link':(a?.id||a?.tagName||null)}})()`);
     for (const [label, width, height] of [['laptop', 1440, 600], ['phone-320', 320, 568], ['phone-375', 375, 667], ['phone-390', 390, 844]]) {
       const touch = label !== 'laptop';
       const p = await page(`notebook-sheet-composer-${label}`, null, true, { beforeNavigate: async q => {
@@ -817,7 +824,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`);
         if (touch) await tap(p, selector); else await p.point(selector);
       };
-      await listed(p, card(id), 'the topic\'s Notebook lists its page');
+      await prepareLink(p, entry);
       await until(() => p.evaluate("!document.querySelector('#inline-composer').hidden"), 'the topic\'s New message composer at the page\'s end');
       for (const state of ['line', 'writing', 'panel']) {
         const said = `${label}, the composer ${{ line: 'a line', writing: 'being written', panel: 'being written, its + panel open' }[state]}`;
@@ -833,20 +840,21 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         const before = await composer(p);
         assert.deepEqual([before.compose, before.panel, before.send], [state === 'line' ? 'line' : 'writing', state === 'panel' ? 'plus' : null, state !== 'line'], `${said}, as the page opens: ${JSON.stringify(before)}`);
         if (state !== 'line') assert.ok(before.words.includes(` Kept ${state} ${label}.`), `${said}: the words are in the composer: ${JSON.stringify(before)}`);
-        // The page opens from its card: on a laptop by the keys (the focus on the card, as Tab puts it, and Return), so
+        // The page opens from its link: on a laptop by the keys (the focus on the link, as Tab puts it, and Return), so
         // a + panel open stays open until the page hides the composer; on a phone by a finger.
-        await openTile(p, card(id), touch ? tap : async (browser, selector) => {
-          await browser.evaluate(`document.querySelector(${JSON.stringify(selector)}).closest('button,a').focus()`);
-          await browser.key('Enter');
-        });
+        if (touch) await hit(entry);
+        else {
+          await p.evaluate(`document.querySelector('${entry}').focus()`);
+          await p.key('Enter');
+        }
         await opened(p, 'Sheet and composer', ['Plan', 'Steps', 'Notes']);
         // Closed by ✕; on a laptop, the composer being written, by Escape.
         if (!touch && state === 'writing') await p.key('Escape'); else await hit(`${SHEET} .notebook-sheet-close`);
         await closed(p);
         // The browser's close event comes with a later frame: what it does is done by then.
         await settle(p); await settle(p);
-        assert.deepEqual(await composer(p), { compose: 'line', panel: null, panels: [], expanded: [], send: false, words: before.words, focus: 'the card' },
-          `${said}: closing the page folds the composer back to its line, its writing kept, and the focus is on the card that opened the page`);
+        assert.deepEqual(await composer(p), { compose: 'line', panel: null, panels: [], expanded: [], send: false, words: before.words, focus: 'the link' },
+          `${said}: closing the page folds the composer back to its line, its writing kept, and the focus is on the link that opened the page`);
       }
       assert.deepEqual(p.errors, []);
       await p.close();
@@ -855,9 +863,9 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
 
   await check('notebook in the composer: keys the page does not use, and a wheel or trackpad over the backdrop or the sheet\'s head, move nothing behind it', async () => {
     const id = await topicPage('Sheet keys', cardsBody);
+    const entry = await postPageLink(id, 'topic=t1');
     const p = await page('notebook-sheet-keys', null, true, laptop);
-    await listed(p, card(id), 'the topic\'s Notebook lists its page');
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
+    await prepareLink(p, entry);
     const wheel = async (point, deltaY) => { await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY }); await settle(p); };
     // Without the sheet a wheel over the feed moves it: what follows measures a real wheel.
     const feed = await p.evaluate(`(()=>{const r=document.querySelector('#messages').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(Math.min(innerHeight-40,Math.max(40,r.top+r.height/2)))}})()`);
@@ -867,13 +875,13 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await until(async () => (await scrolled(p)) < start, 'a wheel moves the feed while nothing is open over it');
     await rested(p);
     // Nor do the paging keys: a real Page Up moves the feed while nothing is open over it.
-    await p.evaluate(`(()=>{document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'});document.activeElement?.blur();return true})()`);
+    await p.evaluate(`(()=>{document.querySelector(${JSON.stringify(entry)}).scrollIntoView({block:'center'});document.activeElement?.blur();return true})()`);
     const paged = await scrolled(p);
     await keyed(p, 'PageUp');
     await until(async () => (await scrolled(p)) < paged, 'Page Up moves the feed while nothing is open over it');
     await rested(p);
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
-    const launch = await prepareTile(p, card(id));
+    await p.evaluate(`document.querySelector(${JSON.stringify(entry)}).scrollIntoView({block:'center'})`);
+    const launch = () => p.point(entry);
     const at = await rested(p);
     await launch();
     await opened(p, 'Sheet keys', ['Plan', 'Steps', 'Notes']);
@@ -910,6 +918,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   await check('notebook in the composer: on a phone a finger dragged on the sheet\'s head or a card moves nothing behind it, a horizontal swipe keeps the shared card list, and ✕ puts the feed back where it was read however it moved', async () => {
     const SCROLL_PX = 2; // Engine rounding after native scrollend; a 200px move still fails.
     const id = await topicPage('Sheet finger', cardsBody);
+    const entry = await postPageLink(id, 'topic=t1');
     const p = await page('notebook-sheet-finger', null, true, phone);
     // WebKit's harness taps but has no finger drag (webkit_native.mjs): the drags are Chrome's.
     if (p.pw) { await p.close(); return; }
@@ -920,8 +929,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
       await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       return rested(p);
     };
-    await listed(p, card(id), 'the topic\'s Notebook lists its page');
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center',behavior:'instant'})`);
+    await prepareLink(p, entry);
+    await p.evaluate(`document.querySelector(${JSON.stringify(entry)}).scrollIntoView({block:'center',behavior:'instant'})`);
     // Without the sheet a finger drawn down the feed moves it: what follows measures a real drag.
     const start = await rested(p);
     assert.ok(start > 0, 'the feed is scrolled down to the topic\'s Notebook');
@@ -931,8 +940,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await drag({ x: 195, y: 300 }, 0, 150);
     assert.ok((await scrolled(p)) < start, 'a finger drag moves the feed while nothing is open over it');
     await p.evaluate('window.fingerScrolled.then(()=>true)');
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center',behavior:'instant'})`);
-    const launch = await prepareTile(p, card(id), tap);
+    await p.evaluate(`document.querySelector(${JSON.stringify(entry)}).scrollIntoView({block:'center',behavior:'instant'})`);
+    const launch = () => tap(p, entry);
     const at = await rested(p);
     await launch();
     await opened(p, 'Sheet finger', ['Plan', 'Steps', 'Notes']);
@@ -971,10 +980,10 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // In the same topic: the stack opens in this page's Reader, over the feed.
     const here = (await control({ method: 'agent_message', operation_id: 'notebook-sheet-stack-here', topic_id: 't1', reply_without_quote: 'This reply concerns the whole plan.', body: 'The stack about the plan, here.' })).result.message_id;
     const id = await topicPage('Sheet stacks', `## Plan\n\nShip it.\n\n${stack('t1', here)}\n\n## Notes\n\nDan reviews.\n`);
+    const entry = await postPageLink(id, 'topic=t1');
     let p = await page('notebook-sheet-stack-here', null, true, laptop);
-    await listed(p, card(id), 'the topic\'s Notebook lists its page');
-    await p.evaluate(`document.querySelector(${JSON.stringify(card(id))}).scrollIntoView({block:'center'})`);
-    const launch = await prepareTile(p, card(id));
+    await prepareLink(p, entry);
+    const launch = () => p.point(entry);
     let at = await scrolled(p);
     await launch();
     await opened(p, 'Sheet stacks', ['Plan', 'Notes']);
@@ -995,7 +1004,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.key('Escape'); await p.key('Escape');
     await closed(p);
     await settle(p);
-    assert.deepEqual(await p.evaluate(`({y:scrollY,focus:document.activeElement===document.querySelector(${JSON.stringify(card(id))})})`), { y: at, focus: true },
+    assert.deepEqual(await p.evaluate(`({y:scrollY,focus:document.activeElement===document.querySelector(${JSON.stringify(entry)})})`), { y: at, focus: true },
       'closing the page puts the feed where it was read and gives the focus back to its card');
     assert.deepEqual(p.errors, []);
     await p.close();
@@ -1004,7 +1013,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const conversation = (await view('conversation', { workspace_id: 'w1' })).conversation.topic_id;
     const there = (await control({ method: 'agent_message', operation_id: 'notebook-sheet-stack-there', topic_id: conversation, whole_topic: true, sender: 'person', body: 'The stack about the ask, in the Conversation.' })).result.message_id;
     const asks = await outcomePage('sheet-stack-asks', 'Sheet asks', `## Ask\n\nWhat next?\n\n${stack(conversation, there)}\n\n## Draft\n\nWords.\n`);
-    const linkAsks = await outcomeLink(asks);
+    const linkAsks = await postPageLink(asks);
     p = await page('notebook-sheet-stack-there', null, true, laptop);
     at = await prepareLink(p, linkAsks);
     assert.ok(at > 0, 'the feed is scrolled down');
@@ -1086,6 +1095,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.close();
     // Over the feed, in the composer: ⌘Return goes on to a new card and sends nothing.
     const topicId = await topicPage('Sheet return', '## Only\n\nOne card.\n');
+    const returnLink = await postPageLink(topicId, 'topic=t1');
     const messages = async () => (await view('topic_messages', { topic_id: 't1', direction: 'before', limit: 100 })).items.length;
     const sent = await messages();
     // The old memory-card entry and composer-owned dialog were retired before347.
@@ -1099,7 +1109,13 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     const sheetWaitFor = (probe, want, words) => until(async () => probe(await sheetState()), words)
       .catch(async error => { assert.deepEqual(await sheetState(), want, words); throw error; });
     p = await page('notebook-sheet-return', null, true, {url:`${facts.origin}/?topic=t1&page=${topicId}`});
+    // The menu returns focus to its trigger. Reopen in remembered Cards
+    // before checking the sheet's own keyboard focus handoff.
     await opened(p, 'Sheet return', ['Only']);
+    await p.point(`${SHEET} .notebook-sheet-close`);
+    await closed(p);
+    await prepareLink(p,returnLink);
+    await p.point(returnLink);
     await sheetWaitFor(s => s.open && s.seen && s.title === 'Sheet return' && !s.reader && JSON.stringify(s.cards) === JSON.stringify(['Only']),
       {open:true,seen:true,title:'Sheet return',reader:false,cards:['Only'],box:null}, 'the page Sheet return opens over the feed, on screen, not in the Reader');
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(PAGE + ' .deck-card')})`), 'the picked card has the focus');
@@ -1125,7 +1141,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
 
   await check('notebook in the composer: a page opened from the keys right after ✕ closed another stays open, and its ✕ gives the focus back to its own card', async () => {
     const first = await topicPage('Sheet keyed one', cardsBody), second = await topicPage('Sheet keyed two', '## Other\n\nAnother page.\n');
-    const firstLink = await outcomeLink(first, 'topic=t1'), nextLink = await outcomeLink(second, 'topic=t1');
+    const firstLink = await postPageLink(first, 'topic=t1'), nextLink = await postPageLink(second, 'topic=t1');
     const p = await page('notebook-sheet-keyed', null, true, laptop);
     await prepareLink(p, firstLink);
     await p.point(firstLink);
@@ -1149,7 +1165,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   await check('notebook in the composer: opening another page replaces the first, whose unfinished card goes on to Core and opens again with it', async () => {
     const first = await topicPage('Sheet first', cardsBody);
     const second = await outcomePage('sheet-second', 'Sheet second', '## Other\n\nAnother page.\n');
-    const linkSecond = await outcomeLink(second);
+    const linkSecond = await postPageLink(second);
     const p = await page('notebook-sheet-replace', null, true);
     await listed(p, card(first), 'the topic\'s Notebook lists its page');
     await openTile(p, card(first));
