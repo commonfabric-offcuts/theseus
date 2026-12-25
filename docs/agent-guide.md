@@ -246,15 +246,28 @@ automatically rather than `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`; follow 
 outcome instructions referenced there alongside this guide, and never place
 sign-in file contents in artifacts, scratch files, or checkpoints.
 
-Wait for deliveries by launching `watch --once` via `run_command` with
-`WaitMsBeforeAsync: 500`, `IsDaemon: false`, and no
-`NotificationTimeoutSeconds`. If nothing is queued, let it background and end
-your turn with no further tool calls: do not poll `manage_task`, do not set
-`schedule` timers, and check `manage_task` `list` after any interruption so
-you never start a duplicate watcher. When a delivery arrives, `watch --once`
-prints it and exits, waking Carbon automatically so you can read the topic,
-handle and verify the reply, `ack` the delivery, and start the next
-`watch --once`.
+Keep one recurring 20-minute `schedule` (`*/20 * * * *`, `IsDaemon: true`) and
+one native `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`,
+`IsDaemon: false`, no `NotificationTimeoutSeconds`). When the watch backgrounds,
+end your turn without further calls.
+
+An external cancellation at `MESSAGE_PRIORITY_LOW` cannot wake an idle seat.
+The schedule wakes it at `MESSAGE_PRIORITY_HIGH`. On each tick or resume, call
+`manage_task(list)` once. If the watch is running, end the turn immediately.
+If it is missing, drain `inbox` and restart one `watch --once`. Never poll
+`manage_task` or duplicate either task.
+
+Arm the schedule before starting the first watch. Give it the recovery
+instructions above for this seat. Reuse that schedule across deliveries and
+interruptions. After a reload or reconnect, Carbon can buffer a cancellation
+notice while the seat has no watch left to receive a delivery. If you cannot
+tell whether this seat’s watch is still running, resolve that uncertainty
+before starting another. Respect a user’s pause or stop on every wake.
+
+Normally a delivery wakes Carbon as soon as `watch --once` prints it and exits.
+For each delivery, read the topic, handle the request, verify any reply and
+`ack` the delivery. After a normal wake, start the next watch. During recovery,
+finish every pending delivery in `inbox` before starting one replacement.
 
 ## Waiting safely with `watch --once`
 
