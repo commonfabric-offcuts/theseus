@@ -73,16 +73,27 @@ export function askPreview(doc, context, prompt) {
     assets ??= resources(doc, caption);
     const original = resources(doc, opening);
     if (!preserves(original, assets)) {
-      // A plain opening can borrow the question's code or named link, but
-      // never overwrite an existing destination or change the visible text.
-      const range = inlineWordRange(opening, at, at + question.length);
-      // The opening is already bold. Borrow only links and code, and check
-      // that the raw match corresponds to the same rendered occurrence.
-      const insert = value => range && opening.slice(0, range[0]) + value + opening.slice(range[1]);
-      const marked = insert(withoutInlineEmphasis(caption));
-      const merged = marked && resources(doc, marked);
-      if (merged && plain(insert('\uFFFC')) === words.slice(0, at) + '\uFFFC' + words.slice(at + question.length) &&
-          plain(marked) === words && preserves(merged, original) && preserves(merged, assets)) opening = marked;
+      const markup = withoutInlineEmphasis(caption);
+      // Never change the selected words, overwrite a destination, or
+      // hide the only copy of a command.
+      const borrow = (left, right) => {
+        const from = at + left, to = at + question.length - right;
+        const range = inlineWordRange(opening, from, to);
+        if (!range) return null;
+        const insert = value => opening.slice(0, range[0]) + value + opening.slice(range[1]);
+        if (plain(insert('\uFFFC')) !== words.slice(0, from) + '\uFFFC' + words.slice(to)) return null;
+        const marked = insert(markup.slice(left, markup.length - right));
+        if (plain(marked) !== words) return null;
+        const merged = resources(doc, marked);
+        return preserves(merged, original) && preserves(merged, assets) ? marked : null;
+      };
+      // Emphasis can cross the question's edge ("Use *blue? Yes*").
+      // Leave identical prose in place and borrow just the marked word.
+      let left = 0, right = 0;
+      while (left < question.length && markup[left] === question[left]) left++;
+      while (right < question.length - left && markup.at(-1 - right) === question.at(-1 - right)) right++;
+      const marked = borrow(0, 0) ?? ((left || right) && borrow(left, right));
+      if (marked) opening = marked;
       else repeated = false;
     }
   }

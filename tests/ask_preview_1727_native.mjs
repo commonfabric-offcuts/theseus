@@ -23,6 +23,7 @@ const examples = [
   ['shore', 'The water is rising.', 'Put signs by the shore?', 'Consider the tide.', 'Meet at the pier.'],
   ['command', '`' + command + '` lists safe routes.', 'Run the survey?', 'Run the survey?', 'Check the report.'],
   ['blue', 'Ready. Use *blue*?', 'Use `blue`?', '', ''],
+  ['crossing', 'Use *blue? Yes*', 'Use `blue`?', '', ''],
 ];
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 try {
@@ -129,8 +130,12 @@ try {
           return;
         }
         assert.equal(count, 1, words);
-        if (s.name === 'blue') {
+        if (s.name === 'blue' || s.name === 'crossing') {
           if (['cover', 'waiting', 'outcome'].includes(surface)) assert.deepEqual(labels, [s.text]);
+          if (s.name === 'crossing') {
+            assert.ok(words.includes('Use blue? Yes'), words);
+            assert.equal(await host.locator('.ask-opening em code.md-code:visible').count(), 1);
+          }
           const token = host.locator('code.md-code:visible').filter({ hasText: /^blue$/u });
           assert.equal(await token.count(), 1);
           for (let i = 0; i < 2; i++) {

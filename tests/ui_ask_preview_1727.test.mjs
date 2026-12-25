@@ -37,6 +37,25 @@ test('1727 maps an emphasized question back to its original paragraph before bor
   assert.equal(other.repeated, false);
 });
 
+test('1727 crossing emphasis keeps one copyable question and the unselected words', () => {
+  for (const [body, expected] of [
+    ['Use *blue? Yes*', 'Use *`blue`? Yes*'],
+    ['*Ready. Use* blue?', '*Ready. Use* `blue`?'],
+    ['**Ready. Use *blue? Yes* and _later_.**', '**Ready. Use *`blue`? Yes* and _later_.**'],
+    ['*Ready. Use* _blue? Yes_', '*Ready. Use* _`blue`? Yes_'],
+  ]) {
+    const result = preview(body, 'Use `blue`?');
+    assert.equal(result.repeated, true, body);
+    assert.equal(result.opening, expected);
+    assert.equal(result.rest, null);
+  }
+  const link = preview('Use *blue? Yes*', 'Use [blue](https://example.test/map)?');
+  assert.ok(link.repeated);
+  assert.equal(link.opening, 'Use *[blue](https://example.test/map)? Yes*');
+  const conflict = preview('Use *[blue](https://example.test/old)? Yes*', 'Use [blue](https://example.test/new)?');
+  assert.equal(conflict.repeated, false);
+});
+
 test('1727 compares visible words across paragraphs and leaves the following context intact', () => {
   const decision = preview('**The bridge is ready.**\r\n\r\nUse   `blue`?\r\n\r\nMeet at noon.', 'Use blue?');
   assert.equal(decision.opening, '**The bridge is ready.**');
