@@ -4,12 +4,12 @@ import json
 import fcntl
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from aim_next import Store, initialize
+import sqlite3  # Core selects the binding first.
 
 
 # JSON-lines bridge to the real Store. Each process owns and removes its own

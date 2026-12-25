@@ -2,13 +2,13 @@
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import threading
 
 from outside_agent_1226 import OWNER, OutsideFixture, TOPIC
 from aim_next.contract import Refusal
 from aim_next.host_work import owned_scratch_directory
+import sqlite3  # Core selects the binding first.
 
 
 AGENT = "fixture-agent"

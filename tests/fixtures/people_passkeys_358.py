@@ -9,7 +9,6 @@ from hashlib import sha256
 from pathlib import Path
 from secrets import token_bytes
 import socket
-import sqlite3
 import ssl
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from time import monotonic, time
 from unittest.mock import patch
 
 from aim_next import Store, initialize, passkey_setup, passkey_sign_in, server
+import sqlite3  # Core selects the binding first.
 
 ROOT = Path(__file__).resolve().parents[2]
 

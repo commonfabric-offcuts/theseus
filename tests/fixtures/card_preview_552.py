@@ -6,7 +6,6 @@ import argparse
 from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 import sys
 from time import perf_counter_ns
 from unittest.mock import patch
@@ -23,6 +22,7 @@ WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 
 def seed(original, target):
     from fixtures.scale_1250 import copy_seed, open_seed
+    import sqlite3  # Core selects the binding first.
 
     path, ledger = copy_seed(original, target, keep_ledger=True)
     assert ledger["speed"]["messages"] >= 46_916 and len(ledger["speed"]["agent_activity"]) == 8

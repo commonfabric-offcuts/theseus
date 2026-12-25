@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 
 source, root, mode = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
 assert sys.flags.isolated and sys.pycache_prefix and sys.version_info[:2] == (3, 9)
 assert root.is_dir() and root.name.startswith('fixture-')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from archived_sqlite import sqlite3
+sys.path.pop(0)
 sys.path[:0] = [str(source), str(source / 'tests')]
 from aim_next import Store, initialize
 from aim_next.store import SCHEMA_VERSION, StoreOpenError

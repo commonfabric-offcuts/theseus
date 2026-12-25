@@ -7,7 +7,6 @@ import ast
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 
@@ -16,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
+import sqlite3  # Extracted fixture controls use this binding after Core selects it.
 
 assert sys.version_info[:2] == (3, 9), sys.version
 assert sys.pycache_prefix == sys.argv[1] and sys.pycache_prefix

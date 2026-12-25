@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import threading
 
 
 def setup(command, path, agent):
+    import sqlite3  # Core selects the binding first.
     topic = {"topic_id": "t1"}
 
     def commit(kind, label, args, target, expected=None, sender=None):

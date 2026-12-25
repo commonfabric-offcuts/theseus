@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import sqlite3
 from urllib.parse import urlencode
 
 
@@ -98,6 +97,7 @@ def topic_with_files(store, command, actor, topic, files):
 
 if __name__ == "__main__":
     import ui_http
+    import sqlite3  # Core selects the binding first.
 
     original_control = ui_http.item_757_control
 

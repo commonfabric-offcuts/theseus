@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import hashlib
 from types import SimpleNamespace
@@ -18,6 +17,7 @@ spec = importlib.util.spec_from_file_location('http1038', root / 'tests/fixtures
 http = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(http)
 from aim_next.effects_runner import EffectsLoop
+import sqlite3  # Core selects the binding first.
 
 session = {}
 original = http.item_757_control
