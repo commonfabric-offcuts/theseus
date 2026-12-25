@@ -8,7 +8,8 @@ from .search_query import MAX_QUERY_WORDS, _words
 
 
 RECENT_MS = 30 * 24 * 60 * 60 * 1000
-STOP = frozenset("a an and are as at be by for from in into is it of on or that the this to with".split())
+STOP = frozenset(("a an and are as at be by for from he her him his i in into is it its me my of on or "
+                  "our she that the their them they this to we with you your").split())
 
 
 def _terms(text):

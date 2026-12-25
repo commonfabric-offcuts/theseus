@@ -36,6 +36,11 @@ class SimilarCase(PipelineCase):
         self.assertEqual(self.similar('coconut harvest'), [])
         self.assertEqual(self.similar('the and " OR :* ()'), [])
 
+    def test_shared_pronouns_do_not_trigger_a_duplicate_warning(self):
+        self.add('Build me')
+        self.assertEqual(self.similar('And me'), [])
+        self.assertEqual(self.similar('Build me')[0]['score'], 100)
+
     def test_item_edits_and_drops_are_immediate_and_the_query_is_literal(self):
         n = self.add('Déplacer le café')
         self.assertEqual(self.similar('"café" OR (déplacer)*')[0]['number'], n)
