@@ -357,7 +357,7 @@ export class OutlineRail {
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed, route) {
     if (this.topicVisit?.id !== route?.id || route?.kind !== 'topic') this.finishTopicVisit();
-    else if (this.topicVisit) this.topicVisit.prior = null;
+    else if (this.topicVisit) this.topicVisit.priorId = null;
     this.forYou?.dispose();
     this.forYou = null;
     this.topicRename?.begin(feed);
@@ -2212,7 +2212,7 @@ export class OutlineRail {
     // lie beyond the loaded page. Releasing it even for one paint removes
     // its link before the next title can take the editor's place.
     if (this.topicVisit?.fold === fold && this.topicVisit.id === previous?.id) {
-      this.topicVisit.prior = { id: previous.id, rows: fold.visitRows };
+      this.topicVisit.priorId = previous.id;
       this.topicVisit.id = id;
       fold.visitRows = new Set([...(fold.visibleIds ?? []), previous.id, id]);
       return;
@@ -2231,11 +2231,10 @@ export class OutlineRail {
   finishTopicVisit(refusedId) {
     const visit = this.topicVisit;
     if (!visit || (refusedId && visit.id !== refusedId)) return;
-    if (refusedId && visit.prior) {
-      visit.id = visit.prior.id;
-      visit.fold.visitRows = visit.prior.rows;
-      visit.prior = null;
-      visit.fold.invalidate();
+    if (refusedId && visit.priorId) {
+      // Only navigation failed. The published link still fills the editor slot.
+      visit.id = visit.priorId;
+      visit.priorId = null;
       return;
     }
     this.topicVisit = null;

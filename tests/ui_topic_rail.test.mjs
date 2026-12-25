@@ -854,20 +854,22 @@ test('1748 refusing a second open restores the first visit until an actual depar
   fold.visibleIds = new Set(shown(host));
   const before = fold.visitRows;
 
-  outline.startTopicVisit(outcome, 'a2');
-  outline.finishTopicVisit('a2'); // The shell's last departure check refused the open.
-  outline.finishTopicVisit('a2'); // The submitter may observe the same refusal.
-  assert.deepEqual(shown(host), ['a1', 'b', 'z']);
+  outline.startTopicVisit(outcome, 'a0');
+  queue.push(page(['a0', 'a1', 'b'], 'b')); // Publication succeeded before navigation.
+  await rail.load(false, true);
+  outline.finishTopicVisit('a0'); // The shell's last departure check refused the open.
+  outline.finishTopicVisit('a0'); // The submitter may observe the same refusal.
+  assert.deepEqual(shown(host), ['a0', 'a1', 'b', 'z']);
   assert.equal(outline.topicVisit.id, 'a1');
-  assert.equal(fold.visitRows, before);
+  assert.deepEqual(fold.visitRows, new Set([...before, 'a0']), 'the published link keeps the editor slot');
   assert.equal(rail.links.get('z'), earlier);
   assert.equal(moving.getAttribute('aria-disabled'), 'true');
 
   outline.startTopicVisit(outcome, 'a3');
-  outline.finishTopicVisit('a2'); // A late refusal cannot cancel a newer visit.
+  outline.finishTopicVisit('a0'); // A late refusal cannot cancel a newer visit.
   assert.equal(outline.topicVisit.id, 'a3');
   outline.finishTopicVisit();
-  assert.deepEqual(shown(host), ['a1', 'b']);
+  assert.deepEqual(shown(host), ['a0', 'a1', 'b']);
   assert.equal(fold.visitRows, null);
 });
 
