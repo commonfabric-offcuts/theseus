@@ -147,6 +147,26 @@ test('Earlier restore reads cannot come back after leaving desktop and starting 
   assert.deepEqual(opened.map(saved => saved.id), ['b']);
 });
 
+test('A phone drawer measured at the desktop breakpoint cannot replace a saved width', () => {
+  let rail = 1440;
+  const { view } = surface({
+    win: { innerWidth: 1440 },
+    doc: { getElementById: () => ({ getBoundingClientRect: () => ({ width: rail }) }) },
+    pendingScrollLines: new Set(),
+  });
+  const panel = { style: { removeProperty() {} } };
+  const size = width => {
+    view.size({ width, minWidth: view.minimumWidth(), panel });
+    return panel.style.width;
+  };
+  assert.equal(size(400), '400px');
+  assert.equal(size(1800), '1424px');
+  rail = 323.1875;
+  assert.equal(size(300), '323.1875px');
+  rail = 0;
+  assert.equal(size(200), '240px');
+});
+
 test('Sizing restored windows batches scroll-line reads after placement', () => {
   const events = [], frames = [];
   const view = Object.assign(Object.create(MessageWindows.prototype), {

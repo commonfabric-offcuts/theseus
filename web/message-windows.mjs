@@ -1606,12 +1606,19 @@ export class MessageWindows {
     if (update) update.hidden = index.folded;
   }
 
+  maximumWidth() {
+    return this.win.innerWidth - 16;
+  }
+
   minimumWidth() {
-    return this.doc.getElementById('things')?.getBoundingClientRect().width || 240;
+    // While switching to desktop, WebKit can still report the full-width
+    // phone drawer. Never cache a minimum larger than the window can be.
+    const rail = this.doc.getElementById('things')?.getBoundingClientRect().width;
+    return rail > 0 && rail <= this.maximumWidth() ? rail : 240;
   }
 
   size(index) {
-    index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
+    index.width = clamp(index.width, index.minWidth, this.maximumWidth());
     index.panel.style.width = index.width + 'px';
     // A ceiling lets the grid fit its header, body and footer as their
     // intrinsic height changes, without losing the person's chosen height.
