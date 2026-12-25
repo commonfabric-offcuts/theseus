@@ -1227,15 +1227,21 @@ class DeployAgainstStoreCases:
 
         def message(topic, ask):
             """An agent post reopens a manual Done and preserves a Build topic closed by Core."""
-            before = self.sql("SELECT state,state_note,state_by,state_message_id FROM topics WHERE id=?", (topic,))[0]
+            topic_kind, *before = self.sql("SELECT kind,state,state_note,state_by,state_message_id FROM topics WHERE id=?", (topic,))[0]
             args = self.owner_question() if ask else {
                 "body": "Still on it", "divergence_reason": "Separate work has started in this topic."}
             receipt = self.command("message.post", args, {"topic_id": topic}, actor="agent-a")
             if not taken(receipt):
                 return None
             sent = receipt["result"]["message_id"]
-            manual_done = before[0] == "done" and (before[2] is not None or before[3] is not None)
-            self.said[topic] = ("active", "Reopened by a new message", "agent-a", sent) if manual_done else tuple(before)
+            if ask and topic_kind == "conversation":
+                # A release can ask in the Conversation, whose state follows its open asks.
+                self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id=?", (topic,)), [("owner",)])
+                self.said[topic] = ("waiting", "", None, None)
+            elif before[0] == "done" and (before[2] is not None or before[3] is not None):
+                self.said[topic] = ("active", "Reopened by a new message", "agent-a", sent)
+            else:
+                self.said[topic] = tuple(before)
             return sent
 
         def enter(piece, stage, left_outcome, actor):
