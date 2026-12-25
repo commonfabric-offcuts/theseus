@@ -191,7 +191,7 @@ function createRow(doc) {
     } else {
       status.append(owner);
     }
-    history(action, ctx, status, phase === 'ready' && last, time);
+    history.update(action, ctx, status, phase === 'ready' && last, time);
   }
 
   function paint() {
@@ -282,14 +282,32 @@ function createRow(doc) {
     row,
     tick() { if (row.isConnected) paint(); },
     focus(root, { act, choice }) {
-      if (ctx.rootId !== root || act !== 'schedule' || action.id !== choice ||
-          !row.isConnected || !row.getClientRects().length) return false;
-      const chip = [...row.querySelectorAll('[data-schedule-action]')].find(el =>
-        el.dataset.scheduleAction === choice && !el.disabled && el.getClientRects().length);
-      const target = chip ?? row;
-      if (!chip) row.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+      if (ctx.rootId !== root || !row.isConnected || !row.getClientRects().length) return false;
+      let anchor = row;
+      if (act === 'cover-failure') {
+        anchor = history.showFailure(choice);
+        if (!anchor) return false;
+      } else {
+        if (action.id !== choice) return false;
+        if (act === 'schedule') {
+          anchor = [...row.querySelectorAll('[data-schedule-action]')].find(chip =>
+            chip.dataset.scheduleAction === choice && !chip.disabled && chip.getClientRects().length) ?? row;
+        }
+        if (act === 'cover-confirm' && action.risky && writable() && !busy &&
+            runPhase(current(), clock.now()) !== 'running') {
+          confirming = true;
+          paint();
+          anchor = run;
+        }
+      }
+      if (anchor === row) anchor.tabIndex = -1;
+      if (act === 'schedule') {
+        anchor.focus({ preventScroll: true });
+        anchor.scrollIntoView({ block: 'center', behavior: 'instant' });
+      } else {
+        anchor.scrollIntoView({ block: 'nearest' });
+        anchor.focus({ preventScroll: true });
+      }
       return true;
     },
     show(next, context, runtime, version) {
@@ -310,17 +328,6 @@ function createRow(doc) {
     },
   };
   return update;
-}
-
-// Resolve by the live cover's action ID, never title or row position. Older
-// covers have a row but no picker. Neither destination activates a control.
-export function focusCoverAction(section, root, route) {
-  for (const host of section?.querySelectorAll('.cover-actions') ?? []) {
-    for (const entry of sections.get(host)?.values() ?? []) {
-      if (entry.focus(root, route)) return true;
-    }
-  }
-  return false;
 }
 
 export function drawCoverActions(doc, host, cover, context, services) {
@@ -344,4 +351,14 @@ export function drawCoverActions(doc, host, cover, context, services) {
     item.show(action, context, services, cover.revision);
   });
   if (focused && host.contains(focused) && doc.activeElement !== focused) focused.focus({ preventScroll: true });
+}
+
+// Navigation can show the warning or the selected reply. It never runs a command.
+export function focusCoverAction(section, root, route) {
+  for (const host of section?.querySelectorAll('.cover-actions') ?? []) {
+    for (const entry of sections.get(host)?.values() ?? []) {
+      if (entry.focus(root, route)) return true;
+    }
+  }
+  return false;
 }

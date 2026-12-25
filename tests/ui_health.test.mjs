@@ -15,6 +15,21 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health opens the refusal counts in the affected agent’s row', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const report = answer({ agents: [
+    agent('builder', { ask_refusals: { question_in_tell: 1, choices_needed: 2 } }),
+    agent('reviewer'),
+  ] });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  const expected = 'Sends refused: 1 question in a Tell, 2 Asks without choices or Go ahead.';
+  assert.ok(host.querySelector('[data-key="agent:builder"]').text.includes(expected));
+  assert.doesNotMatch(host.querySelector('[data-key="agent:reviewer"]').text, /Sends refused/);
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+});
+
 test('Health links to current refresh work and clears it on the next read', async () => {
   const doc = miniDocument();
   const host = doc.createElement('div');

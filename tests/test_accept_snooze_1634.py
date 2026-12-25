@@ -157,8 +157,20 @@ class AcceptSnoozeCase(ReaderCase):
         self.committed(self.snooze(ask))
         self.assertEqual(self.for_you()["snoozed"]["count"], 2)
         self.assertTrue(self.undo(message)["changed"])
-        self.assertEqual(self.for_you()["items"][0]["wait"]["message_id"], message)
-        self.assertEqual([item["message_id"] for item in self.for_you()["snoozed"]["items"]], [ask])
+        # Once the whole dossier has moved, waking it clears both clocks.
+        self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], ask)
+        self.assertEqual(self.for_you()["snoozed"]["items"], [])
+
+    def test_an_earlier_preview_timer_wakes_the_dossier_of_a_later_snoozed_ask(self):
+        root, message = self.preview("Plans", "Sketch")
+        ask = self.ask("When shall we meet?", root=root)
+        self.committed(self.snooze(message))
+        self.committed(self.snooze(ask, until_ms=self.until + 10000))
+        row, = self.view("topic_open_dossiers", topic_id="t1")["snoozed"]
+        self.assertEqual((row["root_id"], row["until_ms"]), (root, self.until))
+        with patch("time.time", return_value=(self.until + 1) / 1000):
+            self.assertEqual(self.store.settle_health_due(self.until)["status"], "settled")
+        self.assertEqual(self.view("topic_open_dossiers", topic_id="t1")["items"][0]["root_id"], root)
 
     def test_due_wake_uses_preview_identity_and_orders_it_ahead_of_a_later_wait(self):
         _, message = self.preview("Design", "Ready")

@@ -178,8 +178,8 @@ class RetireCase(unittest.TestCase):
                                     {'workspace_revision': self.workspace_revision()}))
         first = self.post('Retiree question', actor=agent, intent='ask', addressees=['tony'], ask_wait={
             'root_id': None, 'cover_revision': 0,
-            'questions': [{'actor_id': 'tony', 'text': 'Retiree question', 'options': [], 'default': None,
-                           'reason': 'This fixture needs an answer in words'}]})
+            'questions': [{'actor_id': 'tony', 'text': 'Retiree question', 'options': ['Proceed', 'Wait'], 'default': 'Wait',
+                           'reason': None}]})
         second = self.post('Unrelated question', intent='ask', addressees=['tony'])
         self.sql('INSERT INTO metadata(key,value) VALUES (?,?)',
                   (owner_signal.WAIT_SOURCE + 't1', json.dumps({'message_id': first, 'generated': False})))
@@ -221,8 +221,8 @@ class RetireCase(unittest.TestCase):
         self.refusal(self.store.view('owner', 'topic', {'topic_id': 'private-topic'}), 'FORBIDDEN')
         source = self.post('Private ask', actor=agent, topic='private-topic', intent='ask', addressees=['tony'], ask_wait={
             'root_id': None, 'cover_revision': 0,
-            'questions': [{'actor_id': 'tony', 'text': 'Private ask', 'options': [], 'default': None,
-                           'reason': 'Await a factual answer from the participant'}]})
+            'questions': [{'actor_id': 'tony', 'text': 'Private ask', 'options': ['Proceed', 'Wait'], 'default': 'Wait',
+                           'reason': None}]})
         self.sql('INSERT INTO metadata(key,value) VALUES (?,?)',
                  (owner_signal.WAIT_SOURCE + 'private-topic', json.dumps({'message_id': source, 'generated': False})))
         cursor = self.sql('SELECT max(seq) FROM changes')[0][0]
@@ -239,8 +239,8 @@ class RetireCase(unittest.TestCase):
         self.post('Work for this agent', intent='tell', addressees=[agent])
         asked = self.post('Can I use the review copy?', actor=agent, intent='ask', addressees=['owner'], ask_wait={
             'root_id': None, 'cover_revision': 0,
-            'questions': [{'actor_id': 'owner', 'text': 'Can I use the review copy?', 'options': [], 'default': None,
-                           'reason': 'The fixture can be answered with a thumbs-up'}]})
+            'questions': [{'actor_id': 'owner', 'text': 'Can I use the review copy?', 'options': ['Proceed', 'Wait'], 'default': 'Wait',
+                           'reason': None}]})
         self.committed(self.retire(agent))
         self.committed(self.command('message.thumb', {'thumbed': True}, {'message_id': asked}, {'thumb_revision': 0}))
         self.assertEqual(self.sql("SELECT value FROM answer_receipts WHERE message_id=?", (asked,)), [('yes',)])

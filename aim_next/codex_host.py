@@ -128,7 +128,7 @@ def answer(request):
                        "Use post TOPIC --asks PERSON --reply-to MESSAGE --option 'FIRST CHOICE' --option 'SECOND CHOICE' "
                        "--default 'DEFAULT' --quote-revision N --quote-start S --quote-end E -. "
                        "Replace the placeholders with the choices and default. The person can press Other… "
-                       "and write their own answer. Use --open-answer REASON when only the person can supply the answer. "
+                       "and write their own answer. Use --go-ahead for permission to act. "
                        "Choose the actual raw-Markdown passage and current revision from source (offsets count Unicode code points), "
                        "or use --without-quote REASON to explain its omission. Core inserts the quote or reason. "
                        "Read the post back, acknowledge the handled delivery separately, and finish this turn. "
