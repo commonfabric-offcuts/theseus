@@ -191,6 +191,54 @@ class RecoverPublication(kit.Seat):
         self.assertNotEqual(self.publish('--recover-record').returncode, 0)
         self.assertEqual(self.effects.read_text().splitlines(), ['dossier', 'card', 'on-live'])
 
+    def test_callback_effect_with_failed_exit_needs_reconciliation(self):
+        callback = self.root / 'callback'
+        callback.write_text(f'echo on-live >> "{self.effects}"\necho recorded\n'
+                            f'test -e "{self.root}/ran" || {{ touch "{self.root}/ran"; exit 1; }}\n')
+        self.settings['on_live'] = f'bash "{callback}"'
+        self.write_config()
+        self.assertEqual(self.publish('--recover-record').returncode, 3)
+        self.assertEqual(self.effects.read_text().splitlines(), ['dossier', 'card', 'on-live'])
+        for command in (self.settings['on_live'], ''):
+            self.settings['on_live'] = command
+            self.write_config()
+            result = self.publish('--recover-record')
+            self.assertEqual(result.returncode, 3, result.stdout)
+            self.assertIn('reconcile', result.stdout)
+            self.assertEqual(self.effects.read_text().splitlines(), ['dossier', 'card', 'on-live'])
+            self.assertFalse(list(self.folder_path.glob('publish-*/published-release')))
+
+    def test_interruption_while_claiming_callback_cannot_repeat_publication(self):
+        (self.folder_path / 'recovery-on-live-9').mkdir()
+        result = self.publish('--recover-record')
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('reconcile', result.stdout)
+        self.assertFalse(self.effects.exists())
+        self.assertFalse(list(self.folder_path.glob('publish-*/published-release')))
+
+    def test_completed_callback_survives_interruption_before_publication_marker(self):
+        script = self.kit / 'publish.sh'
+        original = script.read_text()
+        marker = next(line for line in original.splitlines() if '> "$P/published-release"' in line)
+        script.write_text(original.replace(marker, '  exit 3'))
+        self.assertEqual(self.publish('--recover-record').returncode, 3)
+        script.write_text(original)
+        prior = next(self.folder_path.glob('publish-*/on-live.exit')).parent
+        self.assertFalse((prior / 'published-release').exists())
+        for filename, invalid in [('on-live.exit', ''), ('on-live.out', ''), ('on-live.cmd', 'other')]:
+            with self.subTest(receipt=filename):
+                receipt = prior / filename
+                actual = receipt.read_bytes()
+                receipt.write_text(invalid)
+                result = self.publish('--recover-record')
+                self.assertEqual(result.returncode, 3, result.stdout)
+                self.assertIn('reconcile', result.stdout)
+                receipt.write_bytes(actual)
+        result = self.publish('--recover-record')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.effects.read_text().splitlines(), ['dossier', 'card', 'on-live'])
+        self.assertEqual(len(list(self.folder_path.glob('publish-*/postpublication-complete'))), 1)
+
     def receipts(self):
         return ''.join(p.read_text()[-900:] for p in self.folder_path.glob('publish-*/*.out'))
 

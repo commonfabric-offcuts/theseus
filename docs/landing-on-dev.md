@@ -92,11 +92,19 @@ A different live release, database step, missing receipt or changed check
 stops publication. Keep the refusal in its new `publish-*` folder for review.
 The command never deploys or writes a release record.
 
-On interruption, run the same command again. It checks the same evidence
-before reusing the exact saved dossier request. Once `published-release`
-exists it skips posting, card updates and the live callback. Confirm
-`RELEASE-VERIFICATION.json` and `postpublication-complete` for that release
-before opening another landing.
+After an interruption, run the same command again. It rechecks the
+evidence before reusing the saved dossier request. To prevent a second
+callback, recovery creates `recovery-on-live-<release>/owner` before calling
+`on_live`. If publication stopped before writing `published-release`, a
+retry checks that owner's command, nonempty output and zero exit. It
+records the receipt's location in `on-live-reused` and resumes at the
+publication marker without repeating any of the three effects.
+
+If the callback result is uncertain, stop and reconcile the effect with
+the callback's destination. Keep the claim and receipts for review. Once
+`published-release` exists, recovery skips posting, card updates and the
+callback. Confirm `RELEASE-VERIFICATION.json` and
+`postpublication-complete` for that release before opening another landing.
 
 ### Ordinary carries with an archive conflict
 
