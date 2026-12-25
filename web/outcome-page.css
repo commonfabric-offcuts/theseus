@@ -48,7 +48,9 @@
   #outcome-page[data-outcome-wide] :is(#outcome-standing,#also-waiting){display:none!important}
   #outcome-page[data-outcome-wide] :is(#topic-navigation,#outcome-tools,#outcome-agents,#outcome-tags,#outcome-references)>.rail-heading{display:flex;align-items:center;justify-content:space-between;min-height:1.6rem;margin:0 0 .45rem;padding:0 .1rem}
   #outcome-page[data-outcome-wide] :is(#topics-heading,#tools-heading,#outcome-agents-heading,#outcome-tags-heading){margin:0;font-size:.66rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--op-quiet)}
-  #outcome-page[data-outcome-wide] .rail-heading .notebook-create{width:1.6rem;height:1.6rem;min-height:0;min-width:0;opacity:.7}
+  #outcome-page[data-outcome-wide] .rail-heading .notebook-create:not(.notebook-window-create){width:1.6rem;height:1.6rem;min-height:0;min-width:0;opacity:.7}
+  /* The New page label needs its full width, even behind a docked Notebook. */
+  #outcome-page[data-outcome-wide] .rail-heading .notebook-window-create{flex:none;min-width:44px;min-height:44px}
   #outcome-page[data-outcome-wide] .rail-heading .notebook-create svg{width:.85rem;height:.85rem}
   #outcome-page[data-outcome-wide] .outcome-topic-cards{padding-top:.1rem}
   #outcome-page[data-outcome-wide] .outcome-topic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15.5rem),1fr));gap:1.15rem .95rem;isolation:isolate}
@@ -167,7 +169,7 @@
   #outcome-page[data-outcome-wide] #outcome-purpose .purpose-pencil{position:relative}
   #outcome-page[data-outcome-wide] #outcome-purpose .purpose-pencil::after{content:"";position:absolute;inset:-.75rem}
   #outcome-page[data-outcome-wide] :is(#team-people .add-chip,#outcome-tools .finder-open,.outcome-topic-toggle){height:2.5rem}
-  #outcome-page[data-outcome-wide] .rail-heading .notebook-create{width:2.5rem;height:2.5rem}
+  #outcome-page[data-outcome-wide] .rail-heading .notebook-create:not(.notebook-window-create){width:2.5rem;height:2.5rem}
 }
 
 #outcome-page .outcome-topic-card[data-folder-selected],
