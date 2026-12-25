@@ -408,6 +408,9 @@ class Checks:
             # The ask sent with the words, in the same transaction, so a wording and its ask never come apart.
             published, affected = self._send_target_ask(db, actor, workspace, envelope["operation_id"], args["ask"])
             ask, advisory = published["message_id"], receipt_fields(published)
+            # Reply readback and edit protection find the basis by message_id on the outer receipt.
+            if "reply_basis" in published:
+                advisory.update(message_id=ask, reply_basis=published["reply_basis"])
         elif not at_once:
             ask = args.get("ask_message_id")
             self._owner_ask_in_outcome(db, actor, workspace, ask)
@@ -430,14 +433,18 @@ class Checks:
 
     def _send_target_ask(self, db, actor, workspace, operation_id, ask):
         """D8: the ask to the owner that new words need, posted in a topic of this outcome."""
-        if not isinstance(ask, dict) or not {"topic_id", "body"} <= set(ask) <= {"topic_id", "body", "ask_wait", "reply_to", "no_tldr", "long_reason"}:
+        allowed = {"topic_id", "body", "ask_wait", "reply_to", "no_tldr", "long_reason",
+                   "divergence_reason", "reply_passage", "reply_without_quote", "exchange"}
+        if not isinstance(ask, dict) or not {"topic_id", "body"} <= set(ask) <= allowed:
             raise Refusal("INVALID_ARGUMENT", "The ask is the topic it goes in and its words")
         row = db.execute("SELECT workspace_id FROM topics WHERE id=?", (_identifier(ask["topic_id"], "topic_id"),)).fetchone()
         if row is None or row["workspace_id"] != workspace["id"]:
             raise Refusal("ASK_REQUIRED", "The ask goes in a topic of this outcome")
-        snapshot = self._writing(dict({"body": ask["body"], "addressees": [workspace["owner_id"]], "intent": "ask"},
-                                      **{key: ask[key] for key in ("ask_wait", "reply_to", "no_tldr", "long_reason") if key in ask}))
-        return self._publish(db, actor, operation_id, ask["topic_id"], snapshot)
+        # Use the public posting path inside this transaction so exchange rules apply to inline replies too.
+        args = {key: value for key, value in ask.items() if key != "topic_id"}
+        args.update(addressees=[workspace["owner_id"]], intent="ask")
+        post = {"operation_id": operation_id, "target": {"topic_id": ask["topic_id"]}, "args": args}
+        return self._command_message_post(db, actor, post)
 
     def _command_target_settle(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

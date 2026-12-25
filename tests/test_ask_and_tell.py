@@ -6,6 +6,7 @@ import json
 import sqlite3
 import unittest
 
+from test_posting_fixtures import choices
 import reader_fixture as fixtures
 import test_agent_verbs
 import test_topic_state
@@ -34,7 +35,8 @@ class AskOrTellCase(fixtures.ReaderCase):
     def test_a_post_records_whether_it_asks_or_tells_and_every_read_carries_it(self):
         for intent in ("ask", "tell"):
             with self.subTest(intent=intent):
-                result = self.committed(self.post({"addressees": ["owner"], "intent": intent}))
+                extra = {"ask_wait": choices("Approve the wording?")} if intent == "ask" else {}
+                result = self.committed(self.post({"addressees": ["owner"], "intent": intent, **extra}))
                 self.assertEqual(self.latest(), (result["message_id"], "agent-a", '["owner"]', intent))
                 page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "direction": "before", "limit": 1})
                 self.assertEqual([(item["id"], item["intent"]) for item in page["items"]], [(result["message_id"], intent)])
@@ -104,7 +106,8 @@ class AskOrTellCase(fixtures.ReaderCase):
         self.assertEqual(self.public_state(), before, "nothing was sent")
         # Saying tell, the agent's draft prepares and sends.
         self.committed(self.command("draft.save", {"source_ref": source, "topic_id": "t1", "generation": "gA",
-                                                    "body": "An agent saying neither", "attachments": [], "quotes": [], "addressees": ["owner"], "intent": "tell"},
+                                                    "body": "An agent saying neither", "attachments": [], "quotes": [], "addressees": ["owner"],
+                                                    "intent": "tell", "reply_without_quote": "Addressing the whole request."},
                                     target={"draft_id": "agent-neither"}, expected={"draft_revision": 1}, actor="agent-a"))
         self.committed(self.command("submission.prepare", {"draft_id": "agent-neither", "submission_id": "agent-told",
                                                            "send_operation_id": "agent-told-send"},
@@ -255,7 +258,9 @@ class AskOrTellCase(fixtures.ReaderCase):
         """A submission frozen by an earlier release: naming someone, saying neither."""
         source = {"kind": "message", "id": self.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq DESC LIMIT 1")[0][0]}
         self.committed(self.command("draft.save", {"source_ref": source, "topic_id": "t1", "generation": "gA",
-                                                    "body": "Frozen before the rule", "attachments": [], "quotes": [], "addressees": addressees, "intent": "tell"},
+                                                    "body": "Frozen before the rule", "attachments": [], "quotes": [],
+                                                    "addressees": addressees, "intent": "tell",
+                                                    **({"reply_without_quote": "Addressing the whole request."} if actor == "agent-a" else {})},
                                     target={"draft_id": name}, expected={"draft_revision": 0}, actor=actor))
         self.committed(self.command("submission.prepare", {"draft_id": name, "submission_id": name, "send_operation_id": name + "-send"},
                                     target={"topic_id": "t1"}, expected={"draft_revision": 1}, actor=actor))
@@ -298,7 +303,8 @@ class AskWaitsCase(AskOrTellCase):
     member_set = test_topic_state.TopicStateCase.member_set
 
     def ask(self, asked, actor="agent-a", topic="t1"):
-        result = self.committed(self.post({"addressees": asked, "intent": "ask"}, actor=actor, topic=topic))
+        extra = {"ask_wait": choices("Approve the wording?")} if "owner" in asked else {}
+        result = self.committed(self.post({"addressees": asked, "intent": "ask", **extra}, actor=actor, topic=topic))
         sent = self.sql("SELECT sent_ms FROM messages WHERE id=?", (result["message_id"],))[0][0]
         return result["message_id"], sent
 
@@ -317,7 +323,8 @@ class AskWaitsCase(AskOrTellCase):
         self.assertEqual(self.waiting_on("owner"), (1, ["t1"]))
         [item] = self.latest_waiting("owner")
         self.assertEqual((item["said"], item["ask"], item["state_ms"]), (False, {"message_id": message, "by": "agent-a", "since_ms": sent}, None))
-        ask = {"actor_id": "owner", "message_id": message, "by": "agent-a", "since_ms": sent}
+        ask = {"actor_id": "owner", "message_id": message, "by": "agent-a", "since_ms": sent,
+               "excerpt": "Words", "withheld": False}
         topic = self.topic()
         # The topic's state is what people said; the ask is its own reason to wait.
         self.assertEqual((topic["state"], topic["waiting_on"], topic["asks"]), ("active", [], [ask]))
@@ -327,7 +334,7 @@ class AskWaitsCase(AskOrTellCase):
         self.committed(self.post({"body": "Meanwhile"}, actor="agent-b"))
         self.assertEqual(self.waiting_on("owner"), (1, ["t1"]))
         # The owner's own message there answers it, whatever it says and whoever it names.
-        self.committed(self.post({"body": "Here you go"}, actor="owner"))
+        self.committed(self.post({"body": "Here you go", "reply_to": message}, actor="owner"))
         self.assertEqual(self.waiting_on("owner"), (0, []))
         self.assertEqual((self.topic()["asks"], self.listed()["t1"]["asks"]), ([], []))
         self.assertEqual(self.waiting_changes("owner"), 2)
@@ -335,16 +342,18 @@ class AskWaitsCase(AskOrTellCase):
         self.assertTrue(told)
 
     def test_agents_asking_agents_wait_the_same_way_and_a_message_sent_through_the_composer_answers(self):
-        self.ask(["agent-b", "owner"], actor="agent-a")
-        self.assertEqual(self.waiting_on("agent-b"), (1, ["t1"]))
-        self.assertEqual([ask["actor_id"] for ask in self.topic()["asks"]], ["agent-b", "owner"])
         # Asking yourself waits on nobody.
         self.ask(["agent-a"], actor="agent-a")
         self.assertEqual(self.waiting_on("agent-a"), (0, []))
+        # The composer replies to the latest message. Keep the shared Ask there.
+        question, _ = self.ask(["agent-b", "owner"], actor="agent-a")
+        self.assertEqual(self.waiting_on("agent-b"), (1, ["t1"]))
+        self.assertEqual([ask["actor_id"] for ask in self.topic()["asks"]], ["agent-b", "owner"])
         self.send("Answered from the page")
         self.assertEqual(self.waiting_on("owner"), (0, []))
         self.assertEqual(self.waiting_on("agent-b"), (1, ["t1"]))
-        self.committed(self.post({"addressees": ["agent-a"], "intent": "ask"}, actor="agent-b"))
+        self.committed(self.post({"addressees": ["agent-a"], "intent": "ask", "reply_to": question,
+                                  "reply_without_quote": "The follow-up concerns the whole question."}, actor="agent-b"))
         # agent-b's ask answered what was asked of agent-b and now waits on agent-a.
         self.assertEqual(self.waiting_on("agent-b"), (0, []))
         self.assertEqual(self.waiting_on("agent-a"), (1, ["t1"]))
@@ -365,7 +374,8 @@ class AskWaitsCase(AskOrTellCase):
         self.assertEqual(self.waiting_on("agent-a"), (1, ["t1"]))
         [item] = self.latest_waiting("agent-a")
         self.assertEqual((item["said"], item["ask"]["message_id"], item["state_ms"]), (True, message, said_ms))
-        self.committed(self.post({"body": "Answering agent-b"}, actor="agent-a"))
+        self.committed(self.post({"body": "Answering agent-b", "reply_to": message,
+                                  "reply_without_quote": "Answering the whole question."}, actor="agent-a"))
         [item] = self.latest_waiting("agent-a")
         self.assertEqual((item["said"], item["ask"]), (True, None))
         self.assertEqual((self.topic()["state"], self.topic()["waiting_on"], self.topic()["asks"]), ("waiting", ["agent-a"], []))
@@ -418,14 +428,15 @@ class AskOrTellVerbCase(test_agent_verbs.AgentVerbCase):
         return self.sql("SELECT author_id,body,addressees,intent FROM messages ORDER BY seq DESC LIMIT 1")[0]
 
     def test_post_asks_or_tells_the_people_it_names(self):
-        code, out, err = self.run_cli("post", "t1", "--asks", "owner", "Which name do we ship?")
+        code, out, err = self.run_cli("post", "t1", "--asks", "owner", "--divergence-reason", "Choose a release name",
+                                      "--option", "Kite", "--option", "Reel", "--default", "Kite", "Which name do we ship?")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.message(), ("agent-a", "Which name do we ship?", '["owner"]', "ask"))
-        code, out, err = self.run_cli("post", "t1", "--tells", "owner,agent-b", "Shipped.")
+        code, out, err = self.run_cli("post", "t1", "--tells", "owner,agent-b", "--divergence-reason", "Record delivery", "Shipped.")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.message(), ("agent-a", "Shipped.", '["owner","agent-b"]', "tell"))
         # A message to nobody in particular says neither.
-        self.assertEqual(self.run_cli("post", "t1", "For the topic")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "General update", "For the topic")[0], 0)
         self.assertEqual(self.message(), ("agent-a", "For the topic", "[]", None))
         code, out, err = self.run_cli("read", "t1", "--after", "0")
         self.assertIn(" agent-a asks owner\n", out)
@@ -465,7 +476,7 @@ class AskOrTellVerbCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(self.saved(), [])
         self.assertEqual(self.records(), before)
         # A name among the commas is still a name.
-        self.assertEqual(self.run_cli("post", "t1", "--tells", " ,owner, ", "Told")[0], 0)
+        self.assertEqual(self.run_cli("post", "t1", "--divergence-reason", "Separate notification", "--tells", " ,owner, ", "Told")[0], 0)
         self.assertEqual(self.message(), ("agent-a", "Told", '["owner"]', "tell"))
 
 if __name__ == "__main__":

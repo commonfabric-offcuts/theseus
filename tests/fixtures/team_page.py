@@ -25,6 +25,7 @@ from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from aim_next.web_build import load as load_web_build
+from tests.historical_fixture import legacy_open_ask
 from test_build_topics import BuildTopicsCase
 from test_pipeline_steering import PipelineCase
 from test_workspace_team_278 import TeamCase, THREAD
@@ -233,11 +234,12 @@ class TeamPreview(TeamCase):
         for index in range(8):
             self.post(f"Earlier agent card message {index + 1}.", ms=now - 10_000 - index * 1000, actor="agent-a")
         first_words = "Could you check the first update?"
-        first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
-                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                              "actor_id": "owner", "text": first_words, "options": [], "default": None,
-                              "reason": "A written reply is needed.",
-                          }]})
+        with legacy_open_ask(self.store):
+            first = self.post(first_words, ms=now - 6000, actor="agent-a", intent="ask", addressees=["owner"],
+                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                  "actor_id": "owner", "text": first_words, "options": [], "default": None,
+                                  "reason": "A written reply is needed.",
+                              }]})
         preview = self.post("Draft proof for the carry", ms=now - 5500, actor="agent-a")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
         self.committed(self.command("stack.cover", {"payload": {
@@ -592,8 +594,7 @@ def main():
                               addressees=["visitor-person"], intent="ask",
                               reply_without_quote="This question concerns the fixture.",
                               ask_wait={"root_id": working, "cover_revision": updated["cover_revision"], "questions": [{
-                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": [],
-                                  "default": None, "reason": "The recipient needs to inspect the fixture.",
+                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                               }]})
                     case.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
                              "VALUES ('t-agent-other','w1','Other coordination','owner',1)")
@@ -602,8 +603,7 @@ def main():
                         reply_to=distant, addressees=["owner"], intent="ask",
                         reply_without_quote="This question concerns the other dossier.",
                         ask_wait={"root_id": distant, "cover_revision": 0, "questions": [{
-                            "actor_id": "owner", "text": "Can you check the other topic?", "options": [], "default": None,
-                            "reason": "Read the record there and send the result.",
+                            "actor_id": "owner", "text": "Can you check the other topic?", "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                         }]})
                     answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
                 elif request["method"] == "agent-day-joined":

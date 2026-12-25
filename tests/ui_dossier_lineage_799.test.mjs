@@ -60,10 +60,18 @@ test('799 remote star refresh and stale positions cannot reverse it while supple
   const frontier=[views.olderCursor,views.newest,[...views.runs]];
   assert.equal((await draw(before)).below.has(data.root),true);
   await views.readActs(after.acts_read.version, async(name,args)=>{
-    if(name==='message_acts')return after.acts_read;
+    if(name==='message_acts'){
+      if(!args.message_ids)return after.acts_read;
+      const {instance_id,topic_id,version}=after.acts_read;
+      const recorded=new Map(after.acts_read.items.map(row=>[row.message_id,row.acts]));
+      const items=after.items.filter(item=>args.message_ids.includes(item.id))
+        .map(({id,seq})=>({message_id:id,seq,acts:recorded.get(id)??{}}));
+      return {instance_id,topic_id,version,items};
+    }
     assert.equal(name,'stack_positions');
     return {...after.positions_read,items:after.positions_read.items.filter(row=>args.message_ids.includes(row.message_id))};
   },()=>true);
+  assert.equal(views.messages.get(data.starred_reply).acts.starred,true,'the remote star reached its loaded reply');
   assert.equal(views.learnPositions(before.positions_read.items),false,'late old page positions rejected');
   assert.equal((await draw({...after,items:[...views.messages.values()]})).below.has(data.root),true);
   assert.deepEqual([views.olderCursor,views.newest,[...views.runs]],frontier);

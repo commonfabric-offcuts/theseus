@@ -169,7 +169,7 @@
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head,
-.reply-stack:is([data-center-dossier],[data-prepared-dossier]):has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
+.reply-stack:has(>.stack-toggle)>.stack-frame-head>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
 .stack-frame-head .stack-name:focus-visible,
 .stack-frame-head .stack-name[data-dossier-focus=keyboard]:focus{outline:2px solid var(--focus);outline-offset:1px}
 #messages .reply-stack:not(.only-new *) :is(.stack-head,.stack-frame-head .stack-name):focus{outline:none}
@@ -1938,6 +1938,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-options{margin-block:.35rem}
 .cover-schedule-check{display:flex;align-items:center;gap:.45rem;min-height:1.85rem;cursor:pointer}
 .cover-schedule-check input{flex:none}
+.cover-schedule-note{color:var(--muted);font-size:.8rem;padding-inline-start:1.7rem}
 .cover-schedule-error{color:var(--alert);margin-bottom:.5rem}
 .cover-schedule-error:empty{display:none}
 .cover-schedule-buttons,.cover-schedule-manage{display:flex;gap:.45rem;flex-wrap:wrap}
@@ -2385,10 +2386,11 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill] .message-reply-label::after{
+  #messages .message-reply-slot>[data-reply-pill]:hover .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }
@@ -2938,7 +2940,9 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   color:var(--muted);margin:0;white-space:pre-line}
 .for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
   font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
-:is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
+:is(.agent-card-wait-source,.for-you-context):has(.for-you-link,.md-fence){display:block}
+:is(.agent-card-wait-source,.for-you-context,.wh-question,.wh-explanation) .md-fence{margin-block:.35rem}
+:is(.agent-card-wait-source,.for-you-context) .md-pre{max-block-size:10rem;overflow:auto}
 .for-you-link{
   display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;
   margin:.12rem 0;vertical-align:middle;color:var(--ink);text-decoration:none;
@@ -3760,12 +3764,43 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .for-you-snoozed h3 button[aria-expanded=true]::before { transform:rotate(90deg); }
 .for-you-snoozed button:hover { background:var(--row-hover); }
 .snoozed-row {
-  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.5rem;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:.5rem;
   padding:.6rem .75rem; color:var(--muted); font-size:.8rem; border-block-end:1px solid var(--line);
 }
-.snoozed-row strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:.875rem; }
-.snoozed-row span { overflow-wrap:anywhere; }
+.upcoming-place { display:block; min-width:0; text-decoration:none; color:inherit; overflow-wrap:anywhere; }
+.upcoming-place:hover, .upcoming-place:active { text-decoration:underline; }
+.snoozed-row strong {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  color:var(--ink); font-size:.875rem; line-height:1.45;
+}
+.snoozed-row time { font-variant-numeric:tabular-nums; font-weight:600; color:var(--ink); white-space:nowrap; }
+.snoozed-row .upcoming-wait { color:var(--highlight-text); font-weight:600; white-space:nowrap; }
+/* The floating window defaults to dark highlight ink, even on a light For you panel. */
+@media (prefers-color-scheme:light) {
+  :root:not([data-look=black]) .for-you-window .upcoming-wait { color:var(--highlight-text-light); }
+}
+.snoozed-row button { white-space:nowrap; min-height:2.65rem; }
+.snoozed-row .upcoming-more { grid-column:4; }
+.snoozed-row .ask-choice-group { grid-column:3 / -1; inline-size:auto; max-inline-size:9rem; justify-content:flex-end; }
+.snoozed-row .ask-choice-status { overflow-wrap:anywhere; }
+.snoozed-row .upcoming-more {
+  min-width:1.875rem; padding:0; font-size:1rem; color:var(--muted); border:none; border-radius:.4rem;
+}
+.snoozed-row .upcoming-more[aria-expanded=true] { color:var(--ink); background:var(--row-hover); }
+.snoozed-row [data-wake] { margin-inline-end:2.375rem; grid-column:3 / -1; justify-self:start; }
+.upcoming-menu:not([hidden]) {
+  grid-column:1 / -1; display:flex; gap:.4rem; justify-content:flex-end; flex-wrap:wrap;
+  margin:.125rem -.75rem -.6rem; padding:.45rem .75rem; background:var(--soft); border-top:1px solid var(--line);
+}
+.upcoming-status { grid-column:2 / -1; overflow-wrap:anywhere; }
+.upcoming-status:empty { display:none; }
+.for-you-action-notice .upcoming-place {
+  display:flex; align-items:center; padding:.65rem .75rem; min-height:44px; color:var(--ink); font-weight:600; font-size:.875rem;
+}
 @media (max-width:760px), (pointer:coarse) {
+  .snoozed-row .upcoming-more { min-width:44px; }
+  .snoozed-row [data-wake] { margin-inline-end:calc(44px + .5rem); }
+  .snoozed-row .upcoming-place { min-height:44px; }
   .for-you-snoozed button, dialog.ask-snooze-menu button, .snooze-fields input { min-height:44px; }
   .snooze-fields input { font-size:1rem; }
 }

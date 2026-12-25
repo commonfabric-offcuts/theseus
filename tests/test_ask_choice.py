@@ -7,6 +7,7 @@ from unittest import mock
 from aim_next.cli import _ask_wait_text
 
 import reader_fixture as fixtures
+from tests.historical_fixture import legacy_open_ask
 
 
 class AskChoiceCase(fixtures.ReaderCase):
@@ -25,7 +26,7 @@ class AskChoiceCase(fixtures.ReaderCase):
                 self.assertEqual(_ask_wait_text(body), expected)
 
     def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a",
-            default=None, body="Which option?", closes=None):
+            default=None, body="Which option?", closes=None, exchange=None):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
             "body": body, "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
@@ -40,6 +41,8 @@ class AskChoiceCase(fixtures.ReaderCase):
                 ],
             },
         }
+        if exchange is not None:
+            args["exchange"] = exchange
         if parent:
             args.update(reply_to=parent, reply_without_quote="The question concerns this whole fixture.")
         return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor=sender))["message_id"]
@@ -537,7 +540,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.committed(self.choose(ask, revision=2))
 
     def test_ineligible_questions_and_already_written_answer(self):
-        no_choices = self.ask(options=())
+        with legacy_open_ask(self.store):
+            no_choices = self.ask(options=())
         self.rejected(self.choose(no_choices, ordinal=0), "INVALID_ARGUMENT")
         formal = self.ask(go_ahead=True)
         self.rejected(self.choose(formal), "QUESTION_NOT_WAITING")

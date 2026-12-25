@@ -298,12 +298,12 @@ try {
   } finally {
     await page.unroute('**/api/command', loseCreateReceipt);
   }
-  await dialog.getByRole('button', { name: 'Try Create again', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Check wiki', exact: true }).waitFor();
   assert.equal((await reading()).items.some(item => item.name === 'Watersheds'), false);
   await openKnowledge(managed.topic_id);
   await press(page.getByRole('button', { name: /New wiki…/ }));
   assert.equal(await name.inputValue(), 'Watersheds');
-  await press(dialog.getByRole('button', { name: 'Try Create again', exact: true }));
+  await press(dialog.getByRole('button', { name: 'Check wiki', exact: true }));
   await revealContents();
   await proposed(1).waitFor();
   assert.equal(createCommands().length, 3);

@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, stackState, setLevel, levelOf, foldedClick, drawn, headClick, firstCoverReading, reveal } from '../web/reply-stacks.mjs';
+import { arrangeStacks, repaintStackReading, stackState, setLevel, levelOf, foldedClick, foldableClosedReply, drawn, headClick, firstCoverReading, reveal } from '../web/reply-stacks.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
   if (selector === '*') return [...this.descendants()];
@@ -407,6 +407,62 @@ test('716 landing on a loaded reply opens its Record and leaves cover history av
 
 const waiting = (...readers) => ({ state: 'waiting', waiting_on: readers });
 
+for (const covered of [false, true]) {
+  test(`1757 an explicit fold retains a reply's row under a closed dossier (cover=${covered})`, () => {
+    const items = [message(1), message(2, 'm1', { acts: { folded: true } }),
+      message(3, 'm1', { acts: { folded: true }, question: waiting('reader') }),
+      message(4, 'm1', { acts: { folded: true }, yours: { note: true } }),
+      message(5, 'm1', { acts: { starred: true, folded: true } }), message(6, 'm1')];
+    if (covered) items[0].acts.cover = { stands: 'Survey in progress.' };
+    const fresh = new Set(['m2', 'm3', 'm4', 'm5', 'm6']);
+    let held;
+    const f = fixture(items, [], { heldReply: () => held }, { headerUnread: item => fresh.has(item.id) });
+    f.state.levels.set('m1', 'folded');
+    held = 'm2';
+    f.draw();
+    assert.equal(foldableClosedReply(f.list, 'm2'), true, 'a passive reading hold does not veto the gesture');
+    for (const id of ['m1', 'm3', 'm4', 'm5']) assert.equal(foldableClosedReply(f.list, id), false, id);
+    f.state.explicitReplyFolds.set('m2', {});
+    const section = f.state.sections.get('m1');
+    const rows = section.querySelector('.stack-replies');
+    const card = f.cards.get('m2');
+    const check = folded => {
+      assert.ok(rows.children.includes(card));
+      assert.equal(card.hidden, false);
+      assert.equal(drawn(f.list, 'm2'), true);
+      assert.equal(card.dataset.folded, String(folded));
+      for (const id of ['m3', 'm4', 'm5', 'm6']) assert.notEqual(f.cards.get(id).dataset.folded, 'true', id);
+      assert.equal(section.querySelector('.stack-toggle').getAttribute('aria-expanded'), 'false');
+    };
+    f.draw();
+    check(true);
+    assert.equal(foldableClosedReply(f.list, 'm2'), false);
+    fresh.clear();
+    f.draw();
+    check(true);
+    items[1].acts.folded = false;
+    f.draw();
+    check(false);
+  });
+}
+
+test('1757 an older peeked reply can fold in place under a closed Record', () => {
+  const items = [message(1, null, { acts: { cover: { stands: 'Survey in progress.' } } }),
+    message(2, 'm1', { acts: { folded: true } }), message(3, 'm1')];
+  const f = fixture(items, [], {}, { headerUnread: () => false });
+  f.state.levels.set('m1', 'folded');
+  f.state.peeked.add('m2');
+  f.draw();
+  assert.equal(foldableClosedReply(f.list, 'm2'), true);
+  f.state.explicitReplyFolds.set('m2', {});
+  f.state.peeked.delete('m2');
+  f.draw();
+  assert.equal(drawn(f.list, 'm2'), true);
+  assert.equal(f.cards.get('m2').dataset.folded, 'true');
+  const section = f.state.sections.get('m1');
+  assert.equal(section.querySelector('.stack-record-toggle').getAttribute('aria-expanded'), 'false');
+});
+
 for (const mode of ['feed', 'quiet', 'center']) for (const covered of [false, true]) {
   test(`1541 ${mode} folded replies, cover=${covered}, keep unread and waiting rows in order`, () => {
     const items = Array.from({ length: 10 }, (_, i) => message(i + 1, i ? 'm1' : null));
@@ -721,3 +777,150 @@ for (const center of [false, true]) test(`1541 cover owns its Asks once, includi
   assert.equal(drawn(f.list, 'm5'), true);
   assert.equal(section.querySelector('.stack-more-waiting').textContent, '1 more waiting ›');
 });
+
+for (const center of [true, false]) {
+  const view = center ? 'center' : 'feed';
+  const options = { singleDossierRoot: center ? 'm1' : undefined };
+  const wait = ask_id => ({ ask_id, actor_id: 'reader', text: 'Reserve the room?', options: [] });
+  const ask = () => message(1, null, { intent: 'ask', question: waiting('reader'),
+    acts: { cover: { stands: 'Studio booking', waiting: [wait('m1')] } } });
+
+  test(`1723 ${view} opens a singleton Ask on the cover and respects an explicit expansion`, () => {
+    const first = ask(), f = fixture([first], ['m1'], {}, options);
+    f.draw();
+    const section = f.state.sections.get('m1');
+    assert.equal(section.querySelectorAll('[data-question-source="m1"]').length, 1);
+    assert.equal(levelOf(f.state, 'm1'), 'folded');
+    assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(drawn(f.list, 'm1'), false);
+    assert.equal(f.state.levels.size, 0, 'no synthetic fold');
+    const button = section.querySelector('.stack-toggle');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    button.onclick();
+    f.read();
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'open');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(f.cards.get('m1').hidden, false);
+    assert.equal(drawn(f.list, 'm1'), true);
+  });
+
+  test(`1723 ${view} shows each later reply whole until read, then as an openable row`, () => {
+    const first = ask(), fresh = new Set(['m2', 'm3']);
+    const later = message(2, 'm1', { reply_to_author: 'human', acts: { folded: true } });
+    const f = fixture([first, later, message(3, 'm1')], [...fresh], {}, {
+      ...options, headerUnread: item => fresh.has(item.id), arrivals: new Set(['m3']),
+    });
+    f.draw();
+    const section = f.state.sections.get('m1');
+    const check = (id, folded) => {
+      assert.equal(f.cards.get(id).hidden, false);
+      assert.equal(drawn(f.list, id), true);
+      assert.equal(f.cards.get(id).dataset.folded === 'true', folded);
+    };
+    assert.equal(section.dataset.fold, 'folded');
+    assert.equal(f.cards.get('m1').hidden, true);
+    assert.equal(section.querySelector('.reply-echo'), null);
+    check('m2', false);
+    check('m3', false);
+    fresh.delete('m2');
+    f.draw();
+    check('m2', true);
+    check('m3', false);
+    fresh.clear();
+    f.draw();
+    check('m2', true);
+    check('m3', true);
+    assert.equal(foldedClick(f.list, f.cards.get('m2'), {}), true);
+    check('m2', false);
+    check('m3', true);
+    assert.equal(later.acts.folded, true);
+    first.question = waiting('other');
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'open', 'an old cover cannot revive a settled Ask');
+    assert.equal(f.cards.get('m1').hidden, false);
+    check('m3', false);
+  });
+
+  test(`1723 ${view} only a matching live wait changes the default, including an Ask in a reply`, () => {
+    const items = sample(), second = items[1];
+    second.question = waiting('reader');
+    const f = fixture(items, [], {}, options);
+    const open = () => {
+      f.draw();
+      assert.equal(levelOf(f.state, 'm1'), 'open');
+      assert.equal(f.cards.get('m2').hidden, false);
+    };
+    open();
+    const cover = items[0].acts.cover = { stands: 'Studio booking' };
+    for (const entry of [{ ...wait('m2'), met: true }, wait('m5'), { ...wait('m2'), actor_id: 'other' }]) {
+      cover.waiting = [entry];
+      open();
+    }
+    cover.waiting = [wait('m2')];
+    f.draw();
+    assert.equal(levelOf(f.state, 'm1'), 'folded');
+    assert.equal(f.cards.get('m2').hidden, true);
+    assert.equal(f.cards.get('m3').dataset.folded, 'true');
+    second.question = { state: 'answered', waiting_on: [] };
+    cover.waiting = [];
+    open();
+  });
+}
+
+test('1723 a visible live reply stays available to Quote after expanding the covered Ask', () => {
+  const wait = { ask_id: 'm2', actor_id: 'reader', text: 'Reserve the room?', options: [] };
+  const root = message(1, null, { acts: { cover: { stands: 'Studio plans', waiting: [wait] } } });
+  const ask = message(2, 'm1', { intent: 'ask', question: waiting('reader') });
+  const later = message(5, 'm1', { author_id: 'another' });
+  const arrivals = new Set();
+  const f = fixture([root, ask, message(3, 'm1'), message(4, 'm1'), later], [], {}, {
+    headerUnread: item => item.id === later.id, arrivals,
+  });
+  f.messages.delete(later.id);
+  f.cards.get(later.id).remove();
+  f.draw();
+  f.state.sections.get('m1').querySelector('.stack-toggle').onclick();
+  assert.equal(levelOf(f.state, 'm1'), 'open');
+  f.messages.set(later.id, later);
+  f.list.append(f.cards.get(later.id));
+  arrivals.add(later.id);
+  f.draw();
+  for (const id of ['m5', 'm4']) {
+    assert.equal(f.cards.get(id).hidden, false);
+    assert.equal(drawn(f.list, id), true, 'phone Quote must see the visible reply ' + id);
+  }
+  arrivals.clear();
+  f.draw();
+  assert.equal(drawn(f.list, later.id), true);
+});
+
+for (const center of [false, true]) for (const count of [1, 2]) {
+  test(`1723 a reply standing in for the missing root follows the Ask read rule, center=${center}, count=${count}`, () => {
+    const wait = { ask_id: 'm2', ask_seq: 2, actor_id: 'reader', text: 'Reserve the room?', options: [] };
+    const position = { root_id: 'm1', at: { messages: 4, acts: 1 }, cover_revision: 1,
+      cover: { stands: 'Studio plans', waiting: [wait] } };
+    const items = Array.from({ length: count }, (_, n) => message(3 + n, 'm1', { stack_position: position }));
+    if (count === 1) items[0].acts.folded = true;
+    const fresh = new Set(items.map(item => item.id));
+    const f = fixture(items, [...fresh], {}, {
+      singleDossierRoot: center ? 'm1' : undefined, headerUnread: item => fresh.has(item.id),
+    });
+    f.draw();
+    const check = (id, folded) => {
+      assert.equal(f.cards.get(id).hidden, false);
+      assert.equal(drawn(f.list, id), true);
+      assert.equal(f.cards.get(id).dataset.folded === 'true', folded, id);
+    };
+    assert.equal(levelOf(f.state, 'm3'), 'folded');
+    for (const item of items) check(item.id, false);
+    fresh.clear();
+    assert.equal(repaintStackReading(f.list, ['m3'], f.messages), true);
+    for (const item of items) check(item.id, true);
+    f.draw();
+    for (const item of items) check(item.id, true);
+    assert.equal(foldedClick(f.list, f.cards.get('m3'), {}), true);
+    check('m3', false);
+    if (count === 2) check('m4', true);
+  });
+}

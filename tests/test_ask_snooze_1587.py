@@ -41,7 +41,17 @@ class SnoozeCase(ReaderCase):
         return self.committed(self.command("ask.unsnooze", target={"message_id": ask}, actor=reader))
 
     def timers(self):
-        return dict(self.sql("SELECT key,value FROM metadata WHERE key GLOB 'ask.snooze*'"))
+        # An ended Ask may still carry the dossier's scheduled return. It
+        # must have no live card, and its one due entry must stay paired.
+        rows = dict(self.sql("SELECT key,value FROM metadata WHERE key GLOB 'ask.snooze*'"))
+        for key, raw in list(rows.items()):
+            if key.startswith("ask.snooze.v1:") and (timer := json.loads(raw)).get("ended"):
+                self.assertIn("dossier", timer)
+                reader, ask = key[len("ask.snooze.v1:"):].rsplit(":", 1)
+                due = f"ask.snooze_due.v1:{timer['until_ms']:019d}:{reader}:{ask}"
+                self.assertEqual(json.loads(rows.pop(due)), [reader, ask])
+                del rows[key]
+        return rows
 
     def test_only_a_waiting_human_can_snooze_with_a_bounded_deadline(self):
         ask = self.ask(asked=["owner", "agent-b"])
@@ -117,7 +127,7 @@ class SnoozeCase(ReaderCase):
             self.committed(self.snooze(first, until_ms=now + DAY))
             self.assertNotIn("snooze", self.question(first))
 
-    def test_named_unread_stays_but_topic_outcome_and_attention_agree(self):
+    def test_aside_clears_new_and_topic_outcome_and_attention_agree(self):
         first = self.ask()
         self.assert_rail(1, 1, 1)
         self.assertEqual(self.view("workspaces")["items"][0]["light"]["light"], "waiting")
@@ -129,14 +139,14 @@ class SnoozeCase(ReaderCase):
         self.assertNotEqual(outcome["light"]["light"], "waiting")
         self.assertNotEqual(self.view("outcome_light", workspace_id="w1")["light"]["light"], "waiting")
         after = self.view("attention")
-        self.assertEqual(after["unread"], before["unread"])
+        self.assertEqual(after["unread"], before["unread"] - 1)
         self.assertEqual((after["addressed"], after["latest_addressed"], after["waiting_on_me"]), (0, [], 0))
         second = self.ask()
         self.assert_rail(1, 1, 1)
         self.assertEqual(self.view("attention")["latest_waiting"][0]["ask"]["message_id"], second)
         self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], second)
         self.undo(first)
-        self.assert_rail(2, 2, 2)
+        self.assert_rail(2, 1, 2)
 
     def test_due_returns_before_health_and_wake_orders_for_you(self):
         first = self.ask()
@@ -149,7 +159,7 @@ class SnoozeCase(ReaderCase):
         self.assertNotIn("snoozed", self.for_you(window=True, releases=True, release_only=True))
         now = self.until + 1000
         with patch("time.time", return_value=now / 1000):
-            self.assert_rail(2, 2, 2)
+            self.assert_rail(2, 1, 2)
             self.assertEqual(self.for_you()["snoozed"]["count"], 0)
             with patch.object(owner_signal, "record_ask", wraps=owner_signal.record_ask) as signal:
                 self.run_due(now)

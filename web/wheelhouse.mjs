@@ -6,7 +6,7 @@ import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-contro
 import { coverAnswers } from './cover-answers.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
-import { splitInlineSentence } from './message-format.mjs';
+import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
 import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
@@ -248,17 +248,51 @@ function firstSummaryWords(data, lightScope) {
 
 export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
   const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
-  // Pulse excerpts can end mid-address. Treat the For You preview boundary
-  // as a possible cut too, counting Unicode characters as Core does.
+  // A bare address at the preview boundary still has no reliable end.
+  // A choice or original cover prompt is complete, even at 280+ characters.
   const partial = !prompt || [...words].length >= 280;
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial });
+  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
   question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
     link.dataset.whFocus = JSON.stringify([ask.message_id, revision, 'link', index, link.href]);
   return question;
+}
+
+// Keep authored links and copy controls out of the dossier link, even
+// inside emphasis. The question has a single tab stop across text runs.
+function linkQuestion(question, makeLink) {
+  const label = question.textContent;
+  let count = 0;
+  const wrap = parent => {
+    let anchor;
+    for (const child of [...parent.childNodes]) {
+      if (child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
+        anchor = null;
+      } else if (child.querySelector?.('a, button, code, .md-fence')) {
+        anchor = null;
+        wrap(child);
+      } else {
+        if (!anchor) {
+          if (!child.textContent.trim()) continue;
+          anchor = makeLink(count++);
+          if (count === 1) anchor.setAttribute('aria-label', label);
+          else anchor.tabIndex = -1;
+          child.before(anchor);
+        }
+        anchor.append(child);
+      }
+    }
+  };
+  wrap(question);
+  if (!count) {
+    const link = makeLink(0);
+    link.textContent = 'Open dossier';
+    question.append(' ', link);
+  }
 }
 
 function cardFor(doc, data, context) {
@@ -350,6 +384,8 @@ function cardFor(doc, data, context) {
       question.snoozed?.some(timer => timer.actor_id === viewer))) continue;
     const root = item?.stack_position?.root_id ?? ask.root_id;
     const destination = workspaceId ? topicTarget(ask.topic_id, ask.message_id) : null;
+    const outcomeWait = workspaceId && rich;
+    const cover = outcomeWait && item ? { ...destination, land: 'cover' } : null;
     const own = row => row.ask_id === item.id && row.actor_id === viewer;
     const choice = question?.choice_rows?.find(row => own(row) && row.revision === item.revision);
     const wait = item?.stack_position?.cover?.waiting?.find(own);
@@ -364,10 +400,19 @@ function cardFor(doc, data, context) {
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
-      if (workspaceId && rich) labels.push(titles => {
-        const from = titles.get(ask.topic_id);
-        if (from && from !== plainWords) detail.prepend(from, ' · ');
-      });
+      if (outcomeWait) {
+        if (cover) linkQuestion(description, index => {
+          const title = link(root, '', 'wh-ask', cover);
+          title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
+          return title;
+        });
+        const from = data.topicMap.titles.get(ask.topic_id);
+        const named = from && from !== plainWords;
+        const topic = link(ask.topic_id, named ? from : 'Topic', 'wh-topic-link');
+        topic.dataset.whFocus = JSON.stringify([ask.message_id, item?.revision, 'topic']);
+        if (named) detail.prepend(topic, ' · ');
+        else detail.append(' · ', topic);
+      }
       description.append(detail);
     }
     const owner = snoozeOwner();
@@ -394,7 +439,7 @@ function cardFor(doc, data, context) {
     }
     if (answers) answers.setAttribute('aria-label', plainWords);
     if (workspaceId || rich) {
-      if (root) actions.append(answers ?? link(root, 'Open', 'wh-open', destination));
+      if (root && (!outcomeWait || cover)) actions.append(answers ?? link(root, 'Open', 'wh-open', cover ?? destination));
       if (rich) entry.append(face(ask.by));
       entry.append(description, actions);
     } else {
