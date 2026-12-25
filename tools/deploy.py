@@ -807,8 +807,18 @@ def as_reporter(config, *argv):
 
 def names(items):
     """The checks' names as words: A; A and B; A, B and C."""
-    named = [item["name"] for item in items]
+    named = list(dict.fromkeys(item["name"] for item in items))
     return named[0] if len(named) == 1 else "%s and %s" % (", ".join(named[:-1]), named[-1])
+
+
+def findings_by_check(found):
+    """Members can regress independently. The report, operation and receipt belong to the check."""
+    grouped = {}
+    for item in found:
+        grouped.setdefault(item["check_id"], []).append(item)
+    for findings in grouped.values():
+        findings.sort(key=lambda item: item.get("member", ""))
+    return grouped
 
 
 def report_operation(check_id, sha, attempt, *, post=False):
@@ -823,8 +833,8 @@ def tell_worse(config, sha, view, found, summary, *, attempt=0):
     {check_id: topic_id}."""
     told, release = {}, view["candidate_release"]
     speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
-    for item in found:
-        check_id = item["check_id"]
+    for check_id, findings in findings_by_check(found).items():
+        item = findings[0]
         known = view["fix_topics"].get(check_id)
         if known and known["commit"] == sha:
             # Its reading at SHA already names the topic: this deploy was run again after its run was written.
@@ -841,7 +851,7 @@ def tell_worse(config, sha, view, found, summary, *, attempt=0):
                 body += "\n\n" + outcome_checks.RENAME
         else:
             title = outcome_checks.fix_title(item, release)
-            body = outcome_checks.fix_body(item, release, summary, not known)
+            body = outcome_checks.fix_body(item, release, summary, not known, others=findings[1:])
         if known:
             as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
                         "--divergence-reason", "This report covers a separate candidate commit, %s." % sha,
@@ -857,11 +867,11 @@ def tell_worse(config, sha, view, found, summary, *, attempt=0):
 def report_checks(config, sha, evidence, view, measured, found, summary):
     """A successful Tell belongs on the immutable reading. A failed Tell must never suppress the run."""
     told, failures, errors = {}, {}, []
-    for item in found:
+    for check_id, findings in findings_by_check(found).items():
         try:
-            told.update(tell_worse(config, sha, view, [item], summary))
+            told.update(tell_worse(config, sha, view, findings, summary))
         except ReporterFailure as error:
-            failures[item["check_id"]] = error.receipt
+            failures[check_id] = error.receipt
             errors.append(str(error))
     report = {"told": told}
     if failures:
@@ -968,7 +978,7 @@ def retry_reports(config, sha, evidence):
             "the reporter, coordinator or instance changed")
     # Only the original targets and original wording can be retried. A new candidate may be in Checks now.
     view = dict(report, candidate_release=checks["candidate_release"], fix_topics=checks["fix_topics"])
-    items = {item["check_id"]: item for item in checks["worse"]}
+    items = findings_by_check(checks["worse"])
     require(set(report["failures"]) == items.keys() - report["told"].keys() and report["told"].keys() <= items.keys(),
             "the failed reports do not match this run")
     latest = evidence / "report-retry.json"
@@ -991,7 +1001,7 @@ def retry_reports(config, sha, evidence):
             if draft:
                 told[key] = republish(config, retry, key, sha, attempt, draft)
             else:
-                told.update(tell_worse(config, sha, view, [items[key]], report["summary"], attempt=attempt))
+                told.update(tell_worse(config, sha, view, items[key], report["summary"], attempt=attempt))
         except ReporterFailure as error:
             failures[key] = dict(error.receipt, attempt=attempt, draft=draft)
     # Preserve every attempt. A crash before replacement replays the same named writes.

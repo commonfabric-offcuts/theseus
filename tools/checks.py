@@ -115,14 +115,18 @@ def fix_title(item, release):
     return "%s %s %s" % (item.get("name") or item["check_id"], "did not run" if item.get("missing") else "got worse", at)
 
 
-def fix_body(item, release, evidence, opening):
+def fix_body(item, release, evidence, opening, *, others=()):
     """What the deploy says in a fix topic: what got worse, the failed cases, where the evidence is, and, in the
     topic's first message, that its title may be put in the coordinator's own words."""
-    lines = ["%s got worse at the release %d candidate: %s." % (item.get("name") or item["check_id"], release, item["why"])]
-    if item.get("cases"):
-        lines.append("Failed: " + "; ".join(item["cases"][:20]) + ("; and %d more" % (len(item["cases"]) - 20) if len(item["cases"]) > 20 else "") + ".")
-    if isinstance(item.get("now"), (int, float)):
-        lines.append("Now %s%s, was %s." % (item["now"], " " + item["unit"] if item.get("unit") else "", item.get("base")))
+    heading = "%s got worse at the release %d candidate" % (item.get("name") or item["check_id"], release)
+    lines = []
+    for finding in (item, *others):
+        lines.append(("" if lines else heading + ": ") + finding["why"] + ".")
+        if finding.get("cases"):
+            cases = finding["cases"]
+            lines.append("Failed: " + "; ".join(cases[:20]) + ("; and %d more" % (len(cases) - 20) if len(cases) > 20 else "") + ".")
+        if isinstance(finding.get("now"), (int, float)):
+            lines.append("Now %s%s, was %s." % (finding["now"], " " + finding["unit"] if finding.get("unit") else "", finding.get("base")))
     lines.append("Evidence: %s" % evidence)
     if opening:
         lines.append(RENAME)

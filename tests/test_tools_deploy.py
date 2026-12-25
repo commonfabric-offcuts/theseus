@@ -3803,6 +3803,77 @@ class FailedChecksReporting(test_agent_cli.AgentCLIBase):
         self.assertEqual(dict(self.sql("SELECT topic_id,count(*) FROM messages WHERE topic_id IN (?,?) GROUP BY topic_id",
                                        (known, successful))), {known: 2, successful: 1})
 
+    def wake_pair(self, topic=None):
+        self.define(WAKE_CHECK)
+        view = self.live_view()
+        if topic:
+            view["fix_topics"]["wake-time"] = {"topic_id": topic, "commit": "d" * 40}
+
+        def replay(seconds):
+            return {"name": "wake-replay", "passed": True,
+                    "series": {agent: {"runs": [seconds, seconds], "median": seconds}
+                               for agent in ("agent-z", "agent-a")}}
+
+        summary = counted()
+        self.summary.write_text(json.dumps(summary))
+        summary["steps"].append(replay(2))
+        summary["base"] = {"commit": HEAD, "steps": [replay(1)]}
+        with mock.patch.object(deploy, "live_checks", return_value=view), \
+                mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)):
+            refusal = self.deploy()
+        self.assertIn("Wake time", refusal)
+        self.assertEqual([item["member"] for item in self.evidence_of("02-checks")["worse"]], ["agent-a", "agent-z"])
+        return self.evidence_of("02-worse")
+
+    def assert_wake_pair(self, body):
+        for agent in ("agent-a", "agent-z"):
+            self.assertEqual(body.count(agent + " got worse in every run"), 1, body)
+        self.assertEqual(body.count("Now 2.0 s, was 1.0."), 2, body)
+        self.assertEqual(body.count("Evidence:"), 1)
+
+    def test_two_slower_agents_open_one_report_with_both_findings(self):
+        result = self.wake_pair()
+        self.assertNotIn("failures", result)
+        [(topic, body)] = self.sql("SELECT topic_id,body FROM messages WHERE author_id='agent-b'")
+        self.assertEqual(result["told"], {"wake-time": topic})
+        self.assert_wake_pair(body)
+        self.assertEqual(self.evidence_of("02-run")["held"]["note"], "Held: Wake time got worse.")
+
+    def prior_wake_topic(self):
+        with mock.patch.object(deploy, "run", self.reporter_cli):
+            result = deploy.as_reporter(self.config, "start", "w1", "--title", "Wake time", "--with", "agent-a",
+                                        "--operation", "previous-wake", "Earlier report")
+        return result["topic"]["id"]
+
+    def test_two_slower_agents_post_once_without_conflicting_receipts(self):
+        topic = self.prior_wake_topic()
+        result = self.wake_pair(topic)
+        self.assertEqual(result, {"told": {"wake-time": topic}})
+        [(original,), (body,)] = self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))
+        self.assertEqual(original, "Earlier report")
+        self.assert_wake_pair(body)
+
+    def test_two_slower_agents_one_refused_post_and_two_retries_keep_both_findings(self):
+        topic = self.prior_wake_topic()
+        with mock.patch.object(deploy, "as_reporter", wraps=deploy.as_reporter) as send:
+            with mock.patch.object(type(self.store), "_command_message_post",
+                                   side_effect=Refusal("NOT_FOUND", "post refused")):
+                result = self.wake_pair(topic)
+            self.assertEqual(result["told"], {})
+            self.assertEqual(set(result["failures"]), {"wake-time"})
+            self.assertIn("post refused", result["failures"]["wake-time"]["stdout"])
+            before = self.sql("SELECT * FROM check_runs ORDER BY id")
+            for _ in range(2):
+                self.assertEqual(self.retry(), {"wake-time": topic})
+        posts = [call.args[-1] for call in send.call_args_list if call.args[1] == "post"]
+        [(original,), (body,)] = self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))
+        self.assertEqual(original, "Earlier report")
+        self.assertEqual(posts, [body, body])
+        self.assert_wake_pair(body)
+        self.assertEqual(self.sql("SELECT * FROM check_runs ORDER BY id"), before)
+        self.assertEqual(self.evidence_of("02-worse"), result)
+        self.assertEqual(self.evidence_of("report-retry")["failures"], {})
+
     def test_stage_note_failure_keeps_the_operator_and_reporter_results(self):
         _, summary = self.speed_regression()
         start = cli.main
