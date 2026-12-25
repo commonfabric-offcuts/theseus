@@ -7,7 +7,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['message-menu.mjs', 'stack-look.css']);
+const build = pencilBuild(['message-menu.mjs', 'aim.css', 'stack-look.css']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -33,7 +33,8 @@ try {
       return receipt.result;
     }
     async function ask(body, question, design, parent, revision = 0) {
-      const options = ['Saturday', 'Sunday'];
+      // Leave a touchable margin after the controls even at 390px in WebKit.
+      const options = ['Sat', 'Sun'];
       const { message_id } = await commit({ method: 'agent_message', sender: agent, topic_id: topic,
         whole_topic: true, read: true, body, post_args: { addressees: [actor], intent: 'ask', design,
           ...(parent ? { reply_to: parent, reply_without_quote: 'A related scheduling question.' }
@@ -56,7 +57,10 @@ try {
       console.log(width, action, detail);
     };
     await page.addInitScript(() => {
-      document.addEventListener('click', event => { window.gapClick = event.target.className; }, true);
+      document.addEventListener('click', event => {
+        window.gapClick = event.target.className;
+        window.hitCursor = getComputedStyle(event.target).cursor;
+      }, true);
     });
     page.on('pageerror', error => {
       // WebKit reports in-flight fixture requests cancelled by a full navigation.
@@ -66,6 +70,17 @@ try {
     });
     page.setDefaultTimeout(8000);
     const press = loc => phone ? loc.tap() : loc.click();
+    const cursors = [];
+    const checkCursor = async (name, expected) => {
+      const actual = await page.evaluate(() => window.hitCursor);
+      cursors.push({ name, expected, actual });
+      record(name + ' cursor', actual);
+    };
+    const pressPointer = async (loc, name) => {
+      await page.evaluate(() => { window.hitCursor = null; });
+      await press(loc);
+      await checkCursor(name, 'pointer');
+    };
     const snap = name => page.screenshot({ path: join(out, width + '-' + name + '.png') });
     const ready = async query => {
       navigating = true;
@@ -77,7 +92,7 @@ try {
       await ready({ topic, message: id, land: 'dossier' });
       const section = page.locator('#messages > [data-center-dossier][data-stack="' + id + '"]:visible');
       const cover = section.locator(':scope > .dossier-cover');
-      await cover.getByRole('button', { name: 'Sunday', exact: true }).waitFor();
+      await cover.getByRole('button', { name: 'Sun', exact: true }).waitFor();
       return { section, cover };
     };
     const openCard = async (id = plain) => {
@@ -110,7 +125,7 @@ try {
       record(action, 'inline reply focused');
     };
     // Locate an actual gap, excluding buttons and labels, including on wrapped rows.
-    const gap = async (loc, zone) => {
+    const gap = async (loc, zone, name = zone) => {
       await loc.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       const hit = await loc.evaluate((el, zone) => {
         const rect = el.getBoundingClientRect();
@@ -136,30 +151,33 @@ try {
         return { x, y, target: document.elementFromPoint(x, y).className };
       }, zone);
       assert.ok(hit.x, zone + ' ' + JSON.stringify(hit));
-      if (phone) await page.touchscreen.tap(hit.x, hit.y);
+      // Touch can snap a five-pixel gap to a button. Use a mouse for that
+      // exact point even at phone width, and tap the exposed margin as well.
+      if (phone && zone !== 'between') await page.touchscreen.tap(hit.x, hit.y);
       else await page.mouse.click(hit.x, hit.y);
       const actual = await page.evaluate(() => window.gapClick);
       assert.equal(actual?.split(' ')[0], hit.target.split(' ')[0], 'click reached the measured ' + zone + ' gap');
-      record(zone, hit);
+      record(name, hit);
+      await checkCursor(name, 'default');
     };
     try {
       const { cover } = await dossier(single);
       const served = await verifyPencilBuild(page, build);
       await writeFile(join(out, width + '-build.json'), JSON.stringify(served, null, 2));
-      await gap(cover.locator('.ask-choice-group'), 'choices');
+      await gap(cover.locator('.ask-choice-group'), 'choices', 'cover gap');
       await closed('cover gap');
+      await gap(cover.locator('.ask-choice-group'), 'between', 'between cover choices');
+      await closed('between cover choices');
       await snap('cover');
       const explicit = '.ask-choice-other:not(.ask-snooze)';
-      await press(cover.locator(explicit));
+      await pressPointer(cover.locator(explicit), 'cover Reply');
       await page.locator('#writing-body:focus').waitFor();
       record('cover Reply', 'focused');
 
       let card = await openCard();
       await gap(card.locator('.ask-choice-panel'), 'choices');
       await closed('message Ask gap');
-      // Touch can snap a narrow gap to the nearest button. Verify an exposed
-      // margin again on phones and the space between two buttons on desktop.
-      await gap(card.locator('.ask-choice-group'), phone ? 'choices' : 'between');
+      await gap(card.locator('.ask-choice-group'), 'between');
       await closed('second message Ask gap');
       await snap('ask');
       await gap(card, 'padding');
@@ -180,20 +198,22 @@ try {
       card = await openCard();
       const link = card.locator('.message-preview a');
       await link.evaluate(a => a.addEventListener('click', e => e.preventDefault(), { once: true }));
-      await press(link);
+      await pressPointer(link, 'link');
       await closed('link');
       await press(card.locator(':scope > .message-author time'));
+      const dragHeader = await page.evaluate(() => matchMedia('(min-width:761px) and (hover:hover) and (pointer:fine)').matches);
+      await checkCursor('fold header', dragHeader ? 'grab' : 'pointer');
       await card.locator(':scope > .message-folded:visible').waitFor();
-      await press(card.locator(':scope > .message-folded'));
+      await pressPointer(card.locator(':scope > .message-folded'), 'folded row');
       await card.locator('.message-preview strong').waitFor();
       await closed('fold and unfold');
-      await press(card.locator('.message-preview strong'));
+      await pressPointer(card.locator('.message-preview strong'), 'formatted words');
       await checkReply(card, 'formatted words');
       await snap('text');
 
       const design = await dossier(designed);
       await press(design.section.locator(':scope > .stack-toggle'));
-      await press(design.section.locator('[data-designed-words] strong:visible'));
+      await pressPointer(design.section.locator('[data-designed-words] strong:visible'), 'designed words');
       // The opening message already has a docked reply, so its words advance to Reader.
       if (before && phone && !await page.locator('#reader[open]').count()) {
         await press(design.section.locator('[data-designed-words] strong:visible'));
@@ -213,17 +233,19 @@ try {
         } else await checkReply(card, key);
       }
       card = await openCard();
-      await press(card.locator(explicit));
+      await pressPointer(card.locator(explicit), 'message Reply');
       await page.locator('#writing-body:focus').waitFor();
       record('message Reply', 'focused');
       await ready({ workspace: 'w1' });
       if (phone) { await press(page.locator('#rail-open')); await press(page.locator('#rail .ol-for-you')); }
       else await press(page.locator('.for-you-window .floating-window-title'));
       const row = page.locator('.for-you-list-row[data-dossier="' + single + '"]:visible');
-      await gap(row.locator('.ask-choice-group'), 'choices');
+      await gap(row.locator('.ask-choice-group'), 'choices', 'For you gap');
       await closed('For you gap');
+      await gap(row.locator('.ask-choice-group'), 'between', 'between For you choices');
+      await closed('between For you choices');
       await snap('for-you');
-      await press(row.locator(explicit));
+      await pressPointer(row.locator(explicit), 'For you Reply');
       await page.locator('#messages > [data-center-dossier][data-stack="' + single + '"] .cover-wait:focus').waitFor();
       record('For you Reply', 'target Ask focused');
       if (!before) {
@@ -242,15 +264,41 @@ try {
         card = await openCard(excerpt);
         const cue = card.locator(':scope > .message-preview-cue');
         await cue.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-        await press(cue);
+        await pressPointer(cue, 'excerpt cue');
         assert.equal(await page.evaluate(() => window.gapClick), 'message-preview-cue');
         await page.locator('#reader[open] .message-source').filter({ hasText: 'Meet at the west door.' }).waitFor();
         assert.equal(await card.locator('.card-reply-composer').count(), 0);
         record('excerpt cue', 'Reader shows the end of the source without an inline reply');
         await snap('excerpt');
+
+        const own = await commit({ method: 'agent_message', sender: 'person', topic_id: topic,
+          whole_topic: true, read: true, body: 'My **workshop** notes.', post_args: { reply_to: multi } });
+        card = await openCard(own.message_id);
+        const words = card.locator('.message-preview strong');
+        assert.equal(await card.evaluate(el => getComputedStyle(el).cursor), 'pointer');
+        await snap('own');
+        await pressPointer(words, 'editable words');
+        await card.locator('.message-edit-field:visible').waitFor();
+        record('editable words', 'author editor opened');
+        await snap('edit');
+
+        // Move the excerpt behind the earlier-messages row and expand it again.
+        await card.locator('.message-edit-field:visible').press('Escape');
+        for (let i = 0; i < 7; i++) await note('Rehearsal update ' + (i + 1));
+        await ready({ topic, message: multi, land: 'dossier' });
+        const section = page.locator('#messages > [data-center-dossier][data-stack="' + multi + '"]:visible');
+        const toggle = section.locator(':scope > .stack-toggle');
+        if (await toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
+        await press(section.locator('.stack-earlier:visible').first());
+        const earlier = section.locator('.message-card[data-earlier=true]:visible').first();
+        const id = await earlier.getAttribute('data-id');
+        await pressPointer(earlier.locator('.message-earlier'), 'earlier row');
+        await section.locator('.message-card[data-id="' + id + '"] > .message-preview:visible').waitFor();
+        record('earlier row', 'expanded');
       }
       assert.deepEqual(errors, []);
-      await writeFile(join(out, width + '-results.json'), JSON.stringify({ results, errors, leaving }, null, 2));
+      await writeFile(join(out, width + '-results.json'), JSON.stringify({ results, errors, leaving, cursors }, null, 2));
+      if (!before) assert.deepEqual(cursors.filter(hit => hit.actual !== hit.expected), []);
     } catch (error) {
       await snap('fail');
       throw error;

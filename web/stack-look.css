@@ -1539,7 +1539,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .cover-answer:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 .cover-answer:disabled { opacity:.55; cursor:wait; }
 .cover-answer-status:empty { display:none; }
-.ask-choice-group { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
+.ask-choice-group { cursor:default; display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
 .ask-choice-lines {
   --ask-close-space:30px; position:relative; box-sizing:border-box; min-block-size:24px;
   display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%;
@@ -1721,7 +1721,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-panel { min-width:0; }
 #reader-ask-choices>.ask-choice-panel { padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
 .ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
-.message-ask-choices { margin-block-start:.5rem; cursor:auto; }
+.message-ask-choices { margin-block-start:.5rem; cursor:default; }
 .message-ask-choices .ask-choice-question { margin-block:.35rem; }
 :is(#messages, #message-windows) :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
