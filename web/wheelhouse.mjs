@@ -8,6 +8,7 @@ import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
 import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
 import { topicQuestion } from './wheelhouse-question.mjs';
+import { paintComingUp, readComingUp } from './wheelhouse-coming-up.mjs';
 import { glyph } from './glyphs.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
@@ -274,10 +275,18 @@ function cardFor(doc, data, context) {
   const card = node('article', 'wheelhouse');
   card.setAttribute('aria-label', rich ? 'Wheelhouse' : workspaceId ? 'Outcome summary' : 'Topic summary');
   const openCount = node('span', 'wh-open-count');
+  const coming = () => {
+    if (!context.upcoming) return;
+    const section = node('section', 'wh-moving wh-upcoming');
+    section.hidden = true;
+    card.append(section);
+    context.upcoming(section, node);
+  };
   let active;
   if (!rich) {
     card.classList.add('wh-topic');
     topicHeader(doc, node, card, data, context);
+    if (workspaceId) coming();
   } else {
     const top = node('div', 'wh-top');
     if (!readOnly) {
@@ -288,6 +297,7 @@ function cardFor(doc, data, context) {
     if (top.children.length) card.append(top);
     if (!pulse) {
       card.append(node('div', 'wh-empty', firstSummaryWords(data)));
+      coming();
       if (!asks?.length) return { card };
     } else {
       active = workspaceId ? participants.filter(person => data.topicMap.workers.has(person.actor_id) &&
@@ -308,6 +318,7 @@ function cardFor(doc, data, context) {
         card.append(heading);
       }
       card.append(activityChart(doc, activityPlot(activity, asks, deployments, looked), active.length));
+      coming();
     }
   }
   const face = id => {
@@ -445,6 +456,7 @@ function cardFor(doc, data, context) {
     const updateMap = list => { if (list) paint(list); };
     updateMap(rows);
     card.append(section);
+    coming();
     return { card, updateMap };
   }
   if (!pulse) return { card };
@@ -520,6 +532,26 @@ function cardFor(doc, data, context) {
   return { card, updateMap };
 }
 
+function focusByKey(root, key) {
+  const match = [...root.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
+  const overflow = key.startsWith('moving:') ? root.querySelector('.wh-show-all') : null;
+  (match ?? overflow)?.focus({ preventScroll: true });
+}
+
+// Replacing the card can leave focus on the document until the schedule
+// arrives. A new focus or pointer choice, even followed by blur, wins.
+function waitForComingFocus(doc, key) {
+  const displaced = doc.activeElement;
+  const controller = new AbortController();
+  for (const type of ['focusin', 'pointerdown']) doc.addEventListener?.(type, () => controller.abort(),
+    { capture: true, signal: controller.signal });
+  return () => {
+    const unchanged = !controller.signal.aborted && doc.activeElement === displaced;
+    controller.abort();
+    return unchanged ? key : null;
+  };
+}
+
 // Keep the last look for this viewer and topic, constant through refreshes
 // of one visit. A background read on a hidden tab is not a look.
 export class TopicWheelhouse {
@@ -536,6 +568,7 @@ export class TopicWheelhouse {
 
   clear() {
     clearTimeout(this.visit?.rowTimer);
+    this.visit?.takeComingFocus?.();
     this.menu?.close();
     this.menu = null;
     this.visit = null;
@@ -748,6 +781,15 @@ export class TopicWheelhouse {
     };
     const options = { ...this.options, current, feed };
     const reading = rich ? readWheelhouse({ ...options, beforeFirst: !options.workspaceId }) : readTopicSummary(options);
+    // A slow or unavailable schedule must not delay the summary or its questions.
+    let upcoming, mounted;
+    // Fail closed if this Core does not confirm a scoped result.
+    const schedule = options.openComingUp && readComingUp(options).catch(() => null);
+    visit.schedule = schedule;
+    schedule?.then(result => {
+      upcoming = result;
+      mounted?.();
+    });
     reading.then(async data => {
       // Answering a topic question does not require a writer's first headline.
       if (rich && !options.workspaceId && data?.pulse === null) data = await summaryQuestions(data, options);
@@ -786,7 +828,22 @@ export class TopicWheelhouse {
           visit.rich = !rich;
           this.refresh();
         },
-        mapOpener: this.card?.querySelector('button.wh-more'),
+        upcoming: options.openComingUp && ((section, node) => {
+          const draw = () => {
+            if (upcoming) paintComingUp(section, upcoming, node, context);
+            else section.remove();
+          };
+          if (upcoming !== undefined) draw();
+          else mounted = () => {
+            if (!current() || visit.schedule !== schedule || card !== this.card || !section.isConnected) return;
+            if (feed) this.options.hold(draw);
+            else draw();
+            const restore = visit.takeComingFocus?.();
+            visit.takeComingFocus = null;
+            if (restore && upcoming) focusByKey(section, restore);
+          };
+        }),
+        mapOpener: this.card?.querySelector('button.wh-more:not(.wh-upcoming-more)'),
         sending: this.sending, update, savingCadence: Boolean(this.savingCadence),
         setCadence: value => this.setCadence(value, data.heartbeat, current, pin),
         refresh: () => { if (current() && !visit.pending) this.refresh(); } };
@@ -794,7 +851,10 @@ export class TopicWheelhouse {
       const active = doc.activeElement;
       const switching = visit.switching;
       const keepDepth = switching && (active === switching || !active || active === doc.body);
-      const key = keepDepth ? 'depth' : active?.dataset.whFocus;
+      // A second refresh can supersede a still-loading schedule.
+      const deferred = visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
+      const key = keepDepth ? 'depth' : deferred ?? (this.card?.contains(active) ? active.dataset.whFocus : null);
       // A detached More panel can abandon an in-flight explanation read.
       // Reopening after a depth change must start with a usable disclosure.
       if (switching) visit.disclosures.clear();
@@ -834,9 +894,10 @@ export class TopicWheelhouse {
       // An expanded panel moves intact. Restore its actual link or thumbnail.
       if (active && card.contains(active)) active.focus({ preventScroll: true });
       else if (key) {
-        const match = [...card.querySelectorAll('[data-wh-focus]')].find(el => el.dataset.whFocus === key);
-        const overflow = key.startsWith('moving:') ? card.querySelector('.wh-show-all') : null;
-        (match ?? overflow)?.focus({ preventScroll: true });
+        if (mounted && (deferred || active?.closest?.('.wh-upcoming')) &&
+            (doc.activeElement === active || doc.activeElement === doc.body || !doc.activeElement)) {
+          visit.takeComingFocus = waitForComingFocus(doc, key);
+        } else focusByKey(card, key);
       }
       // A local answer can update counts and the Dock before the command
       // receipt reaches its button. Let the shared saved mark finish first.
@@ -865,6 +926,8 @@ export class TopicWheelhouse {
       if (!current() || visit.again) return;
       if (visit.holding) { visit.afterAnswer = true; return; }
       const doc = host.ownerDocument;
+      visit.takeComingFocus?.();
+      visit.takeComingFocus = null;
       if (visit.switching) {
         // Keep the confirmed card, including its current answers and schedule.
         // Its button still requests the opposite of the displayed depth.

@@ -637,3 +637,46 @@ body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden],
   .wh-first { gap: 0 .25rem; }
   .wh-moving-row { padding-block: .78rem; }
 }
+
+.wh-upcoming .wh-label { margin: 1.25rem 0 .375rem; }
+.wh-upcoming-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .75rem;
+}
+.wh-upcoming-when {
+  min-width: 5.9rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--muted);
+}
+.wh-upcoming-what { overflow: hidden; text-overflow: ellipsis; }
+.wh-upcoming-what strong { font-weight: 700; }
+.wh-upcoming-where {
+  font-size: .6875rem;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .05rem .45rem;
+}
+.wheelhouse .wh-upcoming .wh-upcoming-more {
+  margin: .5rem 0 0;
+  min-height: 44px;
+  width: auto;
+  padding: 0 .375rem;
+  font-family: inherit; font-size: .8125rem; font-weight: 500;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+}
+@container (max-width: 450px) {
+  .wh-upcoming-row { gap: .45rem; min-height: 44px; }
+  .wh-upcoming-when { min-width: 0; }
+  /* Give the topic and description the full second line on narrow cards. */
+  #outcome-wheelhouse .wh-upcoming-row { row-gap: .2rem; }
+  #outcome-wheelhouse .wh-upcoming-what { grid-area: 2 / 1 / 3 / -1; }
+  #outcome-wheelhouse .wh-upcoming-where { grid-column: 3; }
+  #outcome-wheelhouse .wh-upcoming-row > .glyph { top: 1.4rem; }
+}

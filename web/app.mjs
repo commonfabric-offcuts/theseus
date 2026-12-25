@@ -5044,6 +5044,7 @@ function registerOneDossierWorkflow(view) {
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
+    openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     reply: (row, opener) => run(() => replyToChoice(row, opener)),
     paintAttachments: (strip, files, source, current) => paintSentAttachmentTiles(strip, files,
@@ -5882,7 +5883,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   return true;
 }
 // An explicit wait jump can need the current bounded summary.
-async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false } = {}) {
+async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false, preview = false } = {}) {
   const id = topic.id, access = listAccessEpoch;
   const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     serial === landingSerial && topic?.id === id && listAccessEpoch === access;
@@ -5894,7 +5895,11 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
     const isChecking = id => topic.asks?.some(ask => ask.message_id === id && ask.checking);
     const checking = message && isChecking(message);
-    const coverWait = message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
+    // A snoozed preview is absent from the active waits. Resolve only its
+    // named source and never substitute a different wait from the badge.
+    const coverWait = preview ? { first: await dossierRootForMessage(message), first_message_id: message } :
+      message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
+    if (!current()) return false;
     let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
     // The topic can reread before the waiting projection. Resolve that badge
     // against the current waits when its cached source has moved into Checking.
@@ -5939,7 +5944,21 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
       if (root && !views.dossierPaging && !views.messages.has(root)) {
         await loadAnchoredMessagePage(root, { dossier: true, current, windowReadStart: views.windowKnowledge });
       }
-      if (current() && await landAtDossierHeader(root, null, null, { current, reveal: true, landWindow })) {
+      if (!current()) return false;
+      // Check the actual preview before switching away from the Wheelhouse.
+      // The source message can outlive its acceptance or replacement.
+      if (preview && singleDossier?.enabled) {
+        if (!await prepareSingleDossier(root, current) || !current()) return false;
+        const cover = coverOf(feedMessages().get(root));
+        if (!pendingPayload(cover?.payload) || cover.payload.message_id !== source || cover.owner !== bootstrap.actor) {
+          stayedWhy(Error('This preview is no longer waiting for you.'));
+          return false;
+        }
+      }
+      const landed = preview && singleDossier?.enabled
+        ? await openSingleDossier(root, { serial, still: current, focus: false, restore: false, allowKept: true })
+        : await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed: preview, landWindow });
+      if (landed) {
         if (!current()) return false;
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
         const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
@@ -11886,7 +11905,7 @@ async function initialize() {
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
-  const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting');
+  const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting' || anchoredLand === 'preview');
   let anchoredSource;
   if (anchored && !atWaiting) {
     try {
@@ -13516,7 +13535,7 @@ async function initialize() {
             await firstReading;
             if (!current()) return;
             const question = anchoredLand === 'question';
-            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
+            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
                 question, exact: question, source: anchoredSource });
             if (!landed) return;
@@ -14225,9 +14244,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     }
   }
   if (target.kind === 'topic' && target.id === topic?.id && views &&
-      (target.at === 'waiting' || target.land === 'waiting')) {
+      (target.at === 'waiting' || target.land === 'waiting' || target.land === 'preview')) {
     if (closeTopicKnowledge() === false) return false;
-    return run(() => landOnTopicWait(target.message, landing));
+    return run(() => landOnTopicWait(target.message, landing, { preview: target.land === 'preview' }));
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
@@ -14610,7 +14629,7 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView, openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
       status, nameOf: displayActor, openDestination, current: () => current() && permitted && !shell.peopleFenced,
       pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id) ?? { actor_id: id }),
@@ -16407,6 +16426,14 @@ function paintPhoneForYou() {
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
   forYouWindow?.paintChipArrival(tally, count);
+}
+
+function openComingUp(opener, keyboard) {
+  return run(async () => {
+    // The outcome's phone layout has no automatic For you window.
+    const panel = await openForYouWindow({ rail: true });
+    if (opener.isConnected && !retired) panel?.openComingUp(opener, keyboard);
+  });
 }
 
 async function openRailForYou(opener) {
