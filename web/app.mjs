@@ -246,6 +246,16 @@ const thisRun = shell.begin({ open: (target, title, options) => openDestination(
     });
     return true;
   },
+  sessionRefused: () => {
+    if (bootstrap?.person) return run(() => pausePeopleSession('other-person'));
+    api.signedOut = true;
+    document.body.dataset.peopleChecking = 'true';
+    document.title = 'Theseus';
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    shell.pausePeopleMoves();
+    live?.stop();
+    location.reload();
+  },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.outline?.topicRename?.hasWriting || panes.things?.links?.hasUnprotectedWriting);
@@ -11546,9 +11556,12 @@ async function initialize() {
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
     document.querySelector('script[type="module"][src]')?.src : null, appStarted);
   const cachedRun = shell.cachedRun, arrivalRoute = shell.begun;
+  const supersededOpening = () => shell.skipSupersededTopic(thisRun, arrivalRoute);
+  if (supersededOpening()) return;
   const preparedOpening = shell.claimOpening(thisRun, arrivalRoute, token);
   try {
     const preparedBootstrap = await preparedOpening?.bootstrap;
+    if (supersededOpening()) return;
     bootstrap = preparedBootstrap ?? await api.bootstrap();
     if (preparedBootstrap) api.adoptReadFormats(preparedBootstrap);
   }
@@ -11920,9 +11933,16 @@ async function initialize() {
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
   const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
-  const opening = preparedSnapshot === undefined ? await readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals) : preparedSnapshot;
+  if (supersededOpening()) return;
+  let opening;
+  try {
+    opening = preparedSnapshot === undefined ? await readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals) : preparedSnapshot;
+  } catch (error) {
+    if (supersededOpening()) return;
+    throw error;
+  }
   if (!opening && openingBackground) { openingBackground.release(); openingBackground = null; }
-  if (retired) return;
+  if (retired || supersededOpening()) return;
   const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
   let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
@@ -12451,6 +12471,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
+    sendPaused: near => shell.pausesSend(near),
     paintReceipt: (body, source) => paintDataSubjectLinks(body, source, { inReader: true }),
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
@@ -14401,6 +14422,7 @@ function addressPrivateWriting(editor) {
 }
 function topicWritingCallbacks() {
   return {
+    sendPaused: near => shell.pausesSend(near),
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
