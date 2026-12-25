@@ -1197,3 +1197,25 @@ test('1510 only the held touch is cancelled when a sheet covers the finger on re
   assert.equal(press('touchend'), false);
   assert.equal(opens, 2);
 });
+
+test('1716 a changed selection, removed row or switched page cannot reverse an old rail choice', async () => {
+  for (const stale of ['disabled', 'opposite', 'detached', 'departed', 'current']) {
+    const f = railFixture(), workspace = { id: 'w', title: 'Garden' };
+    f.row.dataset.workspaceId = workspace.id;
+    f.row.dataset.href = '?workspace=w';
+    f.handles.view = async () => ({ instance_id: 'instance', workspace });
+    let shown = true, disabled = false, calls = 0;
+    f.outline.outcomeVisibility = () => ({ key: shown ? 'hide-rail' : 'show-rail', label: 'Hide from rail',
+      glyph: 'layout', disabled, act: () => calls++ });
+    await f.menus.open(f.row);
+    const { items } = f.shown[0];
+    assert.deepEqual(items.slice(0, 4).map(x => x.key), ['open-link-tab', 'hide-rail', 'new-topic', 'new-folder']);
+    assert.ok(items[2].separator);
+    if (stale === 'disabled') disabled = true;
+    if (stale === 'opposite') shown = false;
+    if (stale === 'detached') f.row.remove();
+    if (stale === 'departed') f.outline.handles = null;
+    items[1].act();
+    assert.equal(calls, Number(stale === 'current'), stale);
+  }
+});

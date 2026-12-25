@@ -144,6 +144,8 @@ async function run(width, look, touch = false) {
         log.hold = 'dispatched pointer events';
       }
       await frames(page);
+      assert.deepEqual(await selected(), ['park-2']);
+      await page.getByRole('menuitem', { name: 'Show in rail' }).tap();
       assert.deepEqual((await selected()).sort(), ['park-2', 'park-3']);
       assert.deepEqual(await order(), log.start);
       assert.equal(await tip.isVisible(), false);

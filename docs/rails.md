@@ -64,8 +64,8 @@ need you in that outcome and disappears at zero. On a phone it has a 44 px
 target and stays beside the shortened name.
 
 With **One outcome at a time** on in Prefs, a reader with multiple outcomes
-can press initials to show just that tree. ⌘-click or a long touch toggles
-one tree. ⇧-click adds the range from the last press. At least one stays
+can press initials to show just that tree. ⌘-click toggles one tree. A long touch opens
+its menu. ⇧-click adds the range from the last press. At least one stays
 open. ↑ and ↓ move focus between initials. Return shows just that tree,
 and ⌘-Return or Space toggles it. Each open outcome has an ink ring.
 A closed outcome with new activity has a pip at the strip edge. A gold
@@ -116,7 +116,11 @@ focus. On a phone both controls show on an open outcome. Right from an open
 outcome name reaches the balloon, then the pencil, then New folder.
 New folder opens the new folder's name for editing. A folder's pencil
 opens a title line under the row and files the new topic inside that folder.
-In the outcome row menu, New topic and New folder follow Open in new tab.
+Right-click or press and hold an outcome name, its initials or its entry
+on Outcomes home. Open in new tab comes first. With initials on, Show in
+rail and Hide from rail change the same selection as ⌘-click. The last
+visible outcome cannot be hidden. With initials off, Expand and Collapse
+change the tree disclosure. New topic and New folder follow these choices.
 The folder menu starts with New topic inside and New folder inside.
 
 With focus on a left rail topic, folder or selection, press ⌘⌫ on Mac or
