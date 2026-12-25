@@ -564,6 +564,15 @@ with an unexpired lease. Missing legacy pins use the full-stop path once;
 unverifiable pins or ownership refuse. Genuine Stop still interrupts the
 hosted turn. See [Codex hosting](codex-hosting.md).
 
+When keeping the runner, deploy retries a status read only if the pinned
+probe reports retryable `DATABASE_BUSY` and exits 75. Each check has a
+five-second retry budget. The checks on either side of the fast-forward share
+one deadline, including the time spent advancing the checkout. Each still
+makes its required first read and verifies the owner, even after that
+deadline. Deploy rechecks the pinned source, route inputs and runner profile
+before retrying. A failed probe reports a fixed diagnostic code and exit
+status. Raw subprocess errors and profile contents stay out of the refusal.
+
 ### A merged train: `--train FILE`
 
 The deploy checks the full diff from the actual live predecessor, including any earlier merge that has yet to deploy.

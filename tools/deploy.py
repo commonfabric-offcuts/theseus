@@ -377,29 +377,115 @@ def recorded(config, kind):
             return json.loads((latest / name).read_text())["pid"]
 
 
-def kept_runner(config, policy, captured=None, pids=None):
-    """Verify the surviving Core owner and exact process, without taking its guard."""
+# The pinned package must select its SQLite runtime before sqlite3 is imported.
+# Only these fixed diagnostics can cross the subprocess boundary.
+RUNNER_PROBE_SECONDS = 5.0
+_RUNNER_PROBE_CODES = ('DATABASE_BUSY', 'BINDING_MISMATCH', 'INVALID_BINDING', 'AUTHORITY_BUSY',
+                       'AUTHORITY_CHANGED', 'INSTANCE_MISMATCH', 'SCHEMA_MISMATCH', 'PROFILE_INVALID',
+                       'STORE_OPEN_UNCONFIRMED', 'STORE_ERROR', 'SQLITE_ERROR', 'PROBE_ERROR')
+_RUNNER_PROBE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from aim_next import runner_faults
+from aim_next.contract import Refusal, StoreError
+from aim_next.profile import ProfileError, load_profile
+import sqlite3
+
+def refuse(code, retryable=False):
+    print(json.dumps({'code': code, 'retryable': retryable}))
+    sys.exit(75 if retryable else 1)
+
+try:
+    state = load_profile(sys.argv[2]).store().runner_status()
+except (ProfileError, StoreError, Refusal) as error:
+    code = getattr(error, 'code', None)
+    if code not in %r:
+        code = 'PROFILE_INVALID' if isinstance(error, ProfileError) else 'STORE_ERROR'
+    refuse(code, code == 'DATABASE_BUSY' and getattr(error, 'retryable', False) is True)
+except sqlite3.Error as error:
+    if runner_faults.busy(error):
+        refuse('DATABASE_BUSY', True)
+    refuse('SQLITE_ERROR')
+except Exception:
+    refuse('PROBE_ERROR')
+print(json.dumps(state))
+""" % (_RUNNER_PROBE_CODES,)
+
+
+def _check_runner_inputs(config, policy):
     try:
         require(runner_runtime.latest(config) == policy['source'], 'runner source record moved')
         require(runner_runtime.inputs(config) == policy['inputs'], 'hosted startup inputs moved during deploy')
     except (runner_runtime.Refused, OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(str(error)) from error
-    root = policy['source']['root']
-    probe = run([config.python, '-I', '-B', '-c', (
-        'import sys,json; sys.path.insert(0, %r)\n'
-        'from aim_next.profile import load_profile\n'
-        'print(json.dumps(load_profile(%r).store().runner_status()))') % (root, str(config.runner_profile))])
-    require(probe.returncode == 0, 'the surviving runner state cannot be read')
+
+
+def _runner_profile_version(path):
     try:
-        state = json.loads(probe.stdout)
+        info = Path(path).lstat()
+    except OSError:
+        return None  # Let the pinned probe classify a missing or unreadable profile.
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
+
+
+def _runner_status(config, policy, deadline):
+    # Every call owes an initial owner check, even after the fast-forward used
+    # the rest of the downtime budget. Only retries draw on the remaining time.
+    if deadline is None:
+        deadline = time.monotonic() + RUNNER_PROBE_SECONDS
+    profile = config.runner_profile
+    version = _runner_profile_version(profile)
+    command = [config.python, '-I', '-B', '-c', _RUNNER_PROBE, policy['source']['root'], str(profile)]
+    busy = None
+    while True:
+        _check_runner_inputs(config, policy)
+        timeout = None
+        if busy:
+            require(version is not None and _runner_profile_version(profile) == version,
+                    'runner profile changed during probe')
+            timeout = deadline - time.monotonic()
+            require(timeout > 0, busy)
+        try:
+            probe = run(command, timeout=timeout, errors='replace')
+        except subprocess.TimeoutExpired:
+            raise Refused((busy or 'runner probe') + ' (timed out)') from None
+        except OSError:
+            raise Refused('the surviving runner state cannot be read: PROBE_ERROR (launch failed)') from None
+        if probe.returncode == 0:
+            require(_runner_profile_version(profile) == version, 'runner profile changed during probe')
+            return probe.stdout
+        try:
+            error = json.loads(probe.stdout)
+        except (ValueError, RecursionError):
+            error = None
+        code = error.get('code') if isinstance(error, dict) else None
+        if code not in _RUNNER_PROBE_CODES:
+            code = 'PROBE_ERROR'
+        reason = f'the surviving runner state cannot be read: {code} (exit {probe.returncode})'
+        # Exact framing rejects mixed, duplicate or ambiguous diagnostics.
+        if (probe.returncode != 75 or probe.stderr or
+                probe.stdout != json.dumps({'code': 'DATABASE_BUSY', 'retryable': True}) + '\n'):
+            raise Refused(reason)
+        busy = reason
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, busy)
+        time.sleep(min(.1, remaining))
+        require(time.monotonic() < deadline, busy)
+
+
+def kept_runner(config, policy, captured=None, pids=None, *, deadline=None):
+    """Verify the surviving Core owner and exact process, without taking its guard."""
+    output = _runner_status(config, policy, deadline)
+    try:
+        state = json.loads(output)
         holder = state['holder']
         pid = holder['runner_pid']
         watched = captured['processes'] if captured is not None else dict.fromkeys(pids or [pid])
         identities = {process: identity(process) for process in watched}
         current = {'version': state['version'], 'pid': pid, 'started_ms': holder['runner_started_ms'],
                    'identity': identity(pid), 'processes': identities}
-    except (ValueError, KeyError, TypeError) as error:
-        raise Refused('the surviving runner owner cannot be confirmed') from error
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise Refused('the surviving runner owner cannot be confirmed: PROBE_ERROR (exit 0)') from None
     require(state.get('state') == 'running' and state.get('lease_expired') is False and current['identity'] and
             all(identities.values()) and
             (pids is None or pid in pids), 'the surviving runner has lost its lease or process')
@@ -1432,7 +1518,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                                                       snapshot_to_stop_seconds=None))
         require(probe.returncode == 0, "the backup failed")
     if keep_host:
-        kept_runner(config, host_policy, held_owner, runner_pids)
+        runner_deadline = time.monotonic() + RUNNER_PROBE_SECONDS
+        kept_runner(config, host_policy, held_owner, runner_pids, deadline=runner_deadline)
 
     # 4. Fast-forward the live checkout.
     merge = run(["git", "-C", str(config.live), "merge", "--ff-only", sha])
@@ -1444,7 +1531,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     db = str(config.instance / "data.sqlite3")
     binding = json.loads(config.server_profile.read_text())["instance_id"]
     if keep_host:
-        kept_runner(config, host_policy, held_owner, runner_pids)
+        kept_runner(config, host_policy, held_owner, runner_pids, deadline=runner_deadline)
         record(evidence, '06-migrate', {'skipped': True, 'schema': host_policy['source']['schema'], 'why': 'compatible hosted source'})
     else:
         mig = run([config.python, "-I", "-B", str(config.live / "bin/aim-next-admin"), "migrate", "--db", db,
