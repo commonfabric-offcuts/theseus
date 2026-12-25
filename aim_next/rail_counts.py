@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from . import message_edit, snoozes
 from .unfollow import Routes
+from .workspace_waits import WorkspaceWaits
 
 
 class RailCounts:
@@ -13,6 +14,7 @@ class RailCounts:
         assert (topics is None) != (workspaces is None)
         self.by_workspace = {}
         self.uncovered = {}
+        self.batches = {}
         # Waking a timer and showing it in a clock use the same instant.
         current = message_edit.reading.get()
         self.timers = snoozes.read(db, actor, now=current.now if current else None)
@@ -24,7 +26,8 @@ class RailCounts:
             routes = Routes(db, actor)
             for workspace in workspaces:
                 self.uncovered[workspace] = {}
-                waits = store._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes,
+                batch = self.batches[workspace] = WorkspaceWaits(db, actor, workspace, self.timers.active)
+                waits = store._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, batch=batch,
                                                   uncovered=self.uncovered[workspace], counted_asks=asks, snoozed=self.timers.active)
                 self.waits.update(waits)
                 self.by_workspace[workspace] = set(waits)

@@ -16,18 +16,24 @@ await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs', 'pending-sends.mjs', 'direct-messages.mjs']);
 const cases = ['inline', 'sheet', 'hosted', 'center', 'card', 'reader', 'dm', 'dm-recovery', 'unconfirmed', 'archived', 'other', 'refused'];
+// Keep both sides of the one-hour break even when running just the dm case.
+const trials = (only.length ? only : cases).flatMap(mode => mode === 'dm' ? ['dm', 'dm-recent'] : [mode]);
 const results = [];
 try {
-  for (const mode of only.length ? only : cases) {
+  for (const label of trials) {
+    const mode = label === 'dm-recent' ? 'dm' : label;
+    const gapMinutes = mode === 'dm' ? (label === 'dm' ? 60 : 59) : undefined;
     const recovery = mode === 'dm-recovery';
     const direct = mode === 'dm' || recovery;
     const person = direct || mode === 'other';
     const child = spawn('/usr/bin/python3', ['-IB', ...(person ? ['tests/fixtures/person_pages.py', ...(direct ? ['--bubbles'] : [])]
-      : ['tests/fixtures/ui_http.py', '--freshness', '--live'])]);
+      : ['tests/fixtures/ui_http.py', '--freshness', '--live'])],
+      gapMinutes ? { env: { ...process.env, TZ: 'UTC' } } : {});
     const fixture = fixtureControl(child);
-    const page = await browser.newPage({ viewport: { width: 1360, height: 880 }, reducedMotion: 'reduce' });
+    const page = await browser.newPage({ viewport: { width: 1360, height: 880 }, reducedMotion: 'reduce',
+      timezoneId: gapMinutes ? 'UTC' : undefined });
     page.setDefaultTimeout(6000);
-    const log = { mode, errors: [], commands: [], destinations: [] };
+    const log = { mode: label, gapMinutes, errors: [], commands: [], destinations: [] };
     results.push(log);
     page.on('pageerror', e => log.errors.push(e.message));
     const guarded = ['unconfirmed', 'archived', 'other'].includes(mode);
@@ -90,9 +96,19 @@ try {
         }
         await route.continue();
       });
+      if (gapMinutes) {
+        log.sendMs = await fixture.control({ method: 'bubble_send_clock', gap_minutes: gapMinutes });
+        // Keep native timers, animation frames and ResizeObserver for the first-paint check.
+        await page.addInitScript(ms => {
+          window.Date = class extends Date {
+            constructor(...args) { super(...(args.length ? args : [ms])); }
+            static now() { return ms; }
+          };
+        }, log.sendMs);
+      }
       await page.goto(facts.origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
-      if (mode === (only[0] ?? cases[0])) await verifyPencilBuild(page, build);
+      if (results.length === 1) await verifyPencilBuild(page, build);
       let field = page.locator('#inline-writing-body');
       const sheet = page.locator('#new-message-sheet[open]');
       const card = page.locator('#messages .message-card[data-id="' + id + '"]');
@@ -160,7 +176,7 @@ try {
       await page.waitForFunction(() => window.firstFrame);
       log.frame = await page.evaluate(() => window.firstFrame);
       assert(!log.frame.missed, 'DM layout was not sampled before the first paint');
-      await page.screenshot({ path: join(output, mode + '-held.png') });
+      await page.screenshot({ path: join(output, label + '-held.png') });
       if (mode === 'reader') {
         if (log.frame.reader) assert.equal(log.frame.readerOpacity, '0');
         await page.locator('#reader[open]').waitFor({ state: 'hidden', timeout: 1500 });
@@ -217,10 +233,11 @@ try {
         if (mode === 'dm') {
           assert(log.frame.bottom <= log.frame.dock);
           assert(!log.frame.header && !log.frame.statusShown);
-          assert.match(log.frame.time, /^Today /);
+          if (gapMinutes === 60) assert.match(log.frame.time, /^Today /);
+          else assert.equal(log.frame.time, null, 'no time break below an hour');
           const status = page.locator('[data-pending-send] + .dm-status.dm-mine');
           await status.filter({ hasText: 'Sending…' }).waitFor();
-          await page.screenshot({ path: join(output, 'dm-waiting.png') });
+          await page.screenshot({ path: join(output, label + '-waiting.png') });
         }
         // Native auto-repeat may target the feed once the sheet closes.
         await page.keyboard.down('Enter');
@@ -234,7 +251,7 @@ try {
         const local = page.locator('[data-send-state=confirmed] + .dm-pending');
         await local.waitFor({ state: 'attached' });
         assert.equal(await local.isVisible(), false);
-        await page.screenshot({ path: join(output, 'dm-receipt.png') });
+        await page.screenshot({ path: join(output, label + '-receipt.png') });
       }
       releaseReads();
       releaseWrites();
@@ -253,11 +270,12 @@ try {
         if (mode === 'dm') {
           const bubble = page.locator('.dm-bubble:not([data-pending-send])').filter({ hasText: words });
           const { width, height } = await bubble.boundingBox();
-          log.confirmed = { width, height, time: await bubble.evaluate(el => el.previousElementSibling.innerText) };
-          assert.equal(log.confirmed.time.split(' ')[0], log.frame.time.split(' ')[0]);
+          log.confirmed = { width, height, time: await bubble.evaluate(el =>
+            el.previousElementSibling?.matches('.dm-time') ? el.previousElementSibling.innerText : null) };
+          assert.equal(log.confirmed.time, log.frame.time, 'the receipt preserves the first-frame time break');
           assert(Math.abs(log.frame.height - height) < 1 && Math.abs(log.frame.width - width) < 1);
           assert.equal(await page.locator('.dm-pending').count(), 0);
-          await page.screenshot({ path: join(output, 'dm-confirmed.png') });
+          await page.screenshot({ path: join(output, label + '-confirmed.png') });
         }
         if (['inline', 'sheet', 'dm'].includes(mode)) {
           if (mode === 'sheet') await page.locator('#new-message').click();
@@ -272,7 +290,7 @@ try {
       }
     } catch (error) {
       log.failure = error.message;
-      await page.screenshot({ path: join(output, mode + '-failure.png') });
+      await page.screenshot({ path: join(output, label + '-failure.png') });
     } finally {
       releaseReads(); releaseWrites();
       await page.close();

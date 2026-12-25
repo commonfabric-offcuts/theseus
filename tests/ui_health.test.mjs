@@ -15,6 +15,35 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health highlights overdue external delivery and clears it after acknowledgement', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const overdue = agent('outside', { route: null, waiting: 2, waiting_since_ms: NOW - 16 * MIN,
+    external_delivery_overdue: true });
+  let report = answer({ agents: [overdue] });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  assert.deepEqual(healthProblems(report, { now: NOW }), [
+    "outside hasn't picked up its messages since 8:44 AM, so its watcher may have stopped.",
+  ]);
+  assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, true);
+  assert.match(host.text, /watcher may have stopped/);
+  assert.match(host.querySelector('[data-key="agent:outside"]').text, /not picking up messages/);
+
+  report = answer({ agents: [agent('outside', { route: null })] });
+  await page.load();
+  assert.doesNotMatch(host.text, /watcher may have stopped|not picking up messages/);
+  assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'agent:outside').bad, false);
+});
+
+test('Health ignores an overdue flag without a valid waiting timestamp', () => {
+  const report = answer({ agents: [agent('outside', { route: null, waiting: 2, external_delivery_overdue: true })] });
+  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+  const row = healthLines(report, { now: NOW }).find(item => item.key === 'agent:outside');
+  assert.equal(row.bad, false);
+  assert.doesNotMatch(row.summary, /not picking up messages/);
+});
+
 test('Health opens the refusal counts in the affected agent’s row', async () => {
   const doc = miniDocument();
   const host = doc.createElement('div');

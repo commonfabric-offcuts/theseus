@@ -211,6 +211,7 @@ import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReply
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
+import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession } from './person-account.mjs';
@@ -1518,10 +1519,48 @@ function takeNeighbors(presentation, core) {
   if (reader?.editing) { reader.stepsBefore = [!presentation.neighbors.previous, !presentation.neighbors.next]; return; }
   $('previous-message').disabled = !presentation.neighbors.previous; $('next-message').disabled = !presentation.neighbors.next;
 }
+// The position includes stars beyond the loaded reply window. Read only
+// missing cards for displayed dossiers. A sparse read repaints the list, so
+// keep an attempt per ID until the next opening to avoid eviction loops.
+const starReads = new WeakMap();
+function loadDossierStars(center) {
+  const paging = views?.dossierPaging;
+  if (!paging || readingStopped || !openDossierPage(paging, listAccessEpoch)) return;
+  const state = stackState($('messages'));
+  if (state.only) return;
+  for (const [root, { ids }] of state.starredMembers ?? []) {
+    if (center && center.dataset.dossier !== root) continue;
+    const missing = ids.filter(id => !views.messages.has(id));
+    if (!missing.length) continue;
+    const section = dossierSection(root);
+    if (!section) continue;
+    let visit = starReads.get(section);
+    if (visit?.root !== root || visit.fold !== section.dataset.fold && !visit.pending) {
+      visit = { root, fold: section.dataset.fold, attempted: new Set() };
+      starReads.set(section, visit);
+    }
+    if (visit.pending) continue;
+    // A named read includes the root if the ordinary page has lost it.
+    const batch = missing.filter(id => !visit.attempted.has(id)).slice(0, views.messages.has(root) ? 100 : 99);
+    if (!batch.length) continue;
+    const current = () => !state.only && dossierSection(root) === section &&
+      batch.every(id => state.starredMembers.get(root)?.ids.includes(id));
+    visit.pending = true;
+    for (const id of batch) visit.attempted.add(id);
+    void loadDossierMembers(root, null, batch, current, { background: true, stars: true })
+      .then(applied => {
+        visit.pending = false;
+        if (!applied) starReads.delete(section);
+        // Continue only while advancing through this visit's bounded batches.
+        if (paging === views?.dossierPaging && section.isConnected && (applied || !current())) loadDossierStars(section);
+      }, () => starReads.delete(section));
+  }
+}
 // Everything placed by what the page shows is placed again each time the
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn(center = null) {
+  loadDossierStars(center);
   if (center) {
     paintDossierEnds(center);
     return;
@@ -1564,10 +1603,11 @@ function paintDossierEnds(center = null) {
   if (!feed.hidden) for (const section of center ? [center] : state.sections.values()) {
     if (section.hidden || preparedDossierOf(section) || !section.isConnected) continue;
     const replies = wholeFoldedReplies(section);
-    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest, ...(replies ?? [])]) {
+    const stars = state.starredMembers?.get(section.dataset.dossier)?.ids;
+    for (const id of [section.dataset.fullFirst, section.dataset.fullLatest, ...(replies ?? []), ...(stars ?? [])]) {
       if (!id || messageWindows?.isMoved(id) || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
       const item = messages.get(id), entry = messageEntries.get(id);
-      if (entry && item && (!item.acts?.folded || replies?.has(id))) full.set(cardIn(entry), item);
+      if (entry && item && (!item.acts?.folded || item.acts?.starred || replies?.has(id))) full.set(cardIn(entry), item);
     }
   }
   cardScroll.dossierEnds(full);
@@ -3910,12 +3950,11 @@ const messageCards = {
       // A byline acts separately from the message body.
       // Decide a source drag from its pointer travel, before the browser has
       // created any selection. A return to the starting point is still a drag.
+      const inSource = target => target?.closest?.('.message-preview')?.parentElement === card ||
+        target?.closest?.('[data-designed-words]')?.closest?.('.message-card') === card;
       let sourcePress = null;
       card.addEventListener('pointerdown', event => {
-        const words = event.target.closest?.('.message-preview');
-        const designedWords = event.target.closest?.('[data-designed-words]');
-        const inSource = words?.parentElement === card || designedWords?.closest?.('.message-card') === card;
-        sourcePress = event.button === 0 && inSource ?
+        sourcePress = event.button === 0 && inSource(event.target) ?
           { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
       });
       const sourceTravel = event => {
@@ -3943,6 +3982,9 @@ const messageCards = {
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        // The excerpt cue explicitly opens the full source. Direct messages own their button.
+        if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
+          return run(() => openMessageReader(item.id, card));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
           const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
@@ -3954,6 +3996,8 @@ const messageCards = {
           }
           return;
         }
+        // Space activates the card itself. Pointer shortcuts belong only to its words.
+        if (event?.detail > 0 && (!inSource(event.target) || editClickControl(event.target))) return;
         const opened = open(event, timing);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
@@ -5102,6 +5146,7 @@ function registerOneDossierWorkflow(view) {
   const wheelOptions = {
     authority: () => owner.runtime.current, command: (envelope, options) => api.command(envelope, options), status,
     bootstrap, topicId, viewer: bootstrap.actor, read: readRecordCover, nameOf: displayActor,
+    openDestination, openComingUp,
     open: id => view.enabled ? open(id) : run(() => jumpOpenDossier(id, target)),
     reply: (row, opener) => run(() => replyToChoice(row, opener)),
     paintAttachments: (strip, files, source, current) => paintSentAttachmentTiles(strip, files,
@@ -5835,7 +5880,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
+  waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
     personPage.show('messages');
@@ -5849,7 +5894,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
   const openExact = (withdrawn = false) => {
-    if (windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
+    if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
   };
@@ -5878,7 +5923,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   // An authored withdrawal has no card in this reader's feed. Echo
   // activation still opens the exact original instead of selecting a reply.
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
-  const inWindow = landOn(id, { waiting, question, windowOnly: true });
+  const inWindow = !foldCover && landOn(id, { waiting, question, windowOnly: true });
   if (inWindow) {
     if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
     if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
@@ -5890,17 +5935,20 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (windowOnly) return false;
   if (stackFeed?.noticePage) leaveDockNotices();
   if (singleDossier?.enabled) {
-    const root = feedMessages().get(id)?.stack_position?.root_id;
+    const position = feedMessages().get(id)?.stack_position;
+    const root = position?.root_id;
+    // Inspect a snoozed Ask outside the open rail without waking its dossier.
+    const snoozed = question && Boolean(position?.aside_until_ms);
     // An address such as "latest" can own the initial landing instead of
     // the saved place. Its resident message may also be from a prefetch.
-    if (!singleDossier.root && !starRoot && !cardOnly) {
+    if (!singleDossier.root && !starRoot && !cardOnly && !snoozed) {
       await startSingleDossier({ serial, explicit: root, current: mine });
       if (!mine()) return false;
       if (!root || singleDossier.root !== root) return !dossier && exact && Boolean(await openExact());
     } else {
       const prepared = root && prepareSingleDossier(root, mine);
       if (!(prepared === true || await prepared) || !mine()) return false;
-      if (!await ensureSingleDossier(root, mine, prepared === true))
+      if (!await ensureSingleDossier(root, mine, prepared === true, snoozed))
         return !dossier && Boolean(await openExact());
     }
     if (!mine()) return false;
@@ -5911,7 +5959,19 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (question || covered) {
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    let target = covered || dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    if (foldCover) stackFeed.foldForCover(id);
+    const section = covered ? null : dossierSection(root);
+    let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let atHeader = false;
+    if (foldCover && !target?.getClientRects().length) {
+      // An unframed Ask can already be visible in the folded view. Never
+      // expand the Record or substitute another reply for a missing Ask.
+      const entry = stackFeed.landingEntry(id);
+      // A folded opening can keep a zero-height box after it is answered.
+      atHeader = entry?.dataset.id !== id || entry.getBoundingClientRect().height <= 0;
+      target = atHeader ? dossierHandle(section) : entry;
+      if (!target?.getClientRects().length) return false;
+    }
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
@@ -5921,7 +5981,11 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     feedAddresses.set(target, { serial, windowRequest });
-    revealLanding(target);
+    if (atHeader) {
+      // A short header at the bottom leaves the previous dossier in view.
+      if (roomy) { roomy(); roomy = null; }
+      landDossierAnchor($('messages'), target, feedViewportTop() + 16, false);
+    } else revealLanding(target);
     rememberListAnchor(true);
     lightWaitingCard(target);
     return true;
@@ -5940,7 +6004,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   return true;
 }
 // An explicit wait jump can need the current bounded summary.
-async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false } = {}) {
+async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false, preview = false } = {}) {
   const id = topic.id, access = listAccessEpoch;
   const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     serial === landingSerial && topic?.id === id && listAccessEpoch === access;
@@ -5952,7 +6016,11 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
     const isChecking = id => topic.asks?.some(ask => ask.message_id === id && ask.checking);
     const checking = message && isChecking(message);
-    const coverWait = message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
+    // A snoozed preview is absent from the active waits. Resolve only its
+    // named source and never substitute a different wait from the badge.
+    const coverWait = preview ? { first: await dossierRootForMessage(message), first_message_id: message } :
+      message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
+    if (!current()) return false;
     let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
     // The topic can reread before the waiting projection. Resolve that badge
     // against the current waits when its cached source has moved into Checking.
@@ -5997,7 +6065,21 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
       if (root && !views.dossierPaging && !views.messages.has(root)) {
         await loadAnchoredMessagePage(root, { dossier: true, current, windowReadStart: views.windowKnowledge });
       }
-      if (current() && await landAtDossierHeader(root, null, null, { current, reveal: true, landWindow })) {
+      if (!current()) return false;
+      // Check the actual preview before switching away from the Wheelhouse.
+      // The source message can outlive its acceptance or replacement.
+      if (preview && singleDossier?.enabled) {
+        if (!await prepareSingleDossier(root, current) || !current()) return false;
+        const cover = coverOf(feedMessages().get(root));
+        if (!pendingPayload(cover?.payload) || cover.payload.message_id !== source || cover.owner !== bootstrap.actor) {
+          stayedWhy(Error('This preview is no longer waiting for you.'));
+          return false;
+        }
+      }
+      const landed = preview && singleDossier?.enabled
+        ? await openSingleDossier(root, { serial, still: current, focus: false, restore: false, allowKept: true })
+        : await landAtDossierHeader(root, null, null, { current, reveal: true, snoozed: preview, landWindow });
+      if (landed) {
         if (!current()) return false;
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
         const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
@@ -9481,7 +9563,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null, keepEarlier = false, stars = false } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const returning = keepPage && !background && singleDossier?.returning?.place?.root === root;
@@ -9515,7 +9597,8 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         batch && (page.next_cursor !== null || page.items.length !== batch.length ||
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
-          (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
+          (!background || !wanted || stars) && item.stack_position?.root_id !== root ||
+          stars && wantedIds.includes(item.id) && (item.withheld || item.acts?.starred !== true)))) return false;
     // A restored dossier stops at the saved older boundary even if the server page extends past it.
     const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
@@ -11462,6 +11545,7 @@ function reached() {
 // replies go out, and stopped updates resume once.
 let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
 let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
+let pendingDialogs;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
@@ -11473,6 +11557,8 @@ async function pausePeopleSession(reason) {
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
   closeSettingsPeople();
+  pendingDialogs?.clear();
+  pendingKnowledgeActions?.clear();
   deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
@@ -11625,6 +11711,8 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  if (retired || api !== client) return;
+  pendingDialogs = bindPendingChanges(bootstrap);
   // Each authenticated reader owns the names, misses and in-flight reads.
   const instance = bootstrap.instance_id;
   resolveIdsWith(async (ids, signal) => {
@@ -11646,6 +11734,7 @@ async function initialize() {
       if (answer.outline_session !== bootstrap.outline_session) {
         shell.outline?.clearSnapshot?.();
         bootstrap.outline_session = answer.outline_session;
+        if (!retired && api === client && !api.signedOut) pendingDialogs = bindPendingChanges(bootstrap);
       }
     } });
   if (bootstrap.person) {
@@ -11935,7 +12024,7 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
-  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question');
+  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question' || anchoredLand === 'cover');
   const addressGesture = addressedDossier ? readingGesture : null;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
@@ -11947,7 +12036,7 @@ async function initialize() {
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
-  const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting');
+  const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting' || anchoredLand === 'preview');
   let anchoredSource;
   if (anchored && !atWaiting) {
     try {
@@ -13591,10 +13680,10 @@ async function initialize() {
           try {
             await firstReading;
             if (!current()) return;
-            const question = anchoredLand === 'question';
-            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
+            const question = anchoredLand === 'question' || anchoredLand === 'cover';
+            const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, source: anchoredSource });
+                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14301,18 +14390,19 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     }
   }
   if (target.kind === 'topic' && target.id === topic?.id && views &&
-      (target.at === 'waiting' || target.land === 'waiting')) {
+      (target.at === 'waiting' || target.land === 'waiting' || target.land === 'preview')) {
     if (closeTopicKnowledge() === false) return false;
-    return run(() => landOnTopicWait(target.message, landing));
+    return run(() => landOnTopicWait(target.message, landing, { preview: target.land === 'preview' }));
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
-      if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
+      const question = target.land === 'question' || target.land === 'cover';
+      if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {
@@ -14687,7 +14777,7 @@ async function initializeOutcomePage(route) {
     let refreshSerial=0,permitted=false;
     let targetReady = false;
     outcomeWheelhouse = new TopicWheelhouse({
-      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView,
+      bootstrap, workspaceId: route.id, viewer: bootstrap.actor, read: pipelineView, openComingUp,
       authority: () => bootstrap.authority, command: (request, options) => api.command(request, options),
       status, nameOf: displayActor, openDestination, current: () => current() && permitted && !shell.peopleFenced,
       pill: id => participantPill(outcomeMembers?.find(person => person.actor_id === id) ?? { actor_id: id }),
@@ -14953,7 +15043,7 @@ function showSettingsPeople(person) {
   const host = $('settings-directory'), add = $('settings-add-person');
   host.hidden = add.hidden = false;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView, pending: pendingDialogs.people,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => peopleAdminPage === page && $('settings-dialog').open && !retired && !api.signedOut,
@@ -15269,6 +15359,7 @@ function closeTopicKnowledge(force = false) {
 function knowledgeControls(current) {
   return {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    editorActions: pendingDialogs.facts,
     wikiWriting: {
       api, bootstrap,
       notebookSheet: wikiNotebookSheet, wikiPagePinItems,
@@ -16484,6 +16575,14 @@ function paintPhoneForYou() {
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
   forYouWindow?.paintChipArrival(tally, count);
+}
+
+function openComingUp(opener, keyboard) {
+  return run(async () => {
+    // The outcome's phone layout has no automatic For you window.
+    const panel = await openForYouWindow({ rail: true });
+    if (opener.isConnected && !retired) panel?.openComingUp(opener, keyboard);
+  });
 }
 
 async function openRailForYou(opener) {

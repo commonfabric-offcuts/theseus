@@ -289,8 +289,12 @@ export class ForYouWindow {
     this.stopSourceChanges = watchSourceChanges?.(
       id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
-      if (event.kind === 'refused') this.fence();
-      else if (refreshesContent(event) || ((this.answerCount || this.hasActionNotices) && refreshesReading(event))) this.refresh();
+      if (event.kind === 'refused') return this.fence();
+      // A read on another device can settle a linked Tell, including
+      // one outside the current scope or in a page still loading.
+      const maySettle = this.count || this.elsewhere || this.readingList || this.answerCount || this.hasActionNotices;
+      if ((refreshesContent(event) && (event.forYouChanged !== false || this.readFailed || !this.loaded)) ||
+          (maySettle && refreshesReading(event))) this.refresh();
     });
   }
 
@@ -535,6 +539,7 @@ export class ForYouWindow {
   // starts with both widened, even on a page without a current topic.
   openRail(opener, resume) {
     if (!this.phone.matches || this.fenced || this.sheet?.open) return false;
+    this.comingFocus = null;
     this.resumeRail = resume;
     if (!this.available()) { this.resumeRail = null; return false; }
     this.finishScope();
@@ -547,6 +552,29 @@ export class ForYouWindow {
     this.resetPages();
     opener.setAttribute('aria-expanded', 'true');
     return this.openSheet(null, true);
+  }
+
+  openComingUp(opener, keyboard) {
+    if (!this.openOutcome(opener)) return;
+    // openOutcome also opens a topic's everywhere view. For a cold window,
+    // wait for that view's first paint without stealing a later user focus.
+    const request = { opener, keyboard, active: this.doc.activeElement };
+    this.comingFocus = null;
+    if (!this.focusComingUp(request)) {
+      this.comingFocus = request;
+      this.refresh(0);
+    }
+  }
+
+  focusComingUp(request) {
+    if (!request || this.fenced || request.active !== this.doc.activeElement ||
+        request.opener !== (this.scope?.opener ?? this.outcomeOpener)) return true;
+    const toggle = this.snoozedSection?.querySelector('h3.for-you-group button');
+    if (!toggle || !this.hasSnoozed) return false;
+    if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+    toggle.focus({ preventScroll: true, focusVisible: request.keyboard });
+    toggle.scrollIntoView({ block: 'start', behavior: 'instant' });
+    return true;
   }
 
   openOutcome(opener) {
@@ -582,6 +610,7 @@ export class ForYouWindow {
     const opener = this.outcomeOpener;
     if (!opener) return false;
     this.outcomeOpener = null;
+    this.comingFocus = null;
     opener.setAttribute('aria-expanded', 'false');
     if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
     opener.focus({ preventScroll: true });
@@ -624,6 +653,7 @@ export class ForYouWindow {
     if (!this.scope) return false;
     const { opener } = this.scope;
     this.scope = null;
+    this.comingFocus = null;
     if (this.answerCount || this.topic?.answers) this.refresh(0);
     opener.setAttribute('aria-expanded', 'false');
     if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
@@ -633,6 +663,7 @@ export class ForYouWindow {
 
   showScope(everywhere) {
     if (!this.scope || this.scope.everywhere === everywhere) return;
+    this.comingFocus = null;
     this.scope.everywhere = everywhere;
     this.resetEmpty();
     this.paint();
@@ -642,6 +673,7 @@ export class ForYouWindow {
   }
 
   changeOutcomeScope() {
+    this.comingFocus = null;
     if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
     else this.everywhere = !this.everywhere;
     this.closed = null;
@@ -728,6 +760,7 @@ export class ForYouWindow {
       if (!same()) return;
       if (error && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) return this.fence();
       if (!refreshing || (retry && !this.sheet?.open)) return;
+      this.comingFocus = null;
       this.retryRead = retry;
       this.readFailed = true;
       if (this.phone.matches) this.phoneAvailabilityChanged?.();
@@ -1165,6 +1198,20 @@ export class ForYouWindow {
     this.answerSection.hidden = !rows.length;
     this.answerMore.hidden = this.answerCursor == null;
     return rows.length > 0;
+  }
+
+  // A reader page may arrive separately from the first For you paint.
+  // Consume a jump on the next page, including an empty result, and let
+  // that paint restore its reading position before moving focus.
+  get snoozed() { return this.snoozedPage; }
+  set snoozed(page) {
+    this.snoozedPage = page;
+    const request = this.comingFocus;
+    if (request) queueMicrotask(() => {
+      if (this.comingFocus !== request) return;
+      this.comingFocus = null;
+      this.focusComingUp(request);
+    });
   }
 
   get hasSnoozed() {
@@ -1683,6 +1730,7 @@ export class ForYouWindow {
 
   hideSheet() {
     if (!this.sheet?.open) return;
+    this.comingFocus = null;
     this.arrivals?.stop();
     this.resetEmpty();
     this.sheetResize?.reset();
@@ -3075,6 +3123,7 @@ export class ForYouWindow {
   }
 
   hideWindow() {
+    this.comingFocus = null;
     this.resetEmpty();
     this.arrivals?.stop();
     this.cancelTear();
@@ -3111,6 +3160,7 @@ export class ForYouWindow {
   }
 
   dispose() {
+    this.comingFocus = null;
     this.win?.clearTimeout?.(this.upcomingTimer);
     this.arrivals?.dispose();
     this.cancelTear();
