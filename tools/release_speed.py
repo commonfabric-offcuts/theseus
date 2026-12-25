@@ -7,6 +7,7 @@ from functools import partial
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory, mkdtemp
-from time import monotonic
+from time import monotonic, sleep
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,6 +30,9 @@ RUNTIME_TREES = ("aim_next", "web", "tools")
 HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", FIXTURE,
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
 RECIPE_FILES = (*HARNESS_FILES, Path(__file__), Path(release_speed_seed.__file__), Path(speed_checks.__file__))
+DEFAULT_LOAD_CEILING = 15
+DEFAULT_LOAD_WAIT_SECONDS = 20 * 60
+LOAD_POLL_SECONDS = 5
 
 
 class SeedUnavailable(ValueError):
@@ -37,6 +41,33 @@ class SeedUnavailable(ValueError):
 
 def elapsed_ms(started):
     return round((monotonic() - started) * 1000)
+
+
+def host_load():
+    try:
+        loads = list(os.getloadavg())
+    except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
+        return None
+    if len(loads) != 3 or any(type(value) not in (int, float) or not 0 <= value < math.inf for value in loads):
+        return None
+    return loads
+
+
+def wait_for_calm_load(load, ceiling, wait_seconds):
+    started = monotonic()
+    waited = 0
+    status = "unavailable"
+    if load is not None:
+        while load[0] > ceiling and waited < wait_seconds:
+            sleep(min(LOAD_POLL_SECONDS, wait_seconds - waited))
+            sample = host_load()
+            waited = monotonic() - started
+            # A missed poll cannot clear a known hot load or end its wait early.
+            if sample is not None:
+                load = sample
+        status = "settled" if load[0] <= ceiling and waited <= wait_seconds else "timed-out"
+    return {"status": status, "ceiling": ceiling, "budget_seconds": wait_seconds,
+            "waited_ms": round(waited * 1000), "last_load": load}
 
 
 def seed_fixture(checkout, board, source=None, *, env=None, lease=()):
@@ -275,6 +306,15 @@ def runtime_trees(repo, commit):
     return trees
 
 
+def measure_with_load(repo, base, candidate, evidence, load_samples, **options):
+    if "before" not in load_samples:
+        load_samples["before"] = host_load()
+    try:
+        return measure(repo, base, candidate, evidence, **options)
+    finally:
+        load_samples["after"] = host_load()
+
+
 def _paired_series(pair, base, candidate, checks):
     live = pair["base"]
     if (pair["commit"] != candidate or live["commit"] != base or not pair["tools"]
@@ -324,7 +364,8 @@ def seed_equivalence(fresh, copied):
     return outside_floor
 
 
-def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=None):
+def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=None,
+            load_ceiling=DEFAULT_LOAD_CEILING, load_wait_seconds=DEFAULT_LOAD_WAIT_SECONDS, host_load_evidence=None):
     """Compare once, and replay the exact pair at most once for timing confirmation."""
     started = monotonic()
     options = {}
@@ -335,18 +376,43 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
         prepare = partial(prepare_seeds, seeds, base=base, candidate=candidate, recipe=recipe)
         options = {"prepare": partial(prepare, reuse=qualified)}
     trees = {"live": runtime_trees(repo, base), "candidate": runtime_trees(repo, candidate)}
-    first = measure(repo, base, candidate, evidence, instance=instance, **options)
+    loads = host_load_evidence if host_load_evidence is not None else {}
+    before = host_load()
+    if before is not None and before[0] > load_ceiling:
+        wait = wait_for_calm_load(before, load_ceiling, load_wait_seconds)
+        loads["initial_wait"] = {**wait, "starting_load": before}
+        if wait["status"] != "settled":
+            raise ValueError("the host did not settle before the initial timing measurement")
+        before = wait["last_load"]
+    loads["initial"] = {"before": before}
+    first = measure_with_load(repo, base, candidate, evidence, loads["initial"], instance=instance, **options)
     baseline, current = _paired_series(first, base, candidate, checks)
     archives = first["archives"]
     matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
     replay = None
     relative_tripped = not matching and any(check["source"] in speed_checks.TIMINGS
         and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]]) for check in checks)
-    hard_tripped = any(speed_checks.hard_timing_trips(check, current[check["source"]]) for check in checks)
-    if relative_tripped or hard_tripped:
+    hard_trips = [check for check in checks if speed_checks.hard_timing_trips(check, current[check["source"]])]
+    needs_confirmation = relative_tripped or bool(hard_trips)
+    can_confirm = True
+    after = loads["initial"]["after"]
+    finished_hot = after is not None and after[0] > load_ceiling
+    live_hard_trip = any(speed_checks.hard_timing_trips(check, baseline[check["source"]]) for check in hard_trips)
+    confirmation_load = {}
+    if needs_confirmation and (finished_hot or live_hard_trip):
+        before = host_load()
+        # If a known busy host stops reporting load, keep waiting for a calm sample.
+        wait = wait_for_calm_load(after if before is None and finished_hot else before,
+                                  load_ceiling, load_wait_seconds)
+        loads["wait"] = wait
+        can_confirm = wait["status"] == "settled" or wait["last_load"] is None
+        confirmation_load["before"] = wait["last_load"]
+    if can_confirm and needs_confirmation:
         if seeds is not None:
             options["prepare"] = partial(prepare, reuse=qualified, retain=False)
-        replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance, **options)
+        loads["confirmation"] = confirmation_load
+        replay = measure_with_load(repo, base, candidate, evidence / "confirmation", loads["confirmation"],
+                                   instance=instance, **options)
         _paired_series(replay, base, candidate, checks)
         if replay["tools"] != first["tools"]:
             raise ValueError("The speed confirmation used different tools from the first pair")
@@ -357,7 +423,8 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
     result["base"] = _gate_step(first["base"], gate, replay["base"] if replay is not None else None)
     if replay is not None:
         result["finished_at"] = replay["finished_at"]
-    result["speed_gate"] = {"rule": gate, "trees": trees, "archives": archives, "replayed": replay is not None}
+    result["speed_gate"] = {"rule": gate, "trees": trees, "archives": archives,
+                            "replayed": replay is not None, "host_load": loads}
     if seeds is not None:
         detail = first["speed_seed"]
         detail["qualification"] = {"status": "previously-qualified" if qualified else "awaiting-comparison"}
@@ -368,10 +435,12 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
             and pair["speed_seed"]["boards"]["base"]["action"] == "copied")
         if replay is not None:
             detail["confirmation"] = {key: replay["speed_seed"][key] for key in ("boards", "pair_ms")}
-        if not qualified and seeds.latest.is_file() and "capture_ms" in detail["boards"]["candidate"]:
+        if can_confirm and not qualified and seeds.latest.is_file() and "capture_ms" in detail["boards"]["candidate"]:
             try:
-                copied = measure(repo, base, candidate, evidence / "seed-qualification", instance=instance,
-                                 prepare=partial(prepare, reuse=True, qualify=True))
+                loads["seed_qualification"] = {}
+                copied = measure_with_load(repo, base, candidate, evidence / "seed-qualification", loads["seed_qualification"],
+                                           instance=instance,
+                                           prepare=partial(prepare, reuse=True, qualify=True))
                 differences = seed_equivalence(first, copied)
                 detail["qualification"] = {"status": "outside-floor" if differences else "passed",
                                            "differences": differences,
@@ -412,8 +481,10 @@ def main():
         return
     if not (args.base and args.candidate and args.out):
         parser.error("measure needs --base, --candidate and --out")
-    summary = measure(args.repo, args.base, args.candidate, args.out.resolve(), chrome=args.chrome,
-                      playwright=args.playwright, node=args.node)
+    loads = {}
+    summary = measure_with_load(args.repo, args.base, args.candidate, args.out.resolve(), loads, chrome=args.chrome,
+                                playwright=args.playwright, node=args.node)
+    summary["host_load"] = loads
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
