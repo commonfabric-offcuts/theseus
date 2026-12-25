@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { T785, card785, rect785, capture785, read785, pill785, frames785, held785, solid785, expressions785 as E, staleInit785 } from './reading_785_oracle.mjs';
 import { traceInit785, installTrace785, traceBegin785, traceMark785, traceReceipt785, traceRead785, frontier785, landing785, settlement785, wheelSettlement785 } from './reading_785_trace.mjs';
@@ -32,7 +33,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
  };
  const arrival = async (p,topic,key) => {
   await p.evaluate(traceMark785('immediately before arrival command',{topic,operation:key}));
-  const result=await control({method:'agent_message',source:'topic',operation_id:key,topic_id:topic,sender:'aim-core',addressees:[facts.actor],body:body785(key+' outside arrival')});
+  const result=await seedMessage(control, {method:'agent_message',source:'topic',operation_id:key,topic_id:topic,sender:'aim-core',addressees:[facts.actor],body:body785(key+' outside arrival')});
   assert.equal(result.status,'committed','other fixture actor arrival commits in real Core');
   const id=result.result.message_id;
   history('arrival Core receipt',{topic,operation:key,status:result.status,id,receipt:{instance_id:result.instance_id,operation_id:result.operation_id,kind:result.kind,status:result.status,recorded:result.recorded,result:result.result,affected:result.affected}});
@@ -117,7 +118,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
    const deliberate=await p.evaluate(capture785);await resizeAbove(p,ids.m11,90);await snapshot(p,'new deliberate anchor holds',deliberate);
    // Hold an actual old-topic messages answer, release only after native navigation.
    await p.evaluate(E.gate);
-   await control({method:'agent_message',source:'topic',operation_id:topic+'-stale',topic_id:topic,sender:'aim-core',body:'Held old-topic realtime words.'});
+   await seedMessage(control, {method:'agent_message',source:'topic',operation_id:topic+'-stale',topic_id:topic,sender:'aim-core',body:'Held old-topic realtime words.'});
    await until(()=>p.evaluate(E.waiting),'old-topic message response is actually held');
    // Native topic navigation; later old-topic arrivals cannot repaint its destination.
    await wheel(p,-100000);await until(()=>p.evaluate(E.top),'native wheel reaches navigation');
@@ -127,7 +128,7 @@ export async function reading785Checks({check,until,control,view,facts,shot,obse
     const selector='a[href='+JSON.stringify(link)+']';if(device==='phone')await tap(p,selector);else await p.point(selector);
     await until(()=>p.evaluate(E.navigated),'native navigation reaches different topic');
     await p.evaluate(E.release);await settle(p);
-    await control({method:'agent_message',source:'topic',operation_id:topic+'-after-leave',topic_id:topic,sender:'aim-core',body:'Old topic arrival after navigation.'});await settle(p);
+    await seedMessage(control, {method:'agent_message',source:'topic',operation_id:topic+'-after-leave',topic_id:topic,sender:'aim-core',body:'Old topic arrival after navigation.'});await settle(p);
     assert.equal(await p.evaluate(E.absent(midArrival)),true,'old topic cannot reappear after navigation');history('navigation settled',{link});
    } else assert.fail('real t1 topic navigation link is reachable');
    assert.deepEqual(p.errors,[]);

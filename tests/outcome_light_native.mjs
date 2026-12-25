@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // The outcome light in the real browser against the real server (item 86): the
@@ -14,7 +15,7 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
   const ensure = async (id, title, topic = null, ask = null) => {
     if ((await outcomes()).has(id)) return;
     await control({ method: 'light_outcome', outcome: id, title, topic });
-    if (ask) await control({ method: 'agent_message', operation_id: 'light-ask-' + id, body: ask, topic_id: topic.id, source: 'topic', addressees: [facts.actor], intent: 'ask' });
+    if (ask) await seedAsk(control, { operation_id: 'light-ask-' + id, body: ask, topic_id: topic.id }, facts.actor, ['Original order', 'Reverse order']);
   };
   const pitch = () => ensure('light-pitch', 'Pitch deck', { id: 'light-notes', title: 'Speaker notes' }, 'Which order for the slides?');
   const standing = (p, id) => p.evaluate(`(()=>{const a=document.querySelector(${JSON.stringify(rowOf(id))});if(!a)return null;const s=a.querySelector('small.standing');if(!s)return null;
@@ -157,7 +158,7 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     // An agent posts in the outcome's topic; the card is drawn anew from the commit.
     const commit = async () => {
       await p.evaluate(`window.lightKeysCard=document.querySelector('#outcome-standing .standing-info')`);
-      await control({ method: 'agent_message', operation_id: 'light-keys-post-' + (++posts), body: 'Post ' + posts, topic_id: 'light-keys-topic', source: 'topic' });
+      await seedMessage(control, { method: 'agent_message', operation_id: 'light-keys-post-' + (++posts), body: 'Post ' + posts, topic_id: 'light-keys-topic', source: 'topic' });
       await until(() => p.evaluate(`document.querySelector('#outcome-standing .standing-info')!==window.lightKeysCard`), 'the commit repaints the card');
     };
     const held = () => p.evaluate(`(()=>{const a=document.activeElement,s=document.querySelector('#outcome-standing');
@@ -220,7 +221,7 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     assert.ok(scrolled.info < 0, 'the ⓘ is scrolled out of view above the window: ' + JSON.stringify(scrolled));
     assert.equal(scrolled.focused, true, 'scrolling leaves focus on the ⓘ');
     await p.evaluate(`window.lightScrollCard=document.querySelector('#outcome-standing .standing-info')`);
-    await control({ method: 'agent_message', operation_id: 'light-scroll-post-1', body: 'Post 1', topic_id: 'light-scroll-topic', source: 'topic' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'light-scroll-post-1', body: 'Post 1', topic_id: 'light-scroll-topic', source: 'topic' });
     await until(() => p.evaluate(`document.querySelector('#outcome-standing .standing-info')!==window.lightScrollCard`), 'the commit repaints the card');
     await rest();
     assert.deepEqual(await where(), { ...scrolled, focused: true, expanded: 'true', more: true }, 'the page stays where the reader scrolled it, and the new ⓘ has focus, still open');
@@ -244,8 +245,8 @@ export async function lightChecks({ check, page, until, control, view, facts, sh
     await until(async () => (await standing(p, 'light-pitch'))?.light === 'waiting', 'the outcomes are listed with their lights');
     const plainRow = (await list()).find(row => row.startsWith('Speaker notes, in Pitch deck'));
     assert.ok(plainRow, 'the plain question is listed: ' + JSON.stringify(await list()));
-    const asked = await control({ method: 'agent_message', operation_id: 'light-block-ask', topic_id: topic, whole_topic: true, body: 'Please restart fseventsd.\nIt stopped at 9.',
-      post_args: { addressees: [facts.actor], intent: 'ask', blocks: { kind: 'piece', ref: piece } } });
+    const asked = await seedAsk(control, { operation_id: 'light-block-ask', topic_id: topic, body: 'Please restart fseventsd.\nIt stopped at 9.',
+      blocks: { kind: 'piece', ref: piece } }, facts.actor, ['Restart', 'Wait']);
     assert.equal(asked.status, 'committed', JSON.stringify(asked));
     await until(async () => (await list())[0]?.startsWith('Blocking a piece'), 'the blocking question comes first, live');
     const rows = await list();
