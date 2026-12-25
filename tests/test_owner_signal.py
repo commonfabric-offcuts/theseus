@@ -297,8 +297,8 @@ class OwnerSignalCase(ReaderCase):
             "intent": "ask",
             "addressees": ["tony"],
             "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                "actor_id": "tony", "text": "Should work proceed?", "options": [], "default": None,
-                "reason": "A factual question without options",
+                "actor_id": "tony", "text": "Should work proceed?", "options": ["Proceed", "Wait"],
+                "default": "Wait", "reason": None,
             }]},
         }
         refused = self.command("message.post", dict(ask, blocks={"kind": "piece", "ref": "p-missing"}),
@@ -417,12 +417,23 @@ class OwnerSignalCase(ReaderCase):
         source = self.source({"kind": "message", "id": ask}, actor="tony")
         self.assertEqual((source["body"], source["intent"]), ("May we ship?", "ask"))
         self.assertEqual(source["question"]["waiting_on"], ["tony"])
+        row, = source["question"]["choice_rows"]
+        self.assertEqual((row["options"], row["default"]), (["No reply needed"], "Keep waiting for a reply."))
 
         self.committed(self.command("message.post", {"body": "An unrelated note"}, target=target, actor="tony"))
         self.assertEqual(self.store.view("tony", "topic", target)["topic"]["waiting_on"], ["tony"])
         self.committed(self.command("message.post", {"body": "Ship it", "reply_to": ask}, target=target, actor="tony"))
         topic = self.store.view("tony", "topic", target)["topic"]
         self.assertEqual((topic["waiting_on"], topic["asks"]), ([], []))
+
+    def test_no_reply_needed_choice_clears_the_generated_wait(self):
+        topic = {"topic_id": "t1"}
+        start = self.set_state({"state": "waiting", "waiting_on": ["tony"]})
+        ask = start["wait_message_id"]
+        result = self.committed(self.command("message.choose", {"ordinal": 0}, {"message_id": ask},
+                                             {"message_revision": 1}, actor="tony"))
+        self.assertEqual(result["choice"]["option"], "No reply needed")
+        self.assertEqual(self.store.view("tony", "topic", topic)["topic"]["waiting_on"], [])
 
     def test_manually_ending_the_wait_closes_its_question(self):
         start = self.set_state({"state": "waiting", "waiting_on": ["tony"]})

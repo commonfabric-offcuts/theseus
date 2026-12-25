@@ -32,8 +32,8 @@ class FolderCountsCase(ReaderCase):
         return self.committed(self.command("message.post", {
             "body": "Can you check this?", "addressees": ["owner"], "intent": "ask",
             "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                "actor_id": "owner", "text": "Can you check this?", "options": [], "default": None,
-                "reason": "Synthetic factual question without choices",
+                "actor_id": "owner", "text": "Can you check this?", "options": ["Proceed", "Wait"], "default": "Wait",
+                "reason": None,
             }]},
         }, {"topic_id": topic}, actor="agent-a"))["message_id"]
 

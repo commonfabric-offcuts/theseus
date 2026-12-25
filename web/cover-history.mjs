@@ -27,6 +27,7 @@ export function runHistory(doc, row, make, showReply, openRun) {
   const panel = make('div', 'cover-history');
   const fewer = make('button', 'cover-history-fewer', 'Show fewer');
   let key, runs, ctx, owner;
+  const failures = new Map();
 
   function line(run) {
     const entry = make('div', 'cover-history-line');
@@ -46,9 +47,8 @@ export function runHistory(doc, row, make, showReply, openRun) {
       const why = make('button', 'cover-action-why', 'Show why');
       why.setAttribute('aria-expanded', 'false');
       const detail = make('div', 'cover-action-detail');
-      why.onclick = event => {
-        event.stopPropagation();
-        const open = !entry.contains(detail);
+      function expand(open) {
+        if (entry.contains(detail) === open) return;
         why.setAttribute('aria-expanded', String(open));
         why.textContent = open ? 'Hide why' : 'Show why';
         if (!open) { detail.remove(); return; }
@@ -56,7 +56,9 @@ export function runHistory(doc, row, make, showReply, openRun) {
         detail.replaceChildren(credit, reply, openRun(run));
         result.append(detail);
         showReply(reply, run, credit);
-      };
+      }
+      why.onclick = event => { event.stopPropagation(); expand(!entry.contains(detail)); };
+      failures.set(run.reply_message_id, () => { expand(true); return why; });
       result.append(make('span', 'cover-action-failed', '✗ Failed'), ' · ', why);
     } else if (run.outcome === 'skipped') {
       result.textContent = 'Skipped · ' + (skipReasons.get(run.reason) ?? 'unavailable');
@@ -66,6 +68,7 @@ export function runHistory(doc, row, make, showReply, openRun) {
   }
 
   function display(open) {
+    failures.clear();
     toggle.setAttribute('aria-expanded', String(open));
     if (!open) {
       panel.remove();
@@ -86,7 +89,14 @@ export function runHistory(doc, row, make, showReply, openRun) {
     toggle.focus({ preventScroll: true });
   };
 
-  return function update(action, context, status, marks, time) {
+  // Follow the notice to its result even when a newer run is now first.
+  function showFailure(reply) {
+    if (!runs.some(run => run.outcome === 'failed' && run.reply_message_id === reply && run.reply_source)) return null;
+    if (!row.contains(panel)) display(true);
+    return failures.get(reply)?.();
+  }
+
+  function update(action, context, status, marks, time) {
     runs = action.history;
     ctx = context;
     owner = ctx.nameOf(action.owner);
@@ -107,5 +117,6 @@ export function runHistory(doc, row, make, showReply, openRun) {
     const next = JSON.stringify([runs, ctx.viewer, ctx.topicId, owner]);
     if (next !== key) display(row.contains(panel));
     key = next;
-  };
+  }
+  return { update, showFailure };
 }
