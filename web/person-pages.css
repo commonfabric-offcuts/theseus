@@ -339,7 +339,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-writing-body:focus { outline:none }
 #messages[data-direct] #inline-composer :is(.compose-head,.compose-actions) { display:contents }
 #messages[data-direct] #inline-composer :is(.sheet-close,.pencil-destination,.who-chip,.taller-field,.to-note,
-  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has([data-save=saved])) { display:none }
+  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has(> #inline-save-state:empty)) { display:none }
 #messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
   grid-column:1/-1; min-width:0;
 }
