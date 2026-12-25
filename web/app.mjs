@@ -211,6 +211,7 @@ import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReply
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
+import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession } from './person-account.mjs';
@@ -3862,12 +3863,11 @@ const messageCards = {
       // A byline acts separately from the message body.
       // Decide a source drag from its pointer travel, before the browser has
       // created any selection. A return to the starting point is still a drag.
+      const inSource = target => target?.closest?.('.message-preview')?.parentElement === card ||
+        target?.closest?.('[data-designed-words]')?.closest?.('.message-card') === card;
       let sourcePress = null;
       card.addEventListener('pointerdown', event => {
-        const words = event.target.closest?.('.message-preview');
-        const designedWords = event.target.closest?.('[data-designed-words]');
-        const inSource = words?.parentElement === card || designedWords?.closest?.('.message-card') === card;
-        sourcePress = event.button === 0 && inSource ?
+        sourcePress = event.button === 0 && inSource(event.target) ?
           { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
       });
       const sourceTravel = event => {
@@ -3895,6 +3895,9 @@ const messageCards = {
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        // The excerpt cue explicitly opens the full source. Direct messages own their button.
+        if (event?.target?.closest?.('.message-preview-cue')?.parentElement === card && !editClickControl(event.target))
+          return run(() => openMessageReader(item.id, card));
         if (mayEdit(feedMessages().get(item.id), editRights())) {
           const keyboard = event?.detail === 0 && event.target === card;
           const tappedWords = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
@@ -3906,6 +3909,8 @@ const messageCards = {
           }
           return;
         }
+        // Space activates the card itself. Pointer shortcuts belong only to its words.
+        if (event?.detail > 0 && (!inSource(event.target) || editClickControl(event.target))) return;
         const opened = open(event, timing);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
@@ -5787,7 +5792,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
+  waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
     personPage.show('messages');
@@ -5801,7 +5806,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
   const openExact = (withdrawn = false) => {
-    if (windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
+    if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
   };
@@ -5830,7 +5835,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   // An authored withdrawal has no card in this reader's feed. Echo
   // activation still opens the exact original instead of selecting a reply.
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
-  const inWindow = landOn(id, { waiting, question, windowOnly: true });
+  const inWindow = !foldCover && landOn(id, { waiting, question, windowOnly: true });
   if (inWindow) {
     if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
     if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
@@ -5863,7 +5868,19 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (question || covered) {
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    let target = covered || dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    if (foldCover) stackFeed.foldForCover(id);
+    const section = covered ? null : dossierSection(root);
+    let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let atHeader = false;
+    if (foldCover && !target?.getClientRects().length) {
+      // An unframed Ask can already be visible in the folded view. Never
+      // expand the Record or substitute another reply for a missing Ask.
+      const entry = stackFeed.landingEntry(id);
+      // A folded opening can keep a zero-height box after it is answered.
+      atHeader = entry?.dataset.id !== id || entry.getBoundingClientRect().height <= 0;
+      target = atHeader ? dossierHandle(section) : entry;
+      if (!target?.getClientRects().length) return false;
+    }
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
@@ -5873,7 +5890,11 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     feedAddresses.set(target, { serial, windowRequest });
-    revealLanding(target);
+    if (atHeader) {
+      // A short header at the bottom leaves the previous dossier in view.
+      if (roomy) { roomy(); roomy = null; }
+      landDossierAnchor($('messages'), target, feedViewportTop() + 16, false);
+    } else revealLanding(target);
     rememberListAnchor(true);
     lightWaitingCard(target);
     return true;
@@ -11414,6 +11435,7 @@ function reached() {
 // replies go out, and stopped updates resume once.
 let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
 let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
+let pendingDialogs;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
@@ -11425,6 +11447,8 @@ async function pausePeopleSession(reason) {
   imageWindows?.clear(); notebookWindows?.clear(); fenceForYou();
   if (reader?.pendingSource) reader.finishClose();
   closeSettingsPeople();
+  pendingDialogs?.clear();
+  pendingKnowledgeActions?.clear();
   deviceSettings.signedOut();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
@@ -11577,6 +11601,8 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  if (retired || api !== client) return;
+  pendingDialogs = bindPendingChanges(bootstrap);
   // Each authenticated reader owns the names, misses and in-flight reads.
   const instance = bootstrap.instance_id;
   resolveIdsWith(async (ids, signal) => {
@@ -11598,6 +11624,7 @@ async function initialize() {
       if (answer.outline_session !== bootstrap.outline_session) {
         shell.outline?.clearSnapshot?.();
         bootstrap.outline_session = answer.outline_session;
+        if (!retired && api === client && !api.signedOut) pendingDialogs = bindPendingChanges(bootstrap);
       }
     } });
   if (bootstrap.person) {
@@ -11887,7 +11914,7 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
-  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question');
+  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question' || anchoredLand === 'cover');
   const addressGesture = addressedDossier ? readingGesture : null;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
@@ -13536,10 +13563,10 @@ async function initialize() {
           try {
             await firstReading;
             if (!current()) return;
-            const question = anchoredLand === 'question';
+            const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, source: anchoredSource });
+                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14255,9 +14282,10 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
-      if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
+      const question = target.land === 'question' || target.land === 'cover';
+      if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {
@@ -14898,7 +14926,7 @@ function showSettingsPeople(person) {
   const host = $('settings-directory'), add = $('settings-add-person');
   host.hidden = add.hidden = false;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView, pending: pendingDialogs.people,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => peopleAdminPage === page && $('settings-dialog').open && !retired && !api.signedOut,
@@ -15214,6 +15242,7 @@ function closeTopicKnowledge(force = false) {
 function knowledgeControls(current) {
   return {
     current, pressHold, beginTiming, actorName: displayActor, pendingActions: pendingKnowledgeActions ??= new Map(),
+    editorActions: pendingDialogs.facts,
     wikiWriting: {
       api, bootstrap,
       notebookSheet: wikiNotebookSheet, wikiPagePinItems,

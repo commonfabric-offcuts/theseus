@@ -1938,6 +1938,7 @@ dialog.cover-schedule-picker{
 .cover-schedule-options{margin-block:.35rem}
 .cover-schedule-check{display:flex;align-items:center;gap:.45rem;min-height:1.85rem;cursor:pointer}
 .cover-schedule-check input{flex:none}
+.cover-schedule-note{color:var(--muted);font-size:.8rem;padding-inline-start:1.7rem}
 .cover-schedule-error{color:var(--alert);margin-bottom:.5rem}
 .cover-schedule-error:empty{display:none}
 .cover-schedule-buttons,.cover-schedule-manage{display:flex;gap:.45rem;flex-wrap:wrap}
@@ -2385,10 +2386,11 @@ a.cover-wait-source:hover{text-decoration:underline}
   #messages .message-card:not([data-card-reply]):hover [data-reply-pill]{
     visibility:visible;opacity:1;animation:reply-pill-enter .18s ease-out
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill]{
+  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-edit-pill],
+  #messages .message-reply-slot>[data-reply-pill]:hover{
     color:#e5edeb;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent),0 6px 18px -10px rgb(0 0 0/.8)
   }
-  #messages .message-reactions:hover:not(:has(>:not(.message-reply-slot):hover))>.message-reply-slot>[data-reply-pill] .message-reply-label::after{
+  #messages .message-reply-slot>[data-reply-pill]:hover .message-reply-label::after{
     content:"";position:absolute;inset-inline-start:calc(100% + 2px);width:1.5px;height:1em;
     background:currentColor;animation:reply-pill-caret 1s step-end infinite
   }

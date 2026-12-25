@@ -201,6 +201,11 @@
 }
 .wh-face:not(.agent-pill) { color: var(--paper); background: var(--ink); }
 .wh-question { font-size: .84375rem; line-height: 1.3; }
+.wh-question :is(.wh-ask, .wh-topic-link) { color: inherit; text-decoration: none; }
+.wh-question :is(.wh-ask, .wh-topic-link):is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .wh-detail { font-size: .71875rem; }
 /* The outcome strip nests its byline inside the question. */
 .wh-question > .wh-detail { --terminal-weight: 400; font-weight: 400; line-height: 1.3; }

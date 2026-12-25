@@ -106,7 +106,9 @@ function boundaries(element) {
   const runs = [];
   let text = '';
   function visit(node) {
-    if (node.nodeType === 3 || node.matches('a,code')) {
+    // A generated dossier link can wrap an entire run of prose. Only
+    // authored links and code must stay whole when fitting the opening.
+    if (node.nodeType === 3 || node.matches('a:not(.wh-ask),code')) {
       runs.push({ node, start: text.length });
       text += node.nodeType === 3 ? node.data : '\uFFFC';
     } else for (const child of node.childNodes) visit(child);
