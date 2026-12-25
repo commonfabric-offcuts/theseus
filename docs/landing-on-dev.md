@@ -42,6 +42,10 @@
    offer against the current reading and holds. A changed live base needs a new carry and
    comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
+   Release-train comparisons and local judged replays use `run --priority`.
+   They get the next available test slots ahead of ordinary waiters. The
+   three-slot limit stays in place, active runs finish, and landings take
+   precedence over both kinds of waiter.
    Immediately before a deploy that restarts the runner, the kit waits up
    to 120 seconds for other hosted seats' turns to finish. It uses the
    configured landing seat and the turn identities in the runner log.

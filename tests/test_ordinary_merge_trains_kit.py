@@ -64,6 +64,14 @@ def _git(repo, *args, env=None):
     return completed.stdout.strip()
 
 
+class ComparisonAdmissionTest(unittest.TestCase):
+    def test_release_group_comparison_commands_request_priority(self):
+        for tool in ("compare_ordinary.py", "release_group.py"):
+            with self.subTest(tool=tool):
+                command = release_group.lane_command("Train comparison", tool, "fixture")
+                self.assertEqual(command[3:8], ["run", "--priority", "--label", "Train comparison", "--"])
+
+
 def _init_repo_with_bundler(root):
     repo = root / "repo"
     repo.mkdir()
@@ -1512,6 +1520,7 @@ class CompareAutoBisectTest(unittest.TestCase):
             self.assertTrue(bisect_info["needs_pr"])
             self.assertEqual(admit_spy.call_count, len(bisect_info["probes"]))
             self.assertGreaterEqual(admit_spy.call_count, 3)
+            self.assertTrue(all(call.kwargs == {"priority": True} for call in admit_spy.call_args_list))
             self.assertTrue((receipts / "bisect.json").is_file())
 
             # Verify recorder.group received the exact verified [101, 103] passing subset
