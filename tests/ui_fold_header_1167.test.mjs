@@ -358,6 +358,7 @@ test('a fold confirmed on retry closes the captured empty opening once', async (
 
 test('fold-through closes only empty openings for cards named in its receipt', async () => {
   const f = fixture(), closed = [];
+  f.feed.standIns = new Map([['not loaded', { id: 'not loaded' }]]);
   f.feed.captureEmptyReply = id => () => { closed.push(id); return true; };
   f.feed.settled = () => {};
   let committed;

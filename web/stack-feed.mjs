@@ -763,11 +763,12 @@ export class StackFeed {
     if (this.undos.length > 50) this.undos.shift();
     const take = () => this.undo(null, entry);
     entry.dismissNotice = () => take.dismissNotice?.();
-    take.discard = () => {
-      const index = this.undos.indexOf(entry);
-      if (index >= 0) this.undos.splice(index, 1);
-    };
+    take.discard = () => this.discardUndo(entry);
     return take;
+  }
+  discardUndo(entry) {
+    const index = this.undos.indexOf(entry);
+    if (index >= 0) this.undos.splice(index, 1);
   }
   async onceKeptDossier(root, action) {
     this.keptActs ??= new Set();
@@ -1926,11 +1927,12 @@ export class StackFeed {
         if (closeReply && this.actsOf(item.id, item).folded && closeReply()) this.arrange();
       },
       refused: () => {
-        undo?.discard?.();
+        if (undo) this.discardUndo(undo);
         if (fold?.restore()) this.arrange();
       },
     });
-    if (undoable) undo = this.remember(() => { this.setFold(item, !on, { undoable: false }); });
+    if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
+    undo = undoable ? this.undos.at(-1) : null;
     if (on) this.paintMessageFold(item.id, focus);
     else {
       foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
@@ -2097,8 +2099,8 @@ export class StackFeed {
       for (const fold of retained.values()) changed = fold.restore() || changed;
       if (changed) this.arrange();
     };
-    let finish, undo;
-    const settled = new Promise(resolve => { finish = resolve; });
+    let finish, refuse, undo;
+    const settled = new Promise((resolve, reject) => { finish = resolve; refuse = reject; });
     const committed = result => {
       const folded = new Set(result.folds.map(entry => entry.message_id));
       let closed = false;
@@ -2106,23 +2108,31 @@ export class StackFeed {
         if ((saved || folded.has(id)) && this.actsOf(id).folded && close()) closed = true;
       }
       if (closed) this.arrange();
-      const messages = result.folds.map(({ message_id }) => this.messages().get(message_id) ?? this.standIns?.get(message_id)).filter(Boolean);
-      for (const message of messages) this.settled(message.id);
-      const count = new Set([...folded, ...retained.keys()]).size;
-      this.say(!count ? 'Nothing to fold' : messages.some(message => message.yours?.note === true) ?
+      finish(result);
+    };
+    this.act('message.fold_through', item, {}, shown, { committed, refused: error => {
+      if (undo) this.discardUndo(undo);
+      restore();
+      refuse(error);
+    } });
+    const folded = settled
+      .then(result => result.folds.map(({ message_id }) => this.messages().get(message_id) ?? this.standIns.get(message_id)));
+    folded.then(each => {
+      for (const one of each) this.settled(one.id);
+      const count = new Set([...each.map(one => one.id), ...retained.keys()]).size;
+      this.say(!count ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ?
         'Folds saved; messages with your private notes stay whole' : count === 1 ?
           'Folded to one line, for you only' : `${count} messages folded to one line, for you only`);
-      finish(messages);
-    };
-    this.act('message.fold_through', item, {}, shown, { committed, refused: () => {
-      undo?.discard?.();
-      restore();
-      finish([]);
-    } });
-    undo = this.remember(() => settled.then(each => {
-      for (const one of each) this.setFold(one, false, { focus: false, undoable: false });
-      restore();
-    }));
+    }, () => {});
+    if (retained.size) {
+      this.remember(() => folded.then(each => {
+        for (const one of each) this.setFold(one, false, { focus: false, undoable: false });
+        restore();
+      }, () => {}));
+    } else {
+      this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
+    }
+    undo = this.undos.at(-1);
     this.cardAct(item.id, () => {
       stopFoldTranslation(this.entryFor(item.id));
       this.arrange();
