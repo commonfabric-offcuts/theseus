@@ -163,6 +163,15 @@ both sides. Two records cover a regression: an
 allowance for fewer cases from a commit on, and the owner's word that one
 measure got worse at one run (accept-worse). Nothing else covers a failure.
 
+The deploy's `02-checks.json` includes `shadow_speed_5ms` for active hard timing
+checks with complete paired samples. It records both medians, the candidate
+minus Live delta and the configured ceiling in milliseconds. If the first
+candidate median tripped the hard ceiling, the diagnostic pools the first
+and confirmation samples on each side. The `shadow_verdict_5ms` is `hold`
+only above both the hard ceiling and a 5 ms delta. Incomplete pairs and
+read-count metrics have no shadow verdict. The fixed verdict, release holds
+and receipts continue to use the existing gate.
+
 `tools/deploy.py` measures the candidate before anything stops, as the
 config's reporter: a member of the outcome who is not its coordinator, so the
 coordinator is told rather than telling itself. A release check summary of the

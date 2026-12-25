@@ -1300,9 +1300,11 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             raise Refused("the wake replay ran %d time%s and %s asks for %d; run the release check with --repeats %d; nothing was stopped" % (
                 made, "" if made == 1 else "s", ", ".join(replayed), asked, asked))
         found = outcome_checks.worse(measured, view)
+        shadow = speed_checks.shadow_timing_margins(view["checks"], measured["readings"])
         record(evidence, "02-checks", {"outcome": config.outcome, "live": view["live"], "candidate_release": view["candidate_release"],
                                        "checks": len(view["checks"]), "allowances": view["allowances"], "fix_topics": view["fix_topics"],
                                        "release_piece": view["release_piece"], "run": measured, "worse": found,
+                                       **({"shadow_speed_5ms": shadow} if shadow else {}),
                                        "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
         if not dry:
             # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.

@@ -282,6 +282,34 @@ class SpeedGateCase(unittest.TestCase):
         self.assertEqual(speed_checks.hard_limit(20, "ms", spread=2), 25)
         self.assertEqual(speed_checks.hard_limit(5, "reads", spread=9), 5)
 
+    def test_shadow_margin_requires_the_same_complete_timing_pairs(self):
+        check = next(row for row in speed_checks.definitions() if row["check_id"] == "speed-outcome-card")
+        read_count = next(row for row in speed_checks.definitions() if row["source"] == speed_checks.WINDOW_COMMIT_READS)
+        detail = {"speed_gate": speed_checks.CONFIRM_TIMINGS, "runs": [240, 242, 244], "live_runs": [229, 230, 231],
+                  "replay_runs": [238, 240, 242], "live_replay_runs": [238, 244, 246]}
+
+        def report(check, detail):
+            return speed_checks.shadow_timing_margins([check], [{"check_id": check["check_id"], "detail": detail}])
+
+        self.assertEqual(report(check, detail), {"speed-outcome-card": {
+            "candidate_median_ms": 241, "live_median_ms": 234.5, "delta_ms": 6.5,
+            "ceiling_ms": 237.5, "shadow_verdict_5ms": "hold",
+        }})
+        # An unrelated confirmation does not replace a first pair within the fixed ceiling.
+        below = dict(detail, runs=[232, 234, 236])
+        self.assertEqual(report(check, below)["speed-outcome-card"], {
+            "candidate_median_ms": 234, "live_median_ms": 230, "delta_ms": 4,
+            "ceiling_ms": 237.5, "shadow_verdict_5ms": "pass",
+        })
+        for field, bad in (("runs", None), ("live_runs", [230]), ("runs", [240, 241, float("nan")]),
+                           ("live_runs", [230, 231, False]), ("live_replay_runs", None),
+                           ("replay_runs", [240, 241, float("inf")]), ("speed_gate", "unpaired")):
+            with self.subTest(field=field, bad=bad):
+                self.assertEqual(report(check, dict(detail, **{field: bad})), {})
+        self.assertEqual(report(dict(check, target_value=None), detail), {})
+        self.assertEqual(report(dict(check, retired_why="retired"), detail), {})
+        self.assertEqual(report(read_count, detail), {})
+
     def test_matching_trees_replay_a_hard_timing_breach(self):
         timing = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
         check = dict(timing, target_value=25)
