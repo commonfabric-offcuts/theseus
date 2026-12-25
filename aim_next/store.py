@@ -1223,6 +1223,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _workspace_member_added(self, db, workspace, member):
         """After an enabled member joins, fill a vacancy and advance the team once."""
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace["id"], [member])
         coordinator = workspace["coordinator_id"]
         if coordinator is None and self._actor_kind(db, member) == "agent":
             coordinator = member
