@@ -38,8 +38,9 @@ if fault == 'failed':
     sys.exit(1)
 if fault == 'wrong-instance':
     print(json.dumps({'topic': {'id': 't-1'}, 'instance_id': 'unrelated'}))
-if fault == 'page':
-    print(json.dumps({'topic': {'id': 't-1'}, 'instance_id': 'landing-fixture'}))
+if fault in ('page', 'page-ls', 'page-ps'):
+    title = {'page': 'Topic', 'page-ls': 'Line\u2028break', 'page-ps': 'Paragraph\u2029break'}[fault]
+    print(json.dumps({'topic': {'id': 't-1', 'title': title}, 'instance_id': 'landing-fixture'}, ensure_ascii=False))
     print(json.dumps({'error': {'code': 'DATABASE_BUSY', 'retryable': True}}))
     sys.exit(75)
 if fault == 'profile':
@@ -113,12 +114,14 @@ class PublicationRetry(kit.Seat):
         others = [dict(id=f'm-other{i}', seq=i, topic_id='t-1', author_id='fable', body='x', withheld=False)
                   for i in range(1, 52)]
         (self.root / 'ledger.json').write_text(json.dumps({'posts': {}, 'messages': others}))
-        result = self.post('', '', '', 'page')
+        # Both busy headers contain literal separators inside a JSON string.
+        result = self.post('', '', '', 'page-ls', 'page-ps')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 5)
-        self.assertEqual(calls[-2], calls[-1])
-        self.assertEqual([args[args.index('--after') + 1] for args, _ in calls if 'read' in args], ['0', '50', '50'])
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(calls[-3:], [calls[-1]] * 3)
+        cursors = [args[args.index('--after') + 1] for args, _ in calls if 'read' in args]
+        self.assertEqual(cursors, ['0', '50', '50', '50'])
         self.assertEqual(sum('post' in args for args, _ in calls), 1)
         self.assertIn('seq 1052 in t-1, read back', self.receipt.read_text())
 
@@ -226,6 +229,17 @@ class RetryPolicy(kit.Seat):
                 board.run(['--json', 'read', 't-1'])
         self.assertEqual(len(calls), 4)
         self.assertEqual((now, sleeps), (60, [.25, .125]))
+
+    def test_literal_separator_does_not_end_a_json_header(self):
+        import post_dossier as dossier
+
+        for separator in ('\u2028', '\u2029'):
+            with self.subTest(separator=ord(separator)):
+                header = json.dumps({'topic': {'id': 't-1', 'title': 'a' + separator + 'b'}}, ensure_ascii=False)
+                self.assertIn(separator, header)
+                output = header + '\n{"error":{"code":"DATABASE_BUSY","retryable":true}}\n'
+                result = subprocess.CompletedProcess([], 75, output, '')
+                self.assertTrue(dossier.busy(result, 't-1', 'landing-fixture'))
 
     def test_code_exit_and_unambiguous_refusal_are_all_required(self):
         import post_dossier as dossier

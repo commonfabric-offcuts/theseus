@@ -22,7 +22,8 @@ def busy(result, topic, instance):
     if diagnostic:
         return False
     try:
-        rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        # The CLI frames records with LF. U+2028 and U+2029 are valid title text.
+        rows = [json.loads(line) for line in result.stdout.split('\n') if line.strip()]
     except ValueError:
         return False
     if not rows or any(not isinstance(row, dict) or row.get('instance_id', instance) != instance for row in rows):
