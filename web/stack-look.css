@@ -2604,10 +2604,21 @@ a.cover-wait-source:hover{text-decoration:underline}
   content:"";position:absolute;inset:4px;border-bottom:1px solid #afb7b7;border-right:1px solid #afb7b7;border-radius:0 0 .2rem
 }
 .for-you-window{
-  grid-template-rows:42px minmax(0,1fr);
+  grid-template-rows:12px 42px minmax(0,1fr);
   background:var(--panel);color:var(--ink);border-color:var(--line);
   font-size:.82rem
 }
+.for-you-window[data-folded="true"]>.for-you-top-grip{display:none}
+.for-you-top-grip{
+  display:grid;place-items:center;cursor:ns-resize;touch-action:none;user-select:none
+}
+.for-you-top-grip::before{
+  content:"";width:36px;height:4px;border-radius:1rem;background:var(--line)
+}
+.for-you-top-grip:is(:hover,[data-dragging])::before{
+  background:color-mix(in srgb,var(--line) 65%,black)
+}
+.for-you-top-grip:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .for-you-window[data-folded="false"] .for-you-empty-byline{display:none}
 /* Keep each count with its label, even in a manually narrowed bar. */
 .for-you-window[data-folded="true"]:has(.for-you-empty-byline){grid-template-rows:minmax(42px,auto)}
@@ -2775,7 +2786,7 @@ dialog.for-you-sheet[data-empty-outcome][open] {
   background: var(--highlight);
 }
 .for-you-window:not([data-folded="true"]):has(>.floating-window-footer:not([hidden])) {
-  grid-template-rows: 42px minmax(0,1fr) auto;
+  grid-template-rows: 12px 42px minmax(0,1fr) auto;
 }
 .for-you-window>.floating-window-footer {
   border-block-start: 1px solid var(--line);
