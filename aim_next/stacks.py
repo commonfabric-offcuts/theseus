@@ -1846,20 +1846,26 @@ class Stacks:
         dossiers = {}
         if topic:
             roots = StackRoots(db, actor)
-            openings = {}
+            page_roots = {}
             for row in rows[:limit]:
                 root = roots.root(row["id"])
+                page_roots[row["id"]] = root
+            # Only the name is shown. Read distinct roots together without projecting
+            # linked items or cover section times for each starred dossier.
+            acts = current_acts(db, actor, page_roots.values(), source_items=False, section_times=False)
+            openings = {}
+            for message_id, root in page_roots.items():
                 if root not in dossiers:
                     first = db.execute("SELECT m.id,m.attachments,m.author_id,m.sent_ms," + wordless_sql() + " AS wordless,"
                                        + words("m", chars=1024) + " AS preview FROM messages m WHERE m.id=?", (root,)).fetchone()
-                    name = current_acts(db, actor, [root]).get(root, {}).get("name")
+                    name = acts.get(root, {}).get("name")
                     hidden, removal = withheld(root), value(db, root)
                     attachments = [] if hidden else json.loads(first["attachments"])
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": removal,
                                       "withheld": hidden, "attachments": [{"name": a.get("name", "a file")} for a in attachments]}
                     if attachments and first["wordless"] and not (name or removal):
                         openings[root] = (first, attachments)
-                dossiers[row["id"]] = dossiers[root]
+                dossiers[message_id] = dossiers[root]
             titles = AttachmentTitles(db, (attachments for _, attachments in openings.values()))
             for root, (first, attachments) in openings.items():
                 dossier = dossiers[root]

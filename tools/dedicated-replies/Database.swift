@@ -87,7 +87,10 @@ struct Policy: Codable {
         if data.last == 10 { data.removeLast() }
         guard let p = try? JSONDecoder().decode(Policy.self, from: data),
               p.generation > 0, p.generation <= 9_007_199_254_740_991, p.host_uid == host,
-              validAlias(p.alias), p.chat == "iMessage;-;" + p.handle,
+              validAlias(p.alias),
+              // Match the same bytes as the binary chat GUID comparison in Messages.
+              p.chat.utf8.elementsEqual(("iMessage;-;" + p.handle).utf8) ||
+              p.chat.utf8.elementsEqual(("any;-;" + p.handle).utf8),
               [p.account, p.handle].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 254 &&
                   $0.utf8.allSatisfy { $0 >= 33 && $0 <= 126 } }) else { throw Fault.invalidPolicy }
         let encoder = JSONEncoder()
