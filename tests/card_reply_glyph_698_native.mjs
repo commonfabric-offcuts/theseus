@@ -377,7 +377,9 @@ try {
         const askCard = askPage.locator(`#messages .message-card[data-id="${askId}"]:visible`);
         const askReply = rowReply(askCard);
         const yes = askCard.locator('span.reaction-choice[data-react="yes"]');
-        if (!await yes.isVisible()) await askCard.locator('.stack-head .stack-who').click();
+        const toggle = askPage.locator('#messages .reply-stack[data-stack="' + askId + '"] > .stack-toggle');
+        await toggle.waitFor();
+        if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
         await yes.hover();
         await askReply.hover();
         const onPill = await hoverCue(askReply);

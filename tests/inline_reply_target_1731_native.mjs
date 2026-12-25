@@ -112,12 +112,16 @@ try {
       await loc.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       const hit = await loc.evaluate((el, zone) => {
         const rect = el.getBoundingClientRect();
-        const choice = el.querySelector('.ask-choice-chip:not(.ask-choice-other)')?.getBoundingClientRect();
-        const y = zone === 'padding' ? rect.bottom - 3 : zone === 'choices' ? choice.top + choice.height / 2 : rect.top + rect.height / 2;
+        const [first, second] = zone === 'choices' || zone === 'between'
+          ? el.querySelectorAll('.ask-choice-chip:not(.ask-choice-other)') : [];
+        const choice = first?.getBoundingClientRect();
+        const y = zone === 'padding' ? rect.bottom - 3 : choice ? choice.top + choice.height / 2 : rect.top + rect.height / 2;
+        const left = zone === 'between' ? choice.right : rect.left + 2;
+        const right = zone === 'between' ? second.getBoundingClientRect().left : rect.right - 2;
         const points = [];
-        for (let x = Math.ceil(rect.left) + 2; x < rect.right - 2; x++) {
+        for (let x = Math.ceil(left); x < right; x++) {
           const t = document.elementFromPoint(x, y);
-          if (t === el || (zone === 'choices' && el.contains(t) && t.matches('.ask-choice-lines, .ask-choice-group, .ask-choice-row, .ask-choice-controls'))) {
+          if (t === el || (choice && el.contains(t) && t.matches('.ask-choice-lines, .ask-choice-group, .ask-choice-row, .ask-choice-controls'))) {
             const last = points.at(-1);
             if (last?.end === x - 1) last.end = x;
             else points.push({ start: x, end: x });
@@ -151,7 +155,9 @@ try {
       let card = await openCard();
       await gap(card.locator('.ask-choice-panel'), 'choices');
       await closed('message Ask gap');
-      await gap(card.locator('.ask-choice-group'), 'choices');
+      // Touch can snap a narrow gap to the nearest button. Verify an exposed
+      // margin again on phones and the space between two buttons on desktop.
+      await gap(card.locator('.ask-choice-group'), phone ? 'choices' : 'between');
       await closed('second message Ask gap');
       await snap('ask');
       await gap(card, 'padding');
@@ -187,7 +193,10 @@ try {
       await press(design.section.locator(':scope > .stack-toggle'));
       await press(design.section.locator('[data-designed-words] strong:visible'));
       // The opening message already has a docked reply, so its words advance to Reader.
-      if (before && phone && !await page.locator('#reader[open]').count()) await press(design.section.locator('[data-designed-words] strong:visible'));
+      if (before && phone && !await page.locator('#reader[open]').count()) {
+        await press(design.section.locator('[data-designed-words] strong:visible'));
+        record('original designed words', 'second tap needed');
+      }
       await page.locator('#reader[open] .message-source').waitFor();
       record('designed words', 'Reader opened over docked reply');
       await snap('design');
