@@ -289,9 +289,12 @@ export class ForYouWindow {
     this.stopSourceChanges = watchSourceChanges?.(
       id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
-      if (event.kind === 'refused') this.fence();
-      else if ((refreshesContent(event) && (event.forYouChanged !== false || this.readFailed || !this.loaded)) ||
-          ((this.answerCount || this.hasActionNotices) && refreshesReading(event))) this.refresh();
+      if (event.kind === 'refused') return this.fence();
+      // A read on another device can settle a linked Tell, including
+      // one outside the current scope or in a page still loading.
+      const maySettle = this.count || this.elsewhere || this.readingList || this.answerCount || this.hasActionNotices;
+      if ((refreshesContent(event) && (event.forYouChanged !== false || this.readFailed || !this.loaded)) ||
+          (maySettle && refreshesReading(event))) this.refresh();
     });
   }
 
