@@ -58,6 +58,7 @@ function app({loaded=false, readerOpen=false}={}) {
   Object.defineProperty(scope.stackFeed,'state',{get:()=>({stacks:views.messages.has('root')?[{head:views.messages.get('root'),replies:[]}]:[]})});
   scope.stackFeed.entryFor=id=>scope.entries().find(entry=>entry.dataset.id===id)??null;
   const context=vm.createContext(scope);
+  vm.runInContext(between('function coveredLanding(', 'function dossierSection('), context);
   vm.runInContext(between('function revealLanding(','// A message a link on the page names'),context);
   vm.runInContext(between('async function openDestination(', '// Why the page stayed,'),context);
   return {scope,calls,card,views,doc,presentation,open:route=>context.openDestination(route,'fixture'),
@@ -127,6 +128,30 @@ test('a starred dossier has a scoped landing and keeps the separate topic paging
   assert.equal(f.views.newest, 80);
   assert.notEqual(f.views.runOf('root'), f.views.runOf('reply'));
   assert.equal(f.doc.activeElement, f.card);
+});
+
+test('1723 a dossier link focuses its visible cover Ask without expanding the hidden source', async () => {
+  const f = app(), ask = f.doc.createElement('div');
+  const read = f.scope.api.view;
+  f.scope.api.view = async (...args) => {
+    const page = await read(...args);
+    if (args[1].dossier_id) page.items[0].stack_position = { root_id: 'root', at: { messages: 4, acts: 1 } };
+    return page;
+  };
+  f.scope.CSS = { escape: id => id };
+  f.scope.feedMessages = () => f.views.messages;
+  f.scope.lightWaitingCard = target => assert.equal(target, ask);
+  f.card.hidden = true;
+  f.card.closest = selector => {
+    assert.equal(selector, '.reply-stack');
+    return { querySelector: query => query === '.dossier-cover [data-question-source="root"]' ? ask : null };
+  };
+  ask.getClientRects = () => [{}];
+  ask.scrollIntoView = () => f.calls.push(['scrollAsk']);
+  await f.open({ ...target(), land: 'dossier' });
+  assert.equal(f.doc.activeElement, ask);
+  assert.equal(f.calls.filter(([name]) => name === 'scrollAsk').length, 1);
+  assert.equal(f.calls.some(([name]) => name === 'reveal' || name === 'openSource'), false);
 });
 
 test('a starred dossier retains its root and newest replies at the history run limit', async () => {

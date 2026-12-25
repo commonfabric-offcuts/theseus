@@ -76,7 +76,7 @@ def _act_table(kinds):
 
 # SQL for an aside that can appear on the Archived shelf. The caller still
 # selects the reader's latest act and checks whether a newer reply returned it.
-ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true'"
+ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true' AND json_extract(a.value,'$.until_ms') IS NULL"
 
 
 ACT_INDEXES = ["CREATE INDEX topic_acts ON message_acts(topic_id,seq)", "CREATE INDEX reader_stars ON message_acts(owner,kind,id)"]
@@ -272,6 +272,10 @@ def _shown(kind, row):
     if kind == "aside":
         by = (value.get("request") or {}).get("agent_id")
         shown = {"aside": value["through"]}
+        if "until_ms" in value:
+            if value["until_ms"] <= _now_ms():
+                return {"aside": None}
+            shown["aside_until_ms"] = value["until_ms"]
         if value.get("keep") is True:
             shown["aside_keep"] = True
         if value.get("done"):
@@ -1055,7 +1059,7 @@ def stack_positions(db, actor, items, *, context=None):
             positions[root] = {**move_fields(db, actor, root), **trash,
                                **({"joined_source_id": source} if source else {}),
                                **{field: acts[field] for field in
-                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done") if field in acts},
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep", "aside_done", "aside_until_ms") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -1187,7 +1191,7 @@ class Stacks:
             at = row[0]
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
-    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None):
+    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None, snoozed_cards=None):
         """Read this actor's visible dossier through the observed boundary.
 
         Called only after all placement, root, access and revision fences, within
@@ -1200,6 +1204,10 @@ class Stacks:
         params = {"actor": actor, "root": message["id"], "through": through}
         eligible = (" m.seq<=:through AND m.author_id<>:actor AND NOT EXISTS ("
                     "SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')")
+        if snoozed_cards is not None:
+            # A timer acknowledges only the snoozed cards' deliveries.
+            params["only"] = json.dumps(snoozed_cards)
+            eligible += " AND m.id IN (SELECT value FROM json_each(:only))"
         roots = StackRoots(db, actor)
         receipt_roots = roots if receipt_actor == actor else StackRoots(db, receipt_actor)
 
@@ -1223,6 +1231,9 @@ class Stacks:
                 continue
             self._acknowledge(db, actor, row)
             deliveries += reportable(row, row["message_id"])
+        if snoozed_cards is not None:
+            # Even on those cards, a personal mark is a separate reminder.
+            return {"through": through, "deliveries": deliveries, "marks": 0}
         marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                             "JOIN message_marks k ON k.message_id=m.id AND k.actor_id=:actor "
                             "WHERE k.revision%2=1 AND " + eligible, params).fetchall()

@@ -164,7 +164,7 @@ class GoAheadCLICase(AgentVerbCase):
                 self.assertEqual(receipt["error"]["code"], "NOT_ASKED")
         self.assertEqual(self.sql("SELECT id FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.waiters(), [("owner", ask)])
-        regular = self.ask("--open-answer", "Only you can describe the draft.")
+        regular = self.ask("--option", "Ship", "--option", "Wait", "--default", "Wait")
         code, out, _ = self.answer(regular, "--go-ahead", "regular")
         self.assertEqual((code, json.loads(out.splitlines()[-1])["error"]["code"]), (2, "NOT_A_GO_AHEAD"))
 

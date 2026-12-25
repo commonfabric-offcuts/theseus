@@ -781,14 +781,34 @@ Core checks that deadline when clearing the timer. A different or expired
 timer returns `SNOOZE_CHANGED` without changing it. An absent timer is a
 successful no-op. Waking never answers the question or reads the message.
 
+When a person snoozes an Ask, Core also checks the other waits in its
+dossier and any later unread delivery. If both are clear, Core records a
+personal aside through the last visible message. Snoozing acknowledges
+only the snoozed cards’ deliveries. Personal unread marks stay intact,
+even on those cards. If a later unread reply prevents a new placement
+when changing a timer, the dossier reopens and the Ask keeps its new
+deadline. The earliest timer in a hidden dossier sets its return time.
+A mention or direct reply returns it immediately. Other posts follow the
+usual archive rules.
+
+The rail's **Wake now** targets the root and sends both `if_until_ms` and
+`if_aside_revision`. A stale placement returns `SNOOZE_CHANGED`. Waking a
+snoozed dossier manually clears its timers together. At the deadline,
+Health returns the dossier even if the original wait ended. Either wake
+moves the dossier to the top. A live Ask returns to For you with its gold
+badge. New reflects genuine unread messages. Waking never creates a
+personal mark. A later archive, Trash or earlier return takes precedence.
+
 While the timer runs, that reader's waiting and addressed counts omit the
 Ask or deliverable. The owner can still accept a snoozed deliverable from
 the dossier or Reader. Accepting, removing or replacing the payload clears
-the old timer. Other addressees, unread counts and agent work checks keep
+the old timer. Other addressees and agent work checks keep
 their usual rules. The question still lists its waiting readers. Thread readers can see
 active `question.snoozed` entries with `actor_id` and `until_ms`. The CLI
 prints these in local time. An answer clears the answering reader's timer.
-Resolution, withdrawal and removal clear all timers for that Ask.
+Resolution, withdrawal and removal clear all waiting cards for that Ask.
+A scheduled dossier return can retain its deadline without a waiting card
+or a Signal notice. It still counts toward the reader's limit.
 
 For you returns `snoozed` with a count and up to 50 visible items ordered
 by deadline. Each has `message_id`, `topic_id`, `workspace_id`, `asked_by`,
@@ -797,6 +817,22 @@ and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
+
+The Web window and phone sheet share a **Coming up** fold. It keeps the
+reader's saved fold preference and shows the first 50 entries from the
+[reader projection](dossier-covers.md#coming-up), with its full count.
+Only the time shows for today. Other days start with the weekday. On a
+temporary read failure, the For you timer page still offers guarded Wake now.
+
+The link opens the Ask or deliverable, cover action or Wiki. Run now checks
+the current cover and opens its confirmation for a risky action. Skip uses
+the displayed occurrence. Pause uses the current schedule or Wiki revision.
+The two choices on a pending confirmation answer that exact Ask. Research
+Wikis can request another Tell from their keeper when the schedule stays
+intact. Records Wikis offer Run now only when Core confirms they can
+request another Tell without moving the next slot. Unread action results
+appear as notices alongside releases. Open a success to read its reply or
+a failure to see the matching run. Neither adds to the waiting count.
 
 Pass `next_cursor` back unchanged. Plain pages normally return an integer
 sequence. When wakes affect ordering they use the same arrival cursor as
