@@ -296,6 +296,41 @@ class IntakeCase(ReaderCase):
             self.assistant.process(GUID)
         self.assertFalse(self.receipt.exists())
 
+    def test_first_read_rechecks_consent_and_file_after_pinning(self):
+        original = type(self.store)._operator_write
+        for index, change in enumerate(("pause and remove", "expire", "new generation", "replace file")):
+            with self.subTest(change=change):
+                guid = "%08X" % index + GUID[8:]
+                path = self.replies / (guid + ".json")
+                self.put(self.status, self.lease)
+                self.put(path, dict(self.data, guid=guid))
+                self.receiver.receive(guid)
+                now = _now_ms()
+
+                def pin(store, write, *args, **kwargs):
+                    def while_pinning(db):
+                        nonlocal now
+                        changed = write(db)
+                        self.assertTrue(changed)
+                        if change == "pause and remove":
+                            self.put(self.status, dict(self.lease, enabled=False))
+                            path.unlink()
+                        elif change == "expire":
+                            now = self.lease["expires_ms"]
+                        elif change == "new generation":
+                            self.put(self.status, dict(self.lease, generation=6))
+                        else:
+                            path.unlink()
+                            self.put(path, dict(self.data, guid=guid, text="replacement"))
+                        return changed
+                    return original(store, while_pinning, *args, **kwargs)
+
+                with patch.object(type(self.store), "_operator_write", pin), \
+                        patch("tools.imessage_reply_spool._now_ms", side_effect=lambda: now):
+                    self.read_tool(guid)
+                self.assertFalse((self.acks / guid).exists())
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM operations WHERE kind='imessage.process'"), [(0,)])
+
     def test_unsafe_paths_and_size_refused_before_payload(self):
         self.receiver.receive(GUID)
         with patch.object(Spool, "payload", side_effect=AssertionError("opened unsafe file")):

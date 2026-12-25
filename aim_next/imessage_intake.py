@@ -196,6 +196,9 @@ class Intake:
         stamp = self._checked("assistant", guid)
         event, digest = self.spool.payload(guid, stamp)
         require(self._checked("assistant", guid, digest=digest) == stamp)
+        # The first digest write can wait past revocation or lease expiry.
+        # Reopen the lease and check the same file after that transaction.
+        require(self.spool.stamp(guid) == stamp)
         return event
 
     def process(self, guid, *, destination=None, propose=None):
