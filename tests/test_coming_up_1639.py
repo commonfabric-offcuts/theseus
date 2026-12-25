@@ -637,3 +637,171 @@ class ComingUpCase(ScheduleCase):
         self.assertEqual(self.upcoming()["total"], 12)
         self.assertEqual(len(self.rail()), 3)
         self.assertEqual([measured(read) for read in (self.upcoming, self.rail)], baseline)
+
+    def test_run_now_repeats_after_keeper_read_without_moving_the_weekly_slot(self):
+        with self.clock(NOW), patch("aim_next.wiki_records._now_ms", return_value=NOW):
+            wiki = self.committed(self.command("wiki.create", dict(
+                name="Logs", purpose="keeps", keeper_id="agent-a", cadence="weekly"), {"topic_id": "t1"}))
+            target = {"wiki_id": wiki["wiki_id"]}
+            first = self.committed(self.command("wiki.tell_keeper", {}, target))["keeper_tell"]
+        before, = self.upcoming()["items"]
+        self.source({"kind": "message", "id": first["message_id"]}, actor="agent-a")
+        # The second Tell falls on a different Pacific weekday.
+        later = NOW + 24 * HOUR
+        with self.clock(later):
+            self.assertEqual(self.committed(self.command("wiki.tell_keeper", {}, target))["keeper_tell"], first)
+            repeat = self.command("wiki.tell_keeper", {"ask_again": True}, target, op="repeat-logs")
+            second = self.committed(repeat)["keeper_tell"]
+            self.assertNotEqual(second["message_id"], first["message_id"])
+            self.assertEqual(self.command("wiki.tell_keeper", {"ask_again": True}, target, op="repeat-logs"), repeat)
+            duplicate = self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, target))
+            self.assertFalse(duplicate["changed"])
+            self.assertEqual(duplicate["keeper_tell"], second)
+        self.assertEqual(self.upcoming(now=later)["items"], [before])
+        self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=?",
+                                  (second["message_id"],)), [("agent-a", "pending")])
+        self.source({"kind": "message", "id": second["message_id"]}, actor="agent-a")
+        self.renew(later)
+        self.renew(before["next_ms"])
+        self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE author_id='theseus' AND intent='tell'"),
+                         [(before["next_ms"],)])
+        scheduled, = self.upcoming(now=before["next_ms"])["items"]
+        self.assertIs(scheduled["can_run"], False)
+
+    def test_run_now_preserves_ready_by_and_never_credits_manual_completion(self):
+        with self.clock(NOW), patch("aim_next.wiki_records._now_ms", return_value=NOW):
+            wiki = self.committed(self.command("wiki.create", dict(
+                name="Logs", purpose="keeps", keeper_id="agent-a", cadence="daily",
+                schedule=dict(at="14:00", timezone="UTC", aim="ready")), {"topic_id": "t1"}))
+        target = {"wiki_id": wiki["wiki_id"]}
+
+        def plan():
+            return self.sql("SELECT key,value FROM metadata WHERE key LIKE 'wiki-keeper-schedule:%' "
+                            "OR key LIKE 'wiki-keeper-due:%' OR key='wiki-keeper-next-due' ORDER BY key")
+
+        before = plan()
+        initial, = self.upcoming()["items"]
+        for offset in (MINUTE, 2 * MINUTE):
+            now = NOW + offset
+            with self.clock(now), patch("aim_next.wiki_records._now_ms", return_value=now):
+                tell = self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, target))
+                self.assertTrue(tell["changed"])
+                self.source({"kind": "message", "id": tell["keeper_tell"]["message_id"]}, actor="agent-a")
+                self.committed(self.command("wiki.ran", {}, target, actor="agent-a"))
+            self.assertEqual(self.upcoming(now=now)["items"], [initial])
+            self.assertEqual(plan(), before)
+
+    def test_run_now_requires_the_current_keeper_to_read_or_the_tell_to_be_removed(self):
+        target = dict(wiki_id=self.wiki())
+
+        def check(allowed):
+            item, = self.upcoming()["items"]
+            self.assertEqual(item["target"], target)
+            self.assertIs(item["can_run"], allowed)
+            self.assertIs(item.get("can_ask_again"), allowed)
+            self.assertTrue(item["can_pause"])
+            self.assertFalse(item["can_skip"])
+
+        check(True)
+        first = self.committed(self.command("wiki.tell_keeper", {}, target))["keeper_tell"]
+        ref = {"kind": "message", "id": first["message_id"]}
+        self.source(ref, actor="agent-b")
+        check(False)
+        self.source(ref, actor="agent-a")
+        check(True)
+        new = self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, target))["keeper_tell"]
+        check(False)
+        self.committed(self.command("message.unsend", {}, {"message_id": new["message_id"]}))
+        check(True)
+        self.assertTrue(self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, target))["changed"])
+
+    def test_run_now_checks_permissions_keeper_availability_and_guard(self):
+        target = dict(wiki_id=self.wiki())
+        args = {"ask_again": True}
+        for actor, code in (("agent-b", "FORBIDDEN"), ("agent-a", "INVALID_RECIPIENT")):
+            item, = self.upcoming(actor)["items"]
+            self.assertIs(item["can_run"], False)
+            self.assertIs(item.get("can_ask_again"), False)
+            self.assertEqual(item["can_pause"], actor == "agent-a")
+            self.rejected(self.command("wiki.tell_keeper", args, target, actor=actor), code)
+        self.rejected(self.command("wiki.tell_keeper", dict(args, keeper_id="agent-b"), target), "REVISION_CONFLICT")
+        self.rejected(self.command("wiki.tell_keeper", dict(args, finish_setup=True), target), "INVALID_ARGUMENT")
+        self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms) "
+                 "VALUES ('seat','w1','agent-a','owner','owner','Keeper','ready','ready',1,0)")
+        self.assertTrue(self.upcoming()["items"][0]["can_run"])
+        self.sql("UPDATE hosted_seats SET end_state='ended' WHERE id='seat'")
+        item, = self.upcoming()["items"]
+        self.assertIs(item["can_run"], False)
+        self.assertIs(item["can_ask_again"], False)
+        self.assertTrue(item["can_pause"])
+        self.rejected(self.command("wiki.tell_keeper", args, target), "INVALID_RECIPIENT")
+
+    def test_run_now_requires_an_enabled_keeper_in_the_outcome(self):
+        target = dict(wiki_id=self.wiki())
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        self.assertIs(self.upcoming()["items"][0]["can_run"], False)
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-a'")
+        self.assertIs(self.upcoming()["items"][0]["can_run"], True)
+        self.sql("DELETE FROM workspace_members WHERE actor_id='agent-a' AND workspace_id='w1'")
+        item, = self.upcoming()["items"]
+        self.assertIs(item["can_run"], False)
+        self.assertIs(item["can_ask_again"], False)
+        self.assertTrue(item["can_pause"])
+        self.rejected(self.command("wiki.tell_keeper", {"ask_again": True}, target), "INVALID_RECIPIENT")
+
+    def test_run_now_action_risk_is_boolean_for_future_and_waiting_rows(self):
+        for action in ("send", "check"):
+            self.committed(self.config(dict(HOURLY, confirm_first=True), action=action))
+        for now in (NOW, NOW + HOUR):
+            if now != NOW:
+                self.tick(now)
+            items = self.upcoming(now=now)["items"]
+            self.assertEqual(len(items), 2)
+            for item in items:
+                self.assertIs(item.get("risky"), item["target"]["action_id"] == "send")
+                self.assertIs(item["waiting"], now != NOW)
+                self.assertNotIn(SEND["risky"], str(item))
+            self.assertTrue(all("risky" not in row for row in self.rail(now=now)))
+
+    def test_run_now_before_runner_registration_preserves_original_tell_weekday(self):
+        with self.clock(NOW), patch("aim_next.wiki_records._now_ms", return_value=NOW):
+            wiki = self.committed(self.command("wiki.create", dict(
+                name="Logs", purpose="keeps", keeper_id="agent-a", cadence="weekly"), {"topic_id": "t1"}))
+            target = {"wiki_id": wiki["wiki_id"]}
+            tell = self.committed(self.command("wiki.tell_keeper", {}, target))["keeper_tell"]
+        due = self.upcoming()["items"][0]["next_ms"]
+        self.source({"kind": "message", "id": tell["message_id"]}, actor="agent-a")
+        self.sql("DELETE FROM metadata WHERE key LIKE 'wiki-keeper-schedule:%' OR key LIKE 'wiki-keeper-due:%'")
+        later = NOW + 24 * HOUR
+        with self.clock(later):
+            self.committed(self.command("wiki.tell_keeper", {"ask_again": True}, target))
+        self.renew(later)
+        self.assertEqual(self.upcoming(now=later)["items"][0]["next_ms"], due)
+
+    def test_run_now_is_unavailable_under_a_delegated_writing_grant(self):
+        self.wiki()
+        token = delegation.current_act.set(delegation.Act("agent-a", "owner", "w1", 1))
+        try:
+            item, = self.upcoming()["items"]
+            self.assertFalse(item["can_run"] or item["can_pause"] or item["can_ask_again"])
+        finally:
+            delegation.current_act.reset(token)
+
+    def test_run_now_looks_up_only_managed_wikis_on_the_returned_page(self):
+        first = self.wiki(at="07:00")
+        later = self.wiki(name="Later", at="08:00")
+
+        def batches(read):
+            _, statements = self.traced_read(read)
+            return [q for q in statements if "wiki-keeper-tell:" in q and "message_exposures" in q]
+
+        queries = batches(lambda: self.upcoming(limit=1))
+        self.assertEqual(len(queries), 1)
+        self.assertIn(first, queries[0])
+        self.assertNotIn(later, queries[0])
+        self.assertEqual(batches(lambda: self.upcoming("agent-b")), [])
+        self.assertEqual(batches(self.rail), [])
+        with closing(storage._connect(self.path)[0]) as db:
+            db.execute("ANALYZE")
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + queries[0])]
+        self.assertTrue(any("SEARCH w " in step and "(id=?" in step for step in plan), plan)
