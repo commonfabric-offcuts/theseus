@@ -465,8 +465,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db = None
             try:
+                db, _ = _connect(self.path)
                 db.execute("BEGIN")
                 fence.verify()
                 self._check_instance(db)
@@ -476,7 +477,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
                 raise StoreError("The %s could not be read" % noun) from error
             finally:
-                db.close()
+                if db is not None:
+                    db.close()
 
     def for_person_session(self, token):
         """Return a request-scoped Store and its authenticated session facts."""

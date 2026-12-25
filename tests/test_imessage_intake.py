@@ -2,12 +2,13 @@ from __future__ import annotations
 
 """Synthetic reply files and a temporary instance only."""
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
+import sqlite3
 import sys
 import unittest
 from unittest.mock import patch
@@ -155,6 +156,30 @@ class IntakeCase(IntakeFixture):
         self.assertEqual(self.assistant.fetch(OTHER)["text"], TEXT)
         for table in ("messages", "metadata", "operations"):
             self.assertNotIn(TEXT, str(self.sql("SELECT * FROM " + table)))
+
+    def test_busy_open_holds_one_reply_without_starving_its_sibling(self):
+        self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
+        receive = self.receiver.receive
+        errors = io.StringIO()
+        with self.spool.directory("replies") as directory, redirect_stderr(errors):
+            first, sibling = self.spool.queued(directory)
+
+            def contend(guid):
+                if guid != first:
+                    return receive(guid)
+                # Hold a real lock only for the first event, after relay validation.
+                with closing(sqlite3.connect(self.path)) as blocker:
+                    blocker.execute("BEGIN EXCLUSIVE")
+                    return receive(guid)
+
+            with patch.object(self.receiver, "receive", contend):
+                scan(self.receiver, directory)
+            self.assertEqual(errors.getvalue(), "Private reply held\n")
+            self.assertEqual(self.wakes(), [(sibling, ASSISTANT, ASSISTANT, "pending")])
+            for _ in range(2):
+                scan(self.receiver, directory)
+                self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in (sibling, first)])
+                self.assertEqual(errors.getvalue(), "Private reply held\n")
 
     def test_interrupted_publication_rolls_back_and_restarts(self):
         with patch("aim_next.imessage_intake.record_operation", side_effect=InterruptedError):
