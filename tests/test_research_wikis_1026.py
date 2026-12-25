@@ -286,7 +286,8 @@ class ResearchWikiCase(ReaderCase):
         other = self.make_wiki()
 
         def post(author="agent-b", *, wiki=self.wiki, intent="ask", whisper=False):
-            args = {"body": "Anything to correct?", "intent": intent, "addressees": ["owner"], "go_ahead": False}
+            body = "The review is complete." if intent == "tell" else "Anything to correct?"
+            args = {"body": body, "intent": intent, "addressees": ["owner"], "go_ahead": False}
             if wiki:
                 args["subjects"] = [{"kind": "wiki", "ref": wiki}]
             if whisper:

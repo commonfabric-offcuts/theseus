@@ -127,8 +127,8 @@ class FreshnessFixtureTests(FixtureCase):
 
     def test_fixture_agent_commits_are_attributed_and_reads_do_not_ack(self):
         before = self.control("counts")
-        receipt = self.control("agent_message", operation_id="fixture-new-message", body="Incoming exact body",
-                               topic_id="t1", addressees=[])
+        receipt = self.control("agent_message", operation_id="fixture-new-message", source="topic",
+                               divergence_reason="Independent arrival", body="Incoming exact body", topic_id="t1", addressees=[])
         self.assertEqual(receipt["status"], "committed")
         status, source = self.view("source", {"source_ref": {"kind": "message", "id": receipt["result"]["message_id"]}})
         self.assertEqual(status, 200)
@@ -156,7 +156,8 @@ class FreshnessFixtureTests(FixtureCase):
         agent, participant = "fixture-planning-agent", "fixture-notebook-agent"
         refused = self.control("agent_state", operation_id="writer-early", sender=agent, args={"state": "review"})
         self.assertEqual(refused["status"], "rejected", refused)
-        posted = self.control("agent_message", operation_id="writer-posts", sender=agent, member=True, body="I will take this one.")
+        posted = self.control("agent_message", operation_id="writer-posts", sender=agent, member=True,
+                              source="topic", divergence_reason="Independent arrival", body="I will take this one.")
         self.assertNotIn("joined", posted["result"])
         said = self.control("agent_state", operation_id="writer-says", sender=agent, args={"state": "review", "note": "Ready to read"})
         self.assertEqual(said["status"], "committed", said)
@@ -183,8 +184,8 @@ class FreshnessFixtureTests(FixtureCase):
         self.assertEqual(after["waiting_outcomes"], {"count": 0, "here": False})
 
     def test_command_and_ack_counters_have_a_positive_control(self):
-        self.control("agent_message", operation_id="counter-source", body="Counter control",
-                     topic_id="t1", addressees=[self.ready["actor"]])
+        self.control("agent_message", operation_id="counter-source", source="topic", divergence_reason="Independent arrival",
+                     body="Counter control", topic_id="t1", addressees=[self.ready["actor"]])
         before = self.control("counts")
         _, delivery = self.view("deliveries", {"limit": 5})
         _, capabilities = self.view("capabilities")
