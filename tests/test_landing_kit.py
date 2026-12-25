@@ -452,16 +452,18 @@ class Landing(Seat):
             "if verb == 'stage-note': (combined.parent / 'repeated-write').touch()\n"
             "if verb == 'read':\n"
             "    assert sys.argv[-5:] == ['t', '--after', '6', '--limit', '1']\n"
-            "    print(json.dumps({'items': [{'id': 'm-proof', 'author_id': 'fable', 'sent_ms': 9000, "
+            "    print(json.dumps({'instance_id': 'landing-fixture', 'items': [{'id': 'm-proof', 'author_id': 'fable', 'sent_ms': 9000, "
             "'body': os.environ['FIXTURE_HEAD']}]}))\n"
             "elif verb == 'releases':\n"
             "    moved = os.environ.get('FIXTURE_CHANGED')\n"
-            "    print(json.dumps({'instance_id': 'other' if moved == 'instance' else 'landing-fixture', "
-            "'items': [{'release': 2 if moved == 'release' else 1, "
-            "'commit': os.environ['FIXTURE_HEAD' if moved == 'commit' else 'FIXTURE_BASE']}]}))\n"
+            "    page = {'items': [{'release': 2 if moved == 'release' else 1, "
+            "'commit': os.environ['FIXTURE_HEAD' if moved == 'commit' else 'FIXTURE_BASE']}] }\n"
+            "    if moved != 'missing': page['instance_id'] = 'other' if moved == 'instance' else 'landing-fixture'\n"
+            "    print(json.dumps(page))\n"
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
-            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}, 'kind': 'piece', 'items': [1300]}, "
+            "    print(json.dumps({'instance_id': 'landing-fixture', 'item': {'piece': {'id': 'p', "
+            "'topic': {'id': 't'}, 'kind': 'piece', 'items': [1300]}, "
             "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
             "elif 'combine' in sys.argv:\n"
@@ -647,7 +649,7 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
-        for changed in ('release', 'commit', 'instance'):
+        for changed in ('release', 'commit', 'instance', 'missing'):
             with self.subTest(changed=changed):
                 (folder / 'PR-BEFORE.json').unlink(missing_ok=True)
                 (folder / 'busy-releases').unlink(missing_ok=True)
@@ -655,7 +657,7 @@ class Landing(Seat):
                 stopped = self.run_kit('land.py', folder, '--preflight')
                 del self.env['FIXTURE_CHANGED']
                 self.assertNotEqual(stopped.returncode, 0)
-                reason = 'different instance' if changed == 'instance' else 'Live predecessor changed'
+                reason = 'confirm the selected instance' if changed in ('instance', 'missing') else 'Live predecessor changed'
                 self.assertIn(reason, stopped.stdout)
                 self.assertIn('DATABASE_BUSY', stopped.stderr)
                 self.assertFalse((folder / 'PR-BEFORE.json').exists())
@@ -1601,7 +1603,7 @@ class Publication(Seat):
         cli.write_text(
             "import json, os, sys\nfrom pathlib import Path\n"
             "if 'item' in sys.argv:\n"
-            "    print(json.dumps({'item': {'pieces': [{'kind': 'piece', 'id': 'p-source'}]}}))\n"
+            "    print(json.dumps({'instance_id': 'landing-fixture', 'item': {'pieces': [{'kind': 'piece', 'id': 'p-source'}]}}))\n"
             "else:\n"
             "    assert sys.argv[-6:] == ['read', 't-proof', '--after', '6', '--limit', '1']\n"
             "    marker = Path(__file__).with_suffix('.busy')\n"
@@ -1610,7 +1612,7 @@ class Publication(Seat):
             "        print(json.dumps({'instance_id': 'landing-fixture', 'error': "
             "{'code': 'DATABASE_BUSY', 'retryable': True, 'message': 'unavailable'}}))\n"
             "        sys.exit(75)\n"
-            "    print(json.dumps({'items': [{'id': 'm-proof', 'sent_ms': 9000, "
+            "    print(json.dumps({'instance_id': 'landing-fixture', 'items': [{'id': 'm-proof', 'sent_ms': 9000, "
             "'author_id': os.environ['PROOF_AUTHOR'], 'body': 'a'*40}]}))\n")
         dossier = self.posts_dir / 'dossier-1300.txt'
         for author, status, proof in (('someone', 2, 'is not fable'), ('fable', 0, 'carry read by fable')):
@@ -1634,7 +1636,7 @@ class Publication(Seat):
             'every case that passed on live runs on the carry (1 cases, 0 stopped with a named reason)\n'
         )
         (attempt / 'land.out').write_text('06-migrate {"skipped":true,"schema":"85","why":"same"}\nDEPLOY EXIT0\n')
-        record = {'item': {'pieces': [
+        record = {'instance_id': 'landing-fixture', 'item': {'pieces': [
             {'id': 'p-source', 'kind': 'piece',
              'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}},
             {'id': 'p-release', 'kind': 'release'},
@@ -1690,7 +1692,7 @@ class Publication(Seat):
         dossier = self.posts_dir / 'dossier-1300.txt'
 
         for current, expected in ((dict(release, items=[1300]), 2), (release, 0)):
-            record = {'item': {'pieces': [source, current]}}
+            record = {'instance_id': 'landing-fixture', 'item': {'pieces': [source, current]}}
             cli.write_text(f'print({json.dumps(record)!r})\n')
             out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
             self.assertEqual(out.returncode, expected, out.stdout + out.stderr)

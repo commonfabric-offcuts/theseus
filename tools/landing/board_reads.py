@@ -67,6 +67,8 @@ def read_cli(cli, args, instance_id):
 
 def read_json(cli, args, instance_id):
     """Check each response before a caller can use or save its evidence."""
+    if not isinstance(instance_id, str) or not instance_id:
+        raise ValueError("The selected profile needs an instance identity")
     result = read_cli(cli, args, instance_id)
     if result.returncode:
         raise ValueError(f"{args[0]} exited {result.returncode}: {result.stdout}{result.stderr}")
@@ -74,8 +76,14 @@ def read_json(cli, args, instance_id):
         rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
         if not rows or any(not isinstance(row, dict) or row.get("error") for row in rows):
             raise ValueError(f"{args[0]} returned no usable board response")
-        if any(row.get("instance_id", instance_id) != instance_id for row in rows):
-            raise ValueError(f"{args[0]} returned a different instance")
+        # The CLI can append a work-context record after the actual view(s).
+        # Its identity is inside that wrapper, never a substitute for a view's.
+        if len(rows) > 1 and rows[-1].keys() == {"work_context"}:
+            context = rows.pop()["work_context"]
+            if not isinstance(context, dict) or context.get("instance_id") != instance_id:
+                raise ValueError("The work context did not confirm the selected instance")
+        if any(row.get("instance_id") != instance_id for row in rows):
+            raise ValueError(f"{args[0]} did not confirm the selected instance")
     except ValueError:
         report_failure(result)
         raise

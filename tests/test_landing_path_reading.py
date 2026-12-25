@@ -143,6 +143,22 @@ class BoardReadCase(unittest.TestCase):
                 run.assert_called_once()
                 sleep.assert_not_called()
 
+    def test_direct_read_requires_each_view_and_its_optional_context_to_confirm_identity(self):
+        item = {"instance_id": "i", "item": {"number": 8}}
+        context = {"work_context": {"instance_id": "i"}}
+        for rows, valid in (([item], True), ([item, context], True), ([{"item": {}}, context], False),
+                            ([item, {"items": []}], False), ([item, {"work_context": {"instance_id": "other"}}], False)):
+            raw = "".join(json.dumps(row) + "\n" for row in rows)
+            response = subprocess.CompletedProcess([], 0, raw, "")
+            with self.subTest(rows=rows), patch("subprocess.run", return_value=response) as run:
+                args = (self.cli + ["--json"], ["item", "first", "8"], "i")
+                if valid:
+                    self.assertEqual(tool.board_reads.read_json(*args), (raw, [item]))
+                else:
+                    with self.assertRaisesRegex(ValueError, "confirm the selected instance"):
+                        tool.board_reads.read_json(*args)
+                run.assert_called_once()
+
     def test_budget_expires_during_read_or_sleep(self):
         for ticks, sleeps in (((0, 60), 0), ((0, 0, 60), 1)):
             with self.subTest(ticks=ticks), patch("time.monotonic", side_effect=ticks), \
