@@ -553,6 +553,8 @@ class ComingUpCase(ScheduleCase):
         with patch("time.time", return_value=NOW / 1000):
             ask = questions.QuestionResolution932.ask(self)
             self.snooze(ask, NOW + HOUR)
+            with self.subTest(state="visible before hiding"):
+                self.assertEqual(self.upcoming()["total"], 1)
             with patch("aim_next.message_edit.withheld", side_effect=lambda mid: mid == ask):
                 self.assertEqual(self.upcoming()["total"], 0)
                 self.assertEqual(self.rail(), [])
