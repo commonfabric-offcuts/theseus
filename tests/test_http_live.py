@@ -151,7 +151,7 @@ class LiveStreamTests(unittest.TestCase):
         with sqlite3.connect(str(self.db)) as db:
             return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
-    def message(self, seq=None):
+    def message(self, seq=None, *, for_you=None):
         """The stream's message for the current commit: its number, and what Core kept as red with it."""
         seq = self.seq() if seq is None else seq
         self.assertEqual(seq, self.seq(), "only the current commit's message can be known")
@@ -164,7 +164,7 @@ class LiveStreamTests(unittest.TestCase):
             # These tests write content and runner state. Both invalidate it,
             # and neither changes this person's reading state.
             self.assertEqual(light["browser_content"], seq)
-            message["browser_versions"] = {"content": seq, "reading": 0}
+            message["browser_versions"] = {"content": seq, "reading": 0, "for_you": seq if for_you is None else for_you}
         return message
 
     def bootstrap(self):
@@ -222,7 +222,7 @@ class LiveStreamTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual((receipt["status"], receipt["result"]["mark_revision"]), ("committed", 1), receipt)
-        self.assertEqual((self.line(client), self.seq()), (self.message(start + 1), start + 1))
+        self.assertEqual((self.line(client), self.seq()), (self.message(start + 1, for_you=start), start + 1))
 
     def runner_state(self):
         with sqlite3.connect(str(self.db)) as db:

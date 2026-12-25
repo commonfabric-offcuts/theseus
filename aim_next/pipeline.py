@@ -30,8 +30,8 @@ from itertools import islice
 from . import delegation, pulse_cadence
 from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_slices, pipeline_state
-from .work import work_by_topic
+from . import builder_wake, checks_watch, outcome_rules, owner_signal, pipeline_similar, pipeline_slices, pipeline_state
+from .work import work_by_topic, work_for_topics
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
@@ -395,8 +395,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             shipped.extend(numbers[bisect_left(numbers, start):bisect_right(numbers, end)])
         return shipped
 
-    def _shipped(self, db, workspace, item, releases):
-        """Whether and how an item is finished: its release record, the import's note, or its piece's last entry left done."""
+    def _recorded_shipment(self, workspace, item, releases):
+        """Completion recorded by a release or an imported note, before looking at stage history."""
         if workspace["ships_in_releases"] and item["number"] in releases:
             completion = releases[item["number"]]
             if completion.get("tracking_done"):
@@ -405,6 +405,12 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
                 return dict(completion)
         if item["finished_note"]:
             return {"note": item["finished_note"]}
+        return None
+
+    def _shipped(self, db, workspace, item, releases):
+        shipped = self._recorded_shipment(workspace, item, releases)
+        if shipped:
+            return shipped
         done = db.execute("SELECT e.left_ms FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
                           "WHERE m.workspace_id=? AND m.number=? AND e.left_outcome='done' ORDER BY e.seq DESC LIMIT 1",
                           (item["workspace_id"], item["number"])).fetchone()
@@ -2492,6 +2498,30 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
         return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"],
                                     self._pipeline_snapshot_versions(db, pipeline))
 
+    def _view_pipeline_similar(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        pipeline = self._pipeline_on(db, workspace["id"])
+        text = _text(args.get("text"), "Search text")
+        cutoff = _now_ms() - pipeline_similar.RECENT_MS
+        items = []
+        completions = None
+        for row, score in pipeline_similar.matches(db, workspace["id"], text):
+            if completions is None:
+                completions = self._item_completions(db, pipeline)
+            shipped = self._shipped(db, pipeline, row, completions)
+            if shipped:
+                finished = shipped.get("deployed_ms", shipped.get("done_ms"))
+                if "settled_by_release" in shipped:
+                    finished = db.execute("SELECT deployed_ms FROM releases WHERE number=?",
+                                          (shipped["settled_by_release"],)).fetchone()[0]
+                if finished is None or finished < cutoff:
+                    continue
+            items.append({"number": row["number"], "title": row["title"], "score": score,
+                          "section": "shipped" if shipped else row["section"]})
+            if len(items) == 5:
+                break
+        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "items": items}
+
     def _view_pipeline_item(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         pipeline, stages, releases, asks, pieces, by_item, cache = self._pipeline_context(db, actor, workspace)
@@ -2529,23 +2559,32 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs, Pipelin
             return None
         releases = self._item_completions(db, pipeline)
         rows = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND section<>'dropped'", (workspace_id,)).fetchall()
-        now, topics, shipped, unshipped = [], {}, 0, 0
+        # The light needs only whether any stage finished the item, not
+        # _shipped's last completion time. Membership here includes history.
+        done = {row[0] for row in db.execute(
+            "SELECT DISTINCT m.number FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
+            "WHERE m.workspace_id=? AND e.left_outcome='done'", (workspace_id,))}
+        now, shipped, unshipped = [], 0, 0
         for row in rows:
-            if self._shipped(db, pipeline, row, releases):
+            if row["number"] in done or self._recorded_shipment(pipeline, row, releases):
                 shipped += 1
                 continue
             unshipped += 1
-            if row["section"] != "now":
-                continue
-            piece = self._open_piece_of(db, workspace_id, row["number"])
-            topics[row["number"]] = piece["topic_id"] if piece else None
-            now.append(row)
-        topic_ids = sorted({topic for topic in topics.values() if topic})
-        work = work_by_topic(db, self._waits_by_topic(db, topic_ids), actor) if topic_ids else {}
+            if row["section"] == "now":
+                now.append(row)
+        # Preserve pipeline item order (it breaks ties on last_now_work).
+        topics = {number: (topic, title) for number, topic, title in db.execute(
+            "SELECT i.value,p.topic_id,t.title FROM json_each(?) i "
+            "CROSS JOIN pipeline_piece_members m ON m.workspace_id=? AND m.number=i.value AND m.left_ms IS NULL "
+            "CROSS JOIN pipeline_pieces p ON p.id=m.piece_id CROSS JOIN topics t ON t.id=p.topic_id",
+            (json.dumps([row["number"] for row in now]), workspace_id))}
+        work = work_for_topics(db, sorted({topic for topic, _ in topics.values()}), actor)
         empty = {"observed": False, "seen_ms": None, "by": None, "how": None, "waits": False}
-        names = {topic_id: db.execute("SELECT title FROM topics WHERE id=?", (topic_id,)).fetchone()[0] for topic_id in topic_ids}
-        items = [{"number": row["number"], "title": row["title"], "topic_id": topics[row["number"]],
-                  "topic_title": names.get(topics[row["number"]]), "work": work.get(topics[row["number"]], empty)} for row in now]
+        items = []
+        for row in now:
+            topic, title = topics.get(row["number"], (None, None))
+            items.append({"number": row["number"], "title": row["title"], "topic_id": topic,
+                          "topic_title": title, "work": work.get(topic, empty)})
         seen = [item for item in items if item["work"].get("seen_ms") is not None]
         last = max(seen, key=lambda item: item["work"]["seen_ms"]) if seen else None
         newest = db.execute("SELECT max(deployed_ms) FROM releases").fetchone()[0] if pipeline["ships_in_releases"] else None

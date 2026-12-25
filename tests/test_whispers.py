@@ -16,6 +16,7 @@ import re
 import unittest
 from unittest.mock import patch
 
+from test_posting_fixtures import choices
 import reader_fixture as fixtures
 import test_agent_verbs as verbs
 import test_hosted_schedule as hosted_tests
@@ -38,6 +39,8 @@ class WhisperCase(fixtures.ReaderCase):
         return self.command("message.post", dict({"body": body}, **args), target={"topic_id": topic}, actor=actor)
 
     def whisper(self, body="Is the copy final?", actor="owner", to="agent-a", **args):
+        if actor == "agent-a" and args.get("reply_to") and "reply_passage" not in args:
+            args.setdefault("reply_without_quote", "This answers the complete private request.")
         return self.committed(self.post(body, actor, addressees=[to], whisper=True, **args))["message_id"]
 
     def exchange(self):
@@ -581,7 +584,8 @@ class ReadPathCase(WhisperCase):
         strip = lambda value: json.loads(re.sub(r'"commit_seq": \d+', '"commit_seq": 0', json.dumps(value)))
         before = {actor: strip(reads(actor)) for actor in ("agent-b", "owner")}
         horizons, waiting = self.sql("SELECT * FROM reply_horizons ORDER BY rowid"), self.sql("SELECT * FROM topic_waiting ORDER BY rowid")
-        result = self.committed(self.post("Not yet", "agent-a", addressees=["owner"], whisper=True, reply_to=asked))
+        result = self.committed(self.post("Not yet", "agent-a", addressees=["owner"], whisper=True, reply_to=asked,
+                                          reply_without_quote="This answers the complete private request."))
         self.assertEqual(result["topic"]["version"], self.store.view("agent-b", "topic", {"topic_id": "t1"})["topic"]["version"], "the topic's version is unchanged")
         after = {actor: strip(reads(actor)) for actor in ("agent-b", "owner")}
         self.assertEqual(after["agent-b"], before["agent-b"], "nothing anyone else reads moved")
@@ -590,7 +594,8 @@ class ReadPathCase(WhisperCase):
         self.assertEqual(self.sql("SELECT * FROM topic_waiting ORDER BY rowid"), waiting, "and answers no ask on the agent")
 
     def test_a_persons_whisper_answers_only_the_asks_of_the_agent_it_goes_to(self):
-        ask = self.committed(self.post("Can you confirm?", "agent-b", addressees=["owner"], intent="ask"))["message_id"]
+        ask = self.committed(self.post("Can you confirm?", "agent-b", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("Can you confirm?")))["message_id"]
         waits = lambda: {actor: {key: self.store.view(actor, "topic", {"topic_id": "t1"})["topic"][key] for key in ("waiting_on", "asks")}
                          for actor in ("owner", "agent-b")}
         told = lambda: self.sql("SELECT count(*) FROM changes WHERE scope_kind='actor' AND scope_id='owner' AND resource_kind='waiting'")[0][0]
@@ -616,9 +621,12 @@ class ReadPathCase(WhisperCase):
         self.assertFalse({asked, answer} & {item["message_id"] for item in self.store.view("agent-b", "attention", {})["latest_addressed"]})
 
     def test_when_the_wait_is_from_the_ask_a_whisper_replies_to_it_moves_to_the_next_ask_nobody_has_answered(self):
-        first = self.committed(self.post("Can you confirm?", "agent-a", addressees=["owner"], intent="ask"))["message_id"]
-        whispered = self.committed(self.post("And the room?", "agent-b", addressees=["owner"], intent="ask"))["message_id"]
-        later = self.committed(self.post("And the time?", "agent-b", addressees=["owner"], intent="ask"))["message_id"]
+        first = self.committed(self.post("Can you confirm?", "agent-a", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("Can you confirm?")))["message_id"]
+        whispered = self.committed(self.post("And the room?", "agent-b", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("And the room?")))["message_id"]
+        later = self.committed(self.post("And the time?", "agent-b", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("And the time?")))["message_id"]
         ask_of = lambda: self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'")
         self.assertEqual(ask_of(), [(first,)])
         # agent-b's room ask is answered by a whispered reply to it; the wait stays on agent-a's, the oldest.
@@ -630,8 +638,10 @@ class ReadPathCase(WhisperCase):
         self.whisper("At noon.", to="agent-b", reply_to=later)
         self.assertEqual(ask_of(), [])
         # And with an ask from agent-b still open after agent-a's, answering agent-a moves the wait to it.
-        again = self.committed(self.post("Confirm once more?", "agent-a", addressees=["owner"], intent="ask"))["message_id"]
-        open_b = self.committed(self.post("And the date?", "agent-b", addressees=["owner"], intent="ask"))["message_id"]
+        again = self.committed(self.post("Confirm once more?", "agent-a", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("Confirm once more?")))["message_id"]
+        open_b = self.committed(self.post("And the date?", "agent-b", addressees=["owner"], intent="ask",
+                                         ask_wait=choices("And the date?")))["message_id"]
         self.assertEqual(ask_of(), [(again,)])
         self.whisper("Confirmed again.", reply_to=again)
         self.assertEqual(ask_of(), [(open_b,)])
@@ -713,7 +723,8 @@ class WhisperAnswersAskCase(WhisperCase):
     to someone other than the asker, answers nothing."""
 
     def ask(self, body="Can you confirm the date?", actor="agent-a", to=("owner",)):
-        return self.committed(self.post(body, actor, addressees=list(to), intent="ask"))["message_id"]
+        extra = {"ask_wait": choices(body)} if "owner" in to else {}
+        return self.committed(self.post(body, actor, addressees=list(to), intent="ask", **extra))["message_id"]
 
     def asks_on(self, actor="owner"):
         return self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id=?", (actor,))
@@ -789,7 +800,7 @@ class WhisperAnswersAskCase(WhisperCase):
 
     def test_a_reply_in_the_topic_and_a_thumbs_up_still_answer_an_ask(self):
         ask = self.ask()
-        self.committed(self.post("The fourth works.", "owner", addressees=["agent-a"], intent="tell"))
+        self.committed(self.post("The fourth works.", "owner", addressees=["agent-a"], intent="tell", reply_to=ask))
         self.assertEqual((self.asks_on(), self.waiting_on_me()), ([], (0, [])), "writing in the topic answers it")
         again = self.ask("And the room?")
         self.assertEqual(self.asks_on(), [(again,)])
@@ -995,7 +1006,8 @@ class WhisperCLICase(verbs.AgentVerbCase):
         code, out, err = self.run_cli("inbox")
         self.assertEqual((code, err), (0, ""))
         self.assertRegex(out, r'whisper "Topic" #%d owner: Is the copy final\?  \[d-\w+ in t1\]' % seq)
-        code, out, err = self.run_cli("whisper", "t1", "--to", "owner", "--reply-to", asked, "-", stdin=b"Tomorrow.")
+        code, out, err = self.run_cli("whisper", "t1", "--to", "owner", "--reply-to", asked,
+                                      "--without-quote", "The whole request concerns timing.", "-", stdin=b"Tomorrow.")
         self.assertEqual((code, err), (0, ""))
         answer = self.latest()
         self.assertEqual(out, ("whispered %s to owner in t1\n"
@@ -1130,6 +1142,7 @@ VIEW_PATHS = {
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
     "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",
     "pipeline": "items, stages and asks about items, and a whisper is never an ask or an item's source",
+    "pipeline_similar": "readable outcome item titles and description matches only, no message or source words",
     "pipeline_item": "each source and what it is still gathering through _message_access; a whisper is refused as either",
     "pipeline_row": "asks about items and work in Now pieces' topics, which a whisper never writes",
     "outcome_checks": "held asks, which a whisper never is; each problem's message through _message_access, and a whisper is refused as "
@@ -1139,6 +1152,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/reminder_proposals.py": ("due index limited to public roots in the bound topic, then rechecked "
+                                       "by _action_context for the original human setter", 1),
     "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
                                       "then check the setter's dossier root before triggering", 2),
     "aim_next/people.py": ("recipient deliveries grouped by visible author; bounded author index windows hold only "
@@ -1271,6 +1286,9 @@ MESSAGE_READS = {
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
+    "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
+                                    "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
+                                    "The reply probe checks only the reader's own active reply, without returning its words", 4),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),
