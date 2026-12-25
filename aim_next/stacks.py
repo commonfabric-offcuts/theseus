@@ -1846,7 +1846,10 @@ class Stacks:
         dossiers = {}
         if topic:
             roots = StackRoots(db, actor)
-            page_roots = {row["id"]: roots.root(row["id"]) for row in rows[:limit]}
+            page_roots = {}
+            for row in rows[:limit]:
+                root = roots.root(row["id"])
+                page_roots[row["id"]] = root
             # Only the name is shown. Read distinct roots together without projecting
             # linked items or cover section times for each starred dossier.
             acts = current_acts(db, actor, page_roots.values(), source_items=False, section_times=False)
