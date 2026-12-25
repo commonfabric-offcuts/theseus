@@ -1886,7 +1886,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.out.plain("  " + line)
         for attachment in item["attachments"]:
             self.out.plain(_attachment_line(attachment))
-        if item.get("whisper") and item.get("author_id") != HEALTH_ACTOR:
+        if item.get("imessage_wake"):
+            self.out.plain("  (Private iMessage notification. Use the private reply tool for this ID. "
+                           "Never reply to the relay or publish its contents.)")
+        elif item.get("whisper") and item.get("author_id") != HEALTH_ACTOR:
             other = item["private_to"] if item["author_id"] == self.actor else item["author_id"]
             answer = "Answer with a whisper: whisper %s --to %s --reply-to %s -." % (topic_id, other, item["id"])
             if item["author_id"] != self.actor and item.get("author_kind") == "human":
