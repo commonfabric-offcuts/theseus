@@ -772,8 +772,10 @@ page work after the latest opening or window read that finished by that
 endpoint. The fixture restores two resident roots and one older root that
 requires a history read. The trace retains restore start, each window read's
 start and finish, and both endpoints from navigation start. It also records a
-cold outcome's first visible topic card from navigation start alongside its
-opening marks and reads. The timing limits use the 18-sample medians from three
+cold outcome's first visible card from navigation start alongside its
+opening marks and reads. On the unified Outcome Feed it measures the real
+fixture dossier seeded in the outcome's Conversation. On the old outcome
+page it measures the first visible topic card. The timing limits use the 18-sample medians from three
 same-code paired runs on Release 702 (`e393049e`) plus the largest of 15%, 5 ms
 or the widest gap between those runs' medians. The fixture follows one committed
 edit until the new words appear inside a window and counts the resulting views.

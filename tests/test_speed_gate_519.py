@@ -103,12 +103,17 @@ class SpeedGateCase(unittest.TestCase):
             self.assertEqual(
                 (fixture["messages"], fixture["topics"], fixture["notebooks"], fixture["stars"], fixture["notebook_stars"],
                  fixture["large_messages"], fixture["medium_messages"]),
-                (402, 13, 50, 25, 30, 95, 82),
+                (403, 14, 50, 25, 30, 95, 82),
             )
             self.assertEqual(fixture["resident"], "m-00000000000000000000000000000547")
             self.assertNotIn("agent_activity", fixture)
             self.assertNotIn("set_aside_dossiers", fixture)
             store, _ = open_seed(root)
+            conversation = store.view("reader", "conversation", {"workspace_id": "w"})["conversation"]
+            source = store.view("reader", "source", {
+                "source_ref": {"kind": "message", "id": fixture["outcome_dossier"]}})
+            self.assertEqual(source["topic_id"], conversation["topic_id"])
+            self.assertEqual(source["body"], release_speed_fixture.OUTCOME_DOSSIER_BODY)
             team = store.view("reader", "workspace_team", {"workspace_id": "w"})
             self.assertNotIn("error", team, team)
             self.assertEqual({row["actor_id"] for row in team["items"]}, {"owner", "reader", "worker"})
