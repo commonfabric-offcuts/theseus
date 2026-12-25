@@ -14,6 +14,7 @@ import test_workspace_topic_folders_916 as folders
 
 class WorkspaceQueriesCase(ReaderCase):
     ask = fixtures.ForYouCase.ask
+    check_ask = fixtures.ForYouCase.check_ask
     post = fixtures.ForYouCase.post
     conversation = fixtures.ForYouCase.conversation
     cover = fixtures.ForYouCase.cover
@@ -74,6 +75,24 @@ class WorkspaceQueriesCase(ReaderCase):
         for state in ("unread", "read", "answered"):
             with self.subTest(state=state):
                 self.assertEqual(samples[10, state], samples[20, state], samples)
+
+    def test_checking_confirmations_use_one_batch_per_outcome(self):
+        samples, checks = {}, []
+        for count in (10, 20):
+            for index in range(len(checks), count):
+                ask = self.ask("Check question %d?" % index)
+                checks.append(self.committed(self.check_ask(ask))["question_id"])
+            (page, _), samples[count] = self.pair()
+            self.assertEqual(page["items"][0]["wait_counts"]["questions"], 0)
+        # Only the original asker can confirm a current check. A second
+        # confirmation must not duplicate the restored question.
+        self.post("I can help", actor="agent-b", reply_to=checks[0], intent="tell", addressees=["owner"])
+        for check in checks[1::2]:
+            self.post("Still needed", reply_to=check, intent="tell", addressees=["owner"])
+        self.post("One detail", reply_to=checks[1], intent="tell", addressees=["owner"])
+        (page, _), _ = self.pair()
+        self.assertEqual(page["items"][0]["wait_counts"]["questions"], 10)
+        self.assertEqual(samples[10], samples[20], samples)
 
     def test_topics_cross_the_activity_window_page_boundary(self):
         self.topics = 10
