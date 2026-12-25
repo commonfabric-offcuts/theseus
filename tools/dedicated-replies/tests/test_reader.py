@@ -22,6 +22,9 @@ START = 1_800_000_000_000
 DAY = 86_400_000
 HANDLE = "sailor@example.invalid"
 CHAT = "iMessage;-;" + HANDLE
+ANY_CHAT = "any;-;" + HANDLE
+GROUP = dict(alias="crew", chat="iMessage;+;chat123", identifier="chat123",
+             members={"sailor": HANDLE, "mate": "other@example.invalid"})
 ACCOUNT = "synthetic-account"
 SECRET = "private reply content"
 
@@ -152,6 +155,134 @@ class Intake(unittest.TestCase):
         finally:
             db.close()
 
+    def group_chat(self, members=(1, 2), chat="iMessage;+;chat123", identifier="chat123",
+                   service="iMessage", style=43):
+        row = self.db.execute("INSERT INTO chat VALUES(?,?,?,?)", (chat, identifier, service, style)).lastrowid
+        self.db.executemany("INSERT INTO chat_handle_join VALUES(?,?)", [(row, h) for h in members])
+        self.db.commit()
+        return (row,)
+
+    def test_direct_and_group_share_cursor_and_distinguish_senders(self):
+        chat = self.group_chat(members=(2, 1))
+        self.configure(group=GROUP)
+        self.append(chats=chat)
+        self.activate()
+        sent = self.now + 1
+        direct = self.append()
+        first = self.append(chats=chat)
+        second = self.append(chats=chat, handle_id=2)
+        self.tick("ready")
+        expected = {direct: dict(v=1, guid=direct, alias="sailor", generation=1, sent_ms=sent, text=SECRET)}
+        for key, sender in [(first, "sailor"), (second, "mate")]:
+            expected[key] = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=sent,
+                                 text=SECRET, **{"from": sender})
+        self.assertEqual(self.records(), expected)
+        for key, event in expected.items():
+            self.assertEqual((self.queue / (key + ".json")).read_bytes(), encoded(event))
+        # A fresh process must validate both formats and keep their receipts independent.
+        write(self.acks / first, first.encode())
+        self.tick("ready", metadata=True)
+        del expected[first]
+        self.assertEqual(self.records(), expected)
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+
+    def test_group_guid_and_identifier_are_independent_exact_selectors(self):
+        self.configure(group=dict(GROUP, identifier="thread456"))
+        selected = self.group_chat(identifier="thread456")
+        self.activate()
+        self.append(chats=self.group_chat())
+        self.append(chats=self.group_chat(chat="iMessage;+;thread456", identifier="thread456"))
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        key = self.append(chats=selected, handle_id=2)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual(self.records()[key]["from"], "mate")
+
+    def test_group_record_requires_sender_on_restart(self):
+        self.configure(group=GROUP)
+        chat = self.group_chat()
+        self.activate()
+        key = self.append(chats=chat)
+        self.tick("ready")
+        event = self.records()[key]
+        del event["from"]
+        write(self.queue / (key + ".json"), encoded(event))
+        self.tick("invalidRecord", metadata=True, disabled=True)
+
+    def test_group_metadata_rejections_never_read_a_body(self):
+        self.configure(group=GROUP)
+        chat = self.group_chat()
+        self.db.executemany("INSERT INTO handle VALUES(?,?)", [
+            ("third@example.invalid", "iMessage"), (HANDLE, "iMessage"),
+            ("other@example.invalid", "SMS"), ("OTHER@example.invalid", "iMessage")])
+        self.db.commit()
+        self.activate()
+        for fields in [dict(chat="any;+;chat123"), dict(chat="iMessage;+;chat456"),
+                       dict(identifier="chat456"), dict(style=45), dict(service="SMS")]:
+            self.append(chats=self.group_chat(**fields))
+        # Extra, missing, duplicate, dangling, substituted, non-iMessage and case-changed handles.
+        for members in [(1, 2, 3), (1, 2, 99), (1,), (1, 1), (1, 4), (1, 99), (1, 3), (1, 5), (1, 6)]:
+            self.append(chats=self.group_chat(members))
+        for fields in [dict(handle_id=3), dict(handle_id=4), dict(is_from_me=1), dict(service="SMS"),
+                       dict(account_guid=ACCOUNT.upper()), dict(attachment=True), dict(date_edited=1),
+                       dict(date_retracted=1), dict(associated_message_type=1), dict(is_system_message=1)]:
+            self.append(chats=chat, **fields)
+        self.append(chats=chat + (1,))
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,3)", chat)
+        self.append(chats=chat, handle_id=2)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+
+    def test_group_enrollment_requires_new_generation_and_never_backfills(self):
+        chat = self.group_chat(chat="any;+;chat123")
+        self.activate()
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        self.configure(group=dict(GROUP, chat="any;+;chat123"))
+        self.tick("changedIdentity", metadata=True, disabled=True)
+        self.append(chats=chat)
+        self.configure(generation=2)
+        self.activate()
+        key = self.append(chats=chat, handle_id=2)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual(self.records()[key]["from"], "mate")
+        self.configure(group=dict(self.policy["group"], alias="new-crew"))
+        self.tick("changedIdentity", metadata=True, disabled=True)
+
+    def test_bad_group_enrollment_fails_closed(self):
+        for change in [dict(alias="sailor"), dict(alias="mate"), dict(alias="Bad alias"),
+                       dict(chat="SMS;+;chat123"), dict(chat="any;-;chat123"), dict(identifier=""),
+                       dict(chat="any;+;"), dict(chat="iMessage;+;chat123\x00extra"),
+                       dict(members={"sailor": "+12025550100", "mate": HANDLE}),
+                       dict(identifier="chat123\x00else"), dict(extra="unknown"),
+                       dict(members={"a": HANDLE}), dict(members={"a": HANDLE, "b": HANDLE.upper()}),
+                       dict(members={"a": HANDLE, "b": ""}), dict(members={"a": HANDLE, "b!": "+12025550100"}),
+                       dict(members=dict(GROUP["members"], third="+12025550100"))]:
+            with self.subTest(change=change):
+                self.configure(group=dict(GROUP, **change))
+                self.tick("invalidPolicy", metadata=True, disabled=True)
+                self.assertFalse(self.records())
+
+    def test_group_event_limit_includes_attribution(self):
+        self.configure(group=GROUP)
+        chat = self.group_chat()
+        self.activate()
+        key = guid()
+        stub = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=self.now + 1,
+                    text="", **{"from": "sailor"})
+        size = 16384 - len(encoded(stub))
+        self.append("x" * size, guid=key, chats=chat)
+        self.append("x" * (size + 1), chats=chat)
+        self.tick("invalidRecord")
+        self.assertEqual(set(self.records()), {key})
+        self.assertEqual((self.queue / (key + ".json")).stat().st_size, 16384)
+
     def test_history_pause_and_resume(self):
         self.append(date=apple(START + 5000))
         self.activate()
@@ -188,7 +319,25 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.source.exists())
 
     def test_filters_before_body(self):
+        self.check_direct_chat(CHAT, ANY_CHAT)
+
+    def test_any_direct_chat_filters_before_body(self):
+        self.check_direct_chat(ANY_CHAT, CHAT)
+
+    def check_direct_chat(self, selected, other):
+        self.configure(chat=selected)
+        self.db.execute("UPDATE chat SET guid=? WHERE guid=?", (selected, CHAT))
+        self.db.commit()
         self.activate()
+        # Even the other supported prefix must not match the configured chat.
+        for chat, identifier, service in [
+            (other, HANDLE, "iMessage"), (selected + ".other", HANDLE, "iMessage"),
+            ("SMS;-;" + HANDLE, HANDLE, "iMessage"), ("any;+;" + HANDLE, HANDLE, "iMessage"),
+            (selected, HANDLE.upper(), "iMessage"), (selected, HANDLE, "SMS"),
+        ]:
+            index = self.db.execute("INSERT INTO chat VALUES(?,?,?,45)", (chat, identifier, service)).lastrowid
+            self.db.execute("INSERT INTO chat_handle_join VALUES(?,1)", (index,))
+            self.append(chats=(index,))
         for fields in [
             dict(chats=()), dict(chats=(1, 2)), dict(chats=(2,)), dict(chats=(3,)), dict(chats=(4,)),
             dict(chats=(5,), handle_id=2), dict(chats=(5,)), dict(handle_id=2), dict(is_from_me=1),
@@ -200,6 +349,38 @@ class Intake(unittest.TestCase):
         ]:
             self.append(**fields)
         self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.db.execute("UPDATE handle SET service='SMS' WHERE ROWID=1")
+        self.append()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.db.execute("UPDATE handle SET service='iMessage' WHERE ROWID=1")
+        sent = self.now + 1
+        key = self.append()
+        self.tick("ready")
+        self.assertEqual(self.records(), {key: dict(v=1, guid=key, alias="sailor", generation=1,
+                                                   sent_ms=sent, text=SECRET)})
+
+    def test_reject_non_direct_or_inexact_chat_policy(self):
+        for chat in [
+            "SMS;-;" + HANDLE, "RCS;-;" + HANDLE, "iMessage;+;" + HANDLE, "any;+;" + HANDLE,
+            "*;-;" + HANDLE, "Any;-;" + HANDLE, "any;-;*", "any;-;" + HANDLE.upper(),
+            CHAT + ".other", "any;-;other@example.invalid",
+        ]:
+            with self.subTest(chat=chat):
+                self.configure(chat=chat)
+                self.tick("invalidPolicy", metadata=True, disabled=True)
+                self.assertFalse(self.records())
+
+    def test_chat_handle_matches_bytes_even_for_equivalent_unicode(self):
+        self.configure(handle="K@example.invalid", chat="any;-;\N{KELVIN SIGN}@example.invalid")
+        self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+
+    def test_direct_chat_prefix_change_requires_fresh_consent(self):
+        self.activate()
+        self.configure(chat=ANY_CHAT)
+        self.tick("changedIdentity", metadata=True, disabled=True)
         self.assertFalse(self.records())
 
     def test_supported_streams_and_text(self):

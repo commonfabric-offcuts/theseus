@@ -1018,11 +1018,18 @@ export class NotebookPage extends DeckPage {
   }
   key(event) {
     if (this.keyScope && !this.keyScope(event.target)) return;
+    const cardEditor = event.target === this.editing?.field;
+    const quoteKey = cardEditor && event.key === 'Enter' &&
+      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     // Even an empty Notebook editor owns its caret arrows. Keep an unused
     // key from reaching the window's spatial fallback; leave its native
     // text action and the editor's own key handling intact.
-    if (event.key.startsWith('Arrow') && (event.target === this.editing?.field ||
-        this.mode === 'text' && event.target === this.text)) event.stopPropagation?.();
+    if (cardEditor || this.mode === 'text' && event.target === this.text) {
+      if (event.key.startsWith('Arrow')) event.stopPropagation?.();
+      // Leave Tab to the browser while paused. Escape and quoting confirmed
+      // card text with plain Return still work without write permission.
+      if (this.readOnly && event.key !== 'Escape' && !quoteKey) return;
+    }
     const picker=this.mode==='text'?this.textImages:this.cardImages;
     if(event.target===picker?.field&&picker.key(event))return;
     if(this.mode==='text') {
@@ -1053,8 +1060,7 @@ export class NotebookPage extends DeckPage {
     }
     if(!this.host.hidden && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 &&
         !this.editing?.history?.composing && !this.editing?.history?.composition && !this.editing?.history?.closed &&
-        event.target===this.editing?.field && event.key==='Enter' &&
-        !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+        quoteKey &&
         event.target.value.slice(event.target.selectionStart,event.target.selectionEnd).trim()) {
       event.preventDefault();this.editing.history?.breakTyping();return this.quoteEditorSelection();
     }
