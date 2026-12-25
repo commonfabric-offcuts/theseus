@@ -67,7 +67,7 @@ class MetWaitCountCase(Fixture):
                         intent="ask", addressees=["owner"], ask_wait={
                             "root_id": root, "cover_revision": current["cover_revision"], "questions": [{
                                 "actor_id": "owner", "text": f"Did item:{live} answer the request?",
-                                "options": [], "default": None, "reason": "This is an explicit human question.",
+                                "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                             }],
                         })
         self.assert_count(1)
@@ -148,8 +148,8 @@ class MetWaitCountCase(Fixture):
         self.post("Is the description clear?", actor="agent-a", topic="keeps-ask-442", reply_to=mixed,
                   intent="ask", addressees=["owner"], ask_wait={
                       "root_id": mixed, "cover_revision": current["cover_revision"], "questions": [{
-                          "actor_id": "owner", "text": "Review the description?", "options": [],
-                          "default": None, "reason": "The Ask needs a person's answer.",
+                          "actor_id": "owner", "text": "Review the description?", "options": ["Proceed", "Wait"], "default": "Wait",
+                          "reason": None,
                       }],
                   })
 

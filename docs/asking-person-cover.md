@@ -69,14 +69,15 @@ CLI post and reply supply a question from the agent's last authored line
 ending in `?`, or the first nonempty authored line if there is none. They skip
 quote lines and strip leading @names. An Ask with no remaining line uses
 "Please respond to this message." Give `--option` choices and a `--default`,
-use `--go-ahead` for permission, or use `--open-answer REASON` when the
-person needs to write their own answer. A bare agent Ask to a person gets
-`CHOICES_NEEDED` before uploads. Replies read the actual dossier root and cover
+or use `--go-ahead` for permission. A person can press **Other…** and write
+their own answer. A bare agent Ask to a person gets `CHOICES_NEEDED`
+before uploads. Replies read the actual dossier root and cover
 revision. Explicit `--ask-wait JSON`
 metadata is preserved. A saved operation reuses its original metadata, so a
 repeat does not pick up a newer cover revision; changed writing or addressing
 under that identity still refuses. Raw CLI commands and HTTP require the
-complete Core object, including an explicit reason for an open answer.
+complete Core object, with choices for each person or Go ahead. Recorded
+open-answer Asks keep their existing answers and receipts.
 
 `post` and `reply` also accept `--decide PERSON` for a decision by an addressed
 person. The body starts with its question. Supply `--option` labels or

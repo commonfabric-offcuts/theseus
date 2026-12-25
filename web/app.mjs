@@ -54,7 +54,7 @@ import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback,
 import { canSnooze, openSnooze, sendTimer, wakeAsk } from './ask-snooze.mjs';
 import { AskChoices, snoozeOwner, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, dossierCoverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
-import { refreshRunReplies, runServices } from './cover-actions.mjs';
+import { focusCoverAction, refreshRunReplies, runServices } from './cover-actions.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -105,6 +105,7 @@ import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
 import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
+import { ChangeRefresh, changeDriven } from './change-reads.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader, paintWorkspaceName } from './topic-header.mjs';
@@ -6392,7 +6393,7 @@ function paintHeader(current) {
         const paging = views?.dossierPaging;
         topicAnswerCount = paging?.topicId === record.id ? paging.answerCount ?? 0 : 0;
         forYouWindow?.setTopic(record.id, record.title, waiting, topicAnswerCount);
-        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasSnoozed);
+        desktopTopicBar?.setAnswerCount(topicAnswerCount, forYouWindow?.hasExtras);
         desktopTopicBar?.paintTopic(record, canDone, paging?.agentAttention, waiting);
         desktopTopicBar?.setKnowledgeUnread(paging?.topicId === record.id ? paging.counts?.knowledge_unread ?? 0 : 0);
         phoneTopicWaits = waiting;
@@ -7616,12 +7617,26 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current, submis
 }
 
 // Every page of the person's marks in this topic.
+// Each page owns its timer. The recorded change pass can advance to unread
+// and the other projections immediately once this owner has taken the work.
+const markReads = new ChangeRefresh((openingTrigger, signal) => {
+  if (authorityReviewPending() || shell.peopleFenced) return false;
+  const landed = reading('marks');
+  return marks.load(topic.id, async args => {
+    const view = options => api.view('marks', args, { ...options, openingTrigger });
+    const answer = signal ? await view({ readClass: 'background', retryBusy: false, signal })
+      : await registry.cleanup.list(view);
+    signal?.throwIfAborted();
+    return checkedView(answer, bootstrap.instance_id);
+  })
+    .then(read => { if (read) landed(); return read; });
+}, () => !retired && !topicUnavailable && !registry.disposed);
+
 function loadMarks(openingTrigger = 'initial') {
   if (!marks || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
-  const landed = reading('marks');
-  return marks.load(topic.id, async args => checkedView(await registry.cleanup.list(options => api.view('marks', args, { ...options, openingTrigger })), bootstrap.instance_id))
-    .then(read => { if (read) landed(); return read; });
+  const read = markReads.request(openingTrigger);
+  return changeDriven(openingTrigger) ? Promise.resolve(true) : read;
 }
 // The topic's own Notebook pages' read state, as loadMarks: nothing for a
 // denied topic, and owed while the runtime changed.
@@ -8330,6 +8345,15 @@ function runDossierMenuChoice(id, key, label, anchor) {
   choice.act(); return true;
 }
 function openDossierMenuRoute(id, route) {
+  if (['schedule', 'cover-confirm', 'cover-failure'].includes(route.act)) {
+    if (retired || topicUnavailable || topic?.id !== route.id) return;
+    // The same sheet moves out of the feed when its cover is popped out.
+    // Raise a window only if it is already open for this exact root.
+    const floating = messageWindows?.hasDossierWindow(id) && messageWindows.openDossierWindow(id)?.cover;
+    if (focusCoverAction(floating?.sheet ?? dossierSection(id), id, route)) return;
+    if (route.act === 'cover-failure') return openDestination(topicTarget(route.id, route.choice));
+    return status('That action is no longer on the cover.');
+  }
   const item = views?.messages.get(id), entry = messageEntries.get(id), anchor = entry && cardIn(entry);
   if (retired || topicUnavailable || !item || item.topic_id !== topic?.id || !anchor) return status('That dossier action is no longer available here.');
   const items = messageMenuItems(item, null, anchor), key = route.act === 'rename' ? 'rename' : route.choice;
@@ -11712,7 +11736,8 @@ async function initialize() {
   // Whether the page is connected now is its live feed's state (api.mjs contact).
   follow(live);
   if (!attention) {
-    attention = new Attention({ api: { view: (...args) => displayView(api, ...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
+    attention = new Attention({ api: { view: (name, args, options) => options.readClass === 'background'
+      ? api.view(name, args, options) : displayView(api, name, args, options) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
       doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
     deviceSettings.connect({
       people: bootstrap.people_admin === true ? routeHref({ kind: 'people' }) : null,
@@ -11725,7 +11750,7 @@ async function initialize() {
       },
     });
     live?.listen(event => {
-      if (refreshesContent(event)) attention.refresh('commit');
+      if (refreshesContent(event)) attention.refresh(event.kind === 'commit' ? 'commit' : 'reconnect');
       else if (refreshesReading(event)) attention.refresh('reading');
     });
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
@@ -12609,6 +12634,10 @@ async function initialize() {
       if (commitReload) run(() => commitReload(receipt?.status !== 'committed'));
     } });
   marks.listen(paintMarks);
+  // With a stream, followCommits owns the full return-to-view pass.
+  if (!live) document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') run(() => loadMarks('visibility'));
+  });
   const reactionPage = shell.page, reactionRegistry = registry;
   const refreshReactionViews = () => {
     forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh();
@@ -13919,6 +13948,7 @@ async function refreshDirectory(fresh = false) {
 // out is read after it.
 function followCommits(load, changes = null, before = Promise.resolve(), outline = false, initiallyFull = true) {
   let owed = false, full = initiallyFull, scoped = false, reading = false, trigger = 'initial';
+  let reconnectAt = null;
   const returns = outline && changes.enabled && live && 'seq' in live
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
@@ -13932,6 +13962,7 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     if (outlineReturn) changes.outlineReturn = false;
     const readingOnly = !full && reading && !scoped && !owed && changes?.reading;
     const openingTrigger = trigger;
+    trigger = 'initial';
     reading = scoped = false;
     owed = true;
     let batch = null;
@@ -13956,11 +13987,19 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
       if (returns) returns.read = seq;
     }
   });
-  const reload = (all = true, cause = 'recorded') => { full ||= all; scoped = true; trigger = cause; return pass(); };
+  const reload = (all = true, cause = 'recorded') => {
+    full ||= all;
+    scoped = true;
+    // A commit queued during a return must not demote its foreground read.
+    if (trigger !== 'visibility' && trigger !== 'reconnect') trigger = cause;
+    return pass();
+  };
   if (live) {
     live.listen(event => {
       returns?.observe(event);
       changes?.observe(event);
+      // Live announces a return just before the matching commit, if any.
+      if (event.state === 'live' && !event.initial) reconnectAt = event.seq;
       const content = refreshesContent(event), read = refreshesReading(event);
       if ((content || read) && (event.kind === 'commit' || owed) && document.visibilityState === 'visible') {
         if (read && !content && changes?.reading) {
@@ -13969,8 +14008,8 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
           run(pass);
         } else {
           // Merge a real commit into any already queued reading-only pass.
-          scoped = true;
-          run(() => reload(false, 'commit'));
+          const back = event.state === 'live' || Number.isSafeInteger(event.seq) && event.seq === reconnectAt;
+          run(() => reload(false, back ? 'reconnect' : 'commit'));
         }
       }
     });
@@ -16365,7 +16404,7 @@ function paintPhoneForYou() {
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
   const sheetAvailable = phoneSheetAvailable(Boolean(topicAnswerCount));
-  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasSnoozed);
+  const checking = sheetAvailable && (forYouWindow.hasChecking || forYouWindow.hasExtras);
   const deadlines = sheetAvailable && forYouWindow.hasDeadlines;
   chip.hidden = count === 0 && !checking && !deadlines && !topicAnswerCount;
   if (sheetAvailable) {
@@ -16380,7 +16419,7 @@ function paintPhoneForYou() {
   }
   const tally = chip.querySelector('.for-you-chip-count');
   const number = count ? String(count) : '';
-  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasSnoozed && !forYouWindow.hasChecking;
+  const snoozedOnly = !count && !topicAnswerCount && !deadlines && sheetAvailable && forYouWindow.hasExtras && !forYouWindow.hasChecking;
   const answerWords = snoozedOnly ? 'For you' : answerCountWords(topicAnswerCount, count);
   const name = topicAnswerCount ? (count ? `${count} for you${answerWords}` : answerWords)
     : count ? `For you · ${count}` : 'For you';
@@ -16417,7 +16456,7 @@ async function openRailForYou(opener) {
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasSnoozed && !forYouWindow?.hasDeadlines)) return;
+  if (!record || (!phoneTopicWaits && !topicAnswerCount && !forYouWindow?.hasChecking && !forYouWindow?.hasExtras && !forYouWindow?.hasDeadlines)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow ?? (topicAnswerCount ? await openForYouWindow() : null);
@@ -16492,6 +16531,13 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic || team || route?.kind === 'workspace' ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou,
     snoozedChanged: () => { if (topic && current()) paintHeader(topic); },
+    upcoming: {
+      binding: () => ({ instance_id: bootstrap.instance_id, authority: registry?.runtime.current ?? bootstrap.authority }),
+      read: (name, args, owns, signal) => read(name, args, signal, name !== 'coming_up', owns),
+      command: (request, settle) => api.command(request, {
+        onChecked: receipt => { if (settle(receipt)) forYouWindow?.refresh(0); },
+      }),
+    },
     live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, outsidePerson, notice: status,

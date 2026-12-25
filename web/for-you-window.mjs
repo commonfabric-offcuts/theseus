@@ -1,11 +1,12 @@
 import { isPictureAttachment, readMessage } from './api.mjs';
+import { noticeTarget, upcomingCommands } from './coming-up.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, instantAnswer, learnReopenedWait, watchAnswerFeedback } from './answer-feedback.mjs';
 import { askCheckTier, askSinceMs, checkDayLimit, checkFreshLimit } from './ask-check-age.mjs';
 import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { retireReplacedTimers, snoozeChip, wakeWords } from './ask-snooze.mjs';
-import { holdPressedWake, paintSnoozed } from './for-you-snoozed.mjs';
+import { holdPressedWake, paintSnoozed, timerPage } from './for-you-snoozed.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -44,7 +45,7 @@ const dockWidth = 344;
 const scopedMinimumHeight = 220;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const answerKey = item => 'answer:' + item.message_id + ':' + item.revision;
-const isNotice = item => Boolean(item?.release || item?.wiki_deadline);
+const isNotice = item => Boolean(item?.release || item?.wiki_deadline || item?.action_notice);
 const deadlineDate = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const deadlineTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
 
@@ -74,12 +75,13 @@ function sameWaitTarget(previous, next) {
     previous.wait?.message_id === next.wait?.message_id &&
     previous.wait?.revision === next.wait?.revision;
 }
-const rowId = item => item.wiki_deadline ? `deadline:${item.wiki_deadline.id}` : item.release
+const rowId = item => item.action_notice ? `action:${item.action_notice.reply_id}` : item.wiki_deadline ? `deadline:${item.wiki_deadline.id}` : item.release
   ? `release:${item.release.item}`
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-function noticeHeading({ release, wiki_deadline, wait }) {
+function noticeHeading({ release, wiki_deadline, action_notice, wait }) {
+  if (action_notice) return wait.text;
   if (wiki_deadline) return 'You can comment until ' + deadlineDate.format(wiki_deadline.date_ms);
   if (release.items) return wait.text;
   return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
@@ -193,13 +195,15 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, snoozedChanged, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, snoozedChanged, upcoming, read, live, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges, paintAttachments, thumbAsk, dismissedAnswers = new Map(), openAnswer, thumbAnswer,
     replyToAnswer, keepAnswerReply, answerDismissed }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, snoozedChanged, read, reader, heightKey, nameOf, colorOf, outsidePerson, current, boundary, navigate, accept, acknowledge, acknowledgeDeadline, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource, paintAttachments, thumbAsk });
     Object.assign(this, { dismissedAnswers, openAnswer, thumbAnswer, replyToAnswer, keepAnswerReply, answerDismissed });
+    this.upcoming = upcoming;
+    if (upcoming) this.sendUpcoming = upcomingCommands(upcoming);
     this.answers = new Map();
     this.answerPages = 1;
     this.chip = phoneChip;
@@ -286,7 +290,7 @@ export class ForYouWindow {
       id => this.sourceChanged(id), topic => this.sourceChanged(null, topic));
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
-      else if (refreshesContent(event) || (this.answerCount && refreshesReading(event))) this.refresh();
+      else if (refreshesContent(event) || ((this.answerCount || this.hasActionNotices) && refreshesReading(event))) this.refresh();
     });
   }
 
@@ -858,10 +862,18 @@ export class ForYouWindow {
     const held = refreshing || Array.isArray(workspace) ? this.holdReadingRow() : null;
     const focused = this.doc?.activeElement;
     const hadRowFocus = focused && this.list?.contains(focused);
+    // Notices have no wait or paging cursor. Keep them out of arrival
+    // animation, gold totals and the page boundary, just like releases.
+    const notices = (checking?.action_notices ?? []).map(result => {
+      const text = result.outcome === 'failed' ? result.text + ' failed · Show why'
+        : result.text + ' is done · ' + this.nameOf(result.owner);
+      return { topic_id: result.topic_id, workspace_id: result.workspace_id, action_notice: result,
+        wait: { kind: 'release', text } };
+    });
     const next = refreshing ? new Map() : new Map(this.rows);
     const readRows = refreshing ? new Map() : new Map(this.readRows);
     let restoredFocus = null;
-    for (const item of items) {
+    for (const item of [...notices, ...items]) {
       const id = rowId(item);
       // Core scoped release rows by their shipping outcome. The row's
       // workspace still belongs to the source topic.
@@ -944,12 +956,13 @@ export class ForYouWindow {
         phone: this.phone.matches,
       });
     }
-    const hadSnoozed = this.hasSnoozed;
+    const hadExtras = this.hasExtras;
     if (refreshing) {
       this.loadedContentEpoch = contentEpoch;
       this.groupCursors = groupCursors;
-      this.snoozed = checking?.snoozed;
-      retireReplacedTimers(snoozeOwner(), this.snoozed?.items);
+      this.hasActionNotices = notices.length > 0;
+      retireReplacedTimers(snoozeOwner(), checking?.snoozed?.items);
+      if (!this.upcoming) this.snoozed = timerPage(checking?.snoozed, this.nameOf);
     }
     this.loadedWorkspace = workspace;
     this.refreshingRail = false;
@@ -969,7 +982,7 @@ export class ForYouWindow {
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
-    if (hadSnoozed !== this.hasSnoozed) this.snoozedChanged?.();
+    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
     this.paint();
     if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     if (hadRowFocus && this.doc.activeElement === this.doc.body && !this.frame?.panel.hidden) {
@@ -977,7 +990,37 @@ export class ForYouWindow {
     }
     this.scheduleAgeRefresh();
     held?.();
+    // The first For you paint need not wait for the independent reader page.
+    if (refreshing && this.upcoming) void this.readUpcoming(checking?.snoozed);
     return true;
+  }
+
+  async readUpcoming(fallback) {
+    const ticket = this.upcomingTicket = {};
+    const current = () => this.upcomingTicket === ticket && this.available() && !this.fenced;
+    let page;
+    try {
+      page = await this.upcoming.read('coming_up', { scope: 'reader', limit: 50 }, current, this.listeners.signal);
+      if (!Array.isArray(page?.items) || !Number.isSafeInteger(page.total)) throw Error('Invalid Coming up response');
+    } catch (error) {
+      if (!current()) return;
+      if (['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) return this.fence();
+      page = timerPage(fallback, this.nameOf);
+    }
+    if (!current()) return;
+    const hadExtras = this.hasExtras, held = this.holdReadingRow();
+    this.snoozed = page;
+    if (hadExtras !== this.hasExtras) this.snoozedChanged?.();
+    this.paint();
+    held?.();
+    // Recompute local weekday labels and hide elapsed slots even if a
+    // sleeping tab missed a clock boundary without a matching commit.
+    this.win.clearTimeout(this.upcomingTimer);
+    if (page?.total) {
+      const now = this.now(), midnight = new Date(now).setHours(24, 0, 0, 0);
+      const edge = Math.min(midnight, ...page.items.filter(i => !i.waiting && i.next_ms > now).map(i => i.next_ms));
+      this.upcomingTimer = this.win.setTimeout(() => this.refresh(0), edge - now + 1);
+    }
   }
 
   applyAnswers(result, workspace, topic, append = false) {
@@ -1125,7 +1168,11 @@ export class ForYouWindow {
   }
 
   get hasSnoozed() {
-    return this.snoozed?.count > 0 && this.loadedWorkspace === this.readWorkspace();
+    return this.snoozed?.total > 0;
+  }
+
+  get hasExtras() {
+    return this.hasSnoozed || Boolean(this.hasActionNotices && this.loadedWorkspace === this.readWorkspace());
   }
 
   get hasChecking() {
@@ -1660,7 +1707,7 @@ export class ForYouWindow {
     const topicNarrowed = this.scope && !this.scope.everywhere;
     const otherOutcomes = this.elsewhere || this.elsewhereReleases || this.elsewhereDeadlines;
     const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0' ||
-      visible.some(row => row.item.wiki_deadline && !this.inTopic(row)));
+      visible.some(row => (row.item.wiki_deadline || row.item.action_notice) && !this.inTopic(row)));
     const footer = this.outcomeScope(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere }).label;
     this.sheetScopeButton.onclick = () => {
       if (this.everywhere || widenTopic) {
@@ -2080,7 +2127,15 @@ export class ForYouWindow {
       row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
     const answersShown = this.paintAnswers() || this.hasSnoozed;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, this.hasSnoozed && this.snoozed, this.nameOf,
-      this.heightKey + ':snoozed', () => this.available() && !this.fenced && this.hasSnoozed);
+      this.heightKey + ':snoozed', () => this.available() && !this.fenced && this.hasSnoozed && (!this.phone.matches || this.sheet?.open), {
+        now: this.now, reader: this.reader,
+        open: (target, item, link, current) => this.followLink(target, item.topic_title, link, current).catch(this.notice),
+        act: async (op, item, current) => {
+          const session = this.sheetSession;
+          try { return await this.sendUpcoming(op, item, () => session === this.sheetSession && current()); }
+          finally { if (this.available() && !this.fenced) this.refresh(0); }
+        },
+      });
     // A result row is confirmation, not another outstanding wait. Opening
     // an already empty surface must never start the countdown.
     if ((!sheetOpen && this.frame.state.folded) || rows.some(row => row.result && row.replacedWait)) this.resetEmpty();
@@ -2351,6 +2406,7 @@ export class ForYouWindow {
   }
 
   drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
+    if (item.action_notice) return this.drawActionNotice(item);
     if (item.wiki_deadline) return this.drawDeadline(item);
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic } = item;
     const title = attachmentTitle(item) || item.title;
@@ -2718,6 +2774,40 @@ export class ForYouWindow {
     return entry;
   }
 
+  drawActionNotice(item) {
+    const result = item.action_notice, id = rowId(item);
+    const element = node(this.doc, 'div', 'for-you-list-row for-you-action-notice');
+    element.dataset.noticeId = id;
+    const target = noticeTarget(result);
+    const link = node(this.doc, 'a', 'upcoming-place', item.wait.text);
+    link.href = routeHref(target);
+    const status = node(this.doc, 'span', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    element.append(link, status);
+    const entry = { item, element, status, result: false, checkTier: null };
+    const current = () => this.available() && !this.fenced && this.rows.get(id) === entry && element.isConnected;
+    link.onclick = async event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      if (!current() || entry.opening) return;
+      entry.opening = true;
+      const session = this.sheetSession;
+      status.textContent = '';
+      try {
+        await this.sendUpcoming('seen', result, current);
+        // The acknowledgement itself can remove this row before navigation.
+        // A person may also have closed the sheet while the write was in flight.
+        if (session === this.sheetSession && (!this.phone.matches || this.sheet?.open)) {
+          await this.followLink(target, result.text, link, () => true);
+        }
+        if (this.available() && !this.fenced) this.refresh(0);
+      } catch (error) {
+        if (current()) status.textContent = error.message;
+      } finally { entry.opening = false; }
+    };
+    return entry;
+  }
+
   drawDeadline(item) {
     const { doc } = this;
     const deadline = item.wiki_deadline;
@@ -2996,10 +3086,13 @@ export class ForYouWindow {
 
   fence() {
     this.fenced = true;
-    const hadSnoozed = this.hasSnoozed;
+    const hadExtras = this.hasExtras;
     this.snoozed = null;
+    this.upcomingTicket = null;
+    this.win?.clearTimeout?.(this.upcomingTimer);
+    this.hasActionNotices = false;
     if (this.snoozedSection) paintSnoozed(this.snoozedSection, null);
-    if (hadSnoozed) this.snoozedChanged?.();
+    if (hadExtras) this.snoozedChanged?.();
     this.answers.clear();
     this.answerCount = 0;
     this.answerCursor = null;
@@ -3018,6 +3111,7 @@ export class ForYouWindow {
   }
 
   dispose() {
+    this.win?.clearTimeout?.(this.upcomingTimer);
     this.arrivals?.dispose();
     this.cancelTear();
     this.listeners.abort();

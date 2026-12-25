@@ -435,8 +435,8 @@ class QueueWakeCase(RecordedQueueFixture):
                 "body": body, "intent": "ask", "addressees": ["owner"],
                 "ask_wait": {
                     "root_id": None, "cover_revision": 0,
-                    "questions": [{"actor_id": "owner", "text": body, "options": [], "default": None,
-                                   "reason": "This fixture requests a factual answer."}],
+                    "questions": [{"actor_id": "owner", "text": body, "options": ["Proceed", "Wait"], "default": "Wait",
+                                   "reason": None}],
                 },
             }, {"topic_id": conversation}, actor=actor))["message_id"]
 
