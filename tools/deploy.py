@@ -37,6 +37,7 @@ import os
 from pathlib import Path
 import re
 import select
+import socket
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, mkdtemp
@@ -292,9 +293,11 @@ def recorded_server_argv(config):
 
 
 def local_server_pattern(config):
-    listener = re.escape(" ".join(local_server_argv(config)[2:]))
+    executable, *args = local_server_argv(config)[2:]
+    entry = r"(?:" + re.escape(executable) + r"|(?:\./)?bin/aim-next-server)"
+    listener = entry + " " + re.escape(" ".join(args))
     flags = r"(?: --people-port [0-9]+| --tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?| --agents-port(?: [0-9]+)?)*"
-    return re.compile(r" -I( -B)? " + listener + "(" + flags + r")\Z")
+    return re.compile(r"(?:^| )(?:-I )?(-B )?" + listener + "(" + flags + r")\Z")
 
 
 def running_servers(config, rows):
@@ -945,6 +948,19 @@ def backup_profile(config):
         raise Refused('the server profile database binding could not be read: %s' % error) from error
 
 
+def backup_database(config):
+    """Read the bound database for the installed landing preflight."""
+    return backup_profile(config).db_path
+
+
+def local_listener_occupied(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except ConnectionRefusedError:
+        return False
+
+
 def recover_stopped_server(config, evidence, head, profile, argv, previous, stopped, keep_host, original):
     """Restore the previous listener after a refusal before the checkout moves."""
     result = {"head": head, "refusal": str(original), "previous_pid": previous["pid"], "outcome": "failed",
@@ -962,10 +978,13 @@ def recover_stopped_server(config, evidence, head, profile, argv, previous, stop
         latest = run_dirs(config, "server")[-1]
         rows = processes()
         expected = local_server_pattern(config)
-        running = set(find(rows, argv[1:])) | set(running_servers(config, rows))
+        running = set(find(rows, argv[1:]))
         running.update(pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command))
         if running:
             result.update(outcome="already_running", pids=sorted(running))
+        elif local_listener_occupied(config.port):
+            result["outcome"] = "listener_occupied"
+            result["port"] = config.port
         else:
             server_dir = config.instance / ("run-server-%02d" % (int(latest.name.rsplit("-", 1)[1]) + 1))
             result["run"] = str(server_dir)

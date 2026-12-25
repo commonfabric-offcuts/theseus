@@ -115,6 +115,11 @@ class DeployCase(unittest.TestCase):
 
 
 class Config(DeployCase):
+    def test_installed_preflight_reads_the_database_from_the_configured_profile(self):
+        database = self.instance / "separate.sqlite3"
+        self.server_database(database)
+        self.assertEqual(deploy.backup_database(self.config), database.resolve())
+
     def test_optional_seat_template_is_carried_to_the_same_owned_runner(self):
         self.assertIsNone(self.config.seat_template)
         self.raw['seat_template'] = 'existing-seat'

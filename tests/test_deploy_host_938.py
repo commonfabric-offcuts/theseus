@@ -382,29 +382,47 @@ class DeployHost938Case(HostCase):
         self.assertEqual((recovery['keep_host'], recovery['runner_stopped']), (True, False))
         self.assertEqual(host.pid, self.host.pid)
 
-    def test_stopped_backup_does_not_start_a_second_server_after_manual_restore(self):
+    def restore_manually_during_stopped_backup(self, argv):
         target = self.candidate()
         prior_start = deploy.start
 
-        def restore_then_fail(real, argv, kwargs):
-            if '-c' in argv and 'recovery.backup' in argv[-1] and self.server.poll() is not None:
+        def restore_then_fail(real, command, kwargs):
+            if '-c' in command and 'recovery.backup' in command[-1] and self.server.poll() is not None:
                 directory = self.instance / 'manual-server'
-                args = deploy.server_argv(self.deploy_config)
-                args.insert(2, '-B')
-                args.extend(['--agents-port', '0'])
-                process = prior_start(self.deploy_config, self.base, args, directory, {'pid': self.server.pid})
+                process = prior_start(self.deploy_config, self.base, argv, directory, {'pid': self.server.pid})
                 self.started.append(process)
                 ready = deploy.wait_line(directory / 'stdout.log', process, timeout=10)
                 self.assertEqual(json.loads(ready)['status'], 'ready')
-            return self.busy_stopped_backup(real, argv, kwargs)
+            return self.busy_stopped_backup(real, command, kwargs)
 
         with self.assertRaisesRegex(deploy.Refused, '^the backup failed$'):
             self.perform(target, restore_then_fail)
 
         self.assert_refused_before_cutover()
         self.assertEqual(len(self.started), 3)
-        recovery = self.read_record('04-server-recovery')
+        self.assertIsNone(self.started[-1].poll())
+        return self.read_record('04-server-recovery')
+
+    def test_stopped_backup_does_not_start_a_second_server_after_manual_restore(self):
+        argv = deploy.server_argv(self.deploy_config)
+        argv.insert(2, '-B')
+        argv.extend(['--agents-port', '0'])
+        recovery = self.restore_manually_during_stopped_backup(argv)
         self.assertEqual((recovery['outcome'], recovery['pids']), ('already_running', [self.started[-1].pid]))
+
+    def test_stopped_backup_respects_a_manual_listener_started_without_isolation_flag(self):
+        argv = ['bin/aim-next-server', '--profile', str(self.deploy_config.server_profile),
+                '--port', str(self.deploy_config.port)]
+        recovery = self.restore_manually_during_stopped_backup(argv)
+        self.assertEqual((recovery['outcome'], recovery['pids']), ('already_running', [self.started[-1].pid]))
+        self.assertEqual([p.name for p in deploy.run_dirs(self.deploy_config, 'server')], ['run-server-01'])
+
+    def test_stopped_backup_checks_the_port_when_the_process_shape_differs(self):
+        argv = ['bin/aim-next-server', '--port', str(self.deploy_config.port),
+                '--profile', str(self.deploy_config.server_profile)]
+        recovery = self.restore_manually_during_stopped_backup(argv)
+        self.assertEqual((recovery['outcome'], recovery['port']), ('listener_occupied', self.deploy_config.port))
+        self.assertEqual([p.name for p in deploy.run_dirs(self.deploy_config, 'server')], ['run-server-01'])
 
     def test_other_pre_cutover_refusal_also_restores_the_server(self):
         target = self.candidate()
