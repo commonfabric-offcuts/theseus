@@ -95,7 +95,7 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
                          if item["message_id"] == final)
         self.committed(self.command("delivery.ack", target={"delivery_id": delivered["id"]}, actor="agent-a"))
         with patch("aim_next.stacks._now_ms", return_value=at_ms), patch("aim_next.conversation._now_ms", return_value=at_ms):
-            later = self.ask(parent=root)
+            later = self.ask(parent=root, exchange="Later decisions")
             latest = self.choose_reply(later)
         self.assertEqual(self.item("owner", latest)["sent_ms"], at_ms)
         wrong_revision = dict(quote, source=dict(quote["source"], part="decision." + latest))
@@ -161,7 +161,7 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
             delivery = next(x for x in self.store.view("agent-a", "deliveries", {})["items"]
                             if x["message_id"] == reply["source_ref"]["id"])
             self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-a"))
-            ask = self.ask(parent=root)
+            ask = self.ask(parent=root, exchange="Follow-up decisions")
             selected.append((ask, self.choose_reply(ask)))
         other = self.ask()
         other_reply = self.choose_reply(other)
