@@ -509,6 +509,17 @@ class ReviewCase(IntakeFixture):
         self.assertEqual(self.state()["once_at"], OLD)
         self.assertFalse(self.moves())
 
+    def test_a_refused_run_approval_does_not_blame_a_stale_reminder(self):
+        ask = self.offer()
+        prior = self.state()
+        refusal = Refusal("SCHEDULE_REFUSED_RISKY", "Choose Ask me before it runs for this action")
+        with patch.object(self.store, "_command_action_schedule", side_effect=refusal):
+            self.committed(self.choose(ask))
+        self.assertTrue(self.messages()[-1][1].endswith("This reminder needs your run approval again. Nothing moved."))
+        self.assertEqual(self.state(), prior)
+        self.assertFalse(self.moves())
+        self.assertFalse(self.sql("SELECT 1 FROM metadata WHERE key LIKE 'imessage-moved:%'"))
+
     def test_a_warning_preserves_the_existing_separate_run_approval(self):
         self.config(remove=True)
         self.config("warned", dict(kind="once", once_at=OLD, tz=TZ, confirm_first=True))

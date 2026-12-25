@@ -215,7 +215,7 @@ def _move(store, db, person, reply, item, now):
     op = "reminder-move-" + reply
     key = MOVED + item["revision"]
     if _metadata(db, key) or db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id=?", (person, op)).fetchone():
-        return None
+        return [], STALE
     envelope = dict(kind="action.schedule", operation_id=op, target={"message_id": item["root"]},
                     args=dict(action_id=item["action"], schedule={"once_at": item["target"]}),
                     expected={"cover_revision": item["cover"]})
@@ -227,14 +227,14 @@ def _move(store, db, person, reply, item, now):
         # The target can pass between the revision check and the writer's
         # own clock read. Its validation happens before any schedule write.
         if error.code == "INVALID_ARGUMENT" and item["target"] <= delivery._now_ms():
-            return None
+            return [], STALE
         if error.code == "SCHEDULE_REFUSED_RISKY":
-            return None
+            return [], "This reminder needs your run approval again. Nothing moved."
         raise
     record_operation(db, person, op, operation_fingerprint(envelope), envelope["kind"],
                      store._receipt(envelope, "committed", True, result, affected), now)
     _insert(db, key, reply)
-    return affected
+    return affected, f'Saved. {item["title"]} moved to {display_time(item["target"], item["tz"])}.'
 
 
 def choose(store, db, actor, ask, question, choice, proposal):
@@ -271,10 +271,7 @@ def choose(store, db, actor, ask, question, choice, proposal):
         return clarify()
     if len(matches) > 1:
         return _offer(store, db, route, [item], parent)[1]
-    affected = _move(store, db, actor, choice["reply_id"], item, now)
-    if affected is None:
-        return clarify()
-    body = f'Saved. {item["title"]} moved to {display_time(item["target"], item["tz"])}.'
+    affected, body = _move(store, db, actor, choice["reply_id"], item, now)
     return affected + _publish(store, db, route, body, parent=parent)[1]
 
 
