@@ -410,13 +410,24 @@ export async function cardImageChecks({ check, page, until, control, view, facts
       const label = `${size}-${scheme}`, BODY = '#page-here .page-here-body';
       const p = await sized(`nb-card-in-place-${label}`, `/?workspace=w1&page=${id}&revision=1`, size, scheme);
       await until(() => p.evaluate(`!document.querySelector('#page-here').hidden && Boolean(document.querySelector(${JSON.stringify(BODY)}))`), `${label}: the page opens in place`);
+      // A rendered page already has both captions before media bytes
+      // arrive. Distinguish missing image elements from a failed image read.
+      assert.deepEqual((await drawnImages(p, BODY)).map(image => image.name),
+        ['wide.png', 'gone.png · not on this page'], `${label}: both image lines render in place`);
       await until(async () => (await drawnImages(p, BODY)).some(image => image.shown), `${label}: the card's image shows in place`);
       const drawn = await drawnImages(p, BODY);
       assert.deepEqual(drawn.map(image => [image.name, image.shown]), [['wide.png', true], ['gone.png · not on this page', false]], `${label}: the image, and the one not on the page by name`);
       readingSize(drawn[0], label);
       const text = await p.evaluate(`document.querySelector(${JSON.stringify(BODY)}).textContent`);
       assert.ok(!text.includes('![wide.png](') && !text.includes('![gone.png]('), `${label}: no image line shows as its markup: ${JSON.stringify(text)}`);
-      assert.ok(text.includes(`\`![code.png](attachment:${id}-media-0)\`\n![web.png](https://example.invalid/web.png)`), `${label}: the lines that are words stay words: ${JSON.stringify(text)}`);
+      const literals = await p.evaluate(`(()=>{
+        const body=document.querySelector('${BODY}');
+        return {code:[...body.querySelectorAll('code')].map(c=>c.textContent),
+          web:[...body.querySelectorAll('a[href="https://example.invalid/web.png"]')].map(a=>a.textContent),pictures:body.querySelectorAll('img').length};
+      })()`);
+      assert.deepEqual(literals, { code: [`![code.png](attachment:${id}-media-0)`], web: ['web.png'], pictures: 1 },
+        `${label}: the code stays literal and the external image stays a link`);
+      assert.ok(text.includes('!web.png'), `${label}: the external line keeps its exclamation mark`);
       assert.deepEqual(imageReads(p, id), [[`${id}-media-0`, 'memory', id]], `${label}: the image is read through the page, and nothing is read for the one not on it`);
       assert.equal(await sideways(p), false, `${label}: nothing scrolls sideways`);
       await p.evaluate(`document.querySelector('#page-here').scrollIntoView({block:'start',behavior:'instant'})`);

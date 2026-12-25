@@ -118,13 +118,17 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const card = id => `${shelf} a[data-page-id="${id}"]`, row = id => `#outcome-references-list .reference[data-id="${id}"]`;
   // Same-topic links switch to Knowledge (3df9237f85). A workspace link
   // opens over the feed, preserving the opener, scroll and composer under test.
-  const postPageLink = async id => {
-    const scope = 'workspace=w1';
-    const posted = await control({method:'agent_message',operation_id:'link-'+id,topic_id:'t1',
-      reply_without_quote:'This is the whole page.',body:`${facts.origin}/?${scope}&page=${id}`});
+  const postPageLinks = async (...ids) => {
+    const href = id => `?workspace=w1&page=${id}`;
+    // Adjacent links give the keyboard checks a real Tab stop in the feed.
+    const body = ids.length === 1 ? facts.origin + '/' + href(ids[0])
+      : ids.map((id, i) => `[Page ${i+1}](${href(id)})`).join(' ');
+    const posted = await control({method:'agent_message',operation_id:'link-'+ids[0],topic_id:'t1',
+      reply_without_quote:'The message links to whole pages.',body});
     assert.equal(posted.status,'committed',JSON.stringify(posted));
-    return `#messages [data-id="${posted.result.message_id}"] a.words-link[href="?${scope}&page=${id}"]`;
+    return ids.map(id => `#messages [data-id="${posted.result.message_id}"] a.words-link[href="${href(id)}"]`);
   };
+  const postPageLink = async id => (await postPageLinks(id))[0];
   const prepareLink = async (p, selector) => {
     await showFeed(p, until);
     await until(() => p.evaluate(`document.querySelector('${selector}')?.getClientRects().length`), 'the feed shows the page link');
@@ -571,9 +575,12 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     // Knowledge also has a launch control in its preview heading.
     assert.equal(await p.evaluate(`document.querySelector('${card(plan)}')===null`),true,'topic Knowledge excludes workspace pages');
     await prepareTile(p, card(notes));
+    const knowledgeURL = await p.evaluate('location.search');
+    assert.equal(new URLSearchParams(knowledgeURL).get('topic'), 't1');
+    assert.equal(new URLSearchParams(knowledgeURL).get('view'), 'knowledge');
     await press(p, shelf + ' .topic-pin-panel:not([hidden]) .topic-pin-launch');
     await opened(p, 'Sheet notes', ['First', 'Second']);
-    assert.equal(await p.evaluate('location.search'), '?topic=t1', 'opened over the topic, which stays where it is');
+    assert.equal(await p.evaluate('location.search'), knowledgeURL, 'opened over the topic, which stays where it is');
     await p.point(`${SHEET} .notebook-sheet-close`);
     await closed(p);
     assert.deepEqual(p.errors, []);
@@ -813,7 +820,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   // and on phones 320, 375 and 390 wide, by touch.
   await check('notebook in the composer: closing a page folds the topic\'s New message composer back to its line, its writing kept and the focus on the card, whether the composer was a line, being written or had its + panel open, at a laptop\'s width and on phones 320, 375 and 390 wide', async () => {
     const id = await outcomePage('sheet-and-composer', 'Sheet and composer', cardsBody);
-    const entry = await postPageLink(id);
+    const prior = await outcomePage('sheet-before-composer', 'Previous page', cardsBody);
+    const [beforeLink, entry] = await postPageLinks(prior, id);
     const composer = p => p.evaluate(`(()=>{const r=document.querySelector('#inline-composer'),v=e=>Boolean(e?.checkVisibility()),a=document.activeElement;
       return {compose:r.dataset.compose,panel:r.dataset.panel??null,panels:[...r.querySelectorAll('.compose-panel')].filter(v).map(e=>e.id),
         expanded:[...r.querySelectorAll('#inline-who-chip,#inline-plus-button')].filter(e=>e.getAttribute('aria-expanded')==='true').map(e=>e.id),
@@ -850,7 +858,12 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         // a + panel open stays open until the page hides the composer; on a phone by a finger.
         if (touch) await hit(entry);
         else {
-          await p.evaluate(`document.querySelector('${entry}').focus()`);
+          // Return belongs to a visibly focused link after keyboard input.
+          // Programmatic focus alone still leaves the pointer in charge.
+          await p.evaluate(`document.querySelector('${beforeLink}').focus()`);
+          await p.key('Tab');
+          assert.equal(await p.evaluate(`document.activeElement===document.querySelector('${entry}')`), true, said + ': Tab reaches the page link');
+          assert.deepEqual(await composer(p), { ...before, focus: 'the link' }, said + ': keyboard navigation preserves the composer');
           await p.key('Enter');
         }
         await opened(p, 'Sheet and composer', ['Plan', 'Steps', 'Notes']);
@@ -1154,14 +1167,14 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
 
   await check('notebook in the composer: a page opened from the keys right after ✕ closed another stays open, and its ✕ gives the focus back to its own card', async () => {
     const first = await outcomePage('sheet-keyed-one', 'Sheet keyed one', cardsBody), second = await outcomePage('sheet-keyed-two', 'Sheet keyed two', '## Other\n\nAnother page.\n');
-    const firstLink = await postPageLink(first), nextLink = await postPageLink(second);
+    const [firstLink, nextLink] = await postPageLinks(first, second);
     const p = await page('notebook-sheet-keyed', null, true, laptop);
     await prepareLink(p, firstLink);
     await p.point(firstLink);
     await opened(p, 'Sheet keyed one', ['Plan', 'Steps', 'Notes']);
     // Open the next page by keyboard immediately, before waiting for close.
     await p.point(`${SHEET} .notebook-sheet-close`);
-    await p.evaluate(`document.querySelector('${nextLink}').focus({preventScroll:true})`);
+    await p.key('Tab');
     await p.key('Enter');
     await opened(p, 'Sheet keyed two', ['Other']);
     await settle(p); await settle(p);

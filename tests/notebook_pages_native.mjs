@@ -436,7 +436,16 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       const late = await control({ method: 'outcome_reference', operation_id: `nb-rail-late-${label}`, item_id: `nb-rail-late-${label}`, workspace_id: many, title: `Late page ${label}`, body: 'Late.' });
       assert.equal(late.status, 'committed', JSON.stringify(late));
       const lateTitle = workspaceRow(`nb-rail-late-${label}`) + ' .notebook-document-title';
-      await until(() => p.evaluate(`document.querySelector('${lateTitle}')?.textContent==='Late page ${label}'`), 'a page added since shows, and the rest stay');
+      // An outcome rereads through the last row already loaded. A later
+      // page can arrive as a continuation, which must appear without reload.
+      const lateShown = () => p.evaluate(`document.querySelector('${lateTitle}')?.textContent==='Late page ${label}'`);
+      await until(async () => await lateShown() || (await section(p)).more === 'More pages', 'the new page or its continuation appears live');
+      if (!await lateShown()) {
+        assert.equal((await section(p)).rows, all, 'a live continuation preserves all loaded pages');
+        await p.evaluate(`document.querySelector('${MORE}').scrollIntoView({block:'center',behavior:'instant'})`);
+        await aim(p, MORE);
+      }
+      await until(lateShown, 'a page added since shows, and the rest stay');
       assert.equal((await section(p)).rows, all + 1, 'the pages More brought stay listed');
       await shot(p, 'notebook-rail-all-' + label);
       assert.deepEqual(p.errors, []); await p.close();
