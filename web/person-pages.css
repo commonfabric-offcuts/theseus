@@ -352,7 +352,8 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble.own-message .emoji-add { left:auto; right:calc(100% + 3px) }
 #messages[data-direct] .dm-bubble :is(.emoji-add,.dm-actions button) {
   height:2rem; min-height:0; min-width:2rem; padding:0 .35rem; margin:0; cursor:pointer;
-  font-size:.8rem; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:1rem;
+  /* A sent card overrides --ink for white-on-green text. Its controls sit on the page. */
+  font-size:.8rem; color:var(--dm-text); background:var(--paper); border:1px solid var(--line); border-radius:1rem;
 }
 #messages[data-direct] .dm-bubble:focus-within:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
 @media(hover:hover) and (pointer:fine) {

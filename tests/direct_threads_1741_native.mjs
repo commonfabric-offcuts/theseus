@@ -97,7 +97,7 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
         assert.ok(parseFloat(badge.width) >= 2 && parseFloat(badge.width) <= 2.5);
         assert.notEqual(badge.shadow,'none');
       }
-      if (!phone && look === 'paper') {
+      if (!phone) {
         const own = find('Do we have enough trowels?');
         await own.hover();
         const actions = own.locator('.dm-actions');
@@ -107,7 +107,7 @@ async function visit(width, [look, scheme, peer, chip, floor]) {
           return {action:button.textContent, ink:style.color, fill:style.backgroundColor};
         }));
         assert.equal(report.hover.length,2);
-        for (const button of report.hover) assert.notEqual(button.ink,button.fill);
+        for (const button of report.hover) assert.equal(button.ink,layout.text,button.action);
         await shot('hover');
         await page.mouse.move(0,0);
       }
