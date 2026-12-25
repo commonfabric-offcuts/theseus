@@ -1850,6 +1850,20 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_landing_kit.py": {
+    "189f56674e46af11a365a62410ca635707ea4cada63c04afe1ee93af5fc2ebe7": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "4e52c189dce112cb0b972f8f30cdf89c8b2e8ed37178db7334bf1ee34e868ac4": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "be9965655b16bb9e03602869602c6661d03e9f3ac4cfbbe007479cc7f81f89ad": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
   "tests/test_marks.py": {
     "2c15b79bc932513183a92313acb44d6456d29c1b018622f34de8f0bde529ea57": {
       "inputs": [],
