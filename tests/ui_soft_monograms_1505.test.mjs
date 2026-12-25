@@ -273,15 +273,70 @@ test('1505 the extra letter can come from the longer title when the first is one
   assert.deepEqual([...monograms([{ id: 1, title: 'A' }, { id: 2, title: 'Apple' }]).values()], ['AA', 'AP']);
 });
 
-test('1505 release and cancellation remove the touch movement listener', () => {
-  const { strip } = fixture();
-  const button = strip.strip.children[1];
-  for (const end of ['onpointerup', 'onpointercancel']) {
-    button.onpointerdown({ pointerType: 'touch', isPrimary: true, clientX: 2, clientY: 10 });
-    assert.equal(typeof button.onpointermove, 'function');
-    button[end]();
-    assert.equal(button.onpointermove, null);
+test('1505 release and cancellation remove the touch movement listener', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { strip, outline, buttons: [, b] } = interactive();
+  strip.rail.root = true;
+  const events = strip.strip.listeners, shown = [];
+  outline.menus = { open: (...args) => shown.push(args) };
+  const down = { target: b.firstChild, pointerType: 'touch', isPrimary: true, clientX: 2, clientY: 10 };
+  for (const end of ['pointerup', 'pointercancel', 'pointermove', 'scroll']) {
+    events.pointerdown(down);
+    events[end]({ ...down, clientY: 22 });
+    t.mock.timers.tick(600);
+    assert.equal(shown.length, 0);
   }
+  // The strip delegates touch movement, so the individual button keeps no listener.
+  assert.equal(b.onpointermove == null, true);
+});
+
+test('1716 an initial opens one menu on hold or secondary click and ignores the release click', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { strip, outline, buttons: [, b] } = interactive();
+  strip.rail.root = true;
+  const events = strip.strip.listeners, shown = [];
+  outline.menus = { open: (...args) => shown.push(args) };
+  const down = { target: b.firstChild, pointerType: 'touch', isPrimary: true, clientX: 2, clientY: 10 };
+  events.pointerdown(down);
+  t.mock.timers.tick(500);
+  assert.deepEqual(shown, [[b, { x: 2, y: 10 }]]);
+  let prevented = 0;
+  const after = { ...down, preventDefault() { prevented++; }, stopPropagation() {} };
+  events.contextmenu(after);
+  events.click(after);
+  assert.equal(shown.length, 1);
+  assert.equal(prevented, 2);
+  assert.deepEqual([...strip.open], ['a']);
+  events.pointerdown({ ...down, pointerType: 'mouse', button: 2 });
+  events.contextmenu({ ...after, type: 'contextmenu' });
+  assert.equal(shown.length, 2);
+});
+
+test('1716 the menu and Command-click share selection, last-visible guard and Home seed', async () => {
+  const { strip, outline, doc, items } = interactive();
+  doc.documentElement = { dataset: { oneOutcome: 'on' } };
+  const home = { handles: { bootstrap: outline.bootstrap, homeOutcomes: { pages: { items } } } };
+  const item = (id, source) => outline.outcomeVisibility(id, source);
+  assert.equal(item('a').disabled, true);
+  assert.equal(item('a').label, 'Hide from rail');
+  assert.equal(item('b').label, 'Show in rail');
+  await item('b').act();
+  assert.deepEqual([...strip.open], ['a','b']);
+  item('b', home).act();
+  outline.paint();
+  assert.deepEqual([...strip.open], ['a']);
+  outline.single = null;
+  item('b', home).act();
+  item('a', home).act();
+  assert.deepEqual(outline.monogramStart.ids, ['b']);
+  assert.equal(item('b', home).disabled, true);
+  assert.equal(item('unknown', home).disabled, true);
+  doc.documentElement.dataset.oneOutcome = '';
+  home.opened = outline.opened;
+  assert.equal(item('a', home).label, 'Collapse');
+  item('a', home).act();
+  assert.equal(item('a', home).label, 'Expand');
+  assert.deepEqual(outline.monogramStart.ids, ['b']);
 });
 
 function interactive() {
@@ -343,6 +398,16 @@ test('1534 a retired hover never opens after cancellation, removal, navigation o
     t.mock.timers.tick(1500);
     assert.equal(strip.tip.hidden, true, name);
   }
+});
+
+test('1716 returning focus after a pointer menu leaves the title hidden, keyboard focus shows it', () => {
+  const { strip, buttons: [, b] } = interactive();
+  b.matches = () => false;
+  b.onfocus();
+  assert.equal(strip.tip.hidden, true);
+  b.matches = selector => selector === ':focus-visible';
+  b.onfocus();
+  assert.equal(strip.tip.hidden, false);
 });
 
 test('1534 an uncaptured press cannot suppress the next keyboard tip', () => {
@@ -430,19 +495,28 @@ test('1538 Space toggles once and cancels the native button click on release', (
 test('1538 zero-detail clicks after a hold or drag stay in the strip, and a new Return still works', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const pointerType of ['touch', 'mouse']) for (const next of ['click', 'Enter', 'expiry']) {
-    const { buttons: [, b], outline } = interactive();
+    const { buttons: [, b], outline, strip } = interactive();
+    strip.rail.root = true;
+    outline.menus = { open() {} };
     const modes = [];
     outline.pressMonogram = (_, mode) => modes.push(mode);
     outline.reorderDrop = () => {};
     const down = { pointerType, pointerId: 4, button: 0, isPrimary: true, clientX: 10, clientY: 50 };
     b.onpointerdown(down);
+    const events = strip.strip.listeners;
+    events.pointerdown({ ...down, target: b });
     if (pointerType === 'touch') t.mock.timers.tick(500);
     else b.onpointermove({ ...down, clientY: 7 });
     b.onpointerup({ ...down, clientY: 7 });
     if (next === 'Enter') b.onkeydown({ key: 'Enter' });
-    if (next === 'expiry') t.mock.timers.tick(500);
-    b.onclick({ detail: 0 });
-    const expected = pointerType === 'touch' ? ['toggle'] : [];
+    if (next === 'expiry') {
+      events.touchend({ type: 'touchend', target: b, preventDefault() {} });
+      t.mock.timers.tick(500);
+    }
+    let cancelled = false;
+    events.click({ target: b, detail: 0, preventDefault() { cancelled = true; }, stopPropagation() {} });
+    if (!cancelled) b.onclick({ detail: 0 });
+    const expected = [];
     if (next !== 'click') expected.push('only');
     assert.deepEqual(modes, expected, pointerType + ' ' + next);
   }
