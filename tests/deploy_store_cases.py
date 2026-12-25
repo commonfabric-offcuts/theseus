@@ -16,6 +16,7 @@ from aim_next import admin, cli, pipeline_state
 from aim_next.contract import Refusal
 from tools import deploy, release_check
 from deploy_test_fixtures import CASE, HEAD, NATIVE_CHECK, SHA, UNITS_CHECK, WAKE_CHECK, ChecksHost, counted, log, page
+import test_pipeline_stages
 from test_pipeline_steering import PipelineCase
 
 
@@ -28,6 +29,7 @@ class DeployAgainstStoreCases:
     commit, as Building Theseus's stages combine before the release commit exists, and moved on into checks."""
 
     on, add, stages = PipelineCase.on, PipelineCase.add, PipelineCase.stages
+    freeze_source = test_pipeline_stages.StagesCase.freeze_source
 
     def setUp(self):
         super().setUp()
@@ -57,6 +59,7 @@ class DeployAgainstStoreCases:
                     {"stage_id": "deploy", "name": "Deploy", "scope": "release"})
         numbers = [self.add("Item %d" % n, section="now", size="small") for n in (1, 2)]
         piece = self.committed(self.command("pipeline.piece_start", {"numbers": numbers, "topic_id": "t1", "stage_id": "build"}, {"workspace_id": "w1"}))
+        self.freeze_source(piece["piece_id"])
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"}, {"piece_id": piece["piece_id"]}))
         self.release = self.committed(self.command("pipeline.combine", {"release_number": 23, "piece_ids": [piece["piece_id"]], "topic_id": "t1"},
                                                    {"workspace_id": "w1"}))["piece_id"]
@@ -252,9 +255,9 @@ class DeployAgainstStoreCases:
         older = "d" * 40
         self.recorded(older, units="failed")
         self.assertEqual((self.candidate()["commit"], self.candidate()["state"]), (older, "stopped"))
-        self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t-fix", "title": "Fix", "participants": ["agent-a"],
-                                                     "body": "Unit checks failed", "attachments": []}, {"opening_id": "o-fix"}, {"opening_revision": 0}))
-        self.committed(self.command("opening.publish", {}, {"opening_id": "o-fix"}, {"opening_revision": 1}))
+        self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t-fix", "title": "Fix", "participants": ["owner"],
+                                                     "body": "Unit checks failed", "attachments": []}, {"opening_id": "o-fix"}, {"opening_revision": 0}, actor="agent-a"))
+        self.committed(self.command("opening.publish", {}, {"opening_id": "o-fix"}, {"opening_revision": 1}, actor="agent-a"))
         self.committed(self.command("pipeline.piece_start", {"numbers": [1], "topic_id": "t-fix", "stage_id": "build", "from_release": True},
                                     {"workspace_id": "w1"}, actor="agent-a"))
         self.assertEqual(self.sql("SELECT number,left_reason FROM pipeline_piece_members WHERE piece_id=? ORDER BY number", (self.release,)),
@@ -270,15 +273,16 @@ class DeployAgainstStoreCases:
         self.assertEqual((view["release_piece"], view["candidate_release"]), (None, 24))
 
     def topic_of_w1(self, topic, workspace="w1"):
-        self.committed(self.command("opening.save", {"workspace_id": workspace, "topic_id": topic, "title": "Work " + topic, "participants": ["agent-a"],
-                                                     "body": "work", "attachments": []}, {"opening_id": "o-" + topic}, {"opening_revision": 0}))
-        self.committed(self.command("opening.publish", {}, {"opening_id": "o-" + topic}, {"opening_revision": 1}))
+        self.committed(self.command("opening.save", {"workspace_id": workspace, "topic_id": topic, "title": "Work " + topic, "participants": ["owner"],
+                                                     "body": "work", "attachments": []}, {"opening_id": "o-" + topic}, {"opening_revision": 0}, actor="agent-a"))
+        self.committed(self.command("opening.publish", {}, {"opening_id": "o-" + topic}, {"opening_revision": 1}, actor="agent-a"))
         return topic
 
     def approved(self, numbers, topic, workspace="w1", **args):
         """A piece of these items started in topic and approved, waiting to be combined."""
         piece = self.committed(self.command("pipeline.piece_start", dict({"numbers": list(numbers), "topic_id": topic, "stage_id": "build"}, **args),
                                             {"workspace_id": workspace}, actor="agent-a"))["piece_id"]
+        self.freeze_source(piece)
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"}, {"piece_id": piece}))
         return piece
 
@@ -534,6 +538,7 @@ class DeployAgainstStoreCases:
         piece = self.committed(self.start_of([self.add("Item %d" % n, section="now", size="small") for n in (3, 4)], "t-p"))["piece_id"]
         self.ship_naming([1, 2, 3])
         self.assertEqual((self.members(piece), self.open_entry(piece), self.topics("t-p")), ([(3, "returned"), (4, None)], [("build",)], [("t-p", "active", "")]))
+        self.freeze_source(piece)
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"}, {"piece_id": piece}))
         later = self.committed(self.combine([piece]))
         self.assertEqual((later["release_number"], later["numbers"]), (24, [4]))
@@ -1192,6 +1197,11 @@ class DeployAgainstStoreCases:
             if words[0] == "done" or topic in held_before or topic not in held_after:
                 self.assertEqual(now[topic], words, "%s: %s lost a person's word" % (said, topic))
 
+    def owner_question(self):
+        return {"body": "@owner would you look?", "addressees": ["owner"], "intent": "ask",
+                "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [
+                    {"actor_id": "owner", "text": "Would you look?", "options": ["Yes", "No"], "default": "Yes", "reason": None}]}}
+
     def write_at_random(self, rng, kind, topics, w2_topics):
         """One write of this kind with arguments chosen by rng; whether it was taken (a refusal is a write not taken).
         What a person said of a topic in it, and so what the topic must say afterwards, goes in self.said."""
@@ -1212,7 +1222,7 @@ class DeployAgainstStoreCases:
         def message(topic, ask):
             """agent-a writes in topic (an ask to the owner when ask); a done topic is reopened by it, said by agent-a."""
             before = self.sql("SELECT state,state_note,state_by,state_message_id FROM topics WHERE id=?", (topic,))[0]
-            args = {"body": "@owner would you look?", "addressees": ["owner"], "intent": "ask"} if ask else {"body": "Still on it"}
+            args = self.owner_question() if ask else {"body": "Still on it"}
             receipt = self.command("message.post", args, {"topic_id": topic}, actor="agent-a")
             if not taken(receipt):
                 return None
@@ -1287,7 +1297,11 @@ class DeployAgainstStoreCases:
                                       {"workspace_id": "w2" if kind == "w2 start" else "w1"}, actor=rng.choice(self.ACTORS)))
         if kind == "approve":
             building = [piece for piece in pieces if piece[2] == "build"]
-            return bool(building) and enter(rng.choice(building), "wait", "approved", "agent-a")
+            if not building:
+                return False
+            part = rng.choice(building)
+            self.freeze_source(part[0])
+            return enter(part, "wait", "approved", "agent-a")
         if kind == "ask":
             # Into the last stage a piece goes through, which waits on the owner's word: only the owner leaves it.
             waiting = [piece for piece in pieces if piece[2] == "wait"]
@@ -1450,7 +1464,7 @@ class DeployAgainstStoreCases:
 
     def on_the_owners_word(self, piece, topic, stage, **args):
         """agent-a asks the owner in the piece's topic and moves it into stage, which only the owner leaves."""
-        ask = self.committed(self.command("message.post", {"body": "@owner would you look?", "addressees": ["owner"], "intent": "ask"},
+        ask = self.committed(self.command("message.post", self.owner_question(),
                                           {"topic_id": topic}, actor="agent-a"))["message_id"]
         self.committed(self.command("pipeline.stage_enter", dict({"stage_id": stage, "ask_message_id": ask}, **args), {"piece_id": piece}, actor="agent-a"))
         self.rejected(self.command("pipeline.stage_enter", {"stage_id": "deploy" if stage == "approve" else "wait", "left_outcome": "passed"},

@@ -67,6 +67,11 @@ def posted(line, number, title, clock, ends, kept=False, ask=False):
         " Kept with the item's work; the owner is not told." if kept else "", ends)
 
 
+def rewritten(line, number, title, clock, ends, ask=False):
+    """Core shows the agent's explanation before the entire revised start line."""
+    return "> This start line responds to the entire correction.\n\n" + posted(line, number, title, clock, ends, ask=ask)
+
+
 # A writer that, while it writes, runs a second open of the same item, whose line is recorded first: two opens racing
 # on one revision.
 RACING_WRITER = '''import subprocess, sys
@@ -178,11 +183,13 @@ class StartLineCase(AgentVerbCase):
         return self.sql("SELECT count(*) FROM messages")[0][0]
 
     def reply(self, message_id, words, actor="owner"):
-        self.ok("post", "t1", "--reply-to", message_id, "-", actor=actor, stdin=words.encode("utf-8"))
+        passage = ("--without-quote", "Responding to the entire start line.") if actor == "agent-b" else ()
+        self.ok("post", "t1", "--reply-to", message_id, *passage, "-", actor=actor, stdin=words.encode("utf-8"))
         return self.sql("SELECT id FROM messages ORDER BY seq DESC LIMIT 1")[0][0]
 
     def post(self, words, actor="agent-b"):
-        self.ok("post", "t1", "-", actor=actor, stdin=words.encode("utf-8"))
+        reason = ("--divergence-reason", "Separate item source") if actor == "agent-b" else ()
+        self.ok("post", "t1", *reason, "-", actor=actor, stdin=words.encode("utf-8"))
         return self.sql("SELECT id FROM messages ORDER BY seq DESC LIMIT 1")[0][0]
 
     def hold(self, message_id, actor="owner"):
@@ -439,7 +446,7 @@ class CutCase(StartLineCase):
                          (False, [said], LINE, before + 1, 2))
         topic, author, body, addressees, intent, reply_to = self.message(again["message_id"])
         self.assertEqual((topic, author, json.loads(addressees), intent, reply_to), ("t1", "agent-a", ["owner"], "tell", said))
-        self.assertEqual(body, posted(LINE, number, "String lengths on the string page", "4:41", "2026-11-16T16:41-08:00"))
+        self.assertEqual(body, rewritten(LINE, number, "String lengths on the string page", "4:41", "2026-11-16T16:41-08:00"))
         self.assertEqual(self.sql("SELECT kind,ref FROM message_subjects WHERE message_id=?", (again["message_id"],)), [("item", str(number))])
         # His 👍 on the older line builds nothing now; the new line waits to its own end.
         self.ok("thumb", opened["message_id"], actor="owner")
@@ -472,7 +479,7 @@ class CutCase(StartLineCase):
         worked = "The string page can show each kite's string length beside its name, switched off for now."
         again = self.opened(number, line=worked, now="2026-11-16T16:24:00-08:00", expect=("Off for now", LINE))
         self.assertEqual((again["brief"], self.message(again["message_id"])[5]), (worked, said))
-        self.assertEqual(self.message(again["message_id"])[2], posted(worked, number, "String lengths on the string page", "4:39",
+        self.assertEqual(self.message(again["message_id"])[2], rewritten(worked, number, "String lengths on the string page", "4:39",
                                                                       "2026-11-16T16:39-08:00"))
         self.waiting(number, "2026-11-16T16:38:00-08:00", "4:39")
         self.assertEqual(self.cut_ok(number)["brief"], worked)
@@ -624,7 +631,7 @@ class PostedWindowCase(StartLineCase):
         again = self.open_slowly(number, "2026-11-16T16:23:00-08:00", 125, "--window", "1", line="Wind and gusts in knots.")
         self.assertEqual([rewrite["reply"] for rewrite in again["rewrites"]], [first, second])
         self.assertEqual([self.message(rewrite["message_id"])[2] for rewrite in again["rewrites"]],
-                         [posted("Wind and gusts in knots.", number, "Kite wind page", clock, "2026-11-16T16:%s-08:00" % ends)
+                         [rewritten("Wind and gusts in knots.", number, "Kite wind page", clock, "2026-11-16T16:%s-08:00" % ends)
                           for clock, ends in (("4:27", "27"), ("4:29", "29"))])
         self.assertEqual(again["window_ends"], "2026-11-16T16:29-08:00")
         self.waiting(number, "2026-11-16T16:27:11-08:00", "4:29")
@@ -650,7 +657,7 @@ class DossierCase(StartLineCase):
                             expect=("owner wrote under it:\nAnd in feet beside them.", "The start line now reads:\n" + metres))
         self.assertEqual((third["rewrites"][0]["reply"], self.message(third["message_id"])[5], self.told(third["message_id"]), self.count()),
                          (more, more, ["owner"], before + 1))
-        self.assertEqual(self.message(third["message_id"])[2], posted(feet, number, "String lengths on the string page", "4:43",
+        self.assertEqual(self.message(third["message_id"])[2], rewritten(feet, number, "String lengths on the string page", "4:43",
                                                                       "2026-11-16T16:43-08:00"))
         # Under a member's message in the dossier, too: the member's words are not his, his under them are.
         note = self.reply(third["message_id"], "I could put the feet behind a toggle.", actor="agent-b")
@@ -705,7 +712,7 @@ class DissentCase(StartLineCase):
                 # window from its post: 16:22:00 and 15 minutes, 4:37. A 👎 has nothing to work in, so no writer runs.
                 again = self.opened(number, line="A line the writer would write.", now="2026-11-16T16:22:00-08:00")
                 topic, author, body, addressees, intent, reply_to = self.message(again["message_id"])
-                self.assertEqual(body, posted(LINE, number, "Kite page %d" % n, "4:37", "2026-11-16T16:37-08:00", ask=True))
+                self.assertEqual(body, rewritten(LINE, number, "Kite page %d" % n, "4:37", "2026-11-16T16:37-08:00", ask=True))
                 self.assertEqual((json.loads(addressees), intent, reply_to, self.told(again["message_id"])), (["owner"], "tell", said, ["owner"]))
                 self.assertEqual((again["brief"], again["rewrites"][0]["reply"], again["rewrites"][0]["dissent"], self.count(), self.runs()),
                                  (LINE, said, True, before + 1, runs))
@@ -726,7 +733,7 @@ class DissentCase(StartLineCase):
                 worked = "Kite page %d, as worked by the writer." % n
                 again = self.opened(number, line=worked, now="2026-11-16T16:22:00-08:00", expect=("owner wrote under it:\n" + words.strip(),))
                 self.assertEqual((self.message(again["message_id"])[2], self.message(again["message_id"])[5], self.runs()),
-                                 (posted(worked, number, "Kite page %d" % n, "4:37", "2026-11-16T16:37-08:00"), said, runs + 1))
+                                 (rewritten(worked, number, "Kite page %d" % n, "4:37", "2026-11-16T16:37-08:00"), said, runs + 1))
                 self.waiting(number, "2026-11-16T16:36:59-08:00", "4:37")
                 self.assertEqual(self.cut_ok(number)["brief"], worked)
 
