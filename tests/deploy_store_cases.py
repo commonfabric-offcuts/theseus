@@ -97,6 +97,7 @@ class DeployAgainstStoreCases:
                 return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
             return fallback(argv, **kw)
         with mock.patch.object(deploy, "run", run), \
+                mock.patch.object(deploy, "launcher_pids", return_value={444, 445}, create=True), \
                 mock.patch.object(deploy.os, "kill", lambda pid, sig: self.kills.append((pid, sig))), \
                 mock.patch.object(deploy, "wait_exit", return_value="exited"), \
                 mock.patch.object(deploy, "start", side_effect=Started), \

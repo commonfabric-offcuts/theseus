@@ -1,6 +1,7 @@
 """The landing kit's decisions (1196): each step's refusals and passes, driven through the real scripts where they are
 scripts, against a copy of the kit and a seat config in a scratch folder. Nothing here reaches a board, a clone or a
 deploy."""
+import fcntl
 import gzip
 import hashlib
 import json
@@ -539,7 +540,14 @@ class Landing(Seat):
             "    if os.environ.get('FIXTURE_REFUSE_GUARD'): raise RuntimeError('fixture guard refused admission')\n"
             "    return {'judged': True}\n"
             "def supervisor_argv(config): return ['python', 'fixture-supervisor']\n"
-            "def processes(): return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
+            "def processes():\n"
+            "    if os.environ.get('FIXTURE_NO_PS'): raise Refused('missing process list')\n"
+            "    return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
+            "class Refused(Exception): pass\n"
+            "def require_independent_runner(rows, pid):\n"
+            "    assert rows == processes() and pid == 4242\n"
+            "    if os.environ.get('FIXTURE_ATTACHED'): raise Refused('fixture hosted launcher')\n"
+            "if os.environ.get('FIXTURE_OLD_GUARD'): del require_independent_runner\n"
             "def find(rows, argv): return [pid for pid, _, cmd in rows if cmd.endswith(' '.join(argv))]\n"
             "def simulated_term(pid, sig):\n"
             "    assert (pid, sig) == (4242, 15)\n"
@@ -632,6 +640,15 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
+        for flag, reason in (('FIXTURE_NO_PS', 'missing process list'),
+                             ('FIXTURE_OLD_GUARD', 'installed deploy guard'),
+                             ('FIXTURE_ATTACHED', 'fixture hosted launcher')):
+            self.env[flag] = '1'
+            refused = self.run_kit('normalize_runner.py')
+            del self.env[flag]
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertIn(reason, json.loads(refused.stdout)['why'])
+        self.assertFalse((folder / 'fixture-term').exists())
         self.env['FIXTURE_PENDING_GROUP'] = '1'
         blocked = self.run_kit('land.py', folder, '--preflight')
         del self.env['FIXTURE_PENDING_GROUP']
@@ -1749,6 +1766,20 @@ class RunnerVisible(unittest.TestCase):
 
 
 class DetachedLanding(Seat):
+    def test_a_new_session_still_parented_by_the_runner_cannot_stop_it(self):
+        # Real ancestry, without signalling anything. The test process
+        # stands in for the runner, and the child starts a new session.
+        code = (
+            'import sys\nsys.path.insert(0, sys.argv[1])\nfrom tools import deploy\n'
+            'try: deploy.require_independent_runner(deploy.processes(), int(sys.argv[2]))\n'
+            'except deploy.Refused as error: print(error)\n'
+            'else: raise AssertionError("attached deploy could stop its own runner")\n'
+        )
+        child = subprocess.run([sys.executable, '-I', '-c', code, str(ROOT), str(os.getpid())],
+                               start_new_session=True, capture_output=True, text=True, timeout=15)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertIn('land_detached.py', child.stdout)
+
     def test_an_attached_process_gets_the_detached_launch_command(self):
         folder = self.folder()
         code = ('import sys; sys.path.insert(0, sys.argv[1]); import land_detached; '
@@ -1771,6 +1802,8 @@ class DetachedLanding(Seat):
             'import json, os, sys, time\nfrom pathlib import Path\n'
             'folder = Path(sys.argv[1])\nsys.path.insert(0, sys.argv[2])\n'
             'from land_detached import require_detached\nrequire_detached(folder)\n'
+            'sys.path.insert(0, sys.argv[3])\nfrom tools import deploy\n'
+            'deploy.require_independent_runner(deploy.processes(), int(os.environ["FIXTURE_RUNNER"]))\n'
             'assert "LANDING_LOCK_HELD" not in os.environ\n'
             'started = folder / "started.tmp"\n'
             'started.write_text(json.dumps({"group": os.getpgrp(), "session": os.getsid(0)}))\n'
@@ -1781,9 +1814,12 @@ class DetachedLanding(Seat):
             '    time.sleep(0.02)\n'
             'print("simulation reached the end of deployment")\n'
         )
-        worker_command = [sys.executable, '-I', str(mock_deploy), str(folder), str(self.kit)]
+        worker_command = [sys.executable, '-I', str(self.kit.parent / 'lane_lock.py'),
+                          'landing', '--label', 'detached fixture', '--',
+                          sys.executable, '-I', str(mock_deploy), str(folder), str(self.kit), str(ROOT)]
         (self.kit / 'land_ordinary.sh').write_text('exec ' + shlex.join(worker_command) + '\n')
-        runner_code = ('import subprocess, sys, time; subprocess.run(sys.argv[1:], check=True); time.sleep(30)')
+        runner_code = ('import os, subprocess, sys, time; os.environ["FIXTURE_RUNNER"] = str(os.getpid()); '
+                       'subprocess.run(sys.argv[1:], check=True); time.sleep(30)')
         runner = subprocess.Popen(
             [sys.executable, '-I', '-c', runner_code, sys.executable, '-I',
              str(self.kit / 'land_detached.py'), str(folder)],
@@ -1796,10 +1832,15 @@ class DetachedLanding(Seat):
             self.assertNotEqual(started['group'], runner.pid)
             os.killpg(runner.pid, signal.SIGTERM)
             self.assertEqual(runner.wait(timeout=5), -signal.SIGTERM)
+            lock = self.root / 'locks' / 'landing-running'
+            with lock.open() as contender, self.assertRaises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_SH | fcntl.LOCK_NB)
             (folder / 'runner-stopped').touch()
             log, = folder.glob('landing-*.log')
             self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0')
             self.assertIn('simulation reached the end of deployment', log.read_text())
+            with lock.open() as contender:
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             if runner.poll() is None:
                 os.killpg(runner.pid, signal.SIGTERM)

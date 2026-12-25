@@ -34,8 +34,26 @@ from deploy_test_fixtures import (CASE, HEAD, NATIVE_CHECK, POLICY, SHA, SHIPPED
 REAL_KILL = os.kill
 
 
+class Launcher(unittest.TestCase):
+    def test_reparenting_leaves_the_group_and_session_in_scope(self):
+        with mock.patch.object(deploy, "os", wraps=os) as launcher:
+            launcher.getpid.return_value = 444
+            launcher.getpgrp.return_value = 445
+            launcher.getsid.return_value = 446
+            for attached in (444, 445, 446):
+                with self.subTest(attached=attached):
+                    rows = [(222, 1, "runner")] + [(pid, 222 if pid == attached else 1, "launcher")
+                                                  for pid in (444, 445, 446)]
+                    with self.assertRaisesRegex(deploy.Refused, "land_detached.py"):
+                        deploy.require_independent_runner(rows, 222)
+
+
 class DeployCase(unittest.TestCase):
     def setUp(self):
+        # The deploy process and its session leader in FakeHost's ps table.
+        launcher = mock.patch.object(deploy, "launcher_pids", return_value={444, 445}, create=True)
+        launcher.start()
+        self.addCleanup(launcher.stop)
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.instance = base / "instance"
@@ -213,6 +231,61 @@ class Refusals(DeployCase):
             with self.subTest(reason=reason, servers=host.servers, runners=host.runners):
                 self.assertIn(reason, self.refused(host))
                 self.assertEqual(self.kills, [])
+
+    def test_deploy_cannot_stop_the_runner_hosting_it(self):
+        for hosted in ({}, dict(runners=(), supervisors=(222,), children=((224, 222),))):
+            host = FakeHost(self.config, migrate=1, **hosted)
+            runner = 224 if hosted else 222
+            for launcher in ([(444, 445), (445, 446), (446, runner)],
+                             [(444, 1), (445, runner)], [(444, runner), (445, 1)]):
+                with self.subTest(launcher=launcher):
+                    host.launcher = launcher
+                    self.planned(host)
+                    self.assertIn("land_detached.py", self.refused(host))
+                    self.assertFalse((self.evidence / "04-backup.json").exists())
+                    self.assertEqual(self.kills, [])
+
+    def test_launcher_must_have_a_complete_unambiguous_parent_chain(self):
+        for launcher in ([(444, 445)], [(444, 445), (445, 444)],
+                         [(444, 1), (444, 222), (445, 1)], [(444, 0), (445, 1)]):
+            with self.subTest(launcher=launcher):
+                host = FakeHost(self.config, migrate=1)
+                host.launcher = launcher
+                self.assertIn("launcher", self.refused(host))
+                self.assertEqual(self.kills, [])
+
+    def test_runner_independence_is_rechecked_after_backup(self):
+        class Moved(FakeHost):
+            def __call__(self, argv, **kw):
+                reply = super().__call__(argv, **kw)
+                if argv[:2] == ["ps", "-axo"]:
+                    self.launcher = [(444, 445), (445, 222)]
+                return reply
+
+        host = Moved(self.config, migrate=1)
+        self.assertIn("land_detached.py", self.refused(host))
+        self.assertTrue((self.evidence / "04-backup.json").exists())
+        self.assertEqual(self.kills, [])
+
+    def test_a_partial_process_listing_cannot_authorize_a_stop(self):
+        class Partial(FakeHost):
+            def __call__(self, argv, **kw):
+                reply = super().__call__(argv, **kw)
+                if argv[:2] == ["ps", "-axo"]:
+                    reply.returncode = 1
+                return reply
+
+        class Malformed(FakeHost):
+            def __call__(self, argv, **kw):
+                reply = super().__call__(argv, **kw)
+                if argv[:2] == ["ps", "-axo"]:
+                    reply.stdout += "\n444 missing-parent deploy"
+                return reply
+
+        for host in (Partial, Malformed):
+            with self.subTest(listing=host.__name__):
+                self.assertIn("process list", self.refused(host(self.config, migrate=1)))
+        self.assertEqual(self.kills, [])
 
     def test_a_supervised_runner_is_stopped_through_its_supervisor(self):
         for spelled in (False, True):

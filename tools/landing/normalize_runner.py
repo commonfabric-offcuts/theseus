@@ -33,7 +33,14 @@ def say(state, code, **fields):
     print(json.dumps(dict(state=state, **fields))); sys.exit(code)
 
 
-rows = deployment.processes()
+def process_list():
+    try:
+        return deployment.processes()
+    except deployment.Refused as error:
+        say('REFUSED', 2, why=str(error))
+
+
+rows = process_list()
 visible = deployment.find(rows, planned)
 if len(visible) == 1:
     say('VISIBLE', 0, supervisor=visible[0])
@@ -47,6 +54,12 @@ if len(resumed) != 1:
 pid = resumed[0][0]
 if CHECK:
     say('RESUMED', 3, supervisor=pid, command_tail=resumed[0][1][-40:])
+if not hasattr(deployment, 'require_independent_runner'):
+    say('REFUSED', 2, why='the installed deploy guard cannot verify the launcher before a runner stop')
+try:
+    deployment.require_independent_runner(rows, pid)
+except deployment.Refused as error:
+    say('REFUSED', 2, why=str(error))
 hold = pathlib.Path(landing.get('work')) / '.runner-hold'
 held_before = hold.exists()
 hold.touch()
@@ -60,7 +73,7 @@ try:
         say('REFUSED', 2, why='the resumed runner did not stop cleanly; nothing started', final=final[:200], exited=exited)
     started = subprocess.run(['/usr/bin/python3', '-I', str(pathlib.Path(__file__).resolve().parent / 'start_runner_with.py'),
                               '--seat-template', config.seat_template], capture_output=True, text=True)
-    after = deployment.find(deployment.processes(), planned)
+    after = deployment.find(process_list(), planned)
     if started.returncode != 0 or len(after) != 1:
         say('REFUSED', 2, why='the restarted runner is not visible to the deploy', exit=started.returncode,
             stderr=started.stderr[-300:], found=after)

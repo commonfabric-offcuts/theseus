@@ -57,6 +57,7 @@ class FakeHost:
         self.config, self.calls = config, []
         self.servers, self.runners = list(servers), list(runners)
         self.supervisors, self.children = list(supervisors), list(children)
+        self.launcher = [(444, 445), (445, 1)]
         self.dirty, self.ff, self.backup, self.merge, self.migrate = dirty, ff, backup, merge, migrate
         self.log, self.keeps, self.releases, self.cli, self.recorded = log, keeps, releases, cli, recorded
         self.written, self.on_cli = [], on_cli
@@ -85,6 +86,7 @@ class FakeHost:
             child = runner if self.spelled_as_deployed else " ".join(runner_supervisor.child_argv(deploy.runner_argv(self.config)[3:]))
             out += "".join("%d %d %s\n" % (pid, parent, child) for pid, parent in self.children)
             out += "333 1 /usr/bin/python3 -I unrelated\n"
+            out += "".join("%d %d fixture-launcher\n" % entry for entry in self.launcher)
         elif argv[:2] == ["ps", "-o"]:
             out = "Thu Nov  5 15:02:31 2026     process %s" % argv[-1]
         elif argv[0] == "git" and "rev-parse" in argv and argv[-1].endswith("^{tree}"):
