@@ -129,7 +129,7 @@ try {
         assert.ok(await bubble.evaluate((node, name) => node.hasAttribute(name), attribute), attribute);
         const hidden = bubble.locator('.message-preview > .reply-basis-mark');
         assert.equal(await hidden.count(), 1);
-        assert.equal(await hidden.isVisible(), false, attribute);
+        assert.equal(await hidden.evaluate(mark => getComputedStyle(mark).display), 'none', attribute);
       }
       await select(single);
       await card(single).waitFor();
