@@ -616,7 +616,7 @@ try {
       const all = forms.map((form, i) => `## reply ${i + 1}\n${form}`).join('\n\n'), id = 'fence-arrangements-' + engine;
       await control({ method: 'outcome_reference', operation_id: id, item_id: id, title: 'Fence arrangements', body: all });
       const topicId = (await control({ method: 'agent_message', operation_id: id + '-topic', topic_id: 'fence-topic', source: 'topic', divergence_reason: 'The fence copy check starts a message of its own.', body: all })).result.message_id;
-      const conversationId = (await control({ method: 'agent_message', operation_id: id + '-conversation', topic_id: conversation.topic_id, source: 'topic', divergence_reason: 'The fence copy check starts a message of its own.', body: all, whole_topic: true })).result.message_id;
+      const conversationId = (await control({ method: 'agent_message', operation_id: id + '-conversation', topic_id: conversation.topic_id, source: 'topic', body: all, whole_topic: true, post_args: { divergence_reason: 'The fence copy check starts a message of its own.' } })).result.message_id;
       for (const phone of [false, true]) {
         const surfaces = [
           ['/?topic=fence-topic', query(topicId)],

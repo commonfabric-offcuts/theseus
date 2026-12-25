@@ -1,3 +1,4 @@
+import { seedMessage } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 
 // An outcome's target, its kind and its checks (items 14, 104, 12; docs/targets.md) in the real browser against
@@ -43,7 +44,7 @@ export async function targetsChecks({ check, page, until, control, view, facts, 
   let serial = 0;
   const act = (kind, args, more = {}) => control({ method: 'targets', operation_id: `targets-native-${++serial}`, kind, args, ...more });
   // A commit elsewhere: a message in t1, which changes nothing on an outcome page, but which the page reads again for.
-  const elsewhere = () => control({ method: 'agent_message', operation_id: `targets-elsewhere-${++serial}`, body: 'A commit while a button is held down.', read: true });
+  const elsewhere = () => seedMessage(control, { method: 'agent_message', operation_id: `targets-elsewhere-${++serial}`, body: 'A commit while a button is held down.', read: true });
   // A real press on what `selector` names, held down while `commit` lands and the outcome page has read its target
   // again and painted it, then let go. `changes`, when set, is a panel the commit must visibly change first.
   const pressAcross = async (p, selector, commit, { changes = null } = {}) => {
