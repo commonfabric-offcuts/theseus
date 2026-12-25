@@ -270,10 +270,6 @@ dialog.composer-home[open]:not(.notebook-mode){
     max-inline-size: 100%;
     & > span { white-space: normal; overflow-wrap: anywhere; }
   }
-  @media (min-width: 761px) {
-    #inline-design-mobile { grid-row: 9; }
-    #inline-design-options { grid-row: 10; }
-  }
 }
 
 /* The modal's Design controls put Send in the footer. Keep the warning

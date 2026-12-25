@@ -33,8 +33,9 @@
   background: color-mix(in srgb, var(--accent) 13%, transparent);
 }
 
-#new-message-sheet:not([open]) #inline-design-mobile { grid-row: 8; }
-#new-message-sheet:not([open]) #inline-design-options { grid-row: 9; }
+/* A draft-status row moves the field and all the Design rows down together. */
+#new-message-sheet #inline-design-mobile { grid-row: calc(8 + var(--pencil-save-rows, 0)); }
+#new-message-sheet #inline-design-options { grid-row: calc(9 + var(--pencil-save-rows, 0)); }
 
 .design-picker {
   grid-area: auto;
