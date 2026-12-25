@@ -1,12 +1,13 @@
 // Use the existing live feed and health_light release observation. The
 // timer only changes the notice and never makes a request.
-import { contact } from './api.mjs';
+import { contact, readMessage } from './api.mjs';
 import { connectionRow } from './lines.mjs';
 import { ConnectionPanel } from './connection-panel.mjs';
 
 const phases = new Set(['starting', 'live', 'failed']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const owners = new WeakMap();
+const refreshKind = 'refresh';
 const clock = { setTimeout: (run, wait) => setTimeout(run, wait), clearTimeout: timer => clearTimeout(timer) };
 
 export function releaseObservation(value) {
@@ -80,6 +81,10 @@ export class ReleaseToasts {
     this.warning('updates', text, this.updateAction);
   }
 
+  readWarning(key, view, retry) {
+    this.transport(key, readMessage(view), retry, refreshKind);
+  }
+
   transport(key, text, retry = () => this.retry(), kind = 'transport', since) {
     const action = text && (this.warnings.get(key)?.action ?? this.panel.button('connection-action', 'Try now', retry));
     this.warning(key, text, action, kind, since);
@@ -123,7 +128,7 @@ export class ReleaseToasts {
       this.interrupted = undefined;
     }
     const tone = red ? 'red' : active ? 'warn' : 'good';
-    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === 'refresh' || entry.kind === 'slow');
+    const refreshOnly = active && !gap && warnings.every(entry => entry.kind === refreshKind || entry.kind === 'slow');
     const slow = refreshOnly && warnings.every(entry => entry.kind === 'slow');
     const title = red ? 'Can’t reach Theseus' : !active ? 'All good'
       : slow ? 'A request is taking longer' : refreshOnly ? 'A refresh didn’t finish'

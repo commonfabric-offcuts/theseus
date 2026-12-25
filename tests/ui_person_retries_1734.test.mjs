@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PersonPage, PersonReads, PeopleRail } from '../web/person-pages.mjs';
+import { ReleaseToasts } from '../web/release-toasts.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -25,6 +26,7 @@ function setup(t, tab = 'activity') {
     notice:doc.byId('notice'), tabs:doc.byId('tabs'), wait:label(), phoneWait:label(),
     chip:label(), badge:doc.byId('badge'), bar:{ after:el => doc.body.append(el) },
     connection:{
+      readWarning:ReleaseToasts.prototype.readWarning,
       transport:(key, text, retry, kind) => warnings.set(key, { text, retry, kind }),
       warning:(key, text) => { assert.equal(text, null); warnings.delete(key); },
     },
@@ -61,6 +63,7 @@ for (const [part, tab, host] of [
     assert.equal(page.notice.text, '');
     assert.equal(page[host].querySelector('.person-retry'), null);
     assert.equal(warnings.get(page).kind, 'refresh');
+    assert.equal(warnings.get(page).text, 'Couldn’t refresh this person’s page.');
     await advance(400);
     calls[1].ok();
     await tick();
@@ -188,15 +191,20 @@ for (const code of ['FORBIDDEN','AUTHORITY_CHANGED','SESSION_REQUIRED']) {
   });
 }
 
-test('1734 a profile refusal keeps the directory and content until a confirmed refresh', async t => {
-  const { page, calls, warnings, advance } = setup(t);
+function profileRail(page) {
   const handles = { bootstrap:{actor_kind:'human',instance_id:'i'}, personPage:page };
   const outline = { handles, paint() {} };
   const win = { requestAnimationFrame:fn => {win.paint=fn;}, setTimeout:fn => {win.after=fn;} };
   const rail = Object.assign(Object.create(PeopleRail.prototype), {outline, doc:{defaultView:win}, items:[page.person]});
   const flush = () => { win.paint(); win.after(); };
+  return { rail, refresh:() => rail.refresh(handles), flush };
+}
+
+test('1734 a profile refusal keeps the directory and content until a confirmed refresh', async t => {
+  const { page, calls, warnings, advance } = setup(t);
+  const { rail, refresh, flush } = profileRail(page);
   page.panel.append('Confirmed activity');
-  rail.refresh(handles);
+  refresh();
   flush();
   calls[0].reject(busy());
   await tick();
@@ -210,4 +218,36 @@ test('1734 a profile refusal keeps the directory and content until a confirmed r
   assert.equal(warnings.size, 0);
   assert.equal(page.panel.text, 'Confirmed activity');
   assert.deepEqual(calls.map(c => c.part), ['people','people','person_shared','tells','activity']);
+});
+
+test('1734 the empty profile retries quietly and ignores a superseded denial after recovery', async t => {
+  const { page, calls, warnings, advance } = setup(t);
+  const person = page.person;
+  page.person = null;
+  const { refresh, flush } = profileRail(page);
+  refresh();
+  for (const delay of [400,1200,3000]) {
+    flush();
+    calls.at(-1).reject(busy());
+    await tick();
+    assert.equal(page.doc.body.querySelector('.person-retry'), null);
+    await advance(delay);
+  }
+  flush();
+  calls[3].reject(busy());
+  await tick();
+  const line = page.doc.body.querySelector('.person-retry');
+  assert.equal(line.text, 'Could not load this person · Retry');
+  line.querySelector('button').onclick();
+  flush();
+  refresh();
+  flush();
+  calls[5].resolve({instance_id:'i',items:[person]});
+  await tick();
+  calls[4].reject(busy('FORBIDDEN'));
+  await tick();
+  assert.equal(page.person, person);
+  assert.equal(page.doc.body.querySelector('.person-retry'), null);
+  assert.equal(warnings.size, 0);
+  assert.equal(page.notice.text, '');
 });

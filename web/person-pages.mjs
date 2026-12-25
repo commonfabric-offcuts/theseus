@@ -426,7 +426,7 @@ export class PersonPage {
     this.failures ??= new Map();
     const failure = this.failures.get(part) ?? { attempts: 0 };
     this.failures.set(part, failure);
-    this.connection?.transport(this, 'Couldn’t refresh this person.', () => this.retryReads(), 'refresh');
+    this.connection?.readWarning(this, 'person', () => this.retryReads());
     const run = failure.retry = () => {
       if (this.dead || !this.current() || failure.retry !== run) return;
       this.beginRead(part);
