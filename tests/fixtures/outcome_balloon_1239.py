@@ -83,8 +83,7 @@ class BalloonFixture(OutsideFixture):
                 "body": question, "intent": "ask", "addressees": [OWNER],
                 "divergence_reason": "No stand-in other than the author",
                 "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                    "actor_id": OWNER, "text": question, "options": [], "default": None,
-                    "reason": "The coordinator is the only agent.",
+                    "actor_id": OWNER, "text": question, "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                 }]},
             }, {"topic_id": self.short_conversation}, sender=AGENT)
             return {}
@@ -104,8 +103,7 @@ class BalloonFixture(OutsideFixture):
                     "body": body, "intent": "ask", "addressees": [OWNER],
                     "divergence_reason": "Separate fixture question",
                     "ask_wait": {"root_id": None, "cover_revision": 0, "questions": [{
-                        "actor_id": OWNER, "text": body, "options": [], "default": None,
-                        "reason": "An open-ended fixture question.",
+                        "actor_id": OWNER, "text": body, "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                     }]},
                 }, {"topic_id": topic}, sender=AGENT)
             return {}

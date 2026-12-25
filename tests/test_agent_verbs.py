@@ -81,27 +81,28 @@ class PostAndOutboxCase(AgentVerbCase):
         sent = self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,))[0][0]
         later = (time.time() + 86401)
         with mock.patch("time.time", return_value=later):
-            before = self.saved()
-            code, out, err = self.run_cli(*post, "--operation", "needs-review", "One more Ask?")
-            self.assertEqual(code, 2, (out, err))
-            error = json.loads(out.splitlines()[-1])["error"]
-            self.assertEqual(error["code"], "OLD_ASKS_NEED_REVIEW")
-            guidance = error["message"]
-            self.assertIn(first, guidance)
-            self.assertNotIn(asks[-1], guidance)
-            self.assertEqual(guidance.count("  Withdraw: "), 5)
-            self.assertEqual(self.saved(), before)
+            def old_asks():
+                rows = self.store.view("agent-a", "old_asks", {"recipients": ["owner"]})["items"]
+                return {row["message_id"] for row in rows}
+
+            self.assertIn(asks[0], old_asks())
+            code, out, err = self.run_cli(*post, "--operation", "new-ask", "One more Ask?")
+            self.assertEqual((code, err), (0, ""), out)
+            new = json.loads(out.splitlines()[-1])
+            self.assertIn(asks[0], old_asks())
             replay = self.run_cli(*post, "--operation", "saved-ask", "A previously saved Ask?")
             self.assertEqual(replay[0], 0, replay)
             self.assertEqual(json.loads(replay[1].splitlines()[-1]), saved)
-            kept = self.run_cli("keep-ask", first, "--reason", "The decision still holds up work.")
+            kept = self.run_cli("keep-ask", asks[0], "--reason", "The decision still holds up work.")
             self.assertEqual(kept[0], 0, kept)
             self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id=?", (first,)), [(sent,)])
-            for ask in asks:
-                withdrew = self.run_cli("withdraw", ask)
-                self.assertEqual(withdrew[0], 0, withdrew)
-            sent = self.run_cli(*post, "--operation", "needs-review", "One more Ask?")
-            self.assertEqual(sent[0], 0, sent)
+            withdrew = self.run_cli("withdraw", asks[1])
+            self.assertEqual(withdrew[0], 0, withdrew)
+            self.assertNotIn(asks[0], old_asks())
+            self.assertNotIn(asks[1], old_asks())
+            replay = self.run_cli(*post, "--operation", "new-ask", "One more Ask?")
+            self.assertEqual(replay[0], 0, replay)
+            self.assertEqual(json.loads(replay[1].splitlines()[-1]), new)
 
     def test_edit_attach_appends_a_verified_image_without_replacing_existing_ones(self):
         image = ROOT / "tests" / "fixtures" / "media" / "one.png"
@@ -146,7 +147,6 @@ class PostAndOutboxCase(AgentVerbCase):
             (("reply", root, "--quote", "Opening message"), "D and E are yours to choose."),
             (("reply", root, "--quote", "Opening message"), "The remaining options are yours."),
             (("reply", root, "--quote", "Opening message"), "Those paths remain yours to choose."),
-            (("post", "t1", "--reply-to", root, "--quote", "Opening message"), "Which do you want?"),
         ):
             with self.subTest(command=command):
                 code, out, _ = self.run_cli("--json", *command, "--tells", "owner", "--attach", "/missing", body)

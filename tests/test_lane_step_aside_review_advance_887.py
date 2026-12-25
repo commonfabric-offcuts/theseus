@@ -54,8 +54,8 @@ class BlockedLaneStepAsideCase(QueueWakeFixture):
         return {
             "root_id": None, "cover_revision": 0,
             "questions": [{
-                "actor_id": member, "text": body, "options": [], "default": None,
-                "reason": "Blocked Build piece needs an answer.",
+                "actor_id": member, "text": body, "options": ["Proceed", "Wait"], "default": "Wait",
+                "reason": None,
             } for member in to if member == "owner"],
         }
 
@@ -864,7 +864,7 @@ class ReviewVerdictAdvanceCase(PipelineCase):
                         addressees=["owner"], actor="agent-a",
                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                             "actor_id": "owner", "text": "Ready for owner-gated review?",
-                            "options": [], "default": None, "reason": "Owner gate test.",
+                            "options": ["Proceed", "Wait"], "default": "Wait", "reason": None,
                         }]})
         self.committed(self.command("pipeline.stage_enter", {
             "stage_id": "review", "left_outcome": "passed", "ask_message_id": ask,

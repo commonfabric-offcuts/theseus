@@ -445,8 +445,10 @@ clear the mark together (docs/thumbs.md), with the same next revision and
   told it: every page of the `marks` view, an open's `editor_state`, a
   receipt, a refusal's `current_versions`. A mark the page knew before a
   `marks` read began and that read no longer lists has been cleared since.
-  It reads the marks at start, after each commit (beside the rails), and
-  after any recorded answer to a mark it sent.
+  It reads the marks on opening and returning to the topic. When a change
+  calls for new marks, the page schedules a background read. Unread counts
+  and the other topic lists can proceed while that read waits or retries.
+  A direct retry after a refused mark still runs in the foreground.
 - Loaded cards show an Unread pill beside the author. When the person has
   marks in the topic, a line says how many ("1 message marked unread") and
   its Read it opens the oldest one in the Reader directly by its source,
@@ -617,7 +619,7 @@ without a topic, whatever writes it. Stepping back to 24 puts the version-18
 index back.
 
 The page keeps the newest answer as said above, and reads `topic_unread` again
-after each announced commit (beside its rails and marks, in the same reload),
+after each announced commit (beside its rails),
 and after the reader's own Mark read. Its first answer places the line, and
 so does the first answer to a read asked after Mark read;
 any other answer moves it only to show more, as above. When that read fails,
@@ -688,12 +690,17 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` at start, after each announced commit, when the
-stream comes back and when it becomes visible again. It reads in the foreground
-lane, which queues: the background lane sheds reads that keep a retry timer of
-their own, and this one keeps none. Every open page asks after the same commit,
-and the server lets identical waiting reads share one, so many pages cost one
-waiting place. The tab title carries the unread total, and each topic and
+The page reads `attention` in the foreground on opening, on reconnect and
+when it becomes visible again. Changes to content or reading request a
+background read. Each page keeps at most one read in progress and one
+pending refresh for attention, and independently for the open topic's
+personal `marks`. Background refreshes for each start at least one second
+apart. A busy or failed attempt keeps the last result and retries on the
+same timer. A foreground request can interrupt the background read and
+takes the next turn immediately. A pending change still counts even when
+the totals stay the same, since the people or messages can change.
+
+The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open
 topic's row carries the count its list read for it. A visible page reloads its
 outcome and topic lists after each commit, on topic pages as on outcome pages
@@ -817,6 +824,22 @@ and uses its payload title for `line`. Both plain and release-aware
 windows include this list, including paged Answers. Only `release_only`
 reads omit it. The earliest previews that fit the remaining response
 budget are included. The count covers every visible snooze.
+
+The Web window and phone sheet share a **Coming up** fold. It keeps the
+reader's saved fold preference and shows the first 50 entries from the
+[reader projection](dossier-covers.md#coming-up), with its full count.
+Only the time shows for today. Other days start with the weekday. On a
+temporary read failure, the For you timer page still offers guarded Wake now.
+
+The link opens the Ask or deliverable, cover action or Wiki. Run now checks
+the current cover and opens its confirmation for a risky action. Skip uses
+the displayed occurrence. Pause uses the current schedule or Wiki revision.
+The two choices on a pending confirmation answer that exact Ask. Research
+Wikis can request another Tell from their keeper when the schedule stays
+intact. Records Wikis offer Run now only when Core confirms they can
+request another Tell without moving the next slot. Unread action results
+appear as notices alongside releases. Open a success to read its reply or
+a failure to see the matching run. Neither adds to the waiting count.
 
 Pass `next_cursor` back unchanged. Plain pages normally return an integer
 sequence. When wakes affect ordering they use the same arrival cursor as

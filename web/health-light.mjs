@@ -1,4 +1,3 @@
-import { refreshesContent } from './live.mjs';
 import { boardFavicon } from './waiting-favicon.mjs';
 
 // The Health link that heads every page (docs/health.md): quiet while Core
@@ -79,10 +78,7 @@ export class HealthLight {
     // Behind the latest commit with nothing from the feed to say it: read it,
     // unless the read running began at that commit already.
     const behind = !this.best || this.best.seq < this.known;
-    //1135 shares this read on commits/reconnects, even when the feed already
-    // supplies the red keys. No second poller or parallel health read.
-    const shared = this.observe && event && refreshesContent(event);
-    if (this.feed() === 'live' && (behind || shared) && !(this.running && this.asking >= this.known)) return this.load();
+    if (this.feed() === 'live' && behind && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }
 
