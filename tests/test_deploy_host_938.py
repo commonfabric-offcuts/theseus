@@ -178,6 +178,29 @@ class DeployHost938Case(HostCase):
     def read_record(self, name):
         return json.loads((self.evidence / (name + '.json')).read_text())
 
+    def test_kept_runner_probes_share_one_deadline_across_fast_forward(self):
+        policy = deploy.runner_policy(self.deploy_config, self.base)
+        owner = deploy.kept_runner(self.deploy_config, policy)
+        target = self.candidate()
+        during_stop = []
+        kept_runner = deploy.kept_runner
+
+        def observe(*args, **kwargs):
+            actual = kept_runner(*args, **kwargs)
+            if (self.evidence / '03-stopped.json').exists() and not (self.evidence / '07-server.json').exists():
+                during_stop.append((self.git('rev-parse', 'HEAD'), actual, kwargs.get('deadline')))
+            return actual
+
+        with mock.patch.object(deploy, 'kept_runner', observe):
+            self.perform(target)
+        self.assertEqual(len(during_stop), 2)
+        _, held, deadline = during_stop[0]
+        self.assertEqual(held["pid"], owner["pid"])
+        self.assertIsNotNone(deadline)
+        self.assertEqual(during_stop, [(self.base, held, deadline), (target, held, deadline)])
+        self.assertEqual(deploy.kept_runner(self.deploy_config, policy), owner)
+        self.assertTrue(self.read_record('09-runner')['kept'])
+
     def test_held_turn_delivery_retry_and_stop_continue_across_real_compatible_cutover(self):
         self.open_topic('Keep this work through the web release')
         first = self.events.event('host_dispatch', outcome='handed', mode='start')
