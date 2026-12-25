@@ -61,7 +61,7 @@ try {
     page.setDefaultTimeout(6500);
     const press = target => phone ? target.tap() : target.click();
     page.on('pageerror', error => errors.push(error.message));
-    page.on('request', request => {
+    context.on('request', request => {
       if (request.url().endsWith('/api/command') && ['message.choose', 'message.post', 'stack.aside'].includes(request.postDataJSON().kind))
         commands.push(request.postDataJSON().kind);
     });
@@ -156,7 +156,8 @@ try {
         if (s.name === 'command') {
           const opening = host.locator('.ask-opening').first();
           await opening.evaluate(node => { node.style.inlineSize = '6em'; });
-          await page.waitForFunction(([node, text]) => node.textContent === text + '…', [await opening.elementHandle(), command]);
+          await opening.filter({ hasText: /…$/u }).waitFor();
+          assert.equal(await opening.textContent(), command + '…');
           await page.screenshot({ path: join(out, width + '-' + surface + '-token.png') });
           const token = opening.locator('code.md-code');
           if (!phone) await token.hover();
@@ -211,7 +212,8 @@ try {
         if (s.name === 'north' && side !== 'control') {
           const opening = row.locator('.ask-opening');
           for (let i = 0; i < 2; i++) {
-            await page.waitForFunction(el => el.innerText.endsWith('…'), await opening.elementHandle());
+            await opening.filter({ hasText: /…$/u }).waitFor();
+            assert.ok((await opening.innerText()).endsWith('…'));
             assert.ok(await opening.evaluate(el => el.scrollHeight <= 3 * parseFloat(getComputedStyle(el).lineHeight) + 1));
             await page.screenshot({ path: join(out, width + '-waiting-less.png') });
             await press(row.locator('.wh-disclosure'));
@@ -233,6 +235,41 @@ try {
       await oldest.or(more).first().waitFor();
       if (!await oldest.isVisible()) await press(more);
       for (const s of subjects) await check(s, 'for-you', page.locator('.for-you-list-row[data-dossier="' + s.root + '"]'));
+      if (side === 'src') {
+        const subject = subjects.find(s => s.name === 'command');
+        for (const state of ['trimmed', 'restored']) {
+          const dashboard = await context.newPage();
+          dashboard.setDefaultTimeout(6500);
+          dashboard.on('pageerror', error => errors.push(error.message));
+          await dashboard.goto(new URL('?workspace=w1', origin).href);
+          await dashboard.locator('body[data-ready=true]').waitFor();
+          await dashboard.evaluate(() => document.fonts.ready);
+          const close = dashboard.getByRole('button', { name: 'Close For you', exact: true });
+          if (await close.isVisible()) await press(close);
+          const row = dashboard.locator('#outcome-wheelhouse .wh-wait[data-ask="' + subject.id + '"]');
+          const opening = row.locator('.ask-opening');
+          await opening.evaluate(node => { node.style.inlineSize = '6em'; });
+          await opening.filter({ hasText: /…$/u }).waitFor();
+          assert.equal(await opening.textContent(), command + '…');
+          if (state === 'restored') {
+            await opening.evaluate(node => { node.style.inlineSize = ''; });
+            await opening.filter({ hasText: /lists safe routes\.$/u }).waitFor();
+          }
+          const stop = row.locator('a.wh-ask:visible:not([tabindex="-1"])');
+          assert.equal(await stop.count(), 1, width + ' ' + state + ' dossier tab stops');
+          assert.equal(await stop.getAttribute('aria-label'), subject.text);
+          await opening.locator('.inline-code-copy').focus();
+          await dashboard.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+          assert.ok(await stop.evaluate(node => document.activeElement === node));
+          await dashboard.screenshot({ path: join(out, width + '-keyboard-' + state + '.png') });
+          await dashboard.keyboard.press('Enter');
+          await dashboard.locator('#messages .reply-stack[data-dossier="' + subject.root +
+            '"] [data-question-source="' + subject.id + '"]:focus.waiting-landing').waitFor();
+          assert.equal(await dashboard.locator('#reader[open]').count(), 0);
+          console.log(width, state, 'Tab and Enter reached the waiting question', subject.id);
+          await dashboard.close();
+        }
+      }
       assert.deepEqual(errors, []);
       assert.deepEqual(commands, []);
     } catch (error) {

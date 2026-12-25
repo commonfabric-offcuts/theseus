@@ -150,7 +150,7 @@ function shorten(element, end) {
 
 // CSS line-clamp can cut anywhere inside a word. Measure in the actual
 // card after layout, then refit on width or font changes, including phones.
-export function fitAskOpening(element, repeatedPrompt = null) {
+export function fitAskOpening(element, repeatedPrompt = null, afterFit = null) {
   if (repeatedPrompt) repeatedPrompt.hidden = true;
   const view = element.ownerDocument?.defaultView;
   if (!view?.ResizeObserver || element.querySelector('.md-fence')) return;
@@ -185,6 +185,7 @@ export function fitAskOpening(element, repeatedPrompt = null) {
     }
     if (repeatedPrompt) repeatedPrompt.hidden = !undo ||
       questionIndex(normalized(element.textContent.slice(0, -1)), normalized(repeatedPrompt.textContent)) >= 0;
+    afterFit?.();
   };
   // Changing the observed box during delivery produces a resize loop in WebKit.
   const observer = new view.ResizeObserver(() => view.requestAnimationFrame(fit));

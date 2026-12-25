@@ -247,7 +247,7 @@ function firstSummaryWords(data, lightScope) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null, expanded = false) {
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null, expanded = false, afterFit = null) {
   const words = ask.withheld ? 'Question unavailable' : preview?.caption || prompt || ask.excerpt || 'Question';
   // A bare address at the preview boundary still has no reliable end.
   // A choice or original cover prompt is complete, even at 280+ characters.
@@ -266,10 +266,10 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false,
       caption.append(...formatted);
       question.append(caption);
       if (expanded) caption.hidden = preview.repeated;
-      else fitAskOpening(opening, preview.repeated ? caption : null);
+      else fitAskOpening(opening, preview.repeated ? caption : null, afterFit);
     } else {
       opening.append(...formatted);
-      if (!expanded) fitAskOpening(opening);
+      if (!expanded) fitAskOpening(opening, null, afterFit);
     }
   } else question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
@@ -282,21 +282,20 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false,
 // Keep authored links and copy controls out of the dossier link, even
 // inside emphasis. The question has a single tab stop across text runs.
 function linkQuestion(question, label, makeLink) {
-  let count = 0;
+  const links = [];
   const wrap = parent => {
     let anchor;
     for (const child of [...parent.childNodes]) {
       if (child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
         anchor = null;
-      } else if (child.querySelector?.('a, button, code, .md-fence')) {
+      } else if (child.matches?.('.ask-opening, .ask-prompt') || child.querySelector?.('a, button, code, .md-fence')) {
         anchor = null;
         wrap(child);
       } else {
         if (!anchor) {
           if (!child.textContent.trim()) continue;
-          anchor = makeLink(count++);
-          if (count === 1) anchor.setAttribute('aria-label', label);
-          else anchor.tabIndex = -1;
+          anchor = makeLink(links.length);
+          links.push(anchor);
           child.before(anchor);
         }
         anchor.append(child);
@@ -304,11 +303,28 @@ function linkQuestion(question, label, makeLink) {
     }
   };
   wrap(question);
-  if (!count) {
-    const link = makeLink(0);
-    link.textContent = 'Open dossier';
-    question.append(' ', link);
-  }
+  // A refit can detach the first text run or hide the repeated prompt.
+  // Select only after the final cut, not during the trial measurements.
+  const caption = question.querySelector('.ask-prompt');
+  let fallback;
+  const syncLink = () => {
+    const first = links.find(link => question.contains(link) && !(caption?.hidden && caption.contains(link)));
+    for (const link of links) {
+      link.tabIndex = link === first ? 0 : -1;
+      if (link === first) link.setAttribute('aria-label', label);
+      else link.removeAttribute('aria-label');
+    }
+    if (first) fallback?.remove();
+    else if (!fallback?.parentNode) {
+      fallback ??= makeLink(links.length);
+      fallback.textContent = ' Open dossier';
+      const detail = question.querySelector('.wh-detail');
+      if (detail) detail.before(fallback);
+      else question.append(fallback);
+    }
+  };
+  syncLink();
+  return syncLink;
 }
 
 function cardFor(doc, data, context) {
@@ -403,7 +419,9 @@ function cardFor(doc, data, context) {
     const body = item?.body && replyWords(item.body, item.reply_basis, item.author_kind === 'agent' && !!item.reply_to);
     const content = (body ?? '') + (projected?.tail ?? '');
     const preview = content && askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
-    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    let syncLink;
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId,
+      preview, false, () => syncLink?.());
     const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
@@ -411,7 +429,7 @@ function cardFor(doc, data, context) {
     if (workspaceId || rich) {
       detail.prepend('asked by ');
       if (outcomeWait) {
-        if (cover) linkQuestion(description, plainWords, index => {
+        if (cover) syncLink = linkQuestion(description, plainWords, index => {
           const title = link(root, '', 'wh-ask', cover, plainWords);
           title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
           return title;
