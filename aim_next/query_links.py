@@ -22,6 +22,10 @@ def query_link(params):
 _ESCAPE = re.compile(r"\\([" + re.escape(punctuation) + r"])")
 _RUN = re.compile(r"`+")
 _SCHEME = re.compile(r"https?://", re.IGNORECASE)
+# A root query starts with /?, a parameter assignment or a known route flag.
+_QUERY_START = re.compile(
+    r"/\?(?=[A-Za-z])|\?(?=[A-Za-z][\w.-]*=|(?:health|people|work-through)(?![\w-]))"
+)
 _ADDRESS_STOPS = frozenset("<>\"'`“”‘’…")
 _TRAILING = frozenset(".,;:!?*_~")
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
@@ -88,6 +92,18 @@ def bare_address_spans(line):
         stop, end = _bare_ends(line, start, escaped)
         if _usable_web_target(line[start:stop]):
             yield start, stop
+
+
+def bare_query_spans(line):
+    """Root-relative query spans, leaving surrounding punctuation in prose."""
+    escaped = {match.start(1) for match in _ESCAPE.finditer(line)}
+    end = 0
+    for match in _QUERY_START.finditer(line):
+        start = match.start()
+        if start < end or start in escaped or _word_before(line, start):
+            continue
+        stop, end = _bare_ends(line, start, escaped)
+        yield start, stop
 
 
 def _usable_web_target(target):

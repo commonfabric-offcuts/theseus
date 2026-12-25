@@ -13,6 +13,12 @@ count and the last use in milliseconds. The CLI shows this line after the
 first override. Only committed uses count, including edits. Health omits
 the text of the message and the reason for the exception.
 
+An agent's Health row shows how many new sends Core refused for a question in
+a Tell to a person or an Ask to a person without choices or Go ahead. The
+`health` response includes these as `ask_refusals.question_in_tell` and
+`ask_refusals.choices_needed` on affected agent rows. Counts survive restart,
+count each recorded operation once and include no message or recipient text.
+
 Runner catch-all pauses include the safe originating exception class and a
 bounded diagnostic beside the reason (1038). Core keeps the diagnostic with the
 pause and transfers it to the previous run on acquisition. Its existing guard
@@ -130,8 +136,9 @@ shows is one pure function of what it has (`standing` in
   The stream carries the phase, release number, commit, start time,
   applicable failure or live time and optional build and dossier.
   An explicit null means no notice. The link and release observer use
-  this frame without a second read. Older streams without the release
-  field still use the shared Health read for notices.
+  this frame without a second read. An older stream carrying only red
+  keys updates the link. The opening and visibility reads still check
+  for release notices on those servers.
 - A commit the feed sends without it (an older server, or a commit that did
   not settle what is red, such as a migration) is read through the
   `health_light` view, whose answer names the commit it was read at
@@ -528,6 +535,14 @@ each failed for a reason that may lie there, the page says to look there
 first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
+
+CLI and board Health warn when an enabled external seat's oldest visible
+pending delivery is more than 15 minutes old and the seat posted publicly
+in the last 24 hours. A correction starts waiting when its revision was
+saved. Seats with a wake route, hosted execution, a hosted
+seat record, or an existing wake failure or no-answer status are excluded.
+Health adds `external_delivery_overdue: true` to the seat's row until the
+condition clears. The warning reflects how long a delivery has waited.
 
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
