@@ -12,7 +12,7 @@ const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const observations = [];
+const observations = [], cancelledOnReload = [];
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -31,7 +31,15 @@ try {
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
-      page.on('pageerror', error => errors.push(error.message));
+      let reloading = false;
+      page.on('pageerror', error => {
+        // WebKit reports reads canceled by unloading the old document as
+        // page errors. Keep those exact fixture cancellations in the report.
+        const first = error.stack?.split('\n', 1)[0];
+        if (engine === 'webkit' && reloading && first === `Fetch API cannot load ${origin}/api/view due to access control checks.`)
+          cancelledOnReload.push({ width, first });
+        else errors.push(error.stack ?? error.message);
+      });
       page.on('request', request => {
         if (request.url().endsWith('/api/command') && request.postDataJSON().kind === 'message.react')
           writes.push(request.postDataJSON().args.emoji);
@@ -149,7 +157,8 @@ try {
       await fresh('🦋');
 
       catalog = Promise.withResolvers();
-      await page.reload();
+      reloading = true;
+      try { await page.reload(); } finally { reloading = false; }
       const third = await open();
       assert.equal(third.names[0], '🦋', 'persistent cache works even before the catalog arrives');
       assert.equal(third.groups, 1);
@@ -170,6 +179,6 @@ try {
   await browser?.close();
   fixture.stdin.end();
   const fixtureExit = await exit;
-  await writeFile(join(output, 'observations.json'), JSON.stringify({ observations, fixtureExit }, null, 2) + '\n');
+  await writeFile(join(output, 'observations.json'), JSON.stringify({ observations, cancelledOnReload, fixtureExit }, null, 2) + '\n');
   assert.deepEqual(fixtureExit, { code: 0, signal: null });
 }
