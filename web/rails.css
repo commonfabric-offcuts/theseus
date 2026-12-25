@@ -488,10 +488,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .open-dossiers-hide[data-answered] .open-dossiers-hide-answer{max-width:9rem;opacity:1}
 .open-dossiers-hide-answer::after{content:"";display:inline-block;width:.55rem}
 /* Leave the rail controls in place while Hide quiet reports its result. */
-.things-sec[data-key=dossiers] .open-dossiers-hide{position:relative}
-.things-sec[data-key=dossiers] .open-dossiers-hide-answer{position:absolute;inset-block-start:100%;inset-inline-end:0;
-  z-index:1;pointer-events:none;background:var(--paper);border-radius:.35rem;line-height:1.4;letter-spacing:normal;text-transform:none}
-.things-sec[data-key=dossiers] .open-dossiers-hide-answer::before{content:"";display:inline-block;width:.55rem}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide{position:relative}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide-answer{
+  position:absolute;inset-block-start:100%;inset-inline-end:0;z-index:2;pointer-events:none;
+  background:var(--dossier-calendar-surface,var(--panel));border-radius:.35rem;line-height:1.4;
+  letter-spacing:normal;text-transform:none}
+:is(.things-sec[data-key=dossiers],.open-dossiers-popup) .open-dossiers-hide-answer::before{
+  content:"";display:inline-block;width:.55rem}
 @media(hover:hover){.open-dossiers-hide:hover{background:var(--row-hover)}}
 @media(pointer:coarse){.open-dossiers-hide{--quiet-size:44px}}
 @media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}

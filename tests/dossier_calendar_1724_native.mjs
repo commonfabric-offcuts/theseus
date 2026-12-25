@@ -72,6 +72,7 @@ try {
     const headings = dockRows.locator('.dossier-calendar-heading');
     const shot = label => page.screenshot({ path: join(out, `${look}-${width}-${label}.png`) });
     const open = async topic => {
+      await page.waitForLoadState('networkidle');
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       if (phone) await press(page.locator('#things-open'));
@@ -160,8 +161,9 @@ try {
       await open(shortTopic);
       await headings.first().waitFor();
       assert.equal(await calendar.getAttribute('aria-pressed'), 'true', 'explicit Calendar belongs to its own topic');
-      sample.phase = 'passed';
+      await page.waitForLoadState('networkidle');
       assert.deepEqual(sample.faults, []);
+      sample.phase = 'passed';
     } finally {
       if (sample.phase !== 'passed') await shot('failure').catch(() => {});
       await context.close();
