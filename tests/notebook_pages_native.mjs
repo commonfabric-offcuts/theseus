@@ -568,6 +568,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
   // agents then get its title and that it is a draft, never its words; Undo, or the toggle, clears it; and while it is
   // marked its cards offer no speech bubble.
   await check('notebook a writer marks a page a draft and Undo clears it: agents get no words, its cards offer no bubble, light and dark', async () => {
+    const missing = [];
     for (const phone of [false, true]) {
       const label = phone ? 'phone' : 'laptop', id = 'nb-draft-' + label;
       assert.equal((await control({ method: 'agent_page', operation_id: id, item_id: id, topic_id: 't1', title: 'Plan in progress', body: '## First\n\nHalf a thought.\n\n## Second\n\nAnother.\n' })).status, 'committed');
@@ -585,7 +586,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await checkChat(p,phone,2,false);
       await revealDraft();
       const control0 = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(TOGGLE)}),r=b.getBoundingClientRect();return {name:b.getAttribute('aria-label')??b.textContent,pressed:b.getAttribute('aria-pressed'),description:b.getAttribute('aria-description'),height:r.height,width:r.width}})()`);
-      assert.equal(control0.name, phone ? 'Draft' : 'Private draft'); assert.equal(control0.pressed, 'false'); assert.match(phone ? control0.description : await p.evaluate("document.querySelector('#notebook-sheet-dialog .notebook-draft-toggle').getAttribute('aria-description')"), /^Mark as a draft/);
+      assert.equal(control0.name, phone ? 'Draft' : 'Private draft'); assert.equal(control0.pressed, 'false');
+      if (!/^Mark as a draft/.test(control0.description)) missing.push([label, 'Draft guidance', control0.description]);
       if (phone) assert.ok(Math.round(control0.height) >= 44 && Math.round(control0.width) >= 44, 'the toggle is 44 points on a phone: ' + JSON.stringify(control0));
       await press(p, TOGGLE, phone);
       await until(async () => (await core()).draft === true, 'the mark is saved in Core');
@@ -595,7 +597,8 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await checkChat(p,phone,2,true);
       await revealDraft();
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-pressed')==='true'`), 'the toggle shows the mark');
-      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-description')`), /agents do not read this page until the mark is cleared/);
+      const description = await p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-description')`);
+      if (!/agents do not read this page until the mark is cleared/.test(description)) missing.push([label, 'withholding guidance', description]);
       for (const scheme of ['light', 'dark']) {
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
         assert.ok(await contrast(p, TOGGLE) >= 4.5, `the Draft word reads in ${scheme}`);
@@ -639,8 +642,9 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await until(async () => (await core()).draft === false, 'the toggle clears it in the Text view');
       assert.equal((await agent()).withheld, false);
       assert.deepEqual(p.errors, []); await p.close();
-      assert.deepEqual([marked,markTitle],[true,null],'the listing visibly marks the draft without a tooltip');
+      if (!marked || markTitle !== null) missing.push([label, 'visible draft mark without tooltip', marked, markTitle]);
     }
+    assert.deepEqual(missing, [], 'visible Draft actions explain withholding and the listing marks a draft');
   });
 
   // Items 371 and 391 for someone who reads a draft page Core no longer lets them write, here its writer once the
@@ -1091,7 +1095,10 @@ export async function notebookChecks({ check, page, until, control, view, facts,
           await evaluate(`(window.item644retry=(${startCardScrollProbe.toString()})(),true)`);
           await p.key('Enter',4);
           await until(() => evaluate("!document.querySelector('#deck-page .deck-writing')"),'Done closes after permission returns');
+          const closedAt = await evaluate('item644retry.frames.length');
+          await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
           const retryTrail = await evaluate('(item644retry.running=false,item644retry)');
+          assert.ok(retryTrail.frames.length > closedAt, 'at least one frame was sampled after the retried editor closed');
           assert.ok(cardScrollHeld(retryTrail), `Done after retry holds on every frame: ${JSON.stringify(retryTrail)}`);
           after = await view('memory_current',{item_id:id});
           assert.deepEqual([after.body,after.source_ref.revision],[attempted,revision+1],'retry commits exactly the refused body once');

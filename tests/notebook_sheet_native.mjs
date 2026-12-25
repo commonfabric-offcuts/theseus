@@ -118,7 +118,8 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
   const card = id => `${shelf} a[data-page-id="${id}"]`, row = id => `#outcome-references-list .reference[data-id="${id}"]`;
   // Same-topic links switch to Knowledge (3df9237f85). A workspace link
   // opens over the feed, preserving the opener, scroll and composer under test.
-  const postPageLink = async (id, scope = 'workspace=w1') => {
+  const postPageLink = async id => {
+    const scope = 'workspace=w1';
     const posted = await control({method:'agent_message',operation_id:'link-'+id,topic_id:'t1',
       reply_without_quote:'This is the whole page.',body:`${facts.origin}/?${scope}&page=${id}`});
     assert.equal(posted.status,'committed',JSON.stringify(posted));
@@ -1105,13 +1106,12 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     assert.deepEqual(p.errors, []);
     await p.close();
     // Over the feed, in the composer: ⌘Return goes on to a new card and sends nothing.
-    const topicId = await topicPage('Sheet return', '## Only\n\nOne card.\n');
-    const returnLink = await postPageLink(topicId, 'topic=t1');
-    const messages = async () => (await view('topic_messages', { topic_id: 't1', direction: 'before', limit: 100 })).items.length;
+    const topicId = await outcomePage('sheet-return', 'Sheet return', '## Only\n\nOne card.\n');
+    const returnLink = await postPageLink(topicId);
+    // A capped count would stay at 100 after an accidental send.
+    const messages = async () => (await view('topic_messages', { topic_id: 't1', audience: 'all', direction: 'before', limit: 100 })).items.map(m => m.id);
     const sent = await messages();
-    // The old memory-card entry and composer-owned dialog were retired before347.
-    // Enter the same over-feed page by its public route; keep every Command-Return
-    // and no-message assertion, observed in the current separate Notebook dialog.
+    assert.ok(sent.length && sent.every(Boolean), 'the feed has recorded message IDs');
     const SHEET = '#notebook-sheet-dialog', PAGE = `${SHEET} .notebook-sheet-page:not([hidden])`;
     const sheetState = () => p.evaluate(`(()=>{const d=document.querySelector('${SHEET}'),pg=d?.querySelector('.notebook-sheet-page:not([hidden])'),f=pg?.querySelector('.deck-writing .deck-editor');
       const t=d?.querySelector('.notebook-sheet-title')?.getBoundingClientRect(),at=t&&t.width&&t.height?document.elementFromPoint(t.left+Math.min(t.width/2,40),t.top+t.height/2):null;
@@ -1119,7 +1119,9 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
         cards:[...(pg?.querySelectorAll('.deck-card:not([hidden]) .deck-title')??[])].map(e=>e.textContent),box:f?{words:f.value,at:[f.selectionStart,f.selectionEnd],focused:document.activeElement===f}:null}})()`);
     const sheetWaitFor = (probe, want, words) => until(async () => probe(await sheetState()), words)
       .catch(async error => { assert.deepEqual(await sheetState(), want, words); throw error; });
-    p = await page('notebook-sheet-return', null, true, {url:`${facts.origin}/?topic=t1&page=${topicId}`});
+    p = await page('notebook-sheet-return', null, true);
+    await prepareLink(p,returnLink);
+    await p.point(returnLink);
     // The menu returns focus to its trigger. Reopen in remembered Cards
     // before checking the sheet's own keyboard focus handoff.
     await opened(p, 'Sheet return', ['Only']);
@@ -1143,7 +1145,7 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await p.key('Enter', 4); await p.key('Enter'); await p.key('Enter', 4);
     await sheetWaitFor(s => s.open && !s.box && JSON.stringify(s.cards) === JSON.stringify(['Only', 'Over the feed']), { open: true, box: null, cards: ['Only', 'Over the feed'] }, 'the cards are written and the sheet stays open');
     await saved(topicId, '## Over the feed\n\nNo message.', 'the card is saved');
-    assert.equal(await messages(), sent, '⌘Return sends no message in the topic');
+    assert.deepEqual(await messages(), sent, '⌘Return sends no message in the topic');
     await p.key('Escape');
     await sheetWaitFor(s => !s.open, {open:false}, 'the sheet closes');
     assert.deepEqual(p.errors, []);
@@ -1261,9 +1263,14 @@ export async function notebookSheetChecks({ check, page, until, control, view, f
     await settle(p);
     assert.equal(reads() - before, 0, 'a page whose sheet is closed is not read again on a commit');
     const light = await p.evaluate(`document.querySelector('${entry} .unread-count')?.textContent`);
-    await openTile(p, entry);
+    // The preview has a memory_current read of its own. Only count a
+    // subsequent sheet read and verify Core recorded the latest revision.
+    const launch = await prepareTile(p, entry);
+    const afterPreview = reads();
+    await launch();
     await opened(p, 'Sheet live', ['One', 'Two', 'Three']);
-    assert.ok(reads() > before, 'opening it again reads it');
+    assert.ok(reads() > afterPreview, 'opening the sheet again reads it');
+    await until(async () => (await readOf()) === revision, 'Core marks the reopened revision as read');
     assert.equal(light, '1', 'the topic page lights for the new revision');
     await p.point(`${SHEET} .notebook-sheet-close`);
     await closed(p);
