@@ -1781,6 +1781,11 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
+.deck-page>.notebook-editor-bar:not([hidden]){
+  position:sticky;bottom:0;z-index:2;background:var(--panel);
+  border-top:1px solid var(--line);padding:.5rem
+}
+.deck-page:has(.deck-writing){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
@@ -2666,6 +2671,12 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
+@media(min-width:761px) and (pointer:fine){
+  /* Center the taller action targets on the title's line without pushing
+     the body below the line it occupies in the rendered editor. */
+  .deck-card:has(>.deck-words:not(:empty))>.notebook-card-actions{margin-block:-.35rem}
+  .deck-worded>.deck-editor.notebook-rendered{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
+}
 .notebook-card-copy{position:relative}
 .notebook-card-copy-receipt{display:none}
 .notebook-card-copy-receipt.said{position:absolute;z-index:1;inset-inline-end:0;inset-block-end:calc(100% + .2rem);display:block;padding:.15rem .45rem;border-radius:.35rem;background:var(--tip-bg);color:var(--tip-ink);font-size:.78rem;font-weight:650;white-space:nowrap;pointer-events:none;user-select:none}

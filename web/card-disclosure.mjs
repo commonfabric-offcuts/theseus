@@ -111,6 +111,13 @@ export class CardDisclosure {
         return r.bottom>0&&r.right>0&&r.top<view.innerHeight&&r.left<view.innerWidth;
       });
     }
+    // Measuring an open card temporarily clamps it. A short list can then
+    // lose its entire scroll range even though the words return this frame.
+    const places = new Map();
+    for (const {row, record} of entries) if (record.expanded) {
+      for (let node = row.parentElement; node && !places.has(node); node = node.parentElement)
+        places.set(node, node.scrollTop);
+    }
     // Never interleave a card's clamp write with the next card's geometry read.
     for(const {words}of entries)words.classList.remove('deck-expanded');
     const measured=entries.map(entry=>({entry,focused:this.doc.activeElement===entry.button,
@@ -121,6 +128,7 @@ export class CardDisclosure {
       this.present(entry,truncated);
       if(focused&&!truncated&&row.isConnected&&!row.hidden)row.focus({preventScroll:true});
     }
+    for (const [node, top] of places) if (node.scrollTop !== top) node.scrollTop = top;
     const pending=this.pendingFocus;
     if(pending){
       const entry=this.entries.find(entry=>entry.record===pending.focused.record);

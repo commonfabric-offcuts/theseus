@@ -737,8 +737,12 @@ export class NotebookPage extends DeckPage {
     if (this.editing.field.applySourceEdit) {
       const e = this.editing;
       e.tools = notebookTools(this, e.field, discard => this.finishCard(discard));
-      e.bar = e.tools.bar;
-      e.field.after(e.bar);
+      // Keep the full-page tools in the deck, outside the measured card.
+      // Sheets and pop-outs keep their inline controls beside the editor.
+      if (this.inNotebookSheet || this.inNotebookWindow) {
+        e.bar = e.tools.bar;
+        e.field.after(e.bar);
+      } else this.list.after(e.tools.bar);
       // The split precedes the new field's own history. Let the deck
       // reverse it when the user has undone all typing in the fresh card.
       e.field.addEventListener('keydown', event => {

@@ -49,5 +49,5 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
-  return {bar, paint, dispose() { tools.marks.dispose(); field.dispose(); }};
+  return {bar, paint, dispose() { bar.remove(); tools.marks.dispose(); field.dispose(); }};
 }

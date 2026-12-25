@@ -123,6 +123,11 @@ export function watchNotebookCaret(field, host) {
       reveal(field, host);
     });
   }, options);
+  // A card move may follow typing in the same frame. Its keyboard reveal
+  // owns the new position, not the pending input's old caret.
+  field.addEventListener('keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && ['ArrowUp', 'ArrowDown'].includes(event.key)) cancel();
+  }, options);
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
   return () => { cancel(); listening.abort(); };
 }
