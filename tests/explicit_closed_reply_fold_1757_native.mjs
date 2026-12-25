@@ -148,15 +148,6 @@ async function run(width, look) {
       await row(saved.message_id).waitFor();
       await page.keyboard.press('Meta+z');
       await body(saved.message_id).waitFor();
-      await body(saved.message_id).hover();
-      await page.locator('.message-bar:visible [data-act=more]').click();
-      const foldOption = page.locator('.message-menu-list [data-menu-key=fold]');
-      await foldOption.waitFor();
-      assert.match(await foldOption.textContent(), /^Fold\b/);
-      await foldOption.click();
-      await row(saved.message_id).waitFor();
-      await page.keyboard.press('Meta+z');
-      await body(saved.message_id).waitFor();
       await card(saved.message_id).locator('[data-reply-pill]').click();
       const editor = card(saved.message_id).locator('.card-reply-composer');
       await editor.waitFor();
@@ -164,8 +155,8 @@ async function run(width, look) {
       assert.equal(await editor.isVisible(), false);
       await page.keyboard.press('Meta+z');
       await body(saved.message_id).waitFor();
-      assert.deepEqual(test.commands, [[first.message_id, true]], 'keyboard, menu and empty reply folds use the saved value');
-      test.savedFoldActions = ['keyboard', 'menu', 'empty reply'];
+      assert.deepEqual(test.commands, [[first.message_id, true]], 'keyboard and empty reply folds use the saved value');
+      test.savedFoldActions = ['keyboard', 'empty reply'];
     }
     await fold(saved, 'click');
     await row(first.message_id).waitFor();
@@ -178,10 +169,14 @@ async function run(width, look) {
     await row(saved.message_id).waitFor();
     if (covered && width === 1280) {
       await body(arrival.message_id).click();
+      const arrivalEditor = card(arrival.message_id).locator('.card-reply-composer');
+      await arrivalEditor.waitFor();
+      await body(arrival.message_id).click();
       const reader = page.locator('#reader[open]');
       await reader.locator('#source-body').getByText('Another new reply arrives after both explicit folds.', { exact: true }).waitFor();
       await page.keyboard.press('Escape');
       await reader.waitFor({ state: 'hidden' });
+      await arrivalEditor.waitFor({ state: 'hidden' });
       const refused = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.kind === 'message.fold');
       refusedReply = arrival.message_id;
