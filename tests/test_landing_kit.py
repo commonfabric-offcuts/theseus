@@ -475,9 +475,12 @@ class Landing(Seat):
 
         bin_dir = self.root / 'bin'
         bin_dir.mkdir()
-        pull = {'state': 'OPEN', 'headRefOid': head, 'baseRefName': 'b'}
+        pull = {'state': 'OPEN', 'headRefOid': head, 'baseRefName': 'b', 'isDraft': False}
         gh = bin_dir / 'gh'
-        gh_script = f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n"
+        gh_script = (
+            f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\n"
+            f"printf '%s\\n' '{json.dumps(pull)}'\n"
+        )
         gh.write_text(gh_script)
         gh.chmod(0o755)
         self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'],
@@ -529,7 +532,10 @@ class Landing(Seat):
             "def runner_policy(config, source):\n"
             "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
             "def admit(config, source, *, producer=None, github=None):\n"
-            "    assert producer == {'pr': 1, 'run': 11, 'check': 12} and github is not None\n"
+            "    if os.environ.get('FIXTURE_ORDINARY'):\n"
+            "        assert producer is None and github is None\n"
+            "    else:\n"
+            "        assert producer == {'pr': 1, 'run': 11, 'check': 12} and github is not None\n"
             "    folder = Path(os.environ['FIXTURE_FOLDER'])\n"
             "    assert source == json.loads((folder / 'PRE-MERGE.json').read_text())['candidate']\n"
             "    parents = subprocess.check_output(['git', '-C', os.environ['FIXTURE_LIVE'],\n"
@@ -563,7 +569,8 @@ class Landing(Seat):
             'def shipped(log): return [1300], []\n'
         )
         (modules / 'train.py').write_text(
-            "def guarded(paths): return paths\n"
+            "import os\n"
+            "def guarded(paths): return [] if os.environ.get('FIXTURE_ORDINARY') else paths\n"
             "class GhCli: pass\n"
             "class Unreadable(Exception): pass\n"
             "def on_commit(github, repo, judgment, head, whose):\n"
@@ -608,6 +615,26 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
         linked_database.unlink()
+        # The same landing entry point handles ordinary launches. Exercise its
+        # real preflight with both GitHub states before proceeding to rehearsal.
+        ordinary = dict(landing_spec, kind='ordinary', judgment=None)
+        spec_path.write_text(json.dumps(ordinary))
+        with patch.dict(self.env, FIXTURE_ORDINARY='1'):
+            gh.write_text(gh_script.replace('"isDraft": false', '"isDraft": true'))
+            draft = self.run_kit('land.py', folder, '--preflight')
+            self.assertNotEqual(draft.returncode, 0, draft.stdout + draft.stderr)
+            self.assertIn('STOP preflight PR #1 is a draft.', draft.stdout)
+            self.assertIn('gh pr ready 1 --repo o/r', draft.stdout)
+            for name in ('DEPLOY-RESOURCES-PREFLIGHT.json', 'PRE-MERGE.json',
+                         'BACKUP-VERIFIED.json', 'REHEARSAL.json'):
+                self.assertFalse((folder / name).exists(), name)
+            gh.write_text(gh_script)
+            ready = self.run_kit('land.py', folder, '--preflight')
+            self.assertEqual(ready.returncode, 0, ready.stdout + ready.stderr)
+            self.assertIn('PREFLIGHT OK', ready.stdout)
+        for name in ('DEPLOY-RESOURCES-PREFLIGHT.json', 'PRE-MERGE.json', 'fixture-admission-called'):
+            (folder / name).unlink()
+        spec_path.write_text(json.dumps(landing_spec))
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
