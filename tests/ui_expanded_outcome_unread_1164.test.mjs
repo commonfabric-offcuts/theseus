@@ -221,7 +221,7 @@ test('1164 outcome standing waiting light and aggregate questions survive badge 
   assert.equal(f.outcomesHeader.getAttribute('aria-label'), 'Outcomes, 8 new, 3 waiting on you');
 });
 
-test('1733 the outline keeps its row and destinations when needs-you changes without more Asks', t => {
+test('1568 the outline repaints the same row for a needs-only change and preserves navigation', t => {
   const f = fixture(t);
   const rail = f.rail.ownRail(f.outcome);
   const row = { id: 'camp', workspace_id: 'w1', title: 'Camp', state: 'waiting',
@@ -279,7 +279,7 @@ test('1568 double-clicking the unread pip navigates twice while the title can st
   }
 });
 
-test('1733 a folded outcome keeps one yellow Ask badge and separate header totals', t => {
+test('1568 a read Ask on a folded outcome keeps a pip and a gold count independent of the header', t => {
   const f = fixture(t, { expanded: false, items: [{ id: 'w1', title: 'One', unread: 0, addressed: 0,
     needs_you: 1, wait_counts: { questions: 1, to_accept: 0 }, light: null }] });
   assert.equal(f.outcome.unreadMark.querySelector('.rail-pip').dataset.lands, undefined);
