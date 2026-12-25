@@ -1,3 +1,4 @@
+import { emojiKey, loadEmojiCatalog } from './emoji-catalog.mjs';
 import { actorName, nameForId } from './actor-names.mjs';
 import { timingCall } from './action-timing.mjs';
 import { questionOf, terminalQuestion } from './question-state.mjs';
@@ -309,6 +310,8 @@ export class Reactions {
     Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
     this.emojiPending = new Map();
+    this.suggestionKey = instanceId && viewer ? 'theseus-emoji:' + JSON.stringify([instanceId, viewer]) : null;
+    this.suggestionVersion = 0;
   }
   async read(id, timing) {
     const landed = this.reading(id);
@@ -342,6 +345,8 @@ export class Reactions {
       if (current() && result?.message_id === item.id && Number.isSafeInteger(result.mark_revision)) this.cleared(result, kind);
       if (committed && receipt.recorded === true && receipt.instance_id === this.instanceId &&
           receipt.operation_id === operation && receipt.kind === kind && current() && result?.message_id === item.id) {
+        // Thumbs and answers have separate storage and never enter emoji_suggestions.
+        if (kind === 'message.react') void this.refreshSuggestions();
         this.committed(receipt, item);
       }
       if (!failure && !committed) failure = { receipt };
@@ -421,9 +426,30 @@ export class Reactions {
       if (stillHere()) this.changed(item.id);
     }
   }
-  async suggestions() {
-    const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
-    return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
+  suggestions() {
+    if (!this.suggestionKey) return [];
+    if (this.frequent) return this.frequent;
+    try {
+      const saved = JSON.parse(this.doc?.defaultView?.localStorage?.getItem(this.suggestionKey) ?? 'null');
+      if (Array.isArray(saved) && saved.length <= 8 && saved.every(pair => Array.isArray(pair) && pair.length === 2 &&
+          pair.every(text => typeof text === 'string' && text.length && text.length <= 128))) return this.frequent = saved;
+    } catch { /* No usable device copy. */ }
+    return this.frequent = [];
+  }
+  async refreshSuggestions() {
+    if (!this.suggestionKey || !this.current()) return;
+    const version = ++this.suggestionVersion;
+    try {
+      const [catalog, answer] = await Promise.all([
+        loadEmojiCatalog(), this.api.view('emoji_suggestions', {}, { readClass: 'background' }),
+      ]);
+      if (!this.current() || version !== this.suggestionVersion || answer?.instance_id !== this.instanceId ||
+          !Array.isArray(answer.emoji) || !answer.emoji.every(value => typeof value === 'string')) return;
+      // Keep labels with the glyphs so a cold open needs no catalog lookup.
+      const entries = new Set(answer.emoji.map(value => catalog.byEmoji.get(emojiKey(value))).filter(Boolean));
+      this.frequent = [...entries].slice(0, 8).map(([emoji, name]) => [emoji, name]);
+      this.doc?.defaultView?.localStorage?.setItem(this.suggestionKey, JSON.stringify(this.frequent));
+    } catch { /* Keep the latest good row in memory if the read or storage fails. */ }
   }
   answer(item, answer, said = null, authorize = null, origin = null, writing = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
