@@ -358,6 +358,18 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {
   #messages[data-direct] { --dm-width:80% }
+  /* Safari can move and shrink only the visual viewport. Reserve the
+     obscured part once, so the last bubble ends above the sticky dock. */
+  #messages[data-direct]:has(.dm-dock #inline-writing-body:focus) {
+    --dm-inset:max(0px, 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px));
+    padding-bottom:var(--dm-inset);
+  }
+  #messages[data-direct] .dm-dock { bottom:var(--dm-inset,0px) }
+  /* Keep the transient saving indicator in the dock's gutter. Problems
+     and local-only drafts retain their own row. */
+  #messages[data-direct] #inline-composer .save-status:has([data-save=saving]) {
+    position:absolute; inset-inline-end:1rem; bottom:100%; line-height:1rem;
+  }
   /* The shared mobile rule requires a 44px target. The transparent
      extension below supplies it outside the 36px painted circle. */
   #messages[data-direct] #inline-composer :is(#inline-plus-button,#inline-send) {
