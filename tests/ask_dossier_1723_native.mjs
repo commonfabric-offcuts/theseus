@@ -8,10 +8,11 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['stack-feed.mjs', 'reply-stacks.mjs']);
+const build = pencilBuild(['stack-feed.mjs', 'reply-stacks.mjs', 'aim.css', 'stack-look.css']);
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
+const layouts = [];
 let browser;
 try {
   const { origin, actor, agent, token, instance_id } = await control({ method: 'ready' });
@@ -46,10 +47,15 @@ try {
     const multi = await ask('Rehearsal dates', 'Which day should we run the rehearsal?');
     const { message_id: later } = await commit({ method: 'agent_message', sender: agent, topic_id: topic,
       whole_topic: true, read: true, body: 'The studio is available both afternoons.', post_args: { addressees: [actor],
-        intent: 'tell', reply_to: multi, reply_without_quote: 'Availability for either rehearsal date.' } });
+        intent: 'tell', reply_to: multi, reply_without_quote: 'The studio confirmed the same hours for both rehearsal dates, so either day will work.' } });
     const { message_id: plain } = await commit({ method: 'agent_message', sender: 'fixture-other-person', join: true, topic_id: topic,
       whole_topic: true, read: true, body: 'Who should collect the keys?', post_args: { addressees: [actor],
         intent: 'ask', divergence_reason: 'A separate question about keys.' } });
+    const keyReply = async body => (await commit({ method: 'agent_message', sender: agent, topic_id: topic,
+      whole_topic: true, read: true, body, post_args: { addressees: [actor], intent: 'tell', reply_to: plain,
+        reply_without_quote: 'The caretaker has a spare set.' } })).message_id;
+    const adjacent = await keyReply('I can collect the keys.');
+    const repeated = await keyReply('I will return them on Monday.');
     const mark = marked => control({ method: 'mark', operation_id: topic + '-mark-' + ++serial, message_ids: [later], marked });
     await mark(true);
     const page = await browser.newPage({ viewport: { width, height: 880 }, hasTouch: width === 390, reducedMotion: 'reduce' });
@@ -88,14 +94,43 @@ try {
       await select(multi);
       await card(multi, later).locator('.unread-mark').waitFor();
       assert.equal(await card(multi).count(), 0);
+      // The card keeps a separate decorative arrow so selecting words still maps to the source.
+      const reply = card(multi, later);
+      const arrow = reply.locator('.message-preview > .reply-basis-mark');
+      await arrow.waitFor();
       await snap('unread');
+      const layout = await arrow.evaluate(mark => {
+        const quote = mark.nextElementSibling;
+        const icon = mark.querySelector('svg').getBoundingClientRect();
+        const words = document.createRange();
+        words.selectNodeContents(quote.querySelector('.md-p'));
+        // Chromium can report a separate rectangle for the space at a soft wrap.
+        const lines = [...words.getClientRects()].filter((r, i, rects) => !i || r.top > rects[i - 1].top)
+          .map(r => ({ left: r.left, middle: r.top + r.height / 2 }));
+        const style = getComputedStyle(quote);
+        return { lines, right: icon.right, middle: icon.top + icon.height / 2, size: icon.width,
+          font: parseFloat(style.fontSize), italic: style.fontStyle, color: style.color, ink: getComputedStyle(mark).color };
+      });
+      layouts.push({ width, ...layout });
+      console.log(engine, width, JSON.stringify(layout));
       await mark(false);
       await section(multi).locator('.stack-replies .message-card[data-folded=true]').waitFor();
       await snap('read');
       await select(plain);
       await card(plain).waitFor();
       assert.equal(await cover(plain).count(), 0);
+      if (await toggle(plain).getAttribute('aria-expanded') === 'false') await press(toggle(plain));
+      const run = section(plain).locator('.stack-run[aria-expanded=false]:visible');
+      if (await run.count()) await press(run);
       await snap('uncovered');
+      for (const [id, attribute] of [[adjacent, 'data-reply-parent-visible'], [repeated, 'data-reply-echo']]) {
+        const bubble = card(plain, id);
+        await bubble.waitFor();
+        assert.ok(await bubble.evaluate((node, name) => node.hasAttribute(name), attribute), attribute);
+        const hidden = bubble.locator('.message-preview > .reply-basis-mark');
+        assert.equal(await hidden.count(), 1);
+        assert.equal(await hidden.evaluate(mark => getComputedStyle(mark).display), 'none', attribute);
+      }
       await select(single);
       await card(single).waitFor();
       assert.equal(await toggle(single).getAttribute('aria-expanded'), 'true', 'manual expansion survives a return');
@@ -123,4 +158,15 @@ try {
   await browser?.close();
   fixture.stdin.end();
   assert.equal((await exit).code, 0, errors());
+}
+
+// Check both widths after collecting the paired screenshots, including on the control.
+for (const { width, lines, right, middle, size, font, italic, color, ink } of layouts) {
+  assert.equal(italic, 'italic');
+  assert.equal(ink, color);
+  assert.ok(Math.abs(middle - lines[0].middle) < 3, 'arrow shares the first line of the reason');
+  assert.ok(lines[0].left > right && lines[0].left - right < font / 2, 'arrow immediately precedes the reason');
+  assert.ok(Math.abs(size - font) < 1, 'arrow follows the reason font size');
+  if (width === 390) assert.ok(lines.length > 1, 'phone exercises wrapping');
+  assert.ok(lines.every(line => Math.abs(line.left - lines[0].left) < 1), 'wrapped lines align under the text');
 }
