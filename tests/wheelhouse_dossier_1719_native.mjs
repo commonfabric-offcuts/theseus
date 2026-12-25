@@ -1,0 +1,161 @@
+// Run from either checkout with OUTPUT and chromium or webkit.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const build = pencilBuild(['wheelhouse.mjs', 'wheelhouse.css']);
+const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--opaque-people-637']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [], failures = [];
+let browser;
+try {
+  const { origin, actor, agent, token, instance_id } = await control({ method: 'ready' });
+  const commit = async args => {
+    const response = await control({ ...args, operation_id: crypto.randomUUID() });
+    assert.equal(response.status, 'committed', JSON.stringify(response));
+    return response.result;
+  };
+  await control({ method: 'coordinator', coordinator: agent, operation_id: crypto.randomUUID() });
+  const topic = 'harbor', name = 'Harbor access', map = 'https://example.test/map';
+  const [seed] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: name, participants: [agent] }] });
+  assert.equal(seed.status, 'committed');
+  const root = seed.result.message_id;
+  const question = async (text, options, parent) => {
+    const { message_id } = await commit({ method: 'agent_message', topic_id: topic, sender: agent,
+      body: text, whole_topic: true, read: true, post_args: { intent: 'ask', addressees: [actor],
+        ...(parent ? { reply_to: parent, reply_without_quote: 'This concerns the whole plan.' }
+          : { divergence_reason: 'A separate decision about the schedule.' }),
+        ask_wait: { root_id: parent, cover_revision: 0, questions: [
+          { actor_id: actor, text, options, default: options[0], reason: null },
+        ] } } });
+    return message_id;
+  };
+  // A reply's own ID must light its cover row, not the dossier's first message.
+  const ask = await question('**Use [the map](' + map + ') for the visitor guide?**', ['Use it', 'Not yet'], root);
+  const second = await question('When should the gate open?', ['Today', 'Tomorrow'], null);
+  await commit({ method: 'agent_outcome_pulse', sender: agent, revision: 0,
+    args: { headline: 'The harbor is ready for visitors.', moves: [] } });
+  // An ordinary question landing would leave this dossier open. The cover
+  // link folds it for one visit, without persisting a new reading level.
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const level = await api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
+    kind: 'stack.level', target: { message_id: root }, args: { level: 'open' },
+    expected: { level_revision: 0, authority: { authority_id, authority_epoch } } });
+  assert.equal(level.status, 'committed', JSON.stringify(level));
+  await commit({ method: 'agent_message', topic_id: topic, sender: agent, body: 'The west gate is clear.',
+    read: false, whole_topic: true, post_args: { reply_to: root, reply_without_quote: 'A new inspection.',
+      intent: 'tell', addressees: [actor] } });
+  browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390]) {
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 960 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    await context.route(map, route => route.fulfill({ contentType: 'text/plain', body: 'Map' }));
+    let page;
+    context.setDefaultTimeout(6500);
+    context.on('weberror', error => failures.push(error.error().message));
+    const writes = [];
+    context.on('request', request => {
+      if (request.url() === origin + '/api/command' && request.postDataJSON()?.kind === 'stack.level')
+        writes.push(request.postDataJSON());
+    });
+    const shot = (label, p = page) => p.screenshot({ path: join(out, width + '-' + label + '.png') });
+    const press = el => phone ? el.tap() : el.click();
+    const workspace = origin + '/?workspace=w1';
+    const row = id => page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + id + '"]');
+    const title = () => row(ask).locator('a.wh-ask').first();
+    const visit = async () => {
+      // A hard navigation would interrupt reads still settling in WebKit.
+      await page?.close();
+      page = await context.newPage();
+      await page.goto(workspace);
+      await row(ask).locator('button[data-option="Use it"]').waitFor();
+      const close = page.getByRole('button', { name: 'Close For you', exact: true });
+      if (await close.isVisible()) await press(close);
+      await row(ask).evaluate(node => node.scrollIntoView({ block: 'center' }));
+    };
+    const landed = async (p, gesture, id = ask, dossier = root) => {
+      const stack = p.locator('#messages .reply-stack[data-dossier="' + dossier + '"]');
+      const target = stack.locator('[data-question-source="' + id + '"]:focus.waiting-landing');
+      await target.waitFor();
+      assert.equal(await p.locator('#reader[open]').count(), 0);
+      assert.equal(await stack.locator('.message-card[data-id="' + id + '"]:visible').count(), 0);
+      assert.equal(await stack.locator('.stack-record-toggle[aria-expanded=true]').count(), 0);
+      assert.ok(await target.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.top >= -1 && box.bottom <= innerHeight + 1;
+      }));
+      const fold = await stack.getAttribute('data-fold');
+      assert.equal(fold, 'folded');
+      results.push({ width, gesture, id, dossier, fold });
+      await shot(gesture, p);
+    };
+    try {
+      await visit();
+      await verifyPencilBuild(page, build);
+      assert.equal(await row(ask).locator(':is(button, a) :is(button, a)').count(), 0);
+      assert.equal(await title().count(), 1, 'missing dossier link beside choices');
+      const href = new URL(await title().getAttribute('href'), origin);
+      assert.deepEqual(Object.fromEntries(href.searchParams), { topic, message: ask, land: 'cover' });
+      assert.equal(await row(ask).locator('a.wh-ask:not([tabindex="-1"])').count(), 1);
+      assert.equal(await title().evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+      await shot('waiting');
+      if (!phone) {
+        await title().hover();
+        assert.equal(await title().evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+        await shot('hover');
+        const [tab] = await Promise.all([context.waitForEvent('page'), title().click({ modifiers: ['Meta'] })]);
+        await landed(tab, 'command');
+        await tab.close();
+        assert.equal(page.url(), workspace);
+      }
+      const [resource] = await Promise.all([context.waitForEvent('page'), press(row(ask).locator('a.for-you-link'))]);
+      await resource.waitForURL(map);
+      await resource.close();
+      assert.equal(page.url(), workspace);
+      await press(row(ask).locator('a.wh-ask').filter({ hasText: 'visitor guide' }));
+      await landed(page, 'click');
+      await visit();
+      await title().press('Enter');
+      await landed(page, 'return');
+      await visit();
+      await press(row(second).locator('a.wh-ask'));
+      await landed(page, 'opening', second, second);
+      await visit();
+      const subtitle = row(ask).locator('.wh-detail a');
+      assert.equal(await subtitle.innerText(), name);
+      assert.equal(await subtitle.getAttribute('href'), '?topic=' + topic);
+      await press(subtitle);
+      await page.waitForURL(origin + '/?topic=' + topic);
+      await page.locator('#messages [data-dossier="' + root + '"][data-fold="open"]').waitFor();
+      assert.equal(await page.locator('#reader[open]').count(), 0);
+      if (phone) {
+        await visit();
+        await press(row(ask).locator('button[data-option="Use it"]'));
+        await row(ask).waitFor({ state: 'detached' });
+        assert.equal(page.url(), workspace);
+        await row(second).waitFor();
+      }
+      assert.deepEqual(writes, []);
+      results.push({ width, inline: map, subtitle: name, answered: phone, writes });
+    } catch (error) {
+      if (page && !page.isClosed()) await shot('error');
+      throw error;
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(failures, []);
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await writeFile(join(out, 'results.json'), JSON.stringify({ results, failures }, null, 2));
+  assert.equal((await exit).code, 0, errors());
+}

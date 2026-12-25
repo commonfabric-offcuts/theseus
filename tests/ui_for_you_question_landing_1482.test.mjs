@@ -42,7 +42,9 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
       return true;
     },
     dossierSection: root => root === 'root' ? section : null,
-    stackFeed: { landingEntry: () => card }, releaseTopArrivals() {}, anchorHold: null,
+    stackFeed: { landingEntry: () => card, foldForCover: id => calls.push(['fold', id]) },
+    dossierHandle: node => node === section ? target('header', true) : null,
+    releaseTopArrivals() {}, anchorHold: null,
     opened: node => node, reveal: (node, options) => { calls.push(['open', options]); return node; },
     revealLanding: node => calls.push('reveal ' + node.name),
     rememberListAnchor: landing => calls.push(['anchor', landing]),
@@ -53,8 +55,17 @@ function fixture({ row = true, visible = true, projected = 'ask', resident = tru
   const [land, settle, move] = run(handlers + `
     return [landOnMessage, () => settleFeedAddress(), () => windowReadSerial++];`, env);
   const source = { topic_id: 'topic', seq: 4, source_ref: { kind: 'message', id: 'ask' }, dossier: { root_id: 'root' } };
-  return { calls, settle, move, document, jump: () => land('ask', { source, exact: true, question: true }) };
+  return { calls, settle, move, document, jump: (foldCover = false) => land('ask', { source, exact: true, question: true, foldCover }) };
 }
+
+test('1719 a Waiting title folds for the cover and a resolved Ask falls back to its header without Reader', async () => {
+  for (const row of [true, false]) {
+    const f = fixture({ row });
+    assert.equal(await f.jump(true), true);
+    const name = row ? 'cover' : 'header';
+    assert.deepEqual(f.calls, [['fold', 'ask'], 'focus ' + name, 'reveal ' + name, ['anchor', true], 'light ' + name]);
+  }
+});
 
 test('1482 a visible cover question receives the only reveal and the final anchor, twice', async () => {
   const f = fixture();

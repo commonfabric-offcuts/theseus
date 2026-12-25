@@ -261,6 +261,39 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false)
   return question;
 }
 
+// Keep authored links and copy controls out of the dossier link, even
+// inside emphasis. The question has a single tab stop across text runs.
+function linkQuestion(question, makeLink) {
+  const label = question.textContent;
+  let count = 0;
+  const wrap = parent => {
+    let anchor;
+    for (const child of [...parent.childNodes]) {
+      if (child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
+        anchor = null;
+      } else if (child.querySelector?.('a, button, code, .md-fence')) {
+        anchor = null;
+        wrap(child);
+      } else {
+        if (!anchor) {
+          if (!child.textContent.trim()) continue;
+          anchor = makeLink(count++);
+          if (count === 1) anchor.setAttribute('aria-label', label);
+          else anchor.tabIndex = -1;
+          child.before(anchor);
+        }
+        anchor.append(child);
+      }
+    }
+  };
+  wrap(question);
+  if (!count) {
+    const link = makeLink(0);
+    link.textContent = 'Open dossier';
+    question.append(' ', link);
+  }
+}
+
 function cardFor(doc, data, context) {
   const { topicId, workspaceId, viewer, nameOf, open, current, readOnly, target, rows, participants, looked } = context;
   const { pulse, asks, activity, deployments, messages, course, missing } = data;
@@ -354,10 +387,20 @@ function cardFor(doc, data, context) {
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
-      if (workspaceId && rich) labels.push(titles => {
-        const from = titles.get(ask.topic_id);
-        if (from && from !== plainWords) detail.prepend(from, ' · ');
-      });
+      if (workspaceId && rich && item) {
+        const target = { ...destination, land: 'cover' };
+        linkQuestion(description, index => {
+          const title = link(root, '', 'wh-ask', target);
+          title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
+          return title;
+        });
+        const from = data.topicMap.titles.get(ask.topic_id);
+        const named = from && from !== plainWords;
+        const topic = link(ask.topic_id, named ? from : 'Topic', 'wh-topic-link');
+        topic.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'topic']);
+        if (named) detail.prepend(topic, ' · ');
+        else detail.append(' · ', topic);
+      }
       description.append(detail);
     }
     const owner = snoozeOwner();

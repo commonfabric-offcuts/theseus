@@ -2138,6 +2138,15 @@ export class StackFeed {
     return this.state.stacks.find(holds) ?? this.state.stacks.find(stack =>
       stack.dossier === id || stack.sourceStack && holds(stack.sourceStack)) ?? null;
   }
+  // A Waiting on you link requests the cover for this visit. Leave the
+  // reader's saved level alone, including an explicitly opened Record.
+  foldForCover(id) {
+    const stack = this.stackFor(id);
+    if (!stack || this.state.only ||
+        levelOf(this.state, stack.id) === 'folded' && !this.state.recordOpen.has(stack.id)) return;
+    setLevel(this.state, stack, 'folded');
+    this.arrange();
+  }
   // A landing keeps an ordinary message's exact card. A structural question
   // omitted by the projection takes the first eligible visible card instead.
   landingEntry(id) {
