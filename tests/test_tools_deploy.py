@@ -3377,7 +3377,9 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.refused(host)
         self.assertEqual(host.wrote("start"), [])
         [post] = host.wrote("post")
-        self.assertEqual(post[:-1], ["post", "t-open", "--tells", "agent-a", "--subject", "check:units", "--operation", "fix-post-units-" + SHA[:12]])
+        self.assertEqual(post[:-1], ["post", "t-open", "--tells", "agent-a", "--subject", "check:units",
+                                    "--divergence-reason", "This report covers a separate candidate commit, %s." % SHA,
+                                    "--operation", "fix-post-units-" + SHA[:12]])
         self.assertNotIn("Rename this topic", post[-1])
         self.assertEqual([r.get("fix_topic_id") for r in host.recorded_runs[0]["readings"]], ["t-open"])
         # Its reading at this commit already names the topic: the deploy was run again, and tells nobody twice.
@@ -3523,6 +3525,372 @@ class OutcomeChecksWithTheRelease(Restarting):
 
 class TheDeployAgainstAStore(DeployAgainstStoreCases, test_agent_cli.AgentCLIBase):
     """Keep the existing suite's selection and known-failure identities."""
+
+
+class FailedChecksReporting(test_agent_cli.AgentCLIBase):
+    """A single approved item, a gated release and a real reporter on its disposable instance."""
+
+    on, add, stages = PipelineCase.on, PipelineCase.add, PipelineCase.stages
+    define, revision = DeployAgainstStoreCases.define, DeployAgainstStoreCases.revision
+    approved, combine = DeployAgainstStoreCases.approved, DeployAgainstStoreCases.combine
+    live_view, candidate = DeployAgainstStoreCases.live_view, DeployAgainstStoreCases.candidate
+    stage, open_entry = DeployAgainstStoreCases.stage, DeployAgainstStoreCases.open_entry
+    deploy = DeployAgainstStoreCases.deploy
+    evidence_of = DeployRefusesKnownReds.evidence_of
+
+    def create_topic(self):
+        self.workspace()
+        return self.topic_of_w1("t1")
+
+    def topic_of_w1(self, topic):
+        from test_build_topics import BuildTopicsCase
+        BuildTopicsCase.topic(self, topic)
+        return topic
+
+    def setUp(self):
+        super().setUp()
+        base = Path(self.temp.name).resolve()
+        for name, pid in (("run-server-03", 111), ("run-runner-02", 222)):
+            (base / name).mkdir()
+            (base / name / "pid.json").write_text(json.dumps({"pid": pid}))
+        (base / "run-runner-02/stdout.log").write_text('{"event": "acquired"}\n{"status": "stopped"}\n')
+        self.config_path = base / "deploy.json"
+        self.config_path.write_text(json.dumps({"live": str(base / "live"), "instance": str(base), "port": 5192,
+                                                "server_profile": "agent-a.json", "runner_profile": "runner.json",
+                                                "runner_id": "runner-01", "routes": "routes.json", "outcome": "w1",
+                                                "reporter_profile": "agent-b.json"}))
+        self.config, self.evidence, self.summary = deploy.load_config(self.config_path), base / "evidence", base / "summary.json"
+        self.kills = []
+        self.check = speed_checks.definitions()[0]
+        self.define(self.check)
+        self.store.record_release({"release": 22, "commit": HEAD, "deployed_at": "2026-11-06T05:28:35-08:00",
+                                   "items": [], "source": "backfill"})
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"},
+                    {"stage_id": "combine", "name": "Combine", "scope": "release"},
+                    {"stage_id": "checks", "name": "Checks", "scope": "release", "rounds": "together",
+                     "gate": {"checks": [self.check["check_id"]]}},
+                    {"stage_id": "deploy", "name": "Deploy", "scope": "release"})
+        number = self.add("Original change", section="now", size="small")
+        approved = self.approved([number], "t1")
+        self.release = self.committed(self.combine([approved], release_number=23))["piece_id"]
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "passed"},
+                                    {"piece_id": self.release}))
+
+    def test_reporter_preserves_both_receipts_and_stderr_after_a_saved_draft(self):
+        saved = json.dumps({"recorded": True, "status": "committed", "result": {"opening_id": "o1"}, "padding": "s" * 400})
+        rejected = json.dumps({"recorded": True, "status": "rejected", "error": {"code": "LINK_UNOPENABLE"}})
+        stdout = saved + "\n" + rejected + "\n"
+        stderr = "start: " + "!" * 400 + "draft stays unpublished\n"
+        with mock.patch.object(deploy, "run", return_value=subprocess.CompletedProcess([], 2, stdout, stderr)):
+            with self.assertRaises(deploy.Refused) as caught:
+                deploy.as_reporter(self.config, "start", "w1")
+        self.assertIn(rejected, str(caught.exception))
+        self.assertIn(stderr.rstrip(), str(caught.exception))
+        self.assertEqual(caught.exception.receipt, {"action": "start", "exit": 2, "stdout": stdout, "stderr": stderr})
+
+    def speed_regression(self):
+        check = self.check
+        summary = counted()
+        self.summary.write_text(json.dumps(summary))
+        def step(values):
+            return {"name": speed_checks.STEP, "passed": True, "series": {check["source"]: values}}
+        summary["steps"].append(step([150, 160, 170]))
+        summary["base"] = {"commit": HEAD, "tools": deploy.outcome_checks.tools_of(summary), "steps": [step([100, 110, 120])]}
+        return check, summary
+
+    def reporter_cli(self, argv, **kw):
+        out, err = io.StringIO(), io.StringIO()
+        if argv[0] == "git":
+            return ChecksHost(self.config)(argv, **kw)
+        self.assertEqual(argv[3], str(self.config.live / "bin/aim-next"))
+        code = cli.main(argv[4:], stdin=io.BytesIO(b""), stdout=out, stderr=err)
+        return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+
+    def test_speed_report_opens_and_posts_with_links_core_accepts(self):
+        check, summary = self.speed_regression()
+        view = self.live_view()
+        found = deploy.outcome_checks.worse(deploy.outcome_checks.run_from_summary(summary, view["checks"], "w1"), view)
+        with mock.patch.object(deploy, "run", self.reporter_cli):
+            topics = deploy.tell_worse(self.config, SHA, view, found, self.summary)
+            topic = topics[check["check_id"]]
+            view["fix_topics"][check["check_id"]] = {"topic_id": topic, "commit": SHA}
+            for _ in range(2):
+                self.assertEqual(deploy.tell_worse(self.config, "d" * 40, view, found, self.summary), topics)
+        messages = self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))
+        self.assertEqual(len(messages), 2)
+        for (body,), commit in zip(messages, (SHA, "d" * 40)):
+            self.assertIn(commit, body)
+            self.assertIn("Measurements", body)
+            self.assertNotIn("?measurements=", body)
+
+    def test_failed_publish_still_holds_and_retry_only_publishes_the_saved_report(self):
+        check, summary = self.speed_regression()
+        count = self.sql("SELECT count(*) FROM topics")
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_publish",
+                                  side_effect=Refusal("LINK_UNOPENABLE", "fixture refused after save")):
+            refusal = self.deploy()
+        self.assertIsNotNone(self.candidate(), refusal)
+        self.assertEqual(self.candidate()["state"], "stopped", refusal)
+        self.assertIn("LINK_UNOPENABLE", refusal)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(self.stage(), ("checks", "owner"))
+        self.assertEqual(self.sql("SELECT count(*) FROM topics"), count)
+        [(opening, topic)] = self.sql("SELECT id,topic_id FROM openings WHERE actor_id='agent-b' AND state='open'")
+        stopped = self.candidate()["run_id"]
+        self.assertEqual(self.live_view()["speed_holds"], [
+            {"check_id": check["check_id"], "name": check["name"], "run_id": stopped}])
+        self.assertEqual(self.sql("SELECT value,piece_id,fix_topic_id FROM check_readings WHERE run_id=? AND check_id=?",
+                                  (stopped, check["check_id"])), [(160, self.release, None)])
+        with self.assertRaisesRegex(deploy.Refused, "remains held"):
+            with redirect_stdout(io.StringIO()):
+                deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, self.summary, self.live_view())
+        self.rejected(self.command("pipeline.stage_enter", {"stage_id": "deploy", "left_outcome": "passed"},
+                                   {"piece_id": self.release}), "STAGE_GATED")
+        saved = self.evidence_of("02-worse")
+        report = saved["failures"][check["check_id"]]
+        draft, rejected = map(json.loads, report["stdout"].splitlines())
+        self.assertEqual((draft["result"]["opening_id"], rejected["error"]["code"]), (opening, "LINK_UNOPENABLE"))
+        self.assertIn("stays unpublished", report["stderr"])
+        self.assertEqual(report["exit"], 2)
+        # Returning all held items releases the slot for the next approved carry.
+        rebuilt = self.approved([1], self.topic_of_w1("t-rebuild"), from_release=True)
+        self.assertIsNone(self.live_view()["release_piece"])
+        next_piece = self.committed(self.combine([rebuilt], release_number=23))["piece_id"]
+        before = self.sql("SELECT * FROM check_runs ORDER BY id")
+        with mock.patch.object(deploy, "run", self.reporter_cli), redirect_stdout(io.StringIO()):
+            for _ in range(2):
+                self.assertEqual(deploy.main(["retry-report", "--config", str(self.config_path),
+                                              SHA, str(self.evidence)]), 0)
+        self.assertEqual(self.sql("SELECT * FROM check_runs ORDER BY id"), before)
+        self.assertEqual(self.sql("SELECT count(*) FROM topics"), [(count[0][0] + 2,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+        self.assertEqual(self.sql("SELECT state FROM openings WHERE id=?", (opening,)), [("published",)])
+        self.assertEqual(self.live_view()["release_piece"]["id"], next_piece)
+        self.assertEqual(self.open_entry(next_piece), [("combine",)])
+        self.assertEqual(self.evidence_of("02-worse"), saved)
+
+    def retry(self, sha=SHA):
+        with mock.patch.object(deploy, "run", self.reporter_cli), redirect_stdout(io.StringIO()):
+            return deploy.retry_reports(self.config, sha, self.evidence)
+
+    def test_speed_hold_without_a_topic_still_requires_the_owner_at_this_commit(self):
+        check, summary = self.speed_regression()
+        measured = deploy.outcome_checks.run_from_summary(summary, [check], "w1")
+        stopped = self.store.record_checks(measured, "agent-b")["run_id"]
+        self.assertEqual([hold["run_id"] for hold in self.live_view()["speed_holds"]], [stopped])
+        target = {"workspace_id": "w1", "check_id": check["check_id"]}
+        args = {"run_id": stopped, "why": "Accept this candidate's slower opening"}
+        expected = {"checks_revision": self.revision()}
+        self.rejected(self.command("check.accept_worse", args, target, expected, actor="agent-b"), "FORBIDDEN")
+        self.committed(self.command("check.accept_worse", args, target, expected, actor="owner"))
+        self.assertEqual(self.live_view()["speed_holds"], [])
+
+    def test_lost_answer_after_publish_replays_the_original_send_and_preserves_the_run(self):
+        check, summary = self.speed_regression()
+        start = cli.main
+
+        def lose_answer(argv, **kw):
+            code = start(argv, **kw)
+            if "start" in argv:
+                self.assertEqual(code, 0)
+                kw["stdout"].seek(0)
+                kw["stdout"].truncate()
+                kw["stderr"].write("reporter exited after sending")
+                return 75
+            return code
+
+        with mock.patch.object(cli, "main", lose_answer), \
+                mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)):
+            self.assertIn("reporter exited after sending", self.deploy())
+        [(topic,)] = self.sql("SELECT id FROM topics WHERE creator_id='agent-b'")
+        self.assertEqual(self.candidate()["state"], "stopped")
+        with self.assertRaises(deploy.Refused):
+            self.retry("e" * 40)
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: topic})
+        self.assertEqual(self.sql("SELECT id FROM topics WHERE creator_id='agent-b'"), [(topic,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+        self.assertEqual(len(self.live_view()["speed_holds"]), 1)
+
+    def test_refused_republication_then_lost_answer_then_recovery_publishes_once(self):
+        check, summary = self.speed_regression()
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_publish",
+                                  side_effect=Refusal("LINK_UNOPENABLE", "still refused")):
+            self.assertIn("still refused", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        [(topic,)] = self.sql("SELECT topic_id FROM openings WHERE actor_id='agent-b'")
+        self.assertEqual(self.sql("SELECT id FROM topics WHERE id=?", (topic,)), [])
+        run = self.candidate()["run_id"]
+        send = self.reporter_cli
+
+        def lose_answer(argv, **kw):
+            answer = send(argv, **kw)
+            if "command" in argv:
+                self.assertEqual(answer.returncode, 0, answer.stdout)
+                return subprocess.CompletedProcess(argv, 75, "", "reply lost")
+            return answer
+
+        with mock.patch.object(self, "reporter_cli", lose_answer):
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: topic})
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+        self.assertEqual(self.candidate()["run_id"], run)
+        self.assertEqual(self.sql("SELECT count(*) FROM check_runs WHERE commit_sha=?", (SHA,)), [(1,)])
+        self.assertEqual(self.evidence_of("report-retry"),
+                         {"commit": SHA, "run_id": run, "told": {check["check_id"]: topic}, "failures": {}})
+
+    def test_repeatedly_refused_save_then_refused_publish_uses_the_saved_revision(self):
+        check, summary = self.speed_regression()
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_save", side_effect=Refusal("NOT_FOUND", "no save")):
+            self.assertIn("no save", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        with mock.patch.object(type(self.store), "_command_opening_publish", side_effect=Refusal("NOT_FOUND", "no publish")):
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        [(topic,)] = self.sql("SELECT topic_id FROM openings WHERE actor_id='agent-b' AND state='open'")
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: topic})
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE topic_id=?", (topic,)), [(1,)])
+
+    def test_changed_saved_report_cannot_be_published_by_retry(self):
+        _, summary = self.speed_regression()
+        with mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_opening_publish",
+                                  side_effect=Refusal("LINK_UNOPENABLE", "refused after save")):
+            self.assertIn("LINK_UNOPENABLE", self.deploy())
+        [(opening, topic)] = self.sql("SELECT id,topic_id FROM openings WHERE actor_id='agent-b'")
+        self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": topic, "title": "Other",
+                                                     "participants": ["agent-a"], "body": "Changed", "attachments": []},
+                                    {"opening_id": opening}, {"opening_revision": 1}, actor="agent-b"))
+        with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+            self.retry()
+        self.assertEqual(self.sql("SELECT state,revision FROM openings WHERE id=?", (opening,)), [("open", 2)])
+        self.assertEqual(self.sql("SELECT id FROM topics WHERE creator_id='agent-b'"), [])
+
+    def test_one_failed_post_retries_in_place_and_does_not_repeat_the_successful_report(self):
+        check, summary = self.speed_regression()
+        second = speed_checks.definitions()[1]
+        self.define(second)
+        view = self.live_view()
+        found = deploy.outcome_checks.worse(deploy.outcome_checks.run_from_summary(summary, [check], "w1"), view)
+        with mock.patch.object(deploy, "run", self.reporter_cli):
+            known = deploy.tell_worse(self.config, "d" * 40, view, found, self.summary)[check["check_id"]]
+        view["fix_topics"][check["check_id"]] = {"topic_id": known, "commit": "d" * 40}
+        summary["steps"][-1]["series"][second["source"]] = [200, 220, 210]
+        summary["base"]["steps"][0]["series"][second["source"]] = [90, 110, 100]
+        with mock.patch.object(deploy, "live_checks", return_value=view), \
+                mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)), \
+                mock.patch.object(type(self.store), "_command_message_post", side_effect=Refusal("NOT_FOUND", "post refused")):
+            self.assertIn("post refused", self.deploy())
+            with self.assertRaisesRegex(deploy.Refused, "reporting still failed"):
+                self.retry()
+        saved = self.evidence_of("02-worse")
+        self.assertEqual(set(saved["failures"]), {check["check_id"]})
+        successful = saved["told"][second["check_id"]]
+        run = self.candidate()["run_id"]
+        self.assertEqual(dict(self.sql("SELECT check_id,fix_topic_id FROM check_readings WHERE run_id=?", (run,))),
+                         {check["check_id"]: None, second["check_id"]: successful})
+        for _ in range(2):
+            self.assertEqual(self.retry(), {check["check_id"]: known})
+        self.assertEqual(dict(self.sql("SELECT topic_id,count(*) FROM messages WHERE topic_id IN (?,?) GROUP BY topic_id",
+                                       (known, successful))), {known: 2, successful: 1})
+
+    def wake_pair(self, topic=None):
+        self.define(WAKE_CHECK)
+        view = self.live_view()
+        if topic:
+            view["fix_topics"]["wake-time"] = {"topic_id": topic, "commit": "d" * 40}
+
+        def replay(seconds):
+            return {"name": "wake-replay", "passed": True,
+                    "series": {agent: {"runs": [seconds, seconds], "median": seconds}
+                               for agent in ("agent-z", "agent-a")}}
+
+        summary = counted()
+        self.summary.write_text(json.dumps(summary))
+        summary["steps"].append(replay(2))
+        summary["base"] = {"commit": HEAD, "steps": [replay(1)]}
+        with mock.patch.object(deploy, "live_checks", return_value=view), \
+                mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)):
+            refusal = self.deploy()
+        self.assertIn("Wake time", refusal)
+        self.assertEqual([item["member"] for item in self.evidence_of("02-checks")["worse"]], ["agent-a", "agent-z"])
+        return self.evidence_of("02-worse")
+
+    def assert_wake_pair(self, body):
+        for agent in ("agent-a", "agent-z"):
+            self.assertEqual(body.count(agent + " got worse in every run"), 1, body)
+        self.assertEqual(body.count("Now 2.0 s, was 1.0."), 2, body)
+        self.assertEqual(body.count("Evidence:"), 1)
+
+    def test_two_slower_agents_open_one_report_with_both_findings(self):
+        result = self.wake_pair()
+        self.assertNotIn("failures", result)
+        [(topic, body)] = self.sql("SELECT topic_id,body FROM messages WHERE author_id='agent-b'")
+        self.assertEqual(result["told"], {"wake-time": topic})
+        self.assert_wake_pair(body)
+        self.assertEqual(self.evidence_of("02-run")["held"]["note"], "Held: Wake time got worse.")
+
+    def prior_wake_topic(self):
+        with mock.patch.object(deploy, "run", self.reporter_cli):
+            result = deploy.as_reporter(self.config, "start", "w1", "--title", "Wake time", "--with", "agent-a",
+                                        "--operation", "previous-wake", "Earlier report")
+        return result["topic"]["id"]
+
+    def test_two_slower_agents_post_once_without_conflicting_receipts(self):
+        topic = self.prior_wake_topic()
+        result = self.wake_pair(topic)
+        self.assertEqual(result, {"told": {"wake-time": topic}})
+        [(original,), (body,)] = self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))
+        self.assertEqual(original, "Earlier report")
+        self.assert_wake_pair(body)
+
+    def test_two_slower_agents_one_refused_post_and_two_retries_keep_both_findings(self):
+        topic = self.prior_wake_topic()
+        with mock.patch.object(deploy, "as_reporter", wraps=deploy.as_reporter) as send:
+            with mock.patch.object(type(self.store), "_command_message_post",
+                                   side_effect=Refusal("NOT_FOUND", "post refused")):
+                result = self.wake_pair(topic)
+            self.assertEqual(result["told"], {})
+            self.assertEqual(set(result["failures"]), {"wake-time"})
+            self.assertIn("post refused", result["failures"]["wake-time"]["stdout"])
+            before = self.sql("SELECT * FROM check_runs ORDER BY id")
+            for _ in range(2):
+                self.assertEqual(self.retry(), {"wake-time": topic})
+        posts = [call.args[-1] for call in send.call_args_list if call.args[1] == "post"]
+        [(original,), (body,)] = self.sql("SELECT body FROM messages WHERE topic_id=? ORDER BY seq", (topic,))
+        self.assertEqual(original, "Earlier report")
+        self.assertEqual(posts, [body, body])
+        self.assert_wake_pair(body)
+        self.assertEqual(self.sql("SELECT * FROM check_runs ORDER BY id"), before)
+        self.assertEqual(self.evidence_of("02-worse"), result)
+        self.assertEqual(self.evidence_of("report-retry")["failures"], {})
+
+    def test_stage_note_failure_keeps_the_operator_and_reporter_results(self):
+        _, summary = self.speed_regression()
+        start = cli.main
+
+        def refuse_note(argv, **kw):
+            if "stage-note" in argv:
+                kw["stderr"].write("note refused")
+                return 2
+            return start(argv, **kw)
+
+        with mock.patch.object(cli, "main", refuse_note), \
+                mock.patch.object(deploy, "outcome_summary", return_value=(summary, self.summary, None)):
+            self.assertIn("note refused", self.deploy())
+        result = self.evidence_of("02-run")
+        self.assertEqual(json.loads(result["stdout"])["run_id"], self.candidate()["run_id"])
+        self.assertEqual(result["note_failure"], {"action": "stage-note", "exit": 2, "stdout": "", "stderr": "note refused"})
+        self.assertEqual(self.candidate()["state"], "stopped")
 
 
 if __name__ == "__main__":

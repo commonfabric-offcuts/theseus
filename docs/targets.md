@@ -176,10 +176,13 @@ worse at the release 23 candidate", "Unit checks did not run at …"), whose
 first message asks for a clearer title if there is one. Each write is named
 from the check and the commit, so a deploy run again for the same commit finds
 the same topic and tells nobody twice. `02-run` writes the run, each worse
-reading naming its fix topic, and notes on the release piece "Held: Wake time
+reading naming its fix topic when available, and notes on the release piece "Held: Wake time
 got worse." Then the deploy refuses, naming what got worse first, then a
 summary that did not pass. The outcome page shows the candidate stopped, its
-fix topic and the owner's choice to accept a worse measure; once he has, the
+fix topic when available and the owner's choice to accept a worse measure. A
+reporter failure leaves the release stopped and the same speed comparison
+held. An operator can [retry the report](tools.md) without writing another
+run. Once the owner accepts the worse measure, the
 same commit is deployed again and goes on. Every candidate run the deploy
 records (its commit not already a release) is the run of
 [the release](pipeline.md#the-release), and its readings name that piece,
