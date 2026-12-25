@@ -151,7 +151,9 @@ export async function checkDirectEmoji({page, field, bubbles, fixture, report, p
   else { await ok.hover(); await press(ok.locator('.dm-reply')); }
   const reply = ok.locator('.card-reply-composer textarea[id$="-writing-body"]');
   const answer = byId(await send(reply,'🌼','reply'));
-  assert.equal(await answer.evaluate(el=>el.previousElementSibling.textContent),'↩ 👍');
+  if (control) assert.equal(await answer.evaluate(el=>el.previousElementSibling.textContent),'↩ 👍');
+  else assert.equal(await answer.evaluate(el=>el.previousElementSibling.dataset.id),row('👍').id,
+    'a newly sent adjacent reply sits directly after the original emoji');
   assert.equal(await answer.evaluate(el=>el.hasAttribute('data-dm-emoji')),!control);
   await shot('reply');
   for (const words of ['I can bring a shovel','😂']) {
