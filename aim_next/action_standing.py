@@ -167,12 +167,16 @@ def authorized(store, db, actor, run, destination):
         return False
 
 
-def claim(store, actor, person, run, destination, *, expires=None):
+def claim(store, actor, person, run, destination, *, registered, expires=None):
     """Serialize competing helpers. A view answer alone never permits a dispatch."""
     from .action_schedules import _save
 
     def write(db):
         if store._outside_access is not None:
+            return False
+        # Another helper can replace the registration between staging and
+        # the claim. Match the complete list under the same lock as the debit.
+        if not registered or registered != (catalog(db, actor, person) or {}).get("routes"):
             return False
         try:
             current = _authorized(store, db, actor, run, destination)

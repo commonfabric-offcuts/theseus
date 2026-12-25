@@ -139,17 +139,23 @@ def announce(spool, state):
     choices = routes(state)
     signature = (info.st_dev, info.st_ino, info.st_ctime_ns, choices)
     if signature != _announced:
+        # A lost response can leave Core on a different list. Invalidate the
+        # cache before publication so reverting the file registers it again.
+        _announced = None
         require(_decision(spool, {'routes': choices}))
         _announced = signature
+    return choices
 
 
-def _authorize(spool, state, request, run, recipients, expires):
-    # Resolve again after staging. The app gets exactly the checked recipients.
-    group = request.get('group')
-    destination = _destination(state, group, recipients)
-    require(any(row['to'] == destination['to'] for row in routes(state)))
+def _authorize(spool, state, request, run, recipients, expires, registered):
+    # Resolve again after staging. A route ID alone cannot detect a label
+    # change or a rejected edit to a different row in the same list.
+    require(routes(state) == registered)
+    destination = _destination(state, request.get('group'), recipients)
+    require(any(row['to'] == destination['to'] for row in registered))
     require(time.time() < expires)
-    require(_decision(spool, {'run_id': run, 'destination': destination, 'expires': expires}))
+    require(_decision(spool, {'run_id': run, 'destination': destination, 'expires': expires,
+                              'routes': registered}))
 
 
 def check_outbox(outbox):
@@ -208,7 +214,7 @@ def deliver(state, request, images, recipients, runner, *, outbox=None, authoriz
             os.utime(folder, None)
 
 
-def process(path, state, runner, *, outbox=None):
+def process(path, state, runner, *, outbox=None, registered=None):
     key = path.stem
     saved = state / path.name
     original = receipt(saved, key, private=True)
@@ -223,11 +229,11 @@ def process(path, state, runner, *, outbox=None):
         authorize = None
         if 'run_id' in envelope:
             run = envelope['run_id']
-            require(wire.scheduled_request(run, request))
+            require(registered and wire.scheduled_request(run, request))
 
             def authorize():
                 try:
-                    _authorize(path.parent.parent, state, request, run, recipients, envelope['expires'])
+                    _authorize(path.parent.parent, state, request, run, recipients, envelope['expires'], registered)
                     require(time.time() < envelope['expires'])
                 except INVALID:
                     raise ConfirmationRequired() from None
@@ -273,8 +279,9 @@ def drain(spool, state, *, runner=subprocess.run, outbox=None):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            announce(spool, state)
+            registered = announce(spool, state)
         except INVALID:
+            registered = None
             print('Scheduled destinations unavailable.', file=sys.stderr)
         # After an upgrade, still expire old copies without moving or replaying them.
         prune_outbox(state / 'outbox')
@@ -284,7 +291,7 @@ def drain(spool, state, *, runner=subprocess.run, outbox=None):
             if not re.fullmatch(r'[0-9a-f]{64}\.json', path.name):
                 continue
             try:
-                result = process(path, state, runner, outbox=outbox)
+                result = process(path, state, runner, outbox=outbox, registered=registered)
                 publish(spool / 'receipts' / path.name, result, replace=True)
                 path.unlink(missing_ok=True)
             except INVALID:

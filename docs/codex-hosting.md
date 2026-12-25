@@ -708,10 +708,12 @@ tools. Keep the private profile in the hosted account.
 3. Verify the owner sees the expected labels in the schedule picker before
    enabling any automatic sends. The helper publishes only labels and opaque
    route IDs over the local socket. Both sides check the other account's UID.
-   The helper resolves private approvals again after staging, just before
-   dispatch. Changing an alias's members changes its route ID. The bridge
-   queries Core and repeats the decision while claiming the send under the
-   store's write lock. No caller-supplied claim is accepted.
+   The helper uses only a list that Core accepted. Empty or duplicate
+   labels block all automatic sends. Manual requests keep their own checks.
+   The helper resolves private approvals again after staging. Changing an
+   alias's members changes its route ID. The full list, including labels,
+   must still match the registration after staging and when Core claims
+   the send under the store's write lock. No caller-supplied claim is accepted.
 4. To disable, revoke approvals, empty the list with `[]` and let the helper
    publish it before stopping the service. An absent socket, missing list
    or unavailable Core blocks automatic sends. A missing list withdraws the

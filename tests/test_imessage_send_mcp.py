@@ -157,11 +157,12 @@ class IMessageTest(unittest.TestCase):
         obj['run_id'] = 'm-' + '1' * 32
         path.write_text(json.dumps(obj))
         runner = Mock()
-        with patch.object(helper, 'routes', return_value=[{'to':'dest'}]), \
+        registered = [{'to': 'dest'}]
+        with patch.object(helper, 'routes', return_value=registered), \
                 patch.object(helper, '_destination', return_value={'to':'dest'}), \
                 patch.object(helper, '_decision') as claim, \
                 patch.object(helper.time, 'time', side_effect=[obj['expires'] - 1, obj['expires']]):
-            self.assertEqual(helper.process(path, self.state, runner)['status'], 'refused')
+            self.assertEqual(helper.process(path, self.state, runner, registered=registered)['status'], 'refused')
             claim.assert_not_called()
         self.assertEqual(list((self.state / 'outbox').iterdir()), [])
         runner.assert_not_called()

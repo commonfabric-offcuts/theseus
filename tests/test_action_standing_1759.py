@@ -98,7 +98,7 @@ class Standing(ScheduleCase):
         from aim_next.action_standing import claim
         run = self.launch()
         with self.clock(NOW + HOUR):
-            self.assertFalse(claim(self.store, "agent-b", "owner", run, A, expires=1))
+            self.assertFalse(claim(self.store, "agent-b", "owner", run, A, registered=ROUTES, expires=1))
             self.assertTrue(self.allows(run))
 
     def test_revoke_during_run_then_regrant_does_not_restore_old_run(self):
@@ -164,14 +164,14 @@ class Standing(ScheduleCase):
         self.tick(NOW + HOUR)
         run = self.action(NOW + HOUR, 1)["open"]["run_message_id"]
         with self.clock(NOW + HOUR), ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertFalse(claim(self.store, "agent-b", "other-reader", run, A))
-            taken = list(pool.map(lambda _: claim(self.store, "agent-b", "owner", run, A), range(2)))
+            self.assertFalse(claim(self.store, "agent-b", "other-reader", run, A, registered=ROUTES))
+            taken = list(pool.map(lambda _: claim(self.store, "agent-b", "owner", run, A, registered=ROUTES), range(2)))
             self.assertEqual(sorted(taken), [False, True])
             self.committed(self.config({"time": "09:30"}, "send", revision=2, now=NOW + HOUR))
             self.assertFalse(self.allows(run))
             self.assertTrue(self.allows(run, B))
-            self.assertTrue(claim(self.store, "agent-b", "owner", run, B))
-            self.assertFalse(claim(self.store, "agent-b", "owner", run, A))
+            self.assertTrue(claim(self.store, "agent-b", "owner", run, B, registered=ROUTES))
+            self.assertFalse(claim(self.store, "agent-b", "owner", run, A, registered=ROUTES))
             self.assertEqual(self.action(NOW + HOUR, 1)["last_destinations"], [A, B])
 
     def test_changed_warning_or_owner_or_deleted_action_makes_old_grant_unusable(self):
@@ -201,7 +201,7 @@ class Standing(ScheduleCase):
         self.assertNotIn("standing", self.state("send"))
         self.assertTrue(self.state("send")["confirmation_reset"])
 
-    def test_imessage_bridge_checks_the_actual_destination_at_dispatch(self):
+    def start_bridge(self, *, direct_only=False):
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
         import time
@@ -235,7 +235,7 @@ class Standing(ScheduleCase):
         self.assertNotIn(phone, json.dumps(routes))
         self.assertNotIn(email, json.dumps(routes))
         scope = [dict(channel=r["channel"], to=r["to"]) for r in routes]
-        self.grant(dict(GRANT, scope=scope))
+        self.grant(dict(GRANT, scope=scope[:1] if direct_only else scope))
         choices = state / "standing-destinations.json"
         saved = choices.read_text()
         choices.write_text("[")
@@ -247,8 +247,10 @@ class Standing(ScheduleCase):
         self.tick(NOW + HOUR)
         run = self.action(NOW + HOUR, 1)["open"]["run_message_id"]
 
-        def send(key, before=None, **to):
-            args = dict(id=key, run_id=run, text="Fixture", **to)
+        def send(key, before=None, *, scheduled=True, **to):
+            args = dict(id=key, text="Fixture", **to)
+            if scheduled:
+                args["run_id"] = self.run_id
             with ThreadPoolExecutor(max_workers=1) as pool:
                 pending = pool.submit(mcp.send_imessage, args, spool=spool, timeout=4)
                 deadline = time.monotonic() + 3
@@ -260,6 +262,96 @@ class Standing(ScheduleCase):
                 helper.drain(spool, state, runner=runner)
                 return pending.result()
 
+        self.run_id, self.scope = run, scope
+        self.send, self.runner = send, runner
+        self.phone, self.email, self.choices = phone, email, choices
+
+    def test_rejected_labels_block_claim_and_dispatch_until_repaired(self):
+        from aim_next import action_standing
+        self.start_bridge()
+        saved = self.choices.read_text()
+        with self.clock(NOW + HOUR):
+            for key, label in (("empty", ""), ("duplicate", "  cReW ")):
+                with self.subTest(key=key), patch.object(action_standing, "claim", wraps=action_standing.claim) as claim:
+                    rows = json.loads(saved)
+                    rows[0]["label"] = label
+                    self.choices.write_text(json.dumps(rows))
+                    target = dict(recipients=[self.phone]) if key == "empty" else dict(group="crew")
+                    result = self.send(key, **target)
+                    self.assertEqual((result, claim.call_count, len(self.runner.mock_calls)), ("refused", 0, 0))
+                    for destination in self.scope:
+                        self.assertTrue(self.allows(self.run_id, destination))
+            self.assertEqual(self.send("manual", scheduled=False, recipients=[self.phone]), "sent")
+            self.choices.write_text(saved)
+            self.assertEqual(self.send("repaired", recipients=[self.phone]), "sent")
+            self.assertEqual(self.runner.call_count, 2)
+
+    def test_lost_registration_reply_requires_fresh_acceptance(self):
+        from tools import imessage_helper as helper
+        self.start_bridge(direct_only=True)
+        saved = self.choices.read_text()
+        rows = json.loads(saved)
+        rows[1]["label"] = "New crew"
+        self.choices.write_text(json.dumps(rows))
+        decide = helper._decision
+
+        def lose_reply(spool, data):
+            if "run_id" in data:
+                return decide(spool, data)
+            self.assertTrue(decide(spool, data))
+            raise OSError("lost registration reply")
+
+        with self.clock(NOW + HOUR):
+            with patch.object(helper, "_decision", lose_reply):
+                self.assertEqual(self.send("lost", recipients=[self.phone]), "refused")
+            self.runner.assert_not_called()
+            self.assertTrue(self.allows(self.run_id, self.scope[0]))
+            self.choices.write_text(saved)
+            self.assertEqual(self.send("restored", recipients=[self.phone]), "sent")
+            self.assertEqual(self.action(index=1)["send_destinations"][1]["label"], "Crew")
+            self.assertEqual(self.runner.call_count, 1)
+
+    def test_staged_list_must_match_the_whole_registration(self):
+        from aim_next import action_standing
+        from tools import imessage_helper as helper
+        self.start_bridge(direct_only=True)
+        deliver = helper.deliver
+
+        def change_after_registration(*args, **kwargs):
+            changed = json.loads(self.choices.read_text())
+            changed[1]["label"] = "New crew"
+            self.choices.write_text(json.dumps(changed))
+            return deliver(*args, **kwargs)
+
+        with self.clock(NOW + HOUR), patch.object(helper, "deliver", change_after_registration), \
+                patch.object(action_standing, "claim", wraps=action_standing.claim) as claim:
+            self.assertEqual(self.send("changed", recipients=[self.phone]), "refused")
+            claim.assert_not_called()
+            self.runner.assert_not_called()
+            self.assertTrue(self.allows(self.run_id, self.scope[0]))
+
+    def test_registration_change_before_claim_preserves_the_allowance(self):
+        from tools import imessage_helper as helper
+        self.start_bridge(direct_only=True)
+        registered = self.action(index=1)["send_destinations"]
+        decide = helper._decision
+
+        def change_before_claim(spool, data):
+            if "run_id" in data:
+                publish_routes(self.store, "agent-b", "owner", [registered[0], dict(registered[1], label="Other crew")])
+            return decide(spool, data)
+
+        with self.clock(NOW + HOUR), patch.object(helper, "_decision", change_before_claim):
+            self.assertEqual(self.send("superseded", recipients=[self.phone]), "refused")
+            self.runner.assert_not_called()
+            self.assertTrue(self.allows(self.run_id, self.scope[0]))
+
+    def test_imessage_bridge_checks_the_actual_destination_at_dispatch(self):
+        self.start_bridge()
+        send, runner, phone, email = self.send, self.runner, self.phone, self.email
+        choices, run, scope = self.choices, self.run_id, self.scope
+        state, saved = choices.parent, choices.read_text()
+        spool = state.parent
         with self.clock(NOW + HOUR):
             self.assertEqual(send("wrong", recipients=[email]), "refused")
             self.assertEqual(send("many", recipients=[phone, email]), "refused")
@@ -283,7 +375,7 @@ class Standing(ScheduleCase):
                 reply_message_id=reply, outcome="done"), self.target, actor="agent-b"))
         self.tick(NOW + 25 * HOUR)
         with self.clock(NOW + 25 * HOUR):
-            run = self.action(NOW + 25 * HOUR, 1)["open"]["run_message_id"]
+            self.run_id = run = self.action(NOW + 25 * HOUR, 1)["open"]["run_message_id"]
             self.assertTrue(self.allows(run, scope[1], now=NOW + 25 * HOUR))
             self.assertEqual(send("queued", group="crew", before=lambda:
                 self.committed(self.config({"confirm_first": True}, "send", revision=4, now=NOW + 25 * HOUR))), "refused")
