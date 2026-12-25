@@ -194,6 +194,10 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] > .dm-status.dm-mine { text-align:end }
 #messages[data-direct] > .dm-pending .pending-send-state { font:inherit; opacity:1; margin:0 }
 #messages[data-direct] > .dm-pending .pending-send-reason { margin:0 }
+#messages[data-direct] > .dm-pending .pending-send-check {
+  margin:0 0 0 auto; padding:.15rem 0; background:transparent; border:0;
+  color:inherit; font:inherit; text-decoration:underline; text-underline-offset:.15em;
+}
 .dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
 .dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
 .dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }

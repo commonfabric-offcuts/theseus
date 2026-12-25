@@ -183,7 +183,8 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
         else {
           const heading = doc.createElement('span'); heading.className = 'message-author'; card.append(heading);
         }
-        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check'; retry.textContent = 'Show sent reply';
+        const retry = doc.createElement('button'); retry.type = 'button'; retry.className = 'pending-send-check';
+        retry.textContent = directLines.has(card) ? 'Show sent message' : 'Show sent reply';
         (directLines.get(card)?.line ?? card).append(retry); cards.set(id, card);
       }
       const message = visual(editor, item);
@@ -217,15 +218,11 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const state = item.status === 'confirmed' ? 'Sent — placing…' : refused
         ? notSentLabel(item, folded.length + 1) + (time ? ` · ${time}` : '')
         : item.blocked || !active ? 'Confirmation unknown — writing kept here' : 'Sending…';
-      const words = automatic && !refused ? '' : state;
+      // The DM status row also hosts the recovery action. Silence the
+      // receipt itself so failed placement can reveal only that action.
+      const words = !refused && (automatic || direct && item.status === 'confirmed') ? '' : state;
       if (status.textContent !== words) status.textContent = words;
       card.dataset.sendState = refused ? 'refused' : item.status;
-      if (direct) {
-        // A receipt can arrive before the canonical bubble. Never flash
-        // "Sent — placing…" between confirmation and adoption.
-        direct.sending = Boolean(words && active && !refused && item.status !== 'confirmed');
-        details.hidden = !words || (!refused && item.status === 'confirmed') || (direct.sending && direct.timer !== null);
-      }
       let reason = details.querySelector('.pending-send-reason');
       if (refused) {
         if (!reason) {
@@ -241,6 +238,10 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       if (item.restoredWriting) restored(editor, item, card);
       const action = details.querySelector('.pending-send-check');
       action.hidden = active || item.status !== 'confirmed';
+      if (direct) {
+        direct.sending = Boolean(words && active && !refused);
+        details.hidden = action.hidden && (!words || (direct.sending && direct.timer !== null));
+      }
       action.onclick = action.hidden ? null : event => { event?.stopPropagation(); return check(editor, item); };
       // The frozen reply destination resolves a dossier container, never the
       // immediate parent card. Canonical records and local submissions stay apart.

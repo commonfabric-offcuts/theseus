@@ -15,12 +15,14 @@ const launcher = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)
 await mkdir(output, { recursive: true });
 const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 const build = pencilBuild(['reader.mjs', 'inline-composer.mjs', 'card-replies.mjs', 'panes.mjs', 'pending-sends.mjs', 'direct-messages.mjs']);
-const cases = ['inline', 'sheet', 'hosted', 'center', 'card', 'reader', 'dm', 'unconfirmed', 'archived', 'other', 'refused'];
+const cases = ['inline', 'sheet', 'hosted', 'center', 'card', 'reader', 'dm', 'dm-recovery', 'unconfirmed', 'archived', 'other', 'refused'];
 const results = [];
 try {
   for (const mode of only.length ? only : cases) {
-    const person = mode === 'dm' || mode === 'other';
-    const child = spawn('/usr/bin/python3', ['-IB', ...(person ? ['tests/fixtures/person_pages.py', ...(mode === 'dm' ? ['--bubbles'] : [])]
+    const recovery = mode === 'dm-recovery';
+    const direct = mode === 'dm' || recovery;
+    const person = direct || mode === 'other';
+    const child = spawn('/usr/bin/python3', ['-IB', ...(person ? ['tests/fixtures/person_pages.py', ...(direct ? ['--bubbles'] : [])]
       : ['tests/fixtures/ui_http.py', '--freshness', '--live'])]);
     const fixture = fixtureControl(child);
     const page = await browser.newPage({ viewport: { width: 1360, height: 880 }, reducedMotion: 'reduce' });
@@ -52,6 +54,8 @@ try {
           } });
         assert.equal(update.status, 'committed');
       }
+      let blockPlacement = recovery;
+      if (recovery) await page.routeWebSocket('**/api/live', socket => socket.close());
       await page.route(url => url.pathname === '/api/view', async route => {
         const { name } = route.request().postDataJSON();
         if (name === 'reply_destination') {
@@ -63,6 +67,10 @@ try {
             return route.fulfill({ response, json });
           }
         } else if (sending) await reads;
+        if (blockPlacement && log.sentId && name === 'topic_messages') {
+          log.failedPlacement = true;
+          return route.fulfill({ status: 503, json: { error: 'Fixture failed to load the sent message' } });
+        }
         await route.continue();
       });
       await page.route(url => url.pathname === '/api/command', async route => {
@@ -70,6 +78,11 @@ try {
         if (['draft.save', 'submission.prepare', 'message.send'].includes(c.kind)) {
           log.commands.push([c.kind, c.operation_id, c.expected?.reply_archive_confirmed, c.args?.send_operation_id]);
           await writes;
+          if (recovery && c.kind === 'message.send') {
+            const response = await route.fetch();
+            log.sentId = (await response.json()).result.message_id;
+            return route.fulfill({ response });
+          }
           if (mode === 'refused' && c.kind === 'submission.prepare') {
             return route.fulfill({ json: { instance_id: c.instance_id, operation_id: c.operation_id, kind: c.kind,
               recorded: true, status: 'rejected', error: { code: 'FORBIDDEN', message: 'Only the author can post here.' } } });
@@ -136,6 +149,33 @@ try {
       if (mode === 'reader') {
         if (log.frame.reader) assert.equal(log.frame.readerOpacity, '0');
         await page.locator('#reader[open]').waitFor({ state: 'hidden', timeout: 1500 });
+      }
+      if (recovery) {
+        await page.keyboard.up('Enter');
+        await page.keyboard.up('Meta');
+        releaseWrites();
+        const pending = page.locator('[data-send-state=confirmed]');
+        await pending.waitFor();
+        const show = page.locator('.pending-send-check');
+        assert.equal(await show.isVisible(), false);
+        releaseReads();
+        await show.waitFor();
+        assert(log.failedPlacement);
+        const line = page.locator('.dm-pending.dm-mine');
+        assert.equal(await line.innerText(), 'Show sent message');
+        await page.screenshot({ path: join(output, 'dm-recovery-action.png') });
+        blockPlacement = false;
+        await show.click();
+        const original = page.locator('.dm-bubble[data-id="' + log.sentId + '"]');
+        await original.waitFor();
+        assert((await original.innerText()).includes(words));
+        assert(await original.evaluate(node => document.activeElement === node));
+        assert.equal(await line.count(), 0);
+        assert.equal(await pending.count(), 0);
+        assert.equal(log.commands.filter(([kind]) => kind === 'submission.prepare').length, 1);
+        assert.equal(log.commands.filter(([kind]) => kind === 'message.send').length, 1);
+        await page.screenshot({ path: join(output, 'dm-recovery-placed.png') });
+        continue;
       }
       if (guarded) {
         assert(log.destinations.includes('send'));
