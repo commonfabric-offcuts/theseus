@@ -393,7 +393,11 @@ On public Web covers, people who can write in the topic can select the
 clock beside **Run** to create a schedule. Select the schedule itself to
 change the timing, pause or resume it, skip the displayed slot, or remove it.
 The picker shows times in the saved time zone. **Tell me when it's done**
-starts checked. **Ask me before it runs** is required for risky actions.
+starts checked. **Ask me before it runs** starts checked for actions with
+a warning. A person can uncheck it directly. The picker then shows
+“Runs without asking ·” followed by the warning. Reopening the picker
+keeps the saved choice. If the action changes, the picker checks the box
+again and shows “Asking again: the action changed”.
 Escape, Cancel and an outside press dismiss the picker and return focus to
 the clock. A waiting confirmation is marked **waiting on you** for the person
 who can answer it.
@@ -417,8 +421,16 @@ For example, to run on workdays at 7 AM, send these arguments.
   this dossier, excluding the action owner and generated Run notices.
 - Set `paused` to pause or resume, or set `skip_next_ms` to the displayed
   next run time. Send just the changed options to keep the existing plan.
-  New schedules default to `tell_when_done: true` and `confirm_first: false`.
-  A risky action requires `confirm_first` or returns `SCHEDULE_REFUSED_RISKY`.
+  New schedules default to `tell_when_done: true`. The default for
+  `confirm_first` is true when the action has a `risky` warning and false
+  otherwise. Only a direct human writer can set schedules, including
+  `confirm_first: false`. Agents and delegated writers cannot set them.
+  An unchecked choice applies only to this action's text, warning and
+  owner. Changing any of those fields, including adding or removing a
+  warning, restores `confirm_first: true`. The read-only schedule field
+  `confirmation_reset: true` explains the change until the person saves
+  an explicit choice again. Timing edits alone preserve this setting.
+  External senders still apply their own per-send checks.
   A due slot requiring confirmation posts a linked Ask from the action
   owner quoting the action. The action shows `waiting_on` (the setter)
   and `ask_id` while open, even after a one-time schedule clears.
@@ -471,8 +483,9 @@ fall back to the other kind, even when IDs coincide.
 It returns `items` in time order and
 `total` before the limit. Only the reader's own snoozed Asks and deliverables
 appear alongside readable scheduled actions, Wikis and Research Wikis.
-Paused plans, skipped slots, activity polls and risky actions without
-confirmation have no upcoming run. A pending confirmation appears once,
+Paused plans, skipped slots and activity polls have no upcoming run.
+An action with a warning keeps its slot whether it runs or asks first.
+A pending confirmation appears once,
 due now for its recipient, with `waiting: true` and `ask_id`. Snoozing that
 Ask shows its wake time instead. Archived, trashed, edited or displaced
 confirmation Asks never offer Run or Skip. The reader-wide view follows
