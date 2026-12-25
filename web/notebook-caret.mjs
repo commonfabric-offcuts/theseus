@@ -67,6 +67,10 @@ export function revealFieldCaret(field) {
   field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
+function docked(host, bar) {
+  return bar && !bar.hidden && (bar.parentElement === host || bar.classList.contains('above'));
+}
+
 function reveal(field, host, bar) {
   const doc = field.ownerDocument, view = doc.defaultView, caret = caretRect(field);
   if (!caret) return;
@@ -83,7 +87,7 @@ function reveal(field, host, bar) {
   }
   // On a full page the tools stick to the viewport edge. The inline
   // sheet toolbar scrolls with its card and never covers the caret.
-  if (bar && !bar.hidden && (bar.parentElement === host || bar.classList.contains('above'))) {
+  if (docked(host, bar)) {
     const rect = bar.getBoundingClientRect();
     if (bar.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
     else area.bottom = Math.min(area.bottom, rect.top);
@@ -131,5 +135,10 @@ export function watchNotebookCaret(field, host, bar) {
     });
   }, options);
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
-  return Object.assign(() => { cancel(); listening.abort(); }, {cancel});
+  // A phone toolbar can be taller than the keyboard's normal 10% margin.
+  const afterMove = () => {
+    if (docked(host, bar) && field.isContentEditable && field === field.ownerDocument.activeElement)
+      reveal(field, host, bar);
+  };
+  return Object.assign(() => { cancel(); listening.abort(); }, {cancel, afterMove});
 }

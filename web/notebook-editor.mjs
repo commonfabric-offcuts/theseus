@@ -50,25 +50,26 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
-  let dock;
+  let slot;
   function placeByList() {
     page.list.after(bar);
     // A click opens in place, even in the viewport's bottom line.
     const caret = caretRect(field) ?? field.getBoundingClientRect();
     const tools = bar.getBoundingClientRect();
     if (caret.bottom > tools.top && caret.top < tools.bottom) {
-      // The first card can itself start at the bottom. On desktop the
-      // existing shortcut row gives the upper dock a place below the
-      // page header without adding a row or covering that first card.
-      dock = node('div', 'notebook-editor-dock');
-      page.keys.before(dock);
+      // Reuse the shortcut row on desktop or share New card's row
+      // on phones. Both keep the first card and the save controls clear.
+      slot = node('div', 'notebook-editor-slot');
+      const dock = node('div', 'notebook-editor-dock');
+      page.bar.before(slot);
+      slot.append(page.bar, dock);
       bar.classList.add('above');
       dock.append(page.keys, bar);
     }
   }
   return {bar, paint, placeByList, dispose() {
     bar.remove();
-    dock?.replaceWith(page.keys);
+    slot?.replaceWith(page.bar, page.keys);
     tools.marks.dispose(); field.dispose();
   }};
 }

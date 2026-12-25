@@ -781,6 +781,7 @@ export class NotebookPage extends DeckPage {
     // even if the last input's animation frame hasn't run yet.
     this.stopCaret?.cancel?.();
     super.moveWriting(act);
+    this.stopCaret?.afterMove?.();
     this.save();
   }
   drafted() { return this.writing?.value?.draft === true; }

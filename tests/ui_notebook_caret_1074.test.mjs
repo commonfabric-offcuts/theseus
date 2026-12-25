@@ -101,3 +101,23 @@ test('a tap holds the page before the old card loses its action row, while keys 
     assert.equal(page.openedAt, keyed ? 949 : 993);
   }
 });
+
+test('a moved editor clears the upper toolbar even when it exceeds the keyboard margin', () => {
+  const view = {innerHeight:900, AbortController, requestAnimationFrame(){}, getComputedStyle:()=>({})};
+  const owner = {scrollHeight:3100, clientHeight:900, scrollTop:900};
+  const doc = {defaultView:view, scrollingElement:owner, getSelection:()=>({rangeCount:1}),
+    createRange:()=>({setStart(){}, getBoundingClientRect:()=>({top:138,bottom:156,height:18})})};
+  const field = doc.activeElement = Object.assign(new EventTarget(), {
+    ownerDocument:doc, isContentEditable:true, contains:()=>true,
+  });
+  const bar = {classList:{contains:name=>name==='above'}, getBoundingClientRect:()=>({top:0,bottom:170})};
+  const stop = watchNotebookCaret(field, new EventTarget(), bar);
+  try {
+    const page = {stopCaret:stop, editing:{text:'Title',near:0}, act(){}, save(){}};
+    NotebookPage.prototype.moveWriting.call(page, {kind:'move', step:-1});
+    assert.equal(owner.scrollTop,868);
+    bar.hidden = true;
+    NotebookPage.prototype.moveWriting.call(page, {kind:'indent'});
+    assert.equal(owner.scrollTop,868);
+  } finally { stop(); }
+});
