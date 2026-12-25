@@ -122,10 +122,10 @@ try {
       const words = 'Send this ' + mode + ' message once.';
       await field.fill(words);
       if (['card', 'reader', 'hosted', 'archived'].includes(mode)) await page.waitForTimeout(250);
-      await field.evaluate((input, words) => {
+      await field.evaluate((input, { words, direct }) => {
         document.addEventListener('keydown', event => {
           if (window.firstFrame || !event.isTrusted || !event.metaKey || event.key !== 'Enter') return;
-          requestAnimationFrame(() => {
+          const measure = () => {
             const card = [...document.querySelectorAll('[data-pending-send]')].find(el => el.textContent.includes(words));
             const box = card?.getBoundingClientRect();
             const dock = document.querySelector('.dm-dock')?.getBoundingClientRect();
@@ -137,14 +137,29 @@ try {
               time: card?.previousElementSibling?.matches('.dm-time') ? card.previousElementSibling.innerText : null,
               statusShown: !!card?.nextElementSibling?.matches('.dm-status:not([hidden])'),
               dock: dock?.top, focused: document.activeElement === input || card === document.activeElement };
+          };
+          requestAnimationFrame(() => {
+            if (!direct) return measure();
+            // The capture listener runs before the DM's own scroll callback.
+            // Sample after layout but before paint, and fail if a frame slips.
+            const observer = new ResizeObserver(() => {
+              observer.disconnect();
+              measure();
+            });
+            observer.observe(document.documentElement);
+            requestAnimationFrame(() => {
+              observer.disconnect();
+              window.firstFrame ??= { missed: true };
+            });
           });
         }, { capture: true });
-      }, words);
+      }, { words, direct });
       sending = true;
       await page.keyboard.down('Meta');
       await page.keyboard.down('Enter');
       await page.waitForFunction(() => window.firstFrame);
       log.frame = await page.evaluate(() => window.firstFrame);
+      assert(!log.frame.missed, 'DM layout was not sampled before the first paint');
       await page.screenshot({ path: join(output, mode + '-held.png') });
       if (mode === 'reader') {
         if (log.frame.reader) assert.equal(log.frame.readerOpacity, '0');
