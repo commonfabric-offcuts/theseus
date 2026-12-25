@@ -207,7 +207,14 @@ record without a number on an instance with none is refused with
   writes one record from a JSON file holding the fields above (`release`,
   `previous`, `measurements` and `evidence` may be left out). It is an
   operator act on the local instance, never an HTTP route; it prints the
-  stored record and whether it was written now. Writing the record of the next
+  stored record and whether it was written now. If opening the store or
+  writing the record returns a retryable `DATABASE_BUSY`, the command waits
+  up to 250 ms between attempts. Each attempt checks the original actor and
+  binding and submits the same saved record. No new attempt starts after
+  60 seconds of elapsed time. An in-progress transaction may finish later.
+  Exhaustion returns the busy error and exit 75. Other errors stop immediately.
+  An identical record already committed counts as success (`recorded: false`).
+  Writing the record of the next
   release also ships the outcome's release, in the same transaction; a record
   of an older release takes only the items it names out of it. The record is a
   fact of every outcome's pipeline, and what each piece holding them has become,

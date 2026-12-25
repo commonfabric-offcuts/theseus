@@ -71,6 +71,8 @@ THROUGH = ("accepted", "queued", "acted", "completed")
 FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
+EXTERNAL_DELIVERY_GRACE_MS = 15 * MINUTE_MS
+EXTERNAL_SEAT_RECENT_MS = 24 * 60 * MINUTE_MS
 RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
@@ -1253,9 +1255,11 @@ class Health:
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
             # person who wrote it (whispers.READ_BY).
             waiting, oldest = db.execute(
-                "SELECT count(*),min(coalesce(ar.at_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
+                "SELECT count(*),min(coalesce(ar.at_ms,edit.edited_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
                 "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
-                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
+                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id "
+                "LEFT JOIN message_revisions edit ON d.revision>1 AND edit.message_id=d.message_id AND edit.revision=d.revision "
+                "WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
@@ -1279,6 +1283,15 @@ class Health:
                     item["waking"] = True
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
+            if (route is None and execution is None and not item.get("failing") and not item.get("not_answering")
+                    and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS):
+                # A hosted seat can lose its pin. Private replies must never change shared Health.
+                last = db.execute(
+                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=:agent AND private_to IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent) "
+                    "ORDER BY seq DESC LIMIT 1", {"agent": row["id"]}).fetchone()
+                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
+                    item["external_delivery_overdue"] = True
             agents.append(item)
         workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
@@ -1387,6 +1400,9 @@ def report_lines(answer, at):
     problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
+        if agent.get("external_delivery_overdue"):
+            problems.append(f"{agent['actor_id']} hasn't picked up its messages"
+                            + when(agent["waiting_since_ms"]) + ", so its watcher may have stopped.")
         if failing:
             since = when(failing.get("since_ms"))
             line = "%s can't be woken: %s. Why: %s." % (agent["actor_id"], (
