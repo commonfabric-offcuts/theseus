@@ -522,6 +522,7 @@ class ComingUpCase(ScheduleCase):
         # Keep both the placement check and command effects on the fixture day.
         with patch("time.time", return_value=(NOW + HOUR) / 1000):
             due, confirmation = self.pending_once()
+            cover_revision = self.store.view("owner", "dossier_cover", self.target)["cover_revision"]
             wake = due + 15 * MINUTE
             ask = questions.QuestionResolution932.ask(self, body="Time to leave?")
             research = self.wiki("learns", "07:30", "Currents")
@@ -537,7 +538,7 @@ class ComingUpCase(ScheduleCase):
                     page = self.upcoming(now=due, scope=scope)
                     self.assertEqual(page["total"], 4)
                     self.assertEqual([(item["kind"], item["target"]) for item in page["items"]], [
-                        ("action", dict(root_id=self.root, action_id="check", cover_revision=1)),
+                        ("action", dict(root_id=self.root, action_id="check", cover_revision=cover_revision)),
                         ("snooze", dict(message_id=ask, until_ms=wake, snooze_kind="ask")),
                         ("research", dict(wiki_id=research)),
                         ("wiki", dict(wiki_id=wiki)),
