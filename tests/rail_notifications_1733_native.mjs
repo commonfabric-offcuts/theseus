@@ -51,7 +51,7 @@ async function check(width, look) {
   report.cases.push(result);
   try {
     const { instance_id: instance, actor, agent, origin } = await control({ method: 'ready' });
-    const foldedKinds = ['ask', 'gray', 'dot'];
+    const foldedKinds = phone ? ['ask', 'gray', 'dot'] : ['ask', 'gray', 'dot', 'tile'];
     const workspace = id => 'badges-outcome-' + id;
     const foldedWorkspaces = await control({ method: 'navigation_workspaces',
       workspaces: foldedKinds.map(id => ({ id: workspace(id), title: 'Folded ' + id })) });
@@ -143,9 +143,8 @@ async function check(width, look) {
     assert.notEqual(result.geometry.gray.fill, result.geometry.yellow.fill);
     await page.locator('#rail').screenshot({ path: join(output, label + '-rail.png') });
 
-    async function land(badge, name, id, body) {
-      await press(badge);
-      await page.waitForFunction(({ name, id, body }) => {
+    async function waitForReply(name, id, body, targetPage = page) {
+      await targetPage.waitForFunction(({ name, id, body }) => {
         const target = new URL(location.href).searchParams;
         const reader = document.querySelector('#reader[open] #source-body');
         const rendered = document.querySelector(`#messages [data-id="${id}"]`);
@@ -153,6 +152,10 @@ async function check(width, look) {
           (reader?.textContent.includes(body) || rendered?.classList.contains('lit') ||
            target.get('message') === id && rendered?.getClientRects().length);
       }, { name, id, body });
+    }
+    async function land(badge, name, id, body) {
+      await press(badge);
+      await waitForReply(name, id, body);
       result.clicks.push({ topic: name, message: id });
       await openRail();
     }
@@ -167,11 +170,61 @@ async function check(width, look) {
     await land(folderBadge, 'second', second.message_id, 'Next reply in the folder');
     await folderBadge.waitFor({ state: 'hidden' });
     await land(collapsedGray.locator('.rail-reply'), 'folded-gray', outcomeReply.message_id, 'Direct reply in a folded outcome');
+    if (!phone) {
+      const body = 'Oldest direct reply for the gray monogram';
+      const oldest = await post('folded-tile', body, reply('folded-tile'));
+      await post('folded-tile', 'Newer direct reply for the gray monogram', reply('folded-tile'));
+      const monogramPage = await context.newPage();
+      monogramPage.setDefaultTimeout(15000);
+      monogramPage.on('pageerror', error => pageErrors.push(error.message));
+      await monogramPage.addInitScript(() => localStorage.setItem('theseus-one-outcome', 'on'));
+      await monogramPage.goto(origin + '/?topic=t1');
+      await monogramPage.locator('html:not([data-rails-reading]) body[data-ready=true]').waitFor();
+      const startTile = monogramPage.locator('.ol-strip .ol-tile[data-workspace-id="w1"][aria-pressed="true"]');
+      const grayTile = monogramPage.locator(`.ol-strip .ol-tile[data-workspace-id="${workspace('tile')}"]`);
+      await startTile.waitFor();
+      assert.equal(await grayTile.getAttribute('aria-pressed'), 'false');
+      await startTile.evaluate(tile => tile.addEventListener('gotpointercapture', () => {
+        tile.dataset.testCaptured = 'true';
+      }, { once: true }));
+      const face = await startTile.boundingBox();
+      assert.ok(face);
+      const x = face.x + face.width / 2, y = face.y + face.height / 2;
+      await monogramPage.mouse.move(x, y);
+      await monogramPage.mouse.down();
+      await monogramPage.mouse.move(x + 7, y);
+      const dragging = monogramPage.locator('.ol-strip .ol-tile[data-workspace-id="w1"][data-test-captured="true"][data-dragging]');
+      await dragging.waitFor();
+      await monogramPage.mouse.up();
+      await dragging.waitFor({ state: 'detached' });
+      assert.equal(await startTile.count(), 1);
+      const badge = grayTile.locator('.rail-reply');
+      await badge.waitFor();
+      assert.equal(await badge.textContent(), '2');
+      await grayTile.evaluate(tile => {
+        window.monogramReplyEvents = [];
+        for (const kind of ['pointerdown', 'click']) {
+          tile.addEventListener(kind, event => window.monogramReplyEvents.push({
+            kind, badge: Boolean(event.target.closest('.rail-reply')), trusted: event.isTrusted,
+          }), { once: true, capture: true });
+        }
+      });
+      await monogramPage.locator('#rail').screenshot({ path: join(output, label + '-monogram.png') });
+      await badge.click();
+      result.monogram = { topic: 'badges-folded-tile', message: oldest.message_id, url: monogramPage.url(), tileDragCaptured: true,
+        events: await monogramPage.evaluate(() => window.monogramReplyEvents) };
+      assert.deepEqual(result.monogram.events, [
+        { kind: 'pointerdown', badge: true, trusted: true },
+        { kind: 'click', badge: true, trusted: true },
+      ], 'a real mouse click keeps the gray badge as its target');
+      await waitForReply('folded-tile', oldest.message_id, body, monogramPage);
+      result.monogram.url = monogramPage.url();
+    }
     assert.deepEqual(pageErrors, []);
     console.log(engine, label, 'PASS', result.clicks.map(entry => entry.topic).join(', '));
   } catch (error) {
     result.error = String(error.stack ?? error);
-    if (context?.pages().length) await context.pages()[0].screenshot({ path: join(output, label + '-error.png') }).catch(() => {});
+    if (context?.pages().length) await context.pages().at(-1).screenshot({ path: join(output, label + '-error.png') }).catch(() => {});
     throw error;
   } finally {
     await context?.close();

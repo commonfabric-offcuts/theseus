@@ -300,9 +300,11 @@ export class SoftMonograms {
     return this.order.filter(id => !this.outline.outcomes.get(id)?.item?.provisional);
   }
   // Capture a plain desktop press so a fast drag can cross gaps or leave
-  // the strip. Touch keeps its native scroll and long-press selection.
+  // the strip. Leave reply presses uncaptured so their click keeps the badge
+  // as its target. Touch keeps its native scroll and long-press selection.
   startDrag(button, id, event) {
     if (event.button !== 0 || !event.isPrimary || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    if (landsOnReply(event.target)) return;
     const group = this.movable();
     if (group.length < 2 || !group.includes(id) || !this.outline.handles) return;
     button.setPointerCapture(event.pointerId);
