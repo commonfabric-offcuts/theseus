@@ -5791,7 +5791,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
+  waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
     personPage.show('messages');
@@ -5805,7 +5805,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
   const openExact = (withdrawn = false) => {
-    if (windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
+    if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
   };
@@ -5834,7 +5834,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   // An authored withdrawal has no card in this reader's feed. Echo
   // activation still opens the exact original instead of selecting a reply.
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
-  const inWindow = landOn(id, { waiting, question, windowOnly: true });
+  const inWindow = !foldCover && landOn(id, { waiting, question, windowOnly: true });
   if (inWindow) {
     if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
     if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
@@ -5867,7 +5867,19 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (question || covered) {
     releaseTopArrivals();
     const root = feedMessages().get(id)?.stack_position?.root_id;
-    let target = covered || dossierSection(root)?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    if (foldCover) stackFeed.foldForCover(id);
+    const section = covered ? null : dossierSection(root);
+    let target = covered || section?.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    let atHeader = false;
+    if (foldCover && !target?.getClientRects().length) {
+      // An unframed Ask can already be visible in the folded view. Never
+      // expand the Record or substitute another reply for a missing Ask.
+      const entry = stackFeed.landingEntry(id);
+      // A folded opening can keep a zero-height box after it is answered.
+      atHeader = entry?.dataset.id !== id || entry.getBoundingClientRect().height <= 0;
+      target = atHeader ? dossierHandle(section) : entry;
+      if (!target?.getClientRects().length) return false;
+    }
     if (!target?.getClientRects().length) {
       const entry = stackFeed.landingEntry(id);
       if (entry?.dataset.id !== id) return Boolean(await openExact());
@@ -5877,7 +5889,11 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     feedAddresses.set(target, { serial, windowRequest });
-    revealLanding(target);
+    if (atHeader) {
+      // A short header at the bottom leaves the previous dossier in view.
+      if (roomy) { roomy(); roomy = null; }
+      landDossierAnchor($('messages'), target, feedViewportTop() + 16, false);
+    } else revealLanding(target);
     rememberListAnchor(true);
     lightWaitingCard(target);
     return true;
@@ -11891,7 +11907,7 @@ async function initialize() {
   // A message's link names the message to open once the page is up (docs/links.md).
   const anchored = route.kind === 'topic' && route.act !== 'discussion-answer' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
-  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question');
+  const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question' || anchoredLand === 'cover');
   const addressGesture = addressedDossier ? readingGesture : null;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
@@ -13540,10 +13556,10 @@ async function initialize() {
           try {
             await firstReading;
             if (!current()) return;
-            const question = anchoredLand === 'question';
+            const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
-                question, exact: question, source: anchoredSource });
+                question, exact: question, foldCover: anchoredLand === 'cover', source: anchoredSource });
             if (!landed) return;
           } finally { finishDossierArrival(); }
         } else if (!await landOnMessage(anchored, { source: anchoredSource })) return;
@@ -14259,9 +14275,10 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     if (target.land) return run(async () => {
       if (closeTopicKnowledge() === false) return false;
       if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false, { landing: true })) return false;
-      if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
+      const question = target.land === 'question' || target.land === 'cover';
+      if (question && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        question, exact: question, foldCover: target.land === 'cover', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {

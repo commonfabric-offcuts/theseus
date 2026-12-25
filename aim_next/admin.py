@@ -7,13 +7,15 @@ import json
 import os
 from pathlib import Path
 import sys
+from time import monotonic, sleep
 
 from .authority import AuthorityError
 from .contract import Refusal, StoreError
 from . import media_removal
 from .instance_copy import create_dev_copy
 from .migrations import migrate
-from .profile import ProfileError, load_profile, read_binding
+from .profile import ProfileError, load_profile, read_binding, validated_store
+from .releases import release_row
 from .store import StoreOpenError
 
 
@@ -103,6 +105,25 @@ def _record(path):
         raise Refusal("INVALID_ARGUMENT", "No readable release record at %s: %s" % (path, error))
 
 
+def _record_release(profile, record):
+    """Retry a fixed release record against the same binding within one time budget."""
+    release_row(record)  # Refuse malformed input before waiting for the database.
+    deadline = monotonic() + 60
+    while True:
+        try:
+            # Recheck access on every attempt, without reopening either input file.
+            return validated_store(profile).record_release(record)
+        except (ProfileError, StoreOpenError) as error:
+            if error.code != "DATABASE_BUSY" or not error.retryable:
+                raise
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise
+            sleep(min(0.25, remaining))
+            if monotonic() >= deadline:
+                raise
+
+
 def _run(options):
     if options.verb == "bootstrap":
         from .bootstrap import bootstrap
@@ -120,6 +141,8 @@ def _run(options):
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
         return migrate(profile.db_path, options.instance, profile.binding, options.to)
+    if options.verb == "record-release":
+        return _record_release(read_binding(options.profile), _record(options.record))
     profile = load_profile(options.profile)
     if options.verb == "passkey-setup-link":
         return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
@@ -129,8 +152,6 @@ def _run(options):
         return profile.store().revoke_person_passkey(options.credential, profile.actor_id)
     if options.verb == "person-disable":
         return profile.store().disable_passkey_person(options.person, profile.actor_id)
-    if options.verb == "record-release":
-        return profile.store().record_release(_record(options.record))
     if options.verb == "record-release-disk":
         return profile.store().record_release_disk(_record(options.record))
     if options.verb == "attach-judgment":
