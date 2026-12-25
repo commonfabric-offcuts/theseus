@@ -16,6 +16,10 @@ let browser;
 try {
   const { origin } = await control({ method: 'ready' });
   await control({ method: 'navigation_topics', topics: [{ id: 'empty', title: 'No pages yet' }] });
+  const image = await control({ method: 'outcome_reference', operation_id: 'garden', item_id: 'garden',
+    title: 'Garden map', body: '## Map\n![map.png](attachment:garden-media-0)\n',
+    attachments: [{ name: 'map.png', png: [240, 480] }] });
+  assert.equal(image.status, 'committed');
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390, 320]) {
     const phone = width < 761;
@@ -24,6 +28,11 @@ try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
+    const sheet = async label => {
+      measurements.push({ label, ...await page.evaluate(() =>
+        ({ documentWidth: document.documentElement.scrollWidth, viewport: innerWidth })) });
+      await page.screenshot({ path: join(output, label + '.png') });
+    };
     const measure = async (label, target) => {
       await target.scrollIntoViewIfNeeded();
       const bounds = await target.evaluate(button => {
@@ -35,6 +44,13 @@ try {
       await page.screenshot({ path: join(output, label + '.png') });
     };
     try {
+      if (!phone) {
+        await page.goto(origin + '/?topic=t1&page=garden');
+        await press(page.locator('#notebook-sheet-dialog[open] .notebook-menu'));
+        await press(page.locator('.notebook-palette [data-notebook-action=cards]'));
+        await page.locator('.notebook-sheet-page .image-thumb:visible').first().waitFor();
+        await sheet(width + '-image');
+      }
       for (const scope of ['workspace=w1', 'topic=t1', 'topic=empty']) {
         await page.goto(origin + '/?' + scope);
         await page.locator('body[data-ready=true]').waitFor();
@@ -53,8 +69,7 @@ try {
           await title.fill('Garden plans ' + width);
           await title.press('Enter');
           await page.locator('#notebook-sheet-dialog[open] .notebook-text:visible').first().waitFor();
-          measurements.push({ label: width + '-created', ...await page.evaluate(() =>
-            ({ documentWidth: document.documentElement.scrollWidth, viewport: innerWidth })) });
+          await sheet(width + '-created');
         }
       }
     } finally { await page.close(); }
