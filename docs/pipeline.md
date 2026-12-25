@@ -892,8 +892,10 @@ Views:
   `title`, `section` (including `shipped`) and a whole-number `score` out of
   100. Up to five close matches appear in descending order. Exact titles
   come first. The search uses up to 24 distinct meaningful words from up
-  to 16,384 UTF-8 bytes of text. It looks in indexed titles and descriptions
-  and favors title overlap. No searchable words yield an empty list.
+  to 16,384 UTF-8 bytes of text. Only the outcome’s indexed item titles and
+  descriptions supply word frequencies. Rare words carry more weight, and a
+  longer query can match all the words of a shorter title. No searchable
+  words yield an empty list.
   Open items and items completed in the last 30 days qualify. Dropped items
   and undated historical completions do not. Source messages and notes are
   neither searched nor returned.

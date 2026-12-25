@@ -2,9 +2,10 @@
 
 from datetime import datetime, timezone
 import json
+import sqlite3
 from unittest import mock
 
-from aim_next import Store
+from aim_next import Store, search_index, store as core
 from aim_next.contract import StoreError
 from test_agent_verbs import AgentVerbCase
 from test_pipeline_steering import PipelineCase
@@ -35,6 +36,53 @@ class SimilarCase(PipelineCase):
         self.assertEqual(self.similar('Extra background')[0]['number'], exact)
         self.assertEqual(self.similar('coconut harvest'), [])
         self.assertEqual(self.similar('the and " OR :* ()'), [])
+
+    def test_longer_query_containing_a_shorter_title(self):
+        title = 'Web: Keep topic header visible in rail'
+        target = self.add(title)
+        self.add('Web: Different topic')
+        hits = self.similar(title + ' when switching between unread outcomes and opening a dossier on Safari')
+        self.assertTrue(hits)
+        self.assertEqual(hits[0]['number'], target)
+        self.assertLess(hits[0]['score'], 100)
+
+    def test_rare_words_break_a_tie_between_partial_matches(self):
+        rare = self.add('Rail topic sunset menu')
+        common = self.add('Rail topic header menu')
+        for i in range(6):
+            self.add('Topic header %d' % i)
+        hits = self.similar('Rail topic sunset header')
+        self.assertEqual([hit['number'] for hit in hits[:2]], [rare, common])
+        self.assertGreater(hits[0]['score'], hits[1]['score'])
+
+    def test_other_documents_do_not_increase_search_work_or_change_scores(self):
+        query = 'Rail topic header'
+        self.add('Rail topic header')
+        self.add('Topic header')
+        original = core._connect
+
+        def measure():
+            ticks = []
+
+            def connect(*args, **kwargs):
+                db, runtime = original(*args, **kwargs)
+                db.set_progress_handler(lambda: ticks.append(1) or 0, 100)
+                return db, runtime
+
+            with mock.patch.object(core, '_connect', connect):
+                return self.similar(query), len(ticks)
+
+        hits, before = measure()
+        with sqlite3.connect(str(self.path)) as db:
+            db.executemany(search_index.INSERT +
+                "VALUES ('message',?,'dossier','topic','other','body','',?)",
+                ((str(i), query) for i in range(4000)))
+            db.executemany(search_index.INSERT +
+                "VALUES ('item',?,'item','workspace','other','item','',?)",
+                ((str(i), query) for i in range(4000)))
+        after_hits, after = measure()
+        self.assertEqual(after_hits, hits)
+        self.assertLessEqual(after, before + 10)
 
     def test_shared_pronouns_do_not_trigger_a_duplicate_warning(self):
         self.add('Build me')
@@ -145,6 +193,9 @@ class SimilarCLICase(AgentVerbCase):
         self.assertEqual(self.sql("SELECT number,description FROM pipeline_items ORDER BY number"),
                          [(1, 'First report'), (2, 'Second report')])
         self.assertEqual(self.run_cli('similar', 'w1', 'Coconut harvest'), (0, 'No close matches.\n', ''))
+        code, out, err = self.run_cli('retry', json.loads(raw)['operation_id'])
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(self.sql('SELECT count(*) FROM pipeline_items'), [(2,)])
 
     def test_forbidden_read_does_not_disclose_an_item_or_authorize_filing(self):
         self.assertEqual(self.run_cli(*self.add)[0], 0)
