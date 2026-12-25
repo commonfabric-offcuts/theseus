@@ -8,6 +8,24 @@ Start with the [Mac install checklist](macos-install.md) and run
 `tools/check_mac_install.sh`. The checker uses macOS Bash so it can report a
 missing Xcode Python alongside the other tool results.
 
+## SQLite in the landing kit
+
+Keep the kit and its rehearsal target in separate private source parents.
+An absent `.theseus-sqlite` directory selects the system binding. A managed
+checkout verifies the native extension in its physical parent before Core
+imports SQLite. Load Core first in every fresh process, including media
+staging, migration and READ. Both the scale and real-data launchers refuse
+mixed parents. The readiness rehearsal copies the checked extension beside
+its disposable clone. A predecessor that predates the selector still uses
+its system binding until fast-forward.
+
+Qualify each version on disposable copies before using it for a landing.
+Record the kit and target commits, the loaded module and SQLite source ID,
+the current-schema read, and an upgrade with rollback, media, integrity and
+stop-to-ready timing. Run the production-scale round trip separately.
+Keep Live and the installed kit unchanged during qualification. The selector
+alone does not activate a native extension or change the journal mode.
+
 ## Mutant helper: `tools/mutant.py`
 
 A check is load-bearing only if it fails when the behaviour it covers is broken. The helper breaks it, runs the check, and puts it back:
