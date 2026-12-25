@@ -22,8 +22,9 @@ async function run(width, look) {
     colorScheme: covered ? 'light' : 'dark', reducedMotion: 'reduce' });
   const test = { width, look, covered, commands: [], pageErrors: [] };
   result.cases.push(test);
-  let allowRead;
+  let allowRead, allowFirstFold, refusedReply;
   const readGate = new Promise(resolve => { allowRead = resolve; });
+  const firstFoldGate = new Promise(resolve => { allowFirstFold = resolve; });
   const page = await context.newPage();
   page.setDefaultTimeout(9000);
   page.on('pageerror', error => test.pageErrors.push(error.message));
@@ -53,7 +54,17 @@ async function run(width, look) {
     await context.route('**/api/command*', async route => {
       const command = route.request().postDataJSON();
       if (command.kind === 'topic.read_through') await readGate;
-      if (command.kind === 'message.fold') test.commands.push([command.target.message_id, command.args.folded]);
+      if (command.kind === 'message.fold') {
+        const id = command.target.message_id;
+        test.commands.push([id, command.args.folded]);
+        if (id === first.message_id && command.args.folded) await firstFoldGate;
+        if (id === refusedReply) {
+          refusedReply = undefined;
+          return route.fulfill({ json: { v: 1, instance_id: command.instance_id, operation_id: command.operation_id,
+            kind: command.kind, status: 'rejected', recorded: true,
+            error: { code: 'FIXTURE_REFUSAL', message: 'This fold was refused in the test.' } } });
+        }
+      }
       try { await route.continue(); } catch (error) { if (!page.isClosed()) throw error; }
     });
     page.on('response', async response => {
@@ -77,6 +88,7 @@ async function run(width, look) {
     const card = id => section.locator(`.message-card[data-id="${id}"]`);
     const row = id => card(id).locator(':scope > .message-folded');
     const body = id => card(id).locator(':scope > .message-preview');
+    const order = () => section.locator('.message-card[data-id]:visible').evaluateAll(cards => cards.map(card => card.dataset.id));
     for (const message of [first, saved, sibling]) await body(message.message_id).waitFor();
     assert.equal(await toggle.getAttribute('data-state'), 'folded');
     if (covered) {
@@ -86,6 +98,7 @@ async function run(width, look) {
     }
     const fold = async (message, gesture) => {
       const id = message.message_id;
+      const beforeOrder = await order();
       await card(id).focus();
       const token = await card(id).evaluate(element => element.dataset.explicitFoldProbe = element.dataset.id);
       if (gesture === 'swipe') {
@@ -94,6 +107,7 @@ async function run(width, look) {
       } else await card(id).locator(':scope > .message-author').click();
       await row(id).waitFor({ timeout: 5000 });
       assert.equal(await body(id).isVisible(), false);
+      assert.deepEqual(await order(), beforeOrder);
       assert.equal(await card(id).getAttribute('data-explicit-fold-probe'), token);
       assert.equal(await card(id).evaluate(element => element.contains(document.activeElement)), true, 'focus stays on the acted reply');
       assert.equal(await toggle.getAttribute('data-state'), 'folded');
@@ -105,6 +119,7 @@ async function run(width, look) {
     const firstWrite = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'message.fold');
     await fold(first, covered ? 'swipe' : 'click');
+    allowFirstFold();
     assert.equal((await (await firstWrite).json()).status, 'committed');
     assert.deepEqual(test.commands, [[first.message_id, true]]);
     await body(saved.message_id).scrollIntoViewIfNeeded();
@@ -127,6 +142,31 @@ async function run(width, look) {
     await page.keyboard.press('Meta+z');
     await body(saved.message_id).waitFor();
     assert.deepEqual(test.commands, [[first.message_id, true]], 'undo of a saved fold restores the whole card locally');
+    if (covered && width === 1280) {
+      await card(saved.message_id).focus();
+      await page.keyboard.press('x');
+      await row(saved.message_id).waitFor();
+      await page.keyboard.press('Meta+z');
+      await body(saved.message_id).waitFor();
+      await body(saved.message_id).hover();
+      await page.locator('.message-bar:visible [data-act=more]').click();
+      const foldOption = page.locator('.message-menu-list [data-menu-key=fold]');
+      await foldOption.waitFor();
+      assert.match(await foldOption.textContent(), /^Fold\b/);
+      await foldOption.click();
+      await row(saved.message_id).waitFor();
+      await page.keyboard.press('Meta+z');
+      await body(saved.message_id).waitFor();
+      await card(saved.message_id).locator('[data-reply-pill]').click();
+      const editor = card(saved.message_id).locator('.card-reply-composer');
+      await editor.waitFor();
+      await fold(saved, 'click');
+      assert.equal(await editor.isVisible(), false);
+      await page.keyboard.press('Meta+z');
+      await body(saved.message_id).waitFor();
+      assert.deepEqual(test.commands, [[first.message_id, true]], 'keyboard, menu and empty reply folds use the saved value');
+      test.savedFoldActions = ['keyboard', 'menu', 'empty reply'];
+    }
     await fold(saved, 'click');
     await row(first.message_id).waitFor();
     const unfoldWrite = page.waitForResponse(response => response.url().endsWith('/api/command') &&
@@ -136,6 +176,41 @@ async function run(width, look) {
     assert.equal((await (await unfoldWrite).json()).status, 'committed');
     assert.deepEqual(test.commands, [[first.message_id, true], [first.message_id, false]]);
     await row(saved.message_id).waitFor();
+    if (covered && width === 1280) {
+      await body(arrival.message_id).click();
+      const reader = page.locator('#reader[open]');
+      await reader.locator('#source-body').getByText('Another new reply arrives after both explicit folds.', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await reader.waitFor({ state: 'hidden' });
+      const refused = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === 'message.fold');
+      refusedReply = arrival.message_id;
+      await card(arrival.message_id).locator(':scope > .message-author').click();
+      assert.equal((await (await refused).json()).status, 'rejected');
+      await body(arrival.message_id).waitFor();
+      await row(saved.message_id).waitFor();
+      const refold = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === 'message.fold');
+      await page.keyboard.press('Meta+z');
+      await row(first.message_id).waitFor();
+      assert.equal((await (await refold).json()).status, 'committed');
+      await page.keyboard.press('Meta+z');
+      await body(saved.message_id).waitFor();
+      const through = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === 'message.fold_through');
+      await body(arrival.message_id).hover();
+      await page.keyboard.down('Alt');
+      try { await page.mouse.wheel(-105, 0); } finally { await page.keyboard.up('Alt'); }
+      const receipt = await (await through).json();
+      assert.equal(receipt.status, 'committed');
+      assert.ok(receipt.result.folds.some(fold => fold.message_id === arrival.message_id));
+      assert.ok(!receipt.result.folds.some(fold => fold.message_id === saved.message_id));
+      for (const message of [first, saved, sibling, arrival]) await row(message.message_id).waitFor();
+      await page.keyboard.press('Meta+z');
+      await body(saved.message_id).waitFor();
+      await body(arrival.message_id).waitFor();
+      test.extraActions = ['body reader', 'refused fold', 'Option-swipe', 'Option-swipe Undo'];
+    }
     assert.equal(await toggle.getAttribute('data-state'), 'folded');
     assert.deepEqual(test.pageErrors, []);
     test.ids = { first: first.message_id, saved: saved.message_id, sibling: sibling.message_id, arrival: arrival.message_id };
@@ -146,6 +221,7 @@ async function run(width, look) {
     throw error;
   } finally {
     allowRead();
+    allowFirstFold();
     await context.close();
     fixture.stdin.end();
     assert.deepEqual(await exit, { code: 0, signal: null }, errors());

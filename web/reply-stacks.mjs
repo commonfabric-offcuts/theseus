@@ -83,12 +83,12 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'explicitReplyFolds', 'reading', 'peeked', 'landingPeeks', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'waitingMembers', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'peeked', 'landingPeeks', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'waitingMembers', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
   // removes obsolete sections. Dropping this map entry first strands the DOM.
-  for (const name of ['levels', 'savedLevels', 'here', 'checking', 'held', 'openRuns', 'exchangeViews']) {
+  for (const name of ['levels', 'savedLevels', 'here', 'checking', 'held', 'openRuns', 'exchangeViews', 'explicitReplyFolds']) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
   for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
@@ -301,7 +301,7 @@ export function stackState(list) {
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(), arrivalFolds: new Map(),
       deferredArrivalFolds: new Map(), centerFolds: new Set(), centerOpens: new Set(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set(),
-      explicitReplyFolds: new Set() };
+      explicitReplyFolds: new Map() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
   }
@@ -506,18 +506,20 @@ function recordOf(state, stack, level) {
 const waitingForReader = (item, viewer) => item.question?.state === 'waiting' &&
   item.question.waiting_on?.includes(viewer) && !item.withdrawal && !item.removal && !item.withheld;
 
-const canFoldRetainedReply = (state, item) => !item.acts?.starred && !item.yours?.note &&
-  !item.yours?.reply && !state.writing.has(item.id) && item.id !== state.heldReply &&
+// A passive focus/scroll hold can also set heldReply. Only an editor on
+// the reply protects its body from an explicit fold.
+const canFoldRetainedReply = (state, item, closingEmptyReply = false) => !item.acts?.starred && !item.yours?.note &&
+  (closingEmptyReply || !item.yours?.reply && !state.writing.has(item.id)) && !state.on?.writingSource?.(item.id) &&
   !waitingForReader(item, state.viewer);
 
 // Only a currently displayed whole reply in a closed dossier needs a
 // visit-local override. Look it up in the current paint's index.
-export function foldableClosedReply(list, id) {
+export function foldableClosedReply(list, id, { closingEmptyReply = false } = {}) {
   const state = states.get(list), found = state && drawnIndexes.get(state).get(id);
   if (!found || found.item === found.stack.head) return false;
   const folded = parts.get(state.sections.get(found.stack.id))?.foldedView;
   return Boolean(folded?.shown.has(id) && !state.folded.has(id) && !state.earlierRows.has(id) &&
-    canFoldRetainedReply(state, found.item));
+    canFoldRetainedReply(state, found.item, closingEmptyReply));
 }
 
 // A cover can include waits beyond the loaded replies. Use the sequence

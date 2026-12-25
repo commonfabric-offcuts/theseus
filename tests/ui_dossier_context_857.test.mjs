@@ -415,12 +415,14 @@ for (const covered of [false, true]) {
       message(5, 'm1', { acts: { starred: true, folded: true } }), message(6, 'm1')];
     if (covered) items[0].acts.cover = { stands: 'Survey in progress.' };
     const fresh = new Set(['m2', 'm3', 'm4', 'm5', 'm6']);
-    const f = fixture(items, [], {}, { headerUnread: item => fresh.has(item.id) });
+    let held;
+    const f = fixture(items, [], { heldReply: () => held }, { headerUnread: item => fresh.has(item.id) });
     f.state.levels.set('m1', 'folded');
+    held = 'm2';
     f.draw();
-    assert.equal(foldableClosedReply(f.list, 'm2'), true);
+    assert.equal(foldableClosedReply(f.list, 'm2'), true, 'a passive reading hold does not veto the gesture');
     for (const id of ['m1', 'm3', 'm4', 'm5']) assert.equal(foldableClosedReply(f.list, id), false, id);
-    f.state.explicitReplyFolds.add('m2');
+    f.state.explicitReplyFolds.set('m2', {});
     const section = f.state.sections.get('m1');
     const rows = section.querySelector('.stack-replies');
     const card = f.cards.get('m2');
@@ -452,7 +454,7 @@ test('1757 an older peeked reply can fold in place under a closed Record', () =>
   f.state.peeked.add('m2');
   f.draw();
   assert.equal(foldableClosedReply(f.list, 'm2'), true);
-  f.state.explicitReplyFolds.add('m2');
+  f.state.explicitReplyFolds.set('m2', {});
   f.state.peeked.delete('m2');
   f.draw();
   assert.equal(drawn(f.list, 'm2'), true);
