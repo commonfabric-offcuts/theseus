@@ -1118,7 +1118,8 @@ test('cleanup held canonical read cannot retire newer writing or a newer exact s
 });
 
 test('cleanup deletion failure keeps the copy quiet and reconnect retires it', async t => {
-  const f = await retainedAcknowledgement(t);
+  const f = await retainedAcknowledgement(t, 'reply', true);
+  assert.equal(f.editor.submissions[0].status, 'confirmed');
   const remove = f.backend.removeExact;
   f.backend.removeExact = async () => { throw Error('strict cleanup transaction aborted'); };
   await f.registry.cleanup.own(f.session);

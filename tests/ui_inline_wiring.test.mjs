@@ -313,7 +313,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
-      list: action => action({ readClass: 'foreground' }) },
+      list: action => action({ readClass: 'foreground' }), reconnected() { events.push(['cleanup-reconnect']); } },
     runtime: { current: bootstrap.authority },
   };
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
@@ -1023,6 +1023,7 @@ test('reaching Theseus again resumes held replies, and nothing does while the se
   assert.equal(resumed(), 2);
   live.emit({ kind: 'state', state: 'live' }); await drain();
   assert.equal(resumed(), 3, 'the live feed back up');
+  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 1, 'deferred cleanup also resumes when the live feed returns');
 });
 
 // Reconnect pressed while Theseus is not answering says so; the page then
