@@ -357,6 +357,7 @@ export class OutlineRail {
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed, route) {
     if (this.topicVisit?.id !== route?.id || route?.kind !== 'topic') this.finishTopicVisit();
+    else if (this.topicVisit) this.topicVisit.prior = null;
     this.forYou?.dispose();
     this.forYou = null;
     this.topicRename?.begin(feed);
@@ -2211,6 +2212,7 @@ export class OutlineRail {
     // lie beyond the loaded page. Releasing it even for one paint removes
     // its link before the next title can take the editor's place.
     if (this.topicVisit?.fold === fold && this.topicVisit.id === previous?.id) {
+      this.topicVisit.prior = { id: previous.id, rows: fold.visitRows };
       this.topicVisit.id = id;
       fold.visitRows = new Set([...(fold.visibleIds ?? []), previous.id, id]);
       return;
@@ -2224,9 +2226,18 @@ export class OutlineRail {
     if (oldOutcome === outcome && previous) fold.visitRows.add(previous.id);
     this.topicVisit = { id, fold, oldRail };
   }
-  finishTopicVisit(id = this.topicVisit?.id) {
+  // A refusal names its attempted destination. Stay on the current visit
+  // even if the shell refused after open() returned. A departure ends it.
+  finishTopicVisit(refusedId) {
     const visit = this.topicVisit;
-    if (!visit || visit.id !== id) return;
+    if (!visit || (refusedId && visit.id !== refusedId)) return;
+    if (refusedId && visit.prior) {
+      visit.id = visit.prior.id;
+      visit.fold.visitRows = visit.prior.rows;
+      visit.prior = null;
+      visit.fold.invalidate();
+      return;
+    }
     this.topicVisit = null;
     visit.fold.visitRows = null;
     visit.fold.invalidate();
