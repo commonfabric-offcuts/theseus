@@ -9,7 +9,8 @@ const driver = await import(process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const html = (await readFile('web/index.html', 'utf8'))
   .replace(/<script[^>]*><\/script>/gu, '').replace('data-starting-page', 'data-ready="true"')
-  .replace('</head>', '<link rel="stylesheet" href="/wiki-new-page.css"><link rel="stylesheet" href="/wiki-new-wiki.css"></head>');
+  .replace('<html lang="en"', '<html lang="en" data-look="paper"')
+  .replace('</head>', '<link rel="stylesheet" href="/wiki-page-frame.css"><link rel="stylesheet" href="/wiki-new-page.css"><link rel="stylesheet" href="/wiki-new-wiki.css"></head>');
 const browser = await driver[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
 async function fixture(page, name) {
@@ -21,10 +22,14 @@ async function fixture(page, name) {
   });
   await page.goto('http://127.0.0.1:1754/');
   await page.evaluate(async name => {
-    const host = document.createElement('section');
+    const knowledge = document.createElement('section');
+    knowledge.className = 'topic-knowledge';
+    const host = ['page', 'upload'].includes(name)
+      ? knowledge.appendChild(document.createElement('div')) : knowledge;
+    if (host !== knowledge) host.className = 'wiki-page-frame';
     const opener = document.createElement('button');
     opener.textContent = 'Open';
-    document.body.append(host, opener);
+    document.body.append(knowledge, opener);
     const topic = { id: 'topic', workspace_id: 'outcome' };
     const bootstrap = { instance_id: 'instance', actor: 'owner',
       authority: { authority_id: 'here', authority_epoch: 'one' },
