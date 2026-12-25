@@ -1538,15 +1538,17 @@ export class ForYouWindow {
   topBounds() {
     const frame = this.frame;
     const { height, y } = frame.state;
-    // The first row may follow scope controls or a group heading. A very
-    // long Ask or an open editor must still scroll at the opening height.
+    // Count scope controls and any heading before the first row. If a
+    // long Ask or editor cannot fit even at full height, let it scroll.
     const row = this.list.querySelector('.for-you-list-row:not([hidden]):not(.for-you-settled)');
     const content = row ? Math.ceil(row.getBoundingClientRect().bottom -
       frame.body.getBoundingClientRect().top + frame.body.scrollTop) : 44;
-    const minimum = Math.max(frame.minimumHeight(), Math.min(openingHeight, frame.chromeHeight() + content));
     // y is measured from the top inset. A window moved higher has less room.
+    const max = y + height;
+    const fullRow = frame.chromeHeight() + content;
+    const minimum = Math.max(frame.minimumHeight(), fullRow < max ? fullRow : openingHeight);
     // A compact corner-grip size below one row must not grow on ArrowDown.
-    return { min: Math.min(minimum, height), max: y + height, height };
+    return { min: Math.min(minimum, height), max, height };
   }
 
   addTopGrip(frame) {
@@ -1613,7 +1615,10 @@ export class ForYouWindow {
     grip.addEventListener('dblclick', () => {
       if (frame.resizing || frame.state.folded) return;
       const bounds = this.topBounds();
-      resize(bounds, bounds.height < bounds.max ? bounds.max : previous ?? openingHeight);
+      if (bounds.height < bounds.max) return resize(bounds, bounds.max);
+      // Restore even a compact starting height that the corner grip allowed.
+      const restore = previous < bounds.max ? previous : openingHeight;
+      resize({ ...bounds, min: frame.minimumHeight() }, restore);
     });
   }
 

@@ -99,3 +99,15 @@ test('a short height from the corner grip never grows on a downward key step', (
   key('ArrowUp');
   assert.equal(frame.state.height, 88);
 });
+
+test('a row taller than the opening body fits at the lower stop without losing a compact restore size', () => {
+  const { frame, key, grip } = windowAt({ rowHeight: 255 });
+  grip.listeners.dblclick();
+  assert.equal(frame.state.height, 884);
+  grip.listeners.dblclick();
+  assert.equal(frame.state.height, 300);
+  key('ArrowUp');
+  key('ArrowDown');
+  assert.equal(frame.state.height, 311);
+  assert.equal(frame.state.y + frame.state.height, 884);
+});
