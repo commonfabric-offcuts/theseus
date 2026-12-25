@@ -9,6 +9,10 @@ import test_for_you_721 as for_you_fixtures
 import test_workspace_topic_folders_916 as fixtures
 
 
+def badges(asks=0, replies=0, oldest=None, topic=None):
+    return {"asks": asks, "replies": replies, "oldest_reply_id": oldest, "oldest_reply_topic_id": topic}
+
+
 class FolderCountsCase(ReaderCase):
     folder = fixtures.WorkspaceTopicFoldersCase.folder
     update = fixtures.WorkspaceTopicFoldersCase.update
@@ -57,18 +61,21 @@ class FolderCountsCase(ReaderCase):
         self.assertEqual(unread.call_count, 1)
         self.assertEqual(waits.call_count, 1)
         self.assertEqual(rolled["items"], ordinary["items"])
-        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0},
+               "rail_badges": badges(asks=1)}
         self.assertEqual(rolled["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), one))
 
         self.update("t2", state="active")
-        two = {"unread": 2, "addressed": 2, "needs_you": 2, "wait_counts": {"questions": 2, "to_accept": 0}}
+        two = {"unread": 2, "addressed": 2, "needs_you": 2, "wait_counts": {"questions": 2, "to_accept": 0},
+               "rail_badges": badges(asks=2)}
         self.assertEqual(self.counts()["folder_counts"]["w1"], {parent: two, home: one, sibling: two, other: one})
         self.update("t2", archived=True)
         self.assertEqual(self.counts()["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), one))
 
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
         self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))
-        wait = {"unread": 0, "addressed": 0, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        wait = {"unread": 0, "addressed": 0, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0},
+                "rail_badges": badges(asks=1)}
         self.assertEqual(self.counts()["folder_counts"]["w1"], dict.fromkeys((parent, home, sibling, other), wait))
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask}, {"thumb_revision": 0}))
         self.assertEqual(self.counts()["folder_counts"]["w1"], {})
@@ -83,7 +90,8 @@ class FolderCountsCase(ReaderCase):
         self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t1"}))
         agent_before = self.counts(actor="agent-a")["folder_counts"]["w1"]
         self.committed(self.command("message.mark", {"marked": True}, {"message_id": marked}, {"mark_revision": 0}))
-        one = {"unread": 1, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 0, "needs_you": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+               "rail_badges": badges()}
         self.assertEqual(self.counts()["folder_counts"]["w1"], {parent: one, home: one})
         self.assertEqual(self.counts(actor="agent-a")["folder_counts"]["w1"], agent_before)
         self.committed(self.command("folder.rename", {"name": "Renamed"}, {"workspace_id": "w1", "folder_id": home},
@@ -98,6 +106,26 @@ class FolderCountsCase(ReaderCase):
             "workspace_id": "w1", "operation_id": moved["undo"]["operation_id"],
         }))
         self.assertEqual(self.counts()["folder_counts"]["w1"], {parent: one})
+
+    def test_folded_folders_roll_up_asks_and_replies_in_message_order(self):
+        parent = self.folder("Parent")["id"]
+        child = self.folder("Child", parent_id=parent, topic_ids=["t1"])["id"]
+        self.open_topic("t2")
+        self.place("t2", "move", parent)
+        self.place("t2", "alias", child)
+        own_first = self.post("My first note", actor="owner")
+        own_second = self.post("My other note", "t2", actor="owner")
+        oldest = self.post("First reply", "t2", reply_to=own_second)
+        newer = self.post("Second reply", reply_to=own_first)
+        self.ask()
+        counts = self.counts()
+        before = badges(asks=1, replies=2, oldest=oldest, topic="t2")
+        for row in (counts["items"][0], counts["folder_counts"]["w1"][parent], counts["folder_counts"]["w1"][child]):
+            self.assertEqual(row["rail_badges"], before)
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (oldest,))[0][0]
+        self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq}, {"topic_id": "t2"}))
+        after = badges(asks=1, replies=1, oldest=newer, topic="t1")
+        self.assertEqual(self.counts()["folder_counts"]["w1"][parent]["rail_badges"], after)
 
     def test_preview_acceptance_counts_without_a_question(self):
         home = self.folder("Home", topic_ids=["t1"])["id"]
@@ -116,7 +144,8 @@ class FolderCountsCase(ReaderCase):
                                             {"workspace_id": "w1", "folder_id": home}, {"folder_revision": 1}))
         after = self.counts()
         self.assertEqual(after["items"], before["items"])
-        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0}}
+        one = {"unread": 1, "addressed": 1, "needs_you": 1, "wait_counts": {"questions": 1, "to_accept": 0},
+               "rail_badges": badges(asks=1)}
         self.assertEqual(after["folder_counts"]["w1"], dict.fromkeys((new, home), one))
         self.committed(self.command("folder.move_undo", {}, {
             "workspace_id": "w1", "operation_id": moved["undo"]["operation_id"],

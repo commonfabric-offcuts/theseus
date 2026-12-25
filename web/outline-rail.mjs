@@ -3,7 +3,7 @@ import { PeopleRail } from './person-pages.mjs';
 import { RailForYou } from './rail-for-you.mjs';
 import { SoftMonograms, startMonograms } from './soft-monograms.mjs';
 import { swipeLanding } from './after-paint.mjs';
-import { validWaitCounts, waitTotal, waitWords, needsYou, needWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords, needWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -46,7 +46,10 @@ import { displayRead } from './read-notices.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintRailPip, landsOnUnread, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilTarget, TopicRail, TopicPages,
+  WorkspacePages, reread, routeHref, topicTarget, paintRailPip, paintRailMarks, landsOnUnread, landsOnReply,
+  railBadges, validRailBadges, readOutcomeUnread as readFlatUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR,
+  hasReaderWait, arrange, hasPlacement, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -240,7 +243,7 @@ function placedTopics(box) {
 // A topic row's title, without its count and the words read out for it.
 function rowTitle(link) {
   const copy = link.cloneNode(true);
-  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .rail-need, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
+  for (const part of copy.querySelectorAll('.sr-only, .unread-count, .rail-need, .rail-reply, .topic-state, .topic-work, .rail-hotkeycap, .ol-alias-arrow, .ol-unfollowed')) part.remove();
   return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -965,7 +968,7 @@ export class OutlineRail {
     const max = handles.bootstrap.limits?.page_max ?? PAGE;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const fields = ['id', 'unread', 'addressed', 'build', 'cover_waiting', 'light'];
-    const allowed = new Set([...fields, 'needs_you', 'wait_counts', 'uncovered_waiting', 'color', 'color_revision']);
+    const allowed = new Set([...fields, 'needs_you', 'wait_counts', 'rail_badges', 'uncovered_waiting', 'color', 'color_revision']);
     const fail = () => { throw Error('The outcome counts could not be confirmed. Retry outcomes.'); };
     for (let start = 0; start < ids.length; start += max) {
       const wanted = new Set(ids.slice(start, start + max));
@@ -978,6 +981,7 @@ export class OutlineRail {
           (Object.hasOwn(item, 'needs_you') && !validCount(item.needs_you)) ||
           (Object.hasOwn(item.build, 'needs_you') && !validCount(item.build.needs_you)) ||
           (Object.hasOwn(item, 'wait_counts') && !validWaitCounts(item.wait_counts)) ||
+          !validRailBadges(item.rail_badges) ||
           (Object.hasOwn(item, 'uncovered_waiting') && !validCount(item.uncovered_waiting)) ||
           !(item.light === null || typeof item.light === 'object' && typeof item.light.light === 'string')) fail();
         // Never pair an incomplete color with an older row's revision.
@@ -992,6 +996,7 @@ export class OutlineRail {
       if (current) {
         const row = { ...current, ...item };
         if (!Object.hasOwn(item, 'needs_you')) delete row.needs_you;
+        if (!Object.hasOwn(item, 'rail_badges')) delete row.rail_badges;
         if (!Object.hasOwn(item, 'uncovered_waiting')) delete row.uncovered_waiting;
         this.pages.loaded.set(item.id, row);
       }
@@ -1085,6 +1090,7 @@ export class OutlineRail {
     outcome.folders = new OutlineFolders({ host, opened: this.folderOpened,
       selectFolder: (row, event) => this.folderSelection?.click(outcome, row.folder, row.button, event, { folder: true }),
       makeRail: row => this.folderRail(outcome, row),
+      openReply: (row, title) => this.openRailReply(row, title),
       activate: (row, event, toggle) => {
         const open = !row.body.hidden;
         const name = !event.target.closest('.ol-folder-marks,.glyph');
@@ -1133,6 +1139,7 @@ export class OutlineRail {
     name.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
+      if (landsOnReply(event.target) && this.openRailReply(outcome.item, outcome.item.title)) return;
       const choice = ++this.badgeChoice, unread = landsOnUnread(event.target);
       if (!unread) {
         if (!this.handles) return event.stopPropagation();
@@ -1168,6 +1175,13 @@ export class OutlineRail {
   openOutcomeUnread(outcome, topic) {
     if (topic) return this.open(topicTarget(topic.id, null, 'unread'), topic.title);
     return this.open(this.nameTarget(outcome), outcome.item.title);
+  }
+  openRailReply(row, title) {
+    const { oldest_reply_id: message, oldest_reply_topic_id: topic } = railBadges(row);
+    if (!this.handles || !message || !topic) return false;
+    ++this.badgeChoice;
+    this.open(topicTarget(topic, message), title);
+    return true;
   }
   async readOutcomeUnread(outcome, rail, choice) {
     const run = this.run, navigationCurrent = this.handles.navigationCurrent?.();
@@ -1894,7 +1908,7 @@ export class OutlineRail {
       compose: (item, opener) => this.handles?.compose?.(pencilTarget(outcome.item, item), opener),
       selectTopic: cards ? null : (item, link, event) => this.folderSelection?.click(outcome, item, link, event),
       activateTopic: cards ? null : (item, link, event, open) => this.renameClick.choose(link, event, {
-        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.topic-state'),
+        eligible: !this.phone && this.topicRename.allows(outcome, item) && !event.target.closest('.unread-count,.rail-pip,.rail-need,.rail-reply,.topic-state'),
         activate: open,
         rename: () => this.topicRename.request(outcome, item, link),
       }),
@@ -2551,24 +2565,31 @@ export class OutlineRail {
       this.paintConversation(outcome);
       const { item, balloon, waitingBadge } = outcome;
       const quiet = this.following && this.following.has(item.id) !== false;
-      const number = quiet ? 0 : Math.max(0, needsYou(item, waitingIn(item)) +
+      const facts = railBadges(item, waitingIn(item));
+      const number = quiet ? 0 : Math.max(0, facts.asks +
         (item.id === topic?.workspace_id ? outcomeWaiting - sum.waiting : 0));
       const fresh = quiet ? 0 : count(item.unread);
-      this.single?.counts(item, fresh, number);
+      this.single?.counts(item, fresh, number, quiet ? 0 : facts.replies);
       // An expanded outcome still signals activity, but only a folded
       // outcome's pip takes a press to its oldest unread message.
-      const marked = Boolean(fresh || number);
-      const counted = rowCount(item, { open: this.isOpen(item.id) || quiet });
-      const mark = JSON.stringify([marked, counted]);
+      const open = this.isOpen(item.id);
+      const badges = open || quiet ? null : { ...facts, asks: number };
+      const marked = Boolean(fresh || number || badges?.asks || badges?.replies);
+      const counted = rowCount(item, { open: open || quiet });
+      const mark = JSON.stringify([marked, counted, badges]);
       if (outcome.mark !== mark) {
         outcome.mark = mark;
         outcome.unreadMark.replaceChildren();
         outcome.unreadMark.hidden = !marked;
-        if (marked) paintRailPip(outcome.unreadMark, counted);
+        if (marked) {
+          if (badges?.asks || badges?.replies) paintRailMarks(outcome.unreadMark, { ...counted, wait_counts: item.wait_counts }, badges);
+          else paintRailPip(outcome.unreadMark, counted);
+        }
       }
       const label = `${item.title}, its page${number ? ', ' + needWords(number) : ''}`;
       if (balloon.getAttribute('aria-label') !== label) balloon.setAttribute('aria-label', label);
-      if (waitingBadge.hidden !== !number) waitingBadge.hidden = !number;
+      const hideBadge = !number || !open;
+      if (waitingBadge.hidden !== hideBadge) waitingBadge.hidden = hideBadge;
       const badge = number ? String(number) : '';
       if (waitingBadge.textContent !== badge) waitingBadge.textContent = badge;
     }

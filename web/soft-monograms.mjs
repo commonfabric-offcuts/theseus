@@ -1,6 +1,6 @@
 // The strip is a view of the existing outline. It never owns a second set of
 // reads or writes to the remembered multi-outcome disclosure choices.
-import { arrange } from './topic-navigation.mjs';
+import { arrange, landsOnReply } from './topic-navigation.mjs';
 import { needWords } from './dossier-waits.mjs';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -422,6 +422,10 @@ export class SoftMonograms {
       // Compatibility clicks after a hold or drag can have zero detail.
       if (this.suppress === button) { clearPress(); return; }
       if (event?.altKey) return;
+      if (!event?.metaKey && !event?.shiftKey && !event?.ctrlKey && landsOnReply(event?.target)) {
+        const item = this.outline.outcomes.get(id)?.item;
+        if (item && this.outline.openRailReply(item, item.title)) return;
+      }
       press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
       if (event?.detail) this.hideTip();
     };
@@ -499,22 +503,37 @@ export class SoftMonograms {
     buttons.push(this.plus);
     arrange(this.strip, buttons, doc.activeElement);
   }
-  counts(item, fresh, number) {
+  counts(item, fresh, number, replies = 0) {
     const button = this.tiles.get(item.id);
     if (!button) return;
     const title = item.title + (item.title_truncated ? '…' : '');
     button.dataset.tip = title;
-    const label = [title, fresh && fresh + ' new',
-      number && needWords(number)].filter(Boolean).join(' · ');
+    const label = [title, fresh && fresh + ' new', number && needWords(number),
+      replies && `${replies} ${replies === 1 ? 'reply' : 'replies'} to you`].filter(Boolean).join(' · ');
     if (button.getAttribute('aria-label') !== label) {
       button.setAttribute('aria-label', label);
       if (this.tipped === button) this.showTip(button);
     }
     const closed = !this.open.has(item.id);
-    if (closed && (fresh || number)) button.dataset.dot = number ? 'waiting' : 'new';
+    if (closed && (fresh || number || replies)) button.dataset.dot = number ? 'waiting' : 'new';
     else delete button.dataset.dot;
     if (closed && number) button.firstChild.dataset.needs = String(number);
     else delete button.firstChild.dataset.needs;
+    const showReply = closed && !number && replies;
+    button.firstChild.toggleAttribute('data-reply-count', Boolean(showReply));
+    if (showReply) {
+      if (!button.replyMark) {
+        button.replyMark = this.outline.doc.createElement('small');
+        button.replyMark.className = 'rail-reply';
+        button.replyMark.dataset.lands = 'reply';
+        button.replyMark.setAttribute('aria-hidden', 'true');
+        button.append(button.replyMark);
+      }
+      button.replyMark.textContent = String(replies);
+    } else if (button.replyMark) {
+      button.replyMark.remove();
+      button.replyMark = null;
+    }
   }
   hideTip() {
     clearTimeout(this.timer);

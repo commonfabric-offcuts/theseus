@@ -66,6 +66,20 @@ class AnswerDelivery625(ReaderCase):
         self.ack(item)
         self.committed(self.post(parent=ask))
 
+    def test_archived_answer_delivery_keeps_its_receipt_with_no_gray_badge(self):
+        ask = self.ask()
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        self.committed(self.command("stack.aside", {"through": seq}, {"message_id": ask},
+                                    {"aside_revision": 0}, actor="agent-a"))
+        self.committed(self.thumb(ask))
+        answer = next(item for item in self.inbox() if item.get("answer"))
+        response = self.store.view("agent-a", "workspace_topics", {"workspace_id": "w1"})
+        self.assertNotIn("error", response, response)
+        row = next(item for item in response["items"] if item["id"] == "t1")
+        self.assertEqual(row["rail_badges"]["replies"], 0)
+        self.assertIsNone(row["rail_badges"]["oldest_reply_id"])
+        self.assertEqual(next(item["answer"] for item in self.inbox() if item["id"] == answer["id"])["message_id"], ask)
+
     def test_renewing_yes_for_an_edit_keeps_the_same_unread_answer_until_taken_back(self):
         ask = self.ask()
         with mock.patch("aim_next.reactions._now_ms", return_value=1000):
