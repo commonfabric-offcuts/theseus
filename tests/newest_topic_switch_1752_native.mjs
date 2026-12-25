@@ -243,42 +243,36 @@ try {
     assert.equal(used.filter(read => read.name === 'topic_opening').length, 1);
     assert.ok(used.some(read => read.name === 'topic_dossiers'));
     report.fallback = used.map(read => read.name);
-    // Keep both the build response and the replacement document waiting.
-    // The refused session must conceal the source before either answers.
-    const buildHeld = hold(), reloadHeld = hold();
-    unblock = () => { buildHeld.release.resolve(); reloadHeld.release.resolve(); };
-    await page.route('**/api/build', async route => {
+    // Hold the build answer and observe the old document's access fence
+    // before the browser replaces it. Record only the visibility result.
+    const buildHeld = hold();
+    unblock = buildHeld.release.resolve;
+    await page.route(url => url.pathname === '/api/build', async route => {
       if (buildHeld.taken) return route.fallback();
       buildHeld.taken = true;
       buildHeld.caught.resolve();
       await buildHeld.release.promise;
       await route.continue().catch(() => {});
     });
-    await page.route(href(b), async route => {
-      if (!route.request().isNavigationRequest() || reloadHeld.taken) return route.fallback();
-      reloadHeld.taken = true;
-      reloadHeld.caught.resolve();
-      await reloadHeld.release.promise;
-      await route.continue().catch(() => {});
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (!document.body.dataset.peopleChecking) return;
+        const card = document.querySelector('#messages .message-card');
+        sessionStorage.setItem('fixture-session-fence', JSON.stringify(Boolean(card && !card.getClientRects().length)));
+        observer.disconnect();
+      });
+      sessionStorage.removeItem('fixture-session-fence');
+      observer.observe(document.body, { attributes: true, attributeFilter: ['data-people-checking'] });
     });
     await control({ method: 'read_fault', name: 'topic_opening', status: 401,
       body: { error: { code: 'SESSION_REQUIRED', message: 'This browser session expired.' } } });
-    const releaseAfterFence = async () => {
-      await buildHeld.caught.promise;
-      await reloadHeld.caught.promise;
-      await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
-      await page.locator('#messages .message-card').first().waitFor({ state: 'hidden' });
-      report.sessionRefusal = { sourceHiddenBeforeReload: true };
-      unblock();
-    };
-    // The click can itself wait on the intercepted reload.
-    await Promise.all([
-      page.waitForEvent('domcontentloaded'),
-      page.locator(row(c)).click(),
-      releaseAfterFence(),
-    ]);
+    await Promise.all([page.waitForEvent('domcontentloaded'), page.locator(row(c)).click()]);
+    assert.equal(buildHeld.taken, true, 'the build request was still held');
     await ready(b);
-    report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), sourceHiddenBeforeReload: true, reloaded: true };
+    const sourceHiddenBeforeReload = await page.evaluate(() => sessionStorage.getItem('fixture-session-fence') === 'true');
+    assert.equal(sourceHiddenBeforeReload, true);
+    report.sessionRefusal = { address: new URL(page.url()).searchParams.get('topic'), sourceHiddenBeforeReload, reloaded: true };
+    unblock();
     assert.deepEqual(report.errors, []);
   }
 } finally {
