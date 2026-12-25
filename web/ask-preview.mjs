@@ -1,17 +1,17 @@
-import { askNodes, inlineWords, markSourceDecoration, parseBlocks, sourcePosition } from './message-format.mjs';
+import { askNodes, inlineWords, markSourceDecoration, parseBlocks, sourcePosition, withoutInlineEmphasis } from './message-format.mjs';
 
 const normalized = words => words.replace(/\s+/gu, ' ').trim();
 const plain = source => normalized(inlineWords(source));
 const word = /[\p{L}\p{N}_]/u;
 
-function includesQuestion(opening, question) {
-  if (!question) return false;
+function questionIndex(opening, question) {
+  if (!question) return -1;
   for (let at = opening.indexOf(question); at >= 0; at = opening.indexOf(question, at + 1)) {
     const end = at + question.length;
     if (!(word.test(question[0]) && word.test(opening[at - 1] ?? '')) &&
-        !(word.test(question.at(-1)) && word.test(opening[end] ?? ''))) return true;
+        !(word.test(question.at(-1)) && word.test(opening[end] ?? ''))) return at;
   }
-  return false;
+  return -1;
 }
 
 // The same label needn't be the same link. When only one version marks
@@ -40,7 +40,8 @@ export function askPreview(doc, context, prompt) {
   const first = blocks.find(block => block.kind !== 'quote');
   // A folded excerpt (notably after an edit) isn't a separate question.
   // Use the current paragraph instead of repeating a cut-down copy of it.
-  if (!prompt && first?.kind !== 'paragraph') return null;
+  if (!prompt && first?.kind !== 'paragraph')
+    return { caption: body.trim(), opening: '', repeated: false, rest: null };
   let assets;
   for (const block of blocks) {
     if (block.kind !== 'paragraph') continue;
@@ -66,16 +67,22 @@ export function askPreview(doc, context, prompt) {
     opening = '';
   }
   const words = plain(opening);
-  let repeated = includesQuestion(words, question);
+  const at = questionIndex(words, question);
+  let repeated = at >= 0;
   if (repeated) {
     assets ??= resources(doc, caption);
     const original = resources(doc, opening);
     if (!preserves(original, assets)) {
       // A plain opening can borrow the question's code or named link, but
       // never overwrite an existing destination or change the visible text.
-      const marked = opening.replace(question, () => caption);
+      const index = questionIndex(opening, question);
+      // The opening is already bold. Borrow only links and code, and check
+      // that the raw match corresponds to the same rendered occurrence.
+      const insert = value => opening.slice(0, index) + value + opening.slice(index + question.length);
+      const marked = insert(withoutInlineEmphasis(caption));
       const merged = resources(doc, marked);
-      if (plain(marked) === words && preserves(merged, original) && preserves(merged, assets)) opening = marked;
+      if (index >= 0 && plain(insert('\uFFFC')) === words.slice(0, at) + '\uFFFC' + words.slice(at + question.length) &&
+          plain(marked) === words && preserves(merged, original) && preserves(merged, assets)) opening = marked;
       else repeated = false;
     }
   }
@@ -136,14 +143,19 @@ export function fitAskOpening(element, repeatedPrompt = null) {
   if (!view?.ResizeObserver || element.querySelector('.md-fence')) return;
   let undo, last;
   const fit = () => {
-    if (!element.isConnected || !element.clientWidth) return;
+    if (!element.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    if (!element.clientWidth) return;
     const style = view.getComputedStyle(element);
     const key = [element.clientWidth, style.font, style.lineHeight].join('|');
     if (last === key) return;
     last = key;
     undo?.();
     undo = null;
-    const fits = () => element.scrollHeight <= parseFloat(style.lineHeight) * 3 + 1;
+    const lineHeight = parseFloat(style.lineHeight);
+    const fits = () => !Number.isFinite(lineHeight) || element.scrollHeight <= lineHeight * 3 + 1;
     if (!fits()) {
       const ends = boundaries(element);
       // An indivisible first link or command can itself exceed three lines.
@@ -159,10 +171,11 @@ export function fitAskOpening(element, repeatedPrompt = null) {
       if (ends.length) undo = shorten(element, ends[low]);
     }
     if (repeatedPrompt) repeatedPrompt.hidden = !undo ||
-      includesQuestion(normalized(element.textContent.slice(0, -1)), normalized(repeatedPrompt.textContent));
+      questionIndex(normalized(element.textContent.slice(0, -1)), normalized(repeatedPrompt.textContent)) >= 0;
   };
   // Changing the observed box during delivery produces a resize loop in WebKit.
-  new view.ResizeObserver(() => view.requestAnimationFrame(fit)).observe(element);
+  const observer = new view.ResizeObserver(() => view.requestAnimationFrame(fit));
+  observer.observe(element);
   if (element.ownerDocument.fonts?.status === 'loading')
     element.ownerDocument.fonts.ready.then(() => { last = null; fit(); });
 }

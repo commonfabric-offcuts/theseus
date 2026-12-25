@@ -10,8 +10,13 @@ function explanation(doc, source, question, preview) {
   const detail = doc.createElement('div');
   detail.className = 'wh-explanation';
   if (preview) {
-    const { rest } = askPreview(doc, { body }, preview.prompt);
-    if (rest) detail.append(...forYouWords(doc, rest.body.trim()));
+    const full = askPreview(doc, { body }, preview.prompt);
+    if (full) {
+      // The verified read can include more than the original projection.
+      // Keep the opening in its own slot and add only later paragraphs.
+      question.replaceChildren(...preview.render(full).childNodes);
+      if (full.rest) detail.append(...forYouWords(doc, full.rest.body.trim()));
+    }
     wireCodeWords(detail, { doc });
     return detail;
   }
@@ -65,7 +70,7 @@ async function loadDetail(panel, item, question, context, preview) {
 
 // Keep the expanded panel itself, including any pending read or loaded media.
 // Only the current visit owns it, and closing and reopening starts a new read.
-export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, preview }) {
+export function topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview }) {
   const { visit, current } = context;
   // The source read can give a plain heading its only copyable code.
   // Keep that heading with its panel, including while the read is pending.
@@ -99,6 +104,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
     button.textContent = expanded ? 'Less' : 'More';
     const previous = open.get(item.id);
     if (!expanded) {
+      if (previous && renderPreview) description.replaceChildren(...renderPreview().childNodes);
       previous?.section.remove();
       open.delete(item.id);
     } else if (previous?.key === key) {
@@ -110,7 +116,7 @@ export function topicQuestion({ node, entry, detail, description, actions, item,
       if (root) section.append(link(root, 'Open dossier ›', 'wh-dossier'));
       open.set(item.id, { key, section, description });
       entry.append(section);
-      void loadDetail(panel, item, description, context, preview && { prompt: prompt || null });
+      void loadDetail(panel, item, description, context, renderPreview && { prompt: prompt || null, render: renderPreview });
     }
   };
   button.onclick = () => {

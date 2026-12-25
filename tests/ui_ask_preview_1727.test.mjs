@@ -13,6 +13,15 @@ test('1727 a revision without projected prose leaves the original question intac
     assert.equal(askPreview(miniDocument(), context, 'Collect the posters?'), null);
 });
 
+test('1727 markup enriches the matching word without rewriting a suffix or nesting emphasis', () => {
+  const subword = preview('**Reopen? Wait — open?**', '`open`?');
+  assert.equal(subword.opening, '**Reopen? Wait — `open`?**');
+  assert.ok(subword.repeated);
+  const bold = preview('**Ready. Use blue (#00f)?**', 'Use **blue** (`#00f`)?');
+  assert.equal(bold.opening, '**Ready. Use blue (`#00f`)?**');
+  assert.ok(bold.repeated);
+});
+
 test('1727 compares visible words across paragraphs and leaves the following context intact', () => {
   const decision = preview('**The bridge is ready.**\r\n\r\nUse   `blue`?\r\n\r\nMeet at noon.', 'Use blue?');
   assert.equal(decision.opening, '**The bridge is ready.**');

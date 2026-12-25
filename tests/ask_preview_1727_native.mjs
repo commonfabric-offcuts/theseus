@@ -75,7 +75,38 @@ try {
     };
     try {
       await visit('?topic=' + topic);
-      await verifyPencilBuild(page, build);
+      const modules = await verifyPencilBuild(page, build);
+      if (side !== 'control') {
+        const edited = await page.evaluate(async url => {
+          const { ForYouWindow } = await import(url);
+          const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+            doc: document, reader: 'me', nameOf: () => 'Lee', colorOf: () => null, available: () => true,
+            rows: new Map(), readRows: new Map(), listeners: new AbortController(), now: Date.now,
+            readSource: async () => null, paintResources() {},
+          });
+          const draw = (text, body, extra) => {
+            const row = panel.drawRow({ root_id: 'root', topic_id: 'trail', title: 'Signs', topic_title: 'Workshop',
+              wait: { kind: 'ask', message_id: 'ask', ask_id: 'ask', author_id: 'lee', actor_id: 'me',
+                edited_ms: 1, text, ask_context: { revision: 2, body }, ...extra } });
+            return { prompt: row.element.querySelector('.ask-prompt')?.textContent,
+              opening: row.element.querySelector('.ask-opening')?.textContent,
+              links: row.sourcePreview.links.map(node => node.href) };
+          };
+          const first = 'Read [the map](https://example.test/map).';
+          const quote = '> [old](https://example.test/old) Read';
+          return [
+            draw('Start?', first + '\n\nStart?', { options: ['Yes', 'No'] }),
+            draw('Start?', first + '\n\nStart?', { go_ahead: true }),
+            draw(quote, first + '\n\nStart?'),
+            draw('Reply without a quote: ' + quote, first + '\n\nStart?'),
+            ...['- Survey west\n- Survey east', '~~~sh\nsurvey\n~~~', '| Survey | Map |\n|---|---|\n| East | West |']
+              .map(body => draw(quote, body)),
+          ];
+        }, modules['for-you-window.mjs'].url);
+        for (const row of edited.slice(0, 2)) assert.equal(row.prompt, 'Start?');
+        for (const row of edited.slice(0, 4)) assert.deepEqual(row.links, ['https://example.test/map']);
+        for (const row of edited.slice(4)) assert.match(row.opening, /survey/i);
+      }
       const check = async (s, surface, host) => {
         await host.waitFor();
         await host.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -93,10 +124,18 @@ try {
           return;
         }
         assert.equal(count, 1, words);
+        if (surface === 'waiting' && s.name === 'north') {
+          assert.equal(lines[0].text, long);
+          assert.equal(await host.locator('.wh-explanation').innerText(), 'Ask the park ranger.');
+          return;
+        }
+        if (surface === 'waiting' && s.name === 'command')
+          await press(host.locator('.wh-disclosure'));
         if (s.name === 'command') {
           const opening = host.locator('.ask-opening').first();
           await opening.evaluate(node => { node.style.inlineSize = '6em'; });
           await page.waitForFunction(([node, text]) => node.textContent === text + '…', [await opening.elementHandle(), command]);
+          await page.screenshot({ path: join(out, width + '-' + surface + '-token.png') });
           const token = opening.locator('code.md-code');
           if (!phone) await token.hover();
           await press(token);
@@ -121,6 +160,7 @@ try {
         }
         if (s.name === 'bridge') {
           if (surface !== 'outcome') assert.ok(await host.locator('a[href="https://example.test/map"]').count());
+          if (surface === 'waiting') await press(host.locator('.wh-disclosure'));
           const opening = host.locator('.ask-opening').first(), prompt = host.locator('.ask-prompt').first();
           for (let i = 0; i < 2; i++) {
             await opening.evaluate(node => { node.style.inlineSize = '6em'; });
@@ -131,6 +171,11 @@ try {
             await prompt.waitFor({ state: 'hidden' });
             assert.equal(await opening.innerText(), 'The bridge is open. Use the east trail?');
           }
+          await opening.evaluate(node => { node.style.lineHeight = 'normal'; node.style.inlineSize = '6em'; });
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await opening.innerText(), 'The bridge is open. Use the east trail?');
+          assert.equal(await prompt.isVisible(), false);
+          await opening.evaluate(node => { node.style.lineHeight = ''; node.style.inlineSize = ''; });
         }
       };
       for (const s of subjects) {
@@ -140,7 +185,19 @@ try {
         await press(row.locator('.wh-disclosure'));
         await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
         await check(s, 'waiting', row);
-        await press(row.locator('.wh-disclosure'));
+        if (await row.locator('.wh-expanded').count()) await press(row.locator('.wh-disclosure'));
+        if (s.name === 'north' && side !== 'control') {
+          const opening = row.locator('.ask-opening');
+          for (let i = 0; i < 2; i++) {
+            await page.waitForFunction(el => el.innerText.endsWith('…'), await opening.elementHandle());
+            assert.ok(await opening.evaluate(el => el.scrollHeight <= 3 * parseFloat(getComputedStyle(el).lineHeight) + 1));
+            await page.screenshot({ path: join(out, width + '-waiting-less.png') });
+            await press(row.locator('.wh-disclosure'));
+            await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
+            assert.equal(await opening.innerText(), long);
+            await press(row.locator('.wh-disclosure'));
+          }
+        }
       }
       await visit('?workspace=w1');
       for (const s of subjects) await check(s, 'outcome', page.locator('#outcome-wheelhouse .wh-wait[data-ask="' + s.id + '"]'));

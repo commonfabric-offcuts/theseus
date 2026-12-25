@@ -2934,9 +2934,9 @@ dialog.for-you-sheet[data-empty-outcome][open] {
 .for-you-deadline .cover-answer{display:inline-grid;place-items:center;min-block-size:44px;min-inline-size:44px;text-decoration:none}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
-.for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+.for-you-context{line-height:1.45;overflow-wrap:anywhere;
   color:var(--muted);margin:0;white-space:pre-line}
-.for-you-deadline-words{-webkit-line-clamp:2;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
+.for-you-deadline-words{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:color-mix(in srgb,var(--muted) 80%,var(--ink));
   font-size:.82rem;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
 :is(.agent-card-wait-source,.for-you-context):has(.for-you-link,.md-fence){display:block}
 :is(.agent-card-wait-source,.for-you-context,.wh-question,.wh-explanation) .md-fence{margin-block:.35rem}

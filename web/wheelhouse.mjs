@@ -247,14 +247,14 @@ function firstSummaryWords(data, lightScope) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null) {
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null, expanded = false) {
   const words = ask.withheld ? 'Question unavailable' : preview?.caption || prompt || ask.excerpt || 'Question';
   // A bare address at the preview boundary still has no reliable end.
   // A choice or original cover prompt is complete, even at 280+ characters.
-  const partial = !prompt || [...words].length >= 280;
+  const partial = !expanded && (!prompt || [...words].length >= 280);
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
+  const formatted = forYouWords(doc, words, { partial, partialFences: !expanded && !prompt });
   if (preview && !ask.withheld) {
     const opening = doc.createElement('span');
     opening.className = 'ask-opening';
@@ -265,10 +265,11 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false,
       caption.className = 'ask-prompt';
       caption.append(...formatted);
       question.append(caption);
-      fitAskOpening(opening, preview.repeated ? caption : null);
+      if (expanded) caption.hidden = preview.repeated;
+      else fitAskOpening(opening, preview.repeated ? caption : null);
     } else {
       opening.append(...formatted);
-      fitAskOpening(opening);
+      if (!expanded) fitAskOpening(opening);
     }
   } else question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
@@ -410,7 +411,8 @@ function cardFor(doc, data, context) {
       entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
-      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, preview });
+      const renderPreview = preview && (full => waitingQuestion(doc, ask, prompt, item.revision, true, full || preview, !!full));
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
       const chip = snoozeChip(doc, ask.message_id, owner, controls.current);

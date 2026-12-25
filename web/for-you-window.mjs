@@ -23,7 +23,7 @@ import { askPreview, fitAskOpening } from './ask-preview.mjs';
 import { wireCodeWords, withoutInlineEmphasis } from './message-format.mjs';
 import { attachmentTitle } from './message-preview.mjs';
 import { openMessageMenu } from './message-menu.mjs';
-import { replyWords } from './reply-basis.mjs';
+import { legacyReplyHeading, replyWords } from './reply-basis.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
@@ -147,7 +147,7 @@ function canFinishAsk(item, source, reader) {
     question.waiting_on?.includes(reader) && !question.choice_rows?.some(row => row.actor_id === reader && row.options?.length);
 }
 
-function projectedLinks(doc, wait, heading, opening, summary) {
+function projectedLinks(doc, wait, heading, opening, summary, preview) {
   const links = [];
   const payload = forYouPayloadLink(doc, wait.link);
   if (payload) links.push(payload);
@@ -161,7 +161,7 @@ function projectedLinks(doc, wait, heading, opening, summary) {
       } else link.replaceWith(link.textContent);
       // An edited Ask's heading can contain the stored quote prefix. Only
       // the projected context and the full, unquoted source are linkable.
-      if (part === heading && wait.ask_id && wait.edited_ms != null) continue;
+      if (part === heading && wait.ask_id && wait.edited_ms != null && !preview) continue;
       links.push(link);
     }
   }
@@ -2409,11 +2409,15 @@ export class ForYouWindow {
     const dossierName = node(doc, 'a', 'agent-card-wait-dossier', title);
     dossierName.href = href;
     const body = wait.ask_context?.body;
-    const excerpt = wait.edited_ms != null || (!wait.options?.length && !wait.go_ahead &&
-      body && body !== wait.text && body.trim().replace(/\s+/gu, ' ').startsWith(wait.text));
+    // An edit can replace the question with a folded prefix of the message,
+    // including a stored reply quote absent from the reader's context.
+    const edited = wait.edited_ms != null;
+    const excerpt = (edited && (wait.text.startsWith('> ') || wait.text.startsWith(legacyReplyHeading.trimEnd() + ' > '))) ||
+      ((edited || (!wait.options?.length && !wait.go_ahead)) && body && body !== wait.text &&
+       body.trim().replace(/\s+/gu, ' ').startsWith(wait.text));
     const preview = askPreview(doc, wait.ask_context, excerpt ? null : wait.text);
     const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : preview?.caption ?? wait.text },
-      null, place, dossierName);
+      null, place, dossierName, preview && !wait.ask_context.truncated);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
@@ -2461,7 +2465,7 @@ export class ForYouWindow {
     if (summary) card.append(summary);
     if (!release && wait.message_id && this.readSource) {
       const strip = node(doc, 'div', 'for-you-link-strip for-you-question-resources');
-      const links = projectedLinks(doc, wait, heading, opening, summary);
+      const links = projectedLinks(doc, wait, heading, opening, summary, preview);
       entry.sourcePreview = { strip, links };
       this.paintResources(entry, links);
       card.append(strip);
