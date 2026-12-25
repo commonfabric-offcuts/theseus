@@ -17,6 +17,7 @@ from .migrations import migrate
 from .profile import ProfileError, load_profile, read_binding, validated_store
 from .releases import release_row
 from .store import StoreOpenError
+from .store import cli_direct_read, cli_read_wait
 
 
 class Parser(argparse.ArgumentParser):
@@ -147,7 +148,7 @@ def _run(options):
     if options.verb == "passkey-setup-link":
         return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
     if options.verb == "passkey-list":
-        return profile.store().list_person_passkeys(options.person, profile.actor_id)
+        return cli_direct_read(profile.store().list_person_passkeys, options.person, profile.actor_id)
     if options.verb == "passkey-revoke":
         return profile.store().revoke_person_passkey(options.credential, profile.actor_id)
     if options.verb == "person-disable":
@@ -168,7 +169,7 @@ def _run(options):
     if options.verb == "remove-attachments":
         record = _record(options.record)
         if options.plan:
-            return {"approval_record": media_removal.plan(profile.store(), profile.actor_id, record)}
+            return {"approval_record": cli_direct_read(media_removal.plan, profile.store(), profile.actor_id, record)}
         return media_removal.remove(profile.store(), profile.actor_id, record)
     return profile.store().register_actor(options.id, options.kind, options.name)
 
@@ -205,7 +206,8 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n")
         return 2
     try:
-        result, code = dict(_run(options), ok=True), 0
+        with cli_read_wait():
+            result, code = dict(_run(options), ok=True), 0
     except Refusal as error:
         result, code = {"ok": False, "error": {"code": error.code, "message": error.message, "retryable": False}}, 2
     except (AuthorityError, ProfileError, StoreOpenError) as error:

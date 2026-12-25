@@ -24,7 +24,7 @@ from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .health import HEALTH_ACTOR
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
-from .store import StoreOpenError
+from .store import StoreOpenError, cli_direct_read, cli_read_wait
 from .health import report_lines
 from . import agent_tldr, topic_open_timing
 from .addressing import prose_mention_tokens
@@ -1918,8 +1918,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 self.fail(status["error"])
             source = status["source_ref"]
         try:
-            with self.store.open_media(self.actor, {"media_id": options.attachment,
-                                                    "source_ref": source}) as resource:
+            args = {"media_id": options.attachment, "source_ref": source}
+            with cli_direct_read(self.store.open_media, self.actor, args) as resource:
                 descriptor = dict(resource.descriptor)
                 data = b"".join(iter(lambda: resource.read(65536), b""))
         except Refusal as refusal:
@@ -3362,26 +3362,28 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
         selected = options.broker if options.broker is not None else options.profile
         if not selected or not Path(selected).is_absolute():
             raise UsageError()
-        if options.verb not in LEGACY_VERBS:
-            return _agent_verb(options, stdin, stdout, stderr)
-        if options.json or options.outbox is not None or getattr(options, "for_actor", None) is not None or (options.verb == "binding") != (options.request is None):
-            raise UsageError()
-        profile = _selected_profile(options)
-        if options.verb == "binding":
-            result, code = {"v": 1, "binding": _binding(profile)}, 0
-        else:
-            value = _input(options.request, stdin)
-            inner = _request(value, options.verb)
-            if value["binding"] != _binding(profile):
-                result, code = _attempt("BINDING_MISMATCH", "Retain the original request and select its exact binding."), 2
+        # A watch retries short reads so that it can still stop promptly.
+        with cli_read_wait(one_shot=options.verb != "watch"):
+            if options.verb not in LEGACY_VERBS:
+                return _agent_verb(options, stdin, stdout, stderr)
+            if options.json or options.outbox is not None or getattr(options, "for_actor", None) is not None or (options.verb == "binding") != (options.request is None):
+                raise UsageError()
+            profile = _selected_profile(options)
+            if options.verb == "binding":
+                result, code = {"v": 1, "binding": _binding(profile)}, 0
             else:
-                store = profile.store()
-                if options.verb == "command":
-                    result = store.command(profile.actor_id, inner)
+                value = _input(options.request, stdin)
+                inner = _request(value, options.verb)
+                if value["binding"] != _binding(profile):
+                    result, code = _attempt("BINDING_MISMATCH", "Retain the original request and select its exact binding."), 2
                 else:
-                    result = store.view(profile.actor_id, inner["name"], inner["args"])
-                code = _exit_code(result, options.verb, inner)
-        return _output(stdout, stderr, result, code)
+                    store = profile.store()
+                    if options.verb == "command":
+                        result = store.command(profile.actor_id, inner)
+                    else:
+                        result = store.view(profile.actor_id, inner["name"], inner["args"])
+                    code = _exit_code(result, options.verb, inner)
+            return _output(stdout, stderr, result, code)
     except UsageError:
         _diagnostic(stderr, USAGE)
         return 2
