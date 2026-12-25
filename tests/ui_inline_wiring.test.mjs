@@ -9718,11 +9718,11 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, true, 'retired rows need no recovery action');
 });
-test('931 R2 cleanup failure keeps the only door to retry', () => {
+test('1736 cleanup alone adds no recovery action', () => {
   const { f, needs } = review931(); f.editor.cleanupError = 'Could not check the saved writing';
   assert.equal(needs(), false);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true); assert.equal(state.warning, '');
 });
 test('931 R2 own retained bytes and unsettled image attempts keep recovery reachable', () => {
   const { f, needs } = review931();

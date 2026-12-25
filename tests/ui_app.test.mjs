@@ -1117,14 +1117,23 @@ test('cleanup held canonical read cannot retire newer writing or a newer exact s
   assert.equal(await f.journal.own(f.editor.key), undefined);
 });
 
-test('cleanup deletion failure preserves acknowledged outcome and reports separate cleanup status', async t => {
+test('cleanup deletion failure keeps the copy quiet and reconnect retires it', async t => {
   const f = await retainedAcknowledgement(t);
+  const remove = f.backend.removeExact;
   f.backend.removeExact = async () => { throw Error('strict cleanup transaction aborted'); };
   await f.registry.cleanup.own(f.session);
   assert.deepEqual(await f.journal.own(f.editor.key), f.row);
   assert.equal(f.editor.dirty, false); assert.equal(f.editor.journalError, null);
-  assert.match(f.registry.status(f.editor), /cleanup.*could not finish/i);
+  assert.equal(f.registry.status(f.editor), 'Saved to Theseus');
   assert.equal(f.session.acknowledgedSnapshot ?? null, null);
+  f.editor.journalError = 'A new draft could not be saved on this device';
+  assert.deepEqual(f.registry.saveSign(f.editor),
+    { state: 'attention', text: 'Recovery copy unavailable — keep this page open' });
+  f.editor.journalError = null;
+  f.backend.removeExact = remove;
+  f.registry.cleanup.reconnected();
+  await cleanupSettled(f, f.editor);
+  assert.equal(await f.journal.own(f.editor.key), undefined);
 });
 
 test('cleanup newer unpersisted edit and same-snapshot newer stamp each defeat captured retirement', async t => {

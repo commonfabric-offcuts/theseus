@@ -1,7 +1,9 @@
 import { editorKey } from './editor.mjs';
 import { uploadProof } from './upload-cleanup.mjs';
 import { supportsAdmission } from './freshness.mjs';
-import { Deadline, repeatBusyRead } from './api.mjs';
+import { Deadline, isBusy, repeatBusyRead, unconfirmed } from './api.mjs';
+
+const RETRY_DELAYS = [250, 1000, 4000];
 
 const copy = value => structuredClone(value);
 export const same = (a, b) => {
@@ -70,57 +72,88 @@ export function eligible(row, context) {
 // it deferred waits for the first resume after it ends, since a check run
 // during the park would only be deferred again, for as long as the review lasts.
 export class RecoveryCleanup {
-  constructor({ api, bootstrap, journal, runtime, changed, stopped = () => false, paused = () => false, yieldBatch = () => new Promise(resolve => setTimeout(resolve, 0)) }) {
-    Object.assign(this, { api, bootstrap, journal, runtime, changed, stopped, paused, yieldBatch });
+  constructor({ api, bootstrap, journal, runtime, changed, stopped = () => false, paused = () => false,
+    timers = globalThis, yieldBatch = () => new Promise(resolve => setTimeout(resolve, 0)) }) {
+    Object.assign(this, { api, bootstrap, journal, runtime, changed, stopped, paused, timers, yieldBatch });
     this.queues = new Map(); this.requested = new Map();
     this.readTail = Promise.resolve(); this.activeRead = null; this.foregroundCount = 0;
     this.partitioned = supportsAdmission(bootstrap); this.readEpoch = 0; this.readController = null;
     this.foregroundListeners = new Set();
     // The row IDs (and own copy) whose check a read deferred, per editor and
     // bound to the session that deferred them. They are checked again once no
-    // foreground read remains and the editor's queue has drained; rows deferred
-    // only by a busy server wait for the next foreground release, and nothing
-    // is checked again while a park lasts. A later check
-    // of a row answers for it, and a session that is no longer registered
-    // leaves nothing to check.
+    // foreground read remains and the editor's queue has drained. Transient
+    // failures also use a limited background retry. Nothing is checked again
+    // while a park lasts. A later check answers for the row, and an editor
+    // that is no longer registered leaves nothing to check.
     this.waiting = new Map(); this.resumeListeners = new Set();
   }
   deferred(cause) { return Object.assign(Error('Background reading is deferred; the recovery copy is retained.'), { code: 'CLEANUP_DEFERRED', ...(cause ? { cause } : {}) }); }
-  defer(session, error, row) {
+  defer(session, error, row, attempt = 0) {
+    if (this.stopped() || session.registered?.() === false) return;
+    const interrupted = error?.code === 'CLEANUP_DEFERRED' && !error.cause;
+    const cause = error?.cause ?? error;
+    const retryable = cause?.details?.error?.retryable;
+    if (!interrupted && !isBusy(cause) && !(retryable ?? unconfirmed(cause))) return;
     const key = session.editor.key, held = this.waiting.get(key);
-    const entry = held?.session === session ? held : { session, ids: new Set(), own: false, ready: false };
+    if (held && held.session !== session) this.forget(key);
+    const entry = held?.session === session ? held : { session, ids: new Set(), own: false, ready: false, attempt, timer: null };
     if (row) entry.ids.add(row.id); else entry.own = true;
-    entry.ready ||= !error.cause;
+    entry.ready ||= interrupted;
     this.waiting.set(key, entry);
+    if (entry.ready || entry.timer !== null || entry.attempt >= RETRY_DELAYS.length) return;
+    entry.timer = this.timers.setTimeout(() => {
+      entry.timer = null;
+      entry.attempt++;
+      entry.ready = true;
+      this.resume();
+    }, RETRY_DELAYS[entry.attempt]);
+    entry.timer?.unref?.();
+  }
+  forget(key) {
+    const entry = this.waiting.get(key);
+    if (entry?.timer != null) this.timers.clearTimeout(entry.timer);
+    this.waiting.delete(key);
   }
   checking(session, rowId) {
     const key = session.editor.key, entry = this.waiting.get(key);
-    if (!entry) return;
+    if (entry?.session !== session) return;
     if (rowId === undefined) entry.own = false; else entry.ids.delete(rowId);
-    if (!entry.own && !entry.ids.size) this.waiting.delete(key);
+    if (!entry.own && !entry.ids.size) this.forget(key);
   }
   // A recheck of a stopped cleanup does nothing, so only foreground reads and a park hold this.
   resume() {
-    if (this.foregroundCount || this.paused()) return;
+    if (this.stopped() || this.foregroundCount || this.paused()) return;
     for (const [key, entry] of [...this.waiting]) {
-      if (entry.session.registered?.() === false) { this.waiting.delete(key); continue; }
+      if (entry.session.registered?.() === false) { this.forget(key); continue; }
       if (!entry.ready || this.queues.has(key)) continue;
-      this.waiting.delete(key);
+      this.forget(key);
       this.enqueue(key, () => this.recheck(entry)).catch(() => {});
     }
+  }
+  reconnected() {
+    for (const entry of this.waiting.values()) {
+      entry.attempt = 0;
+      entry.ready = true;
+    }
+    this.resume();
+  }
+  dispose() {
+    for (const key of this.waiting.keys()) this.forget(key);
   }
   // Only the deferred rows are checked again, as the journal holds them now: a
   // row that changed is checked at its current stamp, and one that left the
   // journal is absent from the page. Listeners patch what the editor shows for
   // exactly those IDs inside this task, leaving every loaded page in place.
-  async recheck({ session, ids, own }) {
-    if (own) await this.retireOwn(session);
-    if (!ids.size || this.stopped()) return;
+  async recheck({ session, ids, own, attempt }) {
+    if (this.stopped() || session.registered?.() === false) return;
+    if (own) await this.retireOwn(session, undefined, attempt);
+    if (!ids.size || this.stopped() || session.registered?.() === false) return;
     let items;
-    try { items = await this.journal.current(session.editor.key, [...ids]); } catch (error) { this.report(session, error); return; }
-    const page = await this.check(session, { items, nextCursor: null });
+    try { items = await this.journal.current(session.editor.key, [...ids]); }
+    catch (error) { for (const id of ids) this.defer(session, error, { id }, attempt); return; }
+    const page = await this.check(session, { items, nextCursor: null }, undefined, attempt);
     for (const listener of this.resumeListeners) {
-      try { listener(session, [...ids], page); } catch (error) { this.report(session, error); }
+      try { listener(session, [...ids], page); } catch { /* Other listeners still receive the recheck. */ }
     }
   }
   read(operation, own = false, openingCurrent = null, expires = Infinity) {
@@ -147,7 +180,7 @@ export class RecoveryCleanup {
       try {
         const answer = await transport;
         if (interrupted()) throw this.deferred();
-        if (answer?.error?.code === 'SERVER_BUSY') throw this.deferred(Object.assign(Error(answer.error.message ?? 'Server busy'), { details: answer }));
+        if (isBusy(answer)) throw this.deferred(Object.assign(Error(answer.error?.message ?? 'Server busy'), { details: answer }));
         return answer;
       } catch (error) {
         if (interrupted()) throw this.deferred();
@@ -241,13 +274,9 @@ export class RecoveryCleanup {
       }
     };
   }
-  report(session, error) {
-    session.editor.cleanupError = error ? 'Saved; recovery-copy cleanup could not finish. Try Check recovery.' : null;
-    this.changed(session.editor);
-  }
-  async retireOwn(session, read = operation => this.read(operation, true)) {
-    if (this.stopped() || session.replyClearUndo) return false;
-    if (this.paused()) { this.defer(session, this.deferred()); return false; }
+  async retireOwn(session, read = operation => this.read(operation, true), attempt = 0) {
+    if (this.stopped() || session.replyClearUndo || session.registered?.() === false) return false;
+    if (this.paused()) { this.defer(session, this.deferred(), undefined, attempt); return false; }
     this.checking(session);
     try {
       let row = await this.journal.own(session.editor.key), projected;
@@ -278,9 +307,9 @@ export class RecoveryCleanup {
       const removed = await this.journal.removeExact(session.editor.key, row.stamp, current, () => {
         if (current()) session.acknowledgedSnapshot = meaningfulSnapshot(row.snapshot);
       });
-      if (removed) this.report(session, null);
+      if (removed) this.changed(session.editor);
       return removed;
-    } catch (error) { if (error.code !== 'CLEANUP_DEFERRED') this.report(session, error); else this.defer(session, error); return false; }
+    } catch (error) { this.defer(session, error, undefined, attempt); return false; }
   }
   releasedRow(row, ids) {
     const next = copy(row); next.stamp = crypto.randomUUID();
@@ -292,11 +321,12 @@ export class RecoveryCleanup {
     return next;
   }
   candidates(session, page) { return this.enqueue(session.editor.key, () => this.check(session, page)); }
-  async check(session, page, read = operation => this.read(operation, true)) {
+  async check(session, page, read = operation => this.read(operation, true), attempt = 0) {
+    if (this.stopped() || session.registered?.() === false) return page;
     const retained = [];
     for (const row of page.items) {
       this.checking(session, row.id);
-      if (this.paused() && row.availability === 'available') { retained.push(row); this.defer(session, this.deferred(), row); continue; }
+      if (this.paused() && row.availability === 'available') { retained.push(row); this.defer(session, this.deferred(), row, attempt); continue; }
       if (row.availability === 'available' && row.snapshot?.format === 2 && this.journal.retireImageCandidate) {
         try {
           const result = await this.journal.retireImageCandidate(session.editor.key, row, async captured => {
@@ -307,15 +337,15 @@ export class RecoveryCleanup {
             return { next, ids: proof.release, retire };
           });
           if (!result?.retired) retained.push(result?.row ? { ...result.row, availability: 'available' } : row);
-        } catch (error) { retained.push(row); if (error.code !== 'CLEANUP_DEFERRED') this.report(session, error); else this.defer(session, error, row); }
+        } catch (error) { retained.push(row); this.defer(session, error, row, attempt); }
         continue;
       }
-      if (this.stopped() || row.availability !== 'available' || !row.snapshot || !eligible(row, session.editor.context)) { retained.push(row); continue; }
+      if (this.stopped() || session.registered?.() === false || row.availability !== 'available' || !row.snapshot || !eligible(row, session.editor.context)) { retained.push(row); continue; }
       try {
         const removed = await this.journal.retireAcknowledged(session.editor.key, row,
           captured => same(captured.snapshot, row.snapshot) && this.confirm(captured, session.editor.context, read));
-        if (!removed) retained.push(row); else this.report(session, null);
-      } catch (error) { retained.push(row); if (error.code !== 'CLEANUP_DEFERRED') this.report(session, error); else this.defer(session, error, row); }
+        if (!removed) retained.push(row); else this.changed(session.editor);
+      } catch (error) { retained.push(row); this.defer(session, error, row, attempt); }
     }
     return { ...page, items: retained };
   }

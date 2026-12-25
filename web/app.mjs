@@ -290,6 +290,7 @@ const run = action => { try { return Promise.resolve(action()).catch(failed); } 
 let healthLight = null, releaseToasts = null, offeredBuild = null;
 let personPage = null;
 let api, bootstrap, journal, registry, reader, inline, cardReplies, topic, opening = 0, freshness, views, updateState, live = null, attention = null, topicState = null, waitingHost = null;
+window.addEventListener('online', () => registry?.cleanup.reconnected());
 let updatesLagging = false;
 let cardReplyRequest = 0;
 let localEffectVersion = 0;
@@ -376,7 +377,7 @@ const reviewState = editor => {
   // A discovery pass alone is not a warning. Preserve the path to an
   // actual unresolved copy or upload even when the current draft is saved.
   const writing = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) ||
-    editor.openingRecovery === 'retry' || editor.cleanupError || unsettled;
+    editor.openingRecovery === 'retry' || unsettled;
   const images = editor.uploadOpaque || editor.imageStorageError || retained ||
     editor.recoveryDiscovery && editor.openingRecovery !== 'checking' && (editor.imageCopiesNext || editor.imageCopies?.size);
   const recovery = writing || images || editor.openingRecovery || editor.recoveryDiscovery;
@@ -11726,6 +11727,7 @@ async function initialize() {
         connectionDown(event.stopped === true);
       } else if (event.state === 'live') {
         reached();
+        if (!event.initial) registry?.cleanup.reconnected();
         if (releaseToasts.gap) recoverToast();
       }
     });

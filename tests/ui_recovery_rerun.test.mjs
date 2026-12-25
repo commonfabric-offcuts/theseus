@@ -5,9 +5,8 @@ import { RecoveryCleanup, eligible } from '../web/cleanup.mjs';
 import { editorKey } from '../web/editor.mjs';
 
 // The rows whose check a foreground read deferred are checked again once no
-// foreground read remains, and never sooner; rows deferred only by a busy
-// server wait for the next foreground release rather than retrying on their
-// own. Exactly the deferred rows are checked again, once.
+// foreground read remains, and never sooner. Transient failures also get a
+// limited set of timed checks.
 const authority = { authority_id: 'a1', authority_epoch: 'e1', continuity: 'initial' };
 const admission = { version: 1, header: 'X-AIM-Read-Class', foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 }, background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } };
 const bootstrap = { instance_id: 'i1', actor: 'person', authority, transport: { read_admission: admission } };
@@ -25,7 +24,7 @@ const busy = cleanup => cleanup.read(async () => { throw new AttemptError('busy'
 
 // `check` answers each journal call; a check that is not deferred retires its row.
 // The journal holds every row it was asked about, unless `current` says otherwise.
-function fixture({ check, stopped = () => false, paused = () => false, current } = {}) {
+function fixture({ check, stopped = () => false, paused = () => false, current, timers } = {}) {
   const rechecks = [], calls = [], checked = [], held = new Map();
   const journal = {
     retireImageCandidate: async (key, row) => { calls.push(row.id); checked.push(row); held.set(row.id, row); await check(cleanup, row); return { retired: true }; },
@@ -33,7 +32,8 @@ function fixture({ check, stopped = () => false, paused = () => false, current }
     own: async () => { calls.push('own'); await check(cleanup, null); return null; },
     current: async (key, ids) => current ? current(ids) : ids.map(id => held.get(id)).filter(Boolean),
   };
-  const cleanup = new RecoveryCleanup({ api: {}, bootstrap, journal, runtime: { readTimeoutMs: 5000 }, changed: () => {}, stopped, paused });
+  const cleanup = new RecoveryCleanup({ api: {}, bootstrap, journal, runtime: { readTimeoutMs: 5000 },
+    changed: () => {}, stopped, paused, timers });
   cleanup.resumeListeners.add((session, ids, page) => rechecks.push({ session, ids, kept: page.items.map(row => row.id) }));
   const session = { editor: { key, context } };
   return { cleanup, session, rechecks, calls, checked };
@@ -89,7 +89,7 @@ test('the own copy deferred after a save is retired again on release', async () 
   assert.deepEqual(rechecks, [], 'no listed row was deferred');
 });
 
-test('a busy server defers a row until the next foreground release, without retrying alone', async () => {
+test('a foreground release can recheck a busy row before its scheduled retry', async () => {
   let answer = busy;
   const { cleanup, session, rechecks, calls } = fixture({ check: cleanup => answer(cleanup) });
   await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
@@ -98,6 +98,61 @@ test('a busy server defers a row until the next foreground release, without retr
   answer = cleanup => cleanup.read(async () => null);
   const fg = cleanup.foreground(); fg.release(); await tick();
   assert.deepEqual(rechecks, [{ session, ids: ['r1'], kept: [] }]);
+});
+
+test('transient cleanup retries quietly with bounded backoff and rechecks on reconnect', async () => {
+  const pending = new Map();
+  const timers = {
+    setTimeout(run, delay) { pending.set(run, delay); return run; },
+    clearTimeout(run) { pending.delete(run); },
+  };
+  let online = false;
+  const { cleanup, session, calls, rechecks } = fixture({ timers, check: () => {
+    if (!online) throw new AttemptError('Disconnected');
+  } });
+  for (let cycle = 0; cycle < 2; cycle++) {
+    online = false;
+    await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
+    const count = calls.length;
+    for (const delay of [250, 1000, 4000]) {
+      const [[run, actual]] = pending;
+      assert.equal(pending.size, 1);
+      assert.equal(actual, delay);
+      pending.delete(run);
+      run();
+      await cleanup.idle(key);
+      assert.equal(session.editor.cleanupError, undefined);
+    }
+    assert.equal(calls.length, count + 3);
+    assert.equal(pending.size, 0);
+    online = true;
+    cleanup.reconnected();
+    await cleanup.idle(key);
+    assert.equal(calls.length, count + 4);
+    assert.deepEqual(rechecks.at(-1), { session, ids: [imageRow.id], kept: [] });
+    assert.equal(pending.size, 0);
+  }
+});
+
+test('disposing cleanup cancels its scheduled retry and permanent refusals need no timer', async () => {
+  const pending = new Set();
+  const timers = {
+    setTimeout(run) { pending.add(run); return run; },
+    clearTimeout(run) { pending.delete(run); },
+  };
+  let error = new AttemptError('Access denied', 403, { error: { code: 'FORBIDDEN' } });
+  const { cleanup, session, calls } = fixture({ timers, check: () => { throw error; } });
+  await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
+  cleanup.reconnected();
+  assert.equal(pending.size, 0);
+  assert.deepEqual(calls, [imageRow.id]);
+  error = new AttemptError('Disconnected');
+  await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
+  assert.equal(pending.size, 1);
+  cleanup.dispose();
+  cleanup.reconnected();
+  assert.equal(pending.size, 0);
+  assert.deepEqual(calls, [imageRow.id, imageRow.id]);
 });
 
 test('nothing is checked again when nothing was deferred, or once cleanup has stopped', async () => {
@@ -210,14 +265,14 @@ test('a recheck checks the row as the journal holds it now, and drops a row that
   assert.deepEqual(rechecks, [{ session, ids: ['r1', 'r2'], kept: [] }], 'r2 left the journal, so the page omits it');
 });
 
-test('a journal that cannot read the deferred rows reports it and applies nothing', async () => {
+test('a journal that cannot read deferred rows keeps them without announcing a cleanup error', async () => {
   let answer = busy;
   const { cleanup, session, rechecks } = fixture({ check: cleanup => answer(cleanup), current: async () => { throw Error('closed'); } });
   await cleanup.candidates(session, { items: [imageRow], nextCursor: null });
   answer = cleanup => cleanup.read(async () => null);
   cleanup.foreground().release(); await tick();
   assert.deepEqual(rechecks, []);
-  assert.match(session.editor.cleanupError, /could not finish/);
+  assert.equal(session.editor.cleanupError, undefined);
 });
 
 test('rows a replaced session deferred are never checked for the session that replaced it', async () => {
@@ -244,7 +299,7 @@ test('a session that is no longer registered leaves nothing to check again', asy
   assert.deepEqual(calls, ['r1'], 'the dropped deferral does not return');
 });
 
-test('a listener that fails is reported and the others still receive the recheck', async () => {
+test('a listener that fails stays quiet and the others still receive the recheck', async () => {
   let answer = busy;
   const { cleanup, session, rechecks } = fixture({ check: cleanup => answer(cleanup) });
   const first = new Set([() => { throw Error('listener failed'); }, ...cleanup.resumeListeners]);
@@ -253,7 +308,7 @@ test('a listener that fails is reported and the others still receive the recheck
   answer = cleanup => cleanup.read(async () => null);
   cleanup.foreground().release(); await tick();
   assert.deepEqual(rechecks, [{ session, ids: ['r1'], kept: [] }]);
-  assert.match(session.editor.cleanupError, /could not finish/);
+  assert.equal(session.editor.cleanupError, undefined);
 });
 
 test('a reservation with two reads in flight holds background reads until both settle', async () => {
