@@ -26,7 +26,7 @@ export class Live {
     Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now, renewing });
     this.listeners = new Set();
     this.connected = false; this.seq = null; this.state = 'idle';
-    this.browserVersions = null;
+    this.browserVersions = this.forYouVersion = null;
     this.failures = 0; this.timer = null; this.current = null; this.stopped = false; this.opened = 0;
   }
   // listener({ kind: 'commit', seq, health }) on each new number, and
@@ -43,6 +43,7 @@ export class Live {
   }
   setState(state, detail = {}) {
     this.connected = state === 'live';
+    if (!this.connected) this.forYouVersion = null;
     if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }
   }
   start() {
@@ -98,9 +99,17 @@ export class Live {
           // already asked them to refresh. Neither covers a later change.
           said.contentChanged = previous ? next.content !== previous.content : !known || next.content > through;
           said.readingChanged = previous ? next.reading !== previous.reading : known && next.reading > through;
+          // Only reuse reads within one uninterrupted, stamped stream.
+          // A later unrelated commit carries the last possible arrival,
+          // including when the socket skipped intermediate frames.
+          const stamp = next.for_you;
+          if (Number.isSafeInteger(stamp) && stamp >= 0 && stamp <= next.content) {
+            said.forYouChanged = !this.forYouVersion || previous?.for_you !== stamp;
+            if (said.forYouChanged || said.readingChanged) this.forYouVersion = {};
+          } else this.forYouVersion = null;
           this.browserVersions = next;
         } else {
-          this.browserVersions = null;
+          this.browserVersions = this.forYouVersion = null;
           if (first && through === message.seq) Object.assign(said, { initial: true, contentChanged: false });
         }
         this.setState('live', said);

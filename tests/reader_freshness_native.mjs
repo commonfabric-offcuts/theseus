@@ -1,3 +1,4 @@
+import { seedMessage, seedIncoming } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { olderControl } from './new_line_native.mjs';
@@ -87,7 +88,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
   const settledImage = p => until(() => p.evaluate('[...document.querySelectorAll("#writing-attachments button")].some(e=>e.textContent==="Check confirmation")'), 'the ready image offers Check');
   let serial = 0;
   const operation = label => `freshness-${label}-${++serial}`;
-  const message = body => control({ method: 'agent_message', operation_id: operation('message'), body, topic_id: 't1', addressees: [] });
+  const message = body => seedMessage(control, { method: 'agent_message', operation_id: operation('message'), body, topic_id: 't1', addressees: [] });
   const revise = async body => {
     const source = await view('source', { kind: 'memory', id: 'fixture-notebook', revision: 1 });
     assert.ok(Number.isInteger(source.current_revision));
@@ -524,7 +525,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
   // document; as it stands the page opens in the composer over the feed (docs/decks.md).
   const notebookReader = async (p, id, name) => {
     const revision = (await view('memory_current', { item_id: id })).source_ref.revision;
-    const message = (await control({ method: 'agent_message', operation_id: operation(name), topic_id: 't1',
+    const message = (await seedMessage(control, { method: 'agent_message', operation_id: operation(name), topic_id: 't1',
       body: `The page: ${facts.origin}/?topic=t1&page=${encodeURIComponent(id)}&revision=${revision}` })).result.message_id;
     const anchor = `#messages [data-id="${message}"] a.words-link`;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(anchor)}))`), 'the message shows the page\'s link');
@@ -532,7 +533,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     await p.point(anchor);
   };
   await check('freshness F2 loaded paging and explicit Notebook revision preserve editor identity', async () => {
-    const seeded = await control({ method: 'seed', messages: 35, memory_items: 25, unrelated_records: 200 });
+    const seeded = await seedIncoming(control, { method: 'seed', messages: 35, memory_items: 25, unrelated_records: 200 });
     const p = await page('freshness-paging', null, true);
     await p.evaluate('document.querySelector("#more-memory").scrollIntoView({block:"center"})');
     await p.point('#more-memory');
@@ -576,7 +577,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     assert.equal(await hasText(p, '#writing-attachments', 'screen.png'), true, 'selected image stays in the pinned writing cycle');
     await p.point('#reader-close');
     await until(() => p.evaluate('!document.querySelector("#reader").open'), 'reader closes before live paging');
-    const burst = await control({ method: 'seed', messages: 55, memory_items: 0 });
+    const burst = await seedIncoming(control, { method: 'seed', messages: 55, memory_items: 0 });
     await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${burst.message_ids.at(-1)}"]'))`), 'more than thirty incoming messages caught up', 12000);
     const all = await p.evaluate('[...document.querySelectorAll("#messages [data-id]")].map(e=>e.dataset.id)');
     assert.equal(new Set(all).size, all.length);
@@ -790,7 +791,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     });
     await until(() => initialHeld, 'captured feed response before the burst');
     let burst;
-    try { burst = await control({ method: 'seed', messages: 55, memory_items: 0 }); }
+    try { burst = await seedIncoming(control, { method: 'seed', messages: 55, memory_items: 0 }); }
     finally { releaseInitial(); }
     await until(() => hasText(p, '#messages', 'Committed after the captured finite window'), 'next feed window catches the later commit', 12000);
     assert.equal(captured, true);
@@ -1076,7 +1077,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     // More than a page of messages, so the page opens with an older page to
     // read: that read, by More messages (or the New line's older control), is
     // the list read a person still starts by hand.
-    await control({ method: 'seed', messages: 35, memory_items: 0 });
+    await seedIncoming(control, { method: 'seed', messages: 35, memory_items: 0 });
     const p = await page('correction-b-late', null, true);
     await until(() => p.evaluate('document.body.dataset.ready==="true" && Boolean(window.observedFreshness)'), 'page ready');
     await fault('changes','INVALID_ARGUMENT'); await until(() => p.evaluate('observedFreshness.stopped'), 'diagnostic stopped');
@@ -1167,7 +1168,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
   });
 
   await check('freshness F5 transient reads back off and explicit diagnostic retry resumes', async () => {
-    await control({ method: 'seed', messages: 35, memory_items: 0 });
+    await seedIncoming(control, { method: 'seed', messages: 35, memory_items: 0 });
     const p = await page('freshness-errors', null, true);
     await p.open(1); await p.point('#reader-close'); await until(()=>p.evaluate('!document.querySelector("#reader").open'), 'reader closed for page Retry');
     p.recordResponses();
@@ -1216,9 +1217,9 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
   // begun while access is checked keeps the focus; once the topic is back the
   // Reader stops saying its updates are paused, and More messages returns.
   await check('freshness access that comes back clears the paused note and More, and leaves the focus in writing begun meanwhile', async () => {
-    await control({ method: 'seed', messages: 35, memory_items: 0 });
+    await seedIncoming(control, { method: 'seed', messages: 35, memory_items: 0 });
     // Everything read, so no New line stands in for More messages.
-    const { result: { message_id: newest } } = await control({ method: 'agent_message', operation_id: 'freshness-access-back-read', body: 'Newest, read', topic_id: 't1', addressees: [], read: true });
+    const { result: { message_id: newest } } = await seedMessage(control, { method: 'agent_message', operation_id: 'freshness-access-back-read', body: 'Newest, read', topic_id: 't1', addressees: [], read: true });
     const p = await page('freshness-access-back', null, true); await idleRead(p);
     const text = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
     const shown = selector => p.evaluate(`!document.querySelector(${JSON.stringify(selector)}).hidden`);
