@@ -220,3 +220,15 @@ test('recovery keeps the confirmation space only while the same sheet heading st
     assert.ok(!sheet.saved.style.width, 'a new dock width releases the old reservation');
   }
 });
+
+test('only visible view controls precede recovery when the same sheet changes mode', async t => {
+  const {sheet, p} = await fixture(t);
+  const tools = p.host.querySelector('.notebook-tools');
+  for (const fullScreen of [true, false, true, false]) {
+    await sheet.open('p', {fullScreen});
+    assert.equal(tools.hidden, !fullScreen);
+    assert.ok(p.host.children[0] === (fullScreen ? tools : sheet.status));
+    assert.ok(p.host.children[fullScreen ? 1 : 0] === sheet.status);
+    assert.ok(p.host.children[fullScreen ? 2 : 1] === p.pageNotice);
+  }
+});

@@ -506,7 +506,8 @@ export class NotebookSheet {
     const tools = page.host.querySelector('.notebook-tools');
     if (tools) tools.hidden = !this.fullScreen;
     // Recovery grows below the view controls, never above a button in use.
-    page.host.prepend(...(tools ? [tools] : []), this.status, page.pageNotice);
+    page.host.prepend(this.status, page.pageNotice);
+    if (tools && !tools.hidden) page.host.prepend(tools);
     page.addImage?.remove();
     page.bar?.replaceChildren(page.count);
     this.paintHeader(page);
