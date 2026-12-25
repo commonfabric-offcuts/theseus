@@ -581,3 +581,78 @@ test('Done pages use completion time for receipt placement, page validation and 
   archived.accept(answer([newer, older]));
   assert.equal(archived.last(), '1:878:z');
 });
+
+function switching() {
+  const f = fixture(), kept = [];
+  f.registry.journal = { keepForTopicSwitch: () => kept.push('return') };
+  f.registry.hasUnprotectedLocalWriting = false;
+  return { ...f, returned: kept };
+}
+
+test('1753 a topic read can start after the local keep while the remote save is still pending', async () => {
+  const f = switching(), remote = deferred(), local = deferred();
+  f.registry.flush = () => remote.promise;
+  f.registry.keepEditorsLocal = async editors => {
+    assert.deepEqual(editors, f.editors);
+    await local.promise;
+  };
+  const move = f.navigation.open('b');
+  await Promise.resolve();
+  assert.deepEqual(f.visits, []);
+  local.resolve();
+  try {
+    const firstTurn = await Promise.race([move, new Promise(resolve => setImmediate(() => resolve('still waiting')))]);
+    assert.equal(firstTurn, true);
+    assert.deepEqual(f.returned, ['return']);
+    assert.deepEqual(f.visits, ['b']);
+  } finally { remote.resolve({ recorded: true, status: 'committed' }); }
+});
+
+test('1753 a topic switch keeps the pending send identity and leaves other send guards active', async () => {
+  const f = switching(), item = { ...pendingItem('one'), topicId: 'a' };
+  f.editors[0].context.topicId = 'a';
+  for (const e of f.editors) e.ackVersion = e.localVersion;
+  f.editors[0].submissions.push(item);
+  f.registry.sessions.get('inline').sends.set(item.id, Promise.resolve());
+  f.registry.hasUnprotectedWriting = true;
+  assert.equal(await f.navigation.open('b'), true);
+  assert.deepEqual(f.visits, ['b']);
+  assert.deepEqual(f.saved, []);
+  assert.ok(f.keptEditors.includes(f.editors[0]));
+  assert.deepEqual(f.returned, ['return']);
+  assert.equal(item.sendOperationId, 'one-send');
+  await assert.rejects(f.navigation.openTarget({ kind: 'root' }), /send/);
+  assert.deepEqual(f.visits, ['b']);
+});
+
+test('1753 storage failure, fresh typing and changed image safety stop a locally kept departure', async () => {
+  for (const fault of ['device', 'hint', 'typing', 'image']) {
+    const f = switching();
+    f.registry.flush = async () => null;
+    if (fault === 'hint') f.registry.journal.keepForTopicSwitch = () => { throw Error('disabled'); };
+    f.registry.keepEditorsLocal = async () => {
+      if (fault === 'device') throw Error('quota');
+      if (fault === 'typing') f.editors[0].localVersion++;
+      if (fault === 'image') f.registry.hasUnprotectedLocalWriting = true;
+    };
+    await assert.rejects(f.navigation.open('b'), fault === 'device' ? /Free space/ :
+      fault === 'hint' ? /Allow storage/ : /Keep this page open|Writing changed/);
+    assert.deepEqual(f.visits, []);
+  }
+});
+
+test('1753 a switch cannot release an untracked send, a different topic or an unresolved local conflict', async () => {
+  for (const fault of ['missing', 'topic', 'correction', 'unavailable', 'authorityRecovery', 'conflict']) {
+    const f = switching(), editor = f.editors[0];
+    f.registry.flush = async () => null;
+    editor.context.topicId = 'a';
+    if (['missing', 'topic', 'correction'].includes(fault)) {
+      const item = { ...pendingItem('one'), topicId: fault === 'topic' ? 'b' : 'a' };
+      if (fault === 'missing') delete item.sendOperationId;
+      editor.submissions.push(item);
+      f.registry.sessions.get('inline').sends.set(fault === 'correction' ? Symbol() : item.id, Promise.resolve());
+    } else editor[fault] = true;
+    await assert.rejects(f.navigation.open('b'), /Keep this page open|Wait for the send/);
+    assert.deepEqual(f.visits, []);
+  }
+});
