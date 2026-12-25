@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { NotebookPage } from '../web/notebook-page.mjs';
 import { caretRevealBy, watchNotebookCaret } from '../web/notebook-caret.mjs';
 
 test('1074 visible caret never moves the page, including either exact edge', () => {
@@ -66,4 +67,23 @@ test('1074 coalesced inputs retain the position before the first native jump', (
   assert.equal(queued.size,1);[...queued.values()][0]();
   assert.equal(host.scrollTop,13,'the phone sheet retains a native one-pixel adjustment for a visible caret');
   stop();
+});
+
+test('moving a card supersedes the pending typing frame but other typing still coalesces', () => {
+  const queued = new Set();
+  const view = {AbortController, requestAnimationFrame(fn) { queued.add(fn); return fn; },
+    cancelAnimationFrame(fn) { queued.delete(fn); }};
+  const field = Object.assign(new EventTarget(), {ownerDocument: {defaultView: view}});
+  const stop = watchNotebookCaret(field, new EventTarget());
+  try {
+    const page = {stopCaret:stop, editing:{text:'Title',near:0}, act(){}, save(){}};
+    for (const kind of ['down', 'up', 'indent', 'outdent']) {
+      field.dispatchEvent(new Event('beforeinput'));
+      field.dispatchEvent(new Event('input'));
+      field.dispatchEvent(Object.assign(new Event('keydown'), {key:'x'}));
+      assert.equal(queued.size, 1);
+      NotebookPage.prototype.moveWriting.call(page, {kind});
+      assert.equal(queued.size, 0);
+    }
+  } finally { stop(); }
 });

@@ -782,8 +782,10 @@ the page open over it with its card box as it was.
 `?cards=ITEM` (topic-navigation.mjs) is the full page, with no rail, so the
 deck has the width; the eyebrow goes back to the page in its topic or outcome.
 Existing Cards links still open it. Its count and buttons stand above the
-cards. The list and the in-place editor are the laptop's on a phone too, for
-now, with Done available above the cards.
+cards. The full page keeps the card's formatting tools, Cancel and Done outside
+the card so opening the editor leaves the next card in place. They stay at the
+bottom unless that would cover the opening caret, when they appear above the
+list. The sheet and pop-out keep the tools inside the card.
 
 The checks are `tests/notebook_sheet_native.mjs`, in the `notebook` and
 `webkit-notebook` modes. Its "notebook item 642" cases compare the controls'

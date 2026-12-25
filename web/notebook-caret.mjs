@@ -67,7 +67,7 @@ export function revealFieldCaret(field) {
   field.scrollTop += caretRevealBy(caretRect(field, width), area, field.scrollTop, maximum);
 }
 
-function reveal(field, host) {
+function reveal(field, host, bar) {
   const doc = field.ownerDocument, view = doc.defaultView, caret = caretRect(field);
   if (!caret) return;
   let scroller = null;
@@ -81,6 +81,13 @@ function reveal(field, host) {
     area.top = Math.max(area.top, rect.top + at.clientTop);
     area.bottom = Math.min(area.bottom, rect.top + at.clientTop + at.clientHeight);
   }
+  // On a full page the tools stick to the viewport edge. The inline
+  // sheet toolbar scrolls with its card and never covers the caret.
+  if (bar && !bar.hidden && bar.parentElement?.classList.contains('notebook-card-tools')) {
+    const rect = bar.getBoundingClientRect();
+    if (bar.parentElement.classList.contains('above')) area.top = Math.max(area.top, rect.bottom);
+    else area.bottom = Math.min(area.bottom, rect.top);
+  }
   const owner = scroller ?? doc.scrollingElement;
   if (!owner) return;
   const by = caretRevealBy(caret, area, owner.scrollTop, Math.max(0, owner.scrollHeight - owner.clientHeight));
@@ -89,7 +96,7 @@ function reveal(field, host) {
 
 // One editor opening owns these listeners and its pending frame. Read the
 // final selection after WritingInput's line gestures and existing Undo finish.
-export function watchNotebookCaret(field, host) {
+export function watchNotebookCaret(field, host, bar) {
   // A field with no owner document (a test's fake) has no frames to reveal in; watching it is a no-op.
   const view = field.ownerDocument?.defaultView;
   if (!view?.requestAnimationFrame || !view.AbortController) return () => {};
@@ -120,14 +127,9 @@ export function watchNotebookCaret(field, host) {
         if (Math.abs(at.scrollTop - top) > tolerance) at.scrollTop = top;
       }
       if (field.isContentEditable) revealFieldCaret(field);
-      reveal(field, host);
+      reveal(field, host, bar);
     });
   }, options);
-  // A card move may follow typing in the same frame. Its keyboard reveal
-  // owns the new position, not the pending input's old caret.
-  field.addEventListener('keydown', event => {
-    if ((event.metaKey || event.ctrlKey) && ['ArrowUp', 'ArrowDown'].includes(event.key)) cancel();
-  }, options);
   for (const type of ['wheel', 'pointerdown', 'touchstart']) host.addEventListener(type, cancel, options);
-  return () => { cancel(); listening.abort(); };
+  return Object.assign(() => { cancel(); listening.abort(); }, {cancel});
 }

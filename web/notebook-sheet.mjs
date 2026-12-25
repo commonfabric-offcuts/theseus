@@ -608,9 +608,12 @@ export class NotebookSheet {
     }
     // When recovery replaces confirmation, keep the exact space it had
     // here, including the dock's decision to hide a crowded timestamp.
-    if (nodes.length || this.savedPage !== page) this.saved.style.removeProperty('width');
-    else if (this.saved.childElementCount) this.saved.style.width = `${this.saved.getBoundingClientRect().width}px`;
-    this.savedPage = page;
+    if (nodes.length || this.savedItem !== page.item) this.saved.style.removeProperty('width');
+    else if (this.saved.childElementCount) {
+      this.reservedAt = this.heading.clientWidth;
+      this.saved.style.width = `${this.saved.getBoundingClientRect().width}px`;
+    }
+    this.savedItem = page.item;
     this.saved.replaceChildren(...nodes);
     this.queueSaveTimeFit();
   }
@@ -623,7 +626,11 @@ export class NotebookSheet {
   }
   fitSaveTime() {
     const time = this.saved.querySelector('time');
-    if (!time) return;
+    if (!time) {
+      // A dock or resize invalidates the old title's available width.
+      if (this.saved.style.width && this.reservedAt !== this.heading.clientWidth) this.saved.style.removeProperty('width');
+      return;
+    }
     time.hidden = false;
     const words = this.current?.titleControl;
     if (!this.showing || !this.docked || !words || !this.title.contains(words)) return;

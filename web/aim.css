@@ -1781,11 +1781,14 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
   padding-block:.6rem .15rem;min-width:0;max-width:100%
 }
 .notebook-editor-bar .message-edit-toolbar{max-width:100%}
-.deck-page>.notebook-editor-bar:not([hidden]){
-  position:sticky;bottom:0;z-index:2;background:var(--panel);
+.notebook-card-tools{position:sticky;bottom:0;z-index:2}
+.notebook-card-tools.above{top:0;bottom:auto;height:0;margin-bottom:-.6rem}
+.notebook-card-tools>.notebook-editor-bar:not([hidden]){
+  background:var(--panel);
   border-top:1px solid var(--line);padding:.5rem
 }
-.deck-page:has(.deck-writing){overflow-anchor:none}
+/* A changing save message must not anchor the document to the editor. */
+.deck-page:has(.deck-writing>.notebook-rendered){overflow-anchor:none}
 .notebook-editor-actions{display:flex;align-items:center;gap:.55rem;margin-inline-start:auto}
 .notebook-editor-actions button{min-height:1.9rem;padding:0 .75rem;font-size:.8rem;font-weight:600;border-radius:.45rem}
 .notebook-editor-actions [data-act=done]{background:var(--accent);color:var(--on-accent);border-color:transparent}
@@ -2674,7 +2677,10 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 @media(min-width:761px) and (pointer:fine){
   /* Center the taller action targets on the title's line without pushing
      the body below the line it occupies in the rendered editor. */
-  .deck-card:has(>.deck-words:not(:empty))>.notebook-card-actions{margin-block:-.35rem}
+  .deck-card:is(.deck-worded,:has(>.deck-words:not(:empty)))>.notebook-card-actions{margin-block:-.35rem}
+  /* A title can fit on one line in the editor after wrapping beside its
+     actions. Share the spare room above and below that shorter line. */
+  .deck-writing:not(.deck-worded)>.deck-editor.notebook-rendered{padding-top:clamp(0px,(var(--kept,0px) - 2rem)/2,.5rem)}
   .deck-worded>.deck-editor.notebook-rendered{padding-top:max(0px,calc(var(--body-start,1.65rem) - 1lh))}
 }
 .notebook-card-copy{position:relative}

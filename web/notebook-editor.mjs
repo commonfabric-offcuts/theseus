@@ -1,5 +1,6 @@
 // The writer remains the only owner of the page. A field exposes the same
 // Markdown offsets as WritingInput, even though its DOM shows rendered runs.
+import { caretRect } from './notebook-caret.mjs';
 import { cardTextValue } from './notebook-card-text.mjs';
 import { renderedInput } from './rendered-input.mjs';
 import { RenderedTools, paintRenderedTools } from './message-edit-marks.mjs';
@@ -49,5 +50,19 @@ export function notebookTools(page, field, finish) {
   }
   for (const type of ['input', 'compositionstart', 'compositionend']) field.addEventListener(type, paint);
   paint();
-  return {bar, paint, dispose() { bar.remove(); tools.marks.dispose(); field.dispose(); }};
+  let rail;
+  function placeByList() {
+    rail = node('div', 'notebook-card-tools');
+    rail.append(bar);
+    page.list.after(rail);
+    // A click near the bottom opens in place. Keep the line under the
+    // pointer visible without scrolling it up behind the toolbar.
+    const caret = caretRect(field) ?? field.getBoundingClientRect();
+    const tools = bar.getBoundingClientRect();
+    if (caret.bottom > tools.top && caret.top < tools.bottom) {
+      rail.classList.add('above');
+      page.list.before(rail);
+    }
+  }
+  return {bar, paint, placeByList, dispose() { rail?.remove(); tools.marks.dispose(); field.dispose(); }};
 }
