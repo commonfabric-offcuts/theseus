@@ -467,8 +467,14 @@ export async function notebookChecks({ check, page, until, control, view, facts,
   };
   // Every saving sign the composer shows from the page's first paint, each once in turn (statusesSeen), so a reader
   // is never told, even for a moment, that writing of theirs is kept.
-  const SIGNS = `globalThis.statusesSeen=[];new MutationObserver(()=>{const t=document.querySelector('#notebook-sheet-dialog .notebook-sheet-status')?.textContent;
-    if(t&&globalThis.statusesSeen.at(-1)!==t)globalThis.statusesSeen.push(t);}).observe(document,{subtree:true,childList:true,characterData:true});`;
+  const SIGNS = `globalThis.statusesSeen=[];new MutationObserver(()=>{
+    const sheet=document.querySelector('#notebook-sheet-dialog[open]');
+    if(!sheet)return;
+    for(const sign of sheet.querySelectorAll('.notebook-sheet-status,.notebook-sheet-saved .notebook-save-dot')){
+      if(!sign.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;
+      const t=sign.getAttribute('aria-label')||sign.textContent;
+      if(t&&globalThis.statusesSeen.at(-1)!==t)globalThis.statusesSeen.push(t);
+    }}).observe(document,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','data-save','hidden','open','class']});`;
   const visible = (p, selector) => p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility()===true`);
   const menuItems = p => p.evaluate(`[...document.querySelectorAll('.message-menu-list [role=menuitem]')].map(b=>b.textContent)`);
   const openRail = async (p, phone) => {
@@ -574,7 +580,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       };
       await revealDraft();
       await until(async () => (await asks(p)) === 2, 'each card offers its speech bubble');
-      const control0 = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(TOGGLE)}),r=b.getBoundingClientRect();return {name:b.getAttribute('aria-label')??b.textContent,pressed:b.getAttribute('aria-pressed'),description:document.querySelector('${inlineDraft}').getAttribute('aria-description'),height:r.height,width:r.width}})()`);
+      const control0 = await p.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(TOGGLE)}),r=b.getBoundingClientRect();return {name:b.getAttribute('aria-label')??b.textContent,pressed:b.getAttribute('aria-pressed'),description:b.getAttribute('aria-description'),height:r.height,width:r.width}})()`);
       assert.equal(control0.name, phone ? 'Draft' : 'Private draft'); assert.equal(control0.pressed, 'false'); assert.match(control0.description, /^Mark as a draft/);
       if (phone) assert.ok(Math.round(control0.height) >= 44 && Math.round(control0.width) >= 44, 'the toggle is 44 points on a phone: ' + JSON.stringify(control0));
       await press(p, TOGGLE, phone);
@@ -584,7 +590,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       assert.deepEqual([withheld.title, withheld.draft, withheld.withheld, withheld.body], ['Plan in progress', true, true, ''], 'an agent gets the title and the mark, never the words');
       await revealDraft();
       await until(() => p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-pressed')==='true'`), 'the toggle shows the mark');
-      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(inlineDraft)}).getAttribute('aria-description')`), /agents do not read this page until the mark is cleared/);
+      assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(TOGGLE)}).getAttribute('aria-description')`), /agents do not read this page until the mark is cleared/);
       await until(async () => (await asks(p)) === 0, 'a draft page\'s cards offer no speech bubble');
       for (const scheme of ['light', 'dark']) {
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
@@ -982,7 +988,7 @@ export async function notebookChecks({ check, page, until, control, view, facts,
       await evaluate(`(()=>{const c=document.querySelector('#deck-page .deck-card');scrollTo({top:scrollY+c.getBoundingClientRect().top+${state === 'empty' ? -60 : 40},behavior:'instant'});return true})()`);
       await shot(p, `item-644-${width}-${theme}-${state}-${surface}-card-before`);
       await evaluate(`(window.item644=(${startCardScrollProbe.toString()})(),true)`);
-      await evaluate("(document.addEventListener('click',()=>window.item644Pressed=true,{once:true}),true)");
+      await evaluate("(document.addEventListener('click',event=>window.item644Pressed=event.target.closest('.deck-card')===document.querySelector('#deck-page .deck-card'),{once:true}),true)");
       const at = await evaluate("(()=>{const r=document.querySelector('#deck-page .deck-card').getBoundingClientRect();return {x:r.left+30,y:Math.max(60,r.top+Math.min(80,r.height/2))}})()");
       if (width < 760) {
         await p.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[at]});
