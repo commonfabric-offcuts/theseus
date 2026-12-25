@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
-from aim_next.ordinary_landing import VERDICT  # noqa: E402
+from aim_next.ordinary_landing import VERDICT, audit_decision, independent_auditors, piece_build_lanes  # noqa: E402
+from decisions import ordinary_offer_refusal  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 from release_group import require_group_archive, verify_carry, verify_premerge_packet  # noqa: E402
@@ -138,24 +139,137 @@ def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
     train = (record.get('measurements') or {}).get('train') or {}
     audit = member.get('audit') or {}
     review_id = audit.get('message_id')
-    revision = audit.get('revision')
-    carry = member['carry']
     require(train.get('kind') == 'ordinary' and train.get('group_head') == spec['source'] and train.get('items') == rows
-            and isinstance(review_id, str) and bool(review_id) and review_id == row.get('review')
+            and review_id == row.get('review'), reason)
+    check_carry_verdict(live, recorder, member['number'], member['frozen_head'], spec['base'], member['carry'], audit)
+
+
+def check_carry_verdict(live, recorder, item, original, base, carry, audit, *, topic=None):
+    reason = 'The conflict in item %s needs Audit approval of its exact carry' % item
+    review_id, revision = audit.get('message_id'), audit.get('revision')
+    require(isinstance(review_id, str) and bool(review_id)
             and type(revision) is int and revision > 0
-            and git(live, 'rev-parse', carry + '^@').decode().splitlines()
-            == [member['frozen_head'], spec['base']], reason)
-    message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
+            and git(live, 'rev-parse', carry + '^@').decode().splitlines() == [original, base], reason)
+    source_ref = {'kind': 'message', 'id': review_id}
+    message = recorder.view('source', {'source_ref': source_ref})
     require(message.get('revision') == revision and message.get('author_kind') == 'agent'
-            and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
+            and not any(message.get(key) for key in ('withheld', 'removal', 'whisper'))
+            and (topic is None or (not message.get('withdrawal')
+                                   and (message.get('topic_id'), message.get('source_ref')) == (topic, source_ref))), reason)
     first = next((line.strip() for line in (message.get('body') or '').splitlines()
                   if line.strip() and not line.lstrip().startswith('>')), '')
     verdict = VERDICT.fullmatch(first)
     require(verdict is not None and (verdict['status'].lower(), verdict['items'], verdict['head'].lower())
-            == ('ship', str(member['number']), carry), reason)
+            == ('ship', str(item), carry), reason)
+    return message, verdict['round']
 
 
-def check_approved_tree(live, folder, spec, rows, original, recorder, record):
+def check_single_conflict(live, folder, attempt, spec, rows, original, recorder, record):
+    base, carry, tree = spec['base'], spec['source'], spec['tree']
+    train = (record.get('measurements') or {}).get('train') or {}
+    require(len(rows) == 1 and spec.get('kind') == train.get('kind') == 'ordinary'
+            and spec.get('carry') == carry and spec.get('review_head') == original
+            and spec.get('approved_head') == original and isinstance(spec.get('review'), str) and spec['review']
+            and train.get('items') == rows
+            and (train.get('merge_commit'), train.get('merged_tree')) == (record['commit'], tree)
+            and rows[0] == {'item': spec['items'][0], 'approved_head': carry, 'review': spec['review']},
+            'The bound release train differs from the reviewed single carry')
+    item = rows[0]['item']
+    stage = folder / 'ITEM-STAGE-PRERETRY.json'
+    if not stage.exists():
+        stage = folder / 'ITEM-STAGE-PREMERGE.json'
+    saved = read_json(stage)
+    observed = saved['item']
+    piece = observed.get('piece') or {}
+    freeze = piece.get('freeze') or {}
+    topic = spec['topic']
+    require((saved.get('instance_id'), saved.get('workspace_id'))
+            == (recorder.binding['instance_id'], recorder.settings['workspace'])
+            and observed.get('number') == item
+            and (piece.get('id'), piece.get('kind'), piece.get('items'), (piece.get('topic') or {}).get('id'))
+            == (spec['piece'], 'piece', [item], topic)
+            and freeze.get('head_commit') == original and freeze.get('judged') is False
+            and not ordinary_offer_refusal(observed, carry, base)
+            and piece['landing_offer'].get('item') == item,
+            'The pre-merge receipt does not contain the bound piece and its exact landing offer')
+    reading = piece.get('landing_path') or {}
+    comparison = reading.get('node_comparison') or {}
+    observation = reading.get('observation') or {}
+    candidate = reading.get('candidate_commit', '')
+    require(reading.get('path') == 'ordinary' and reading.get('needs_checking_again') is False
+            and isinstance(candidate, str) and SHA.fullmatch(candidate)
+            and piece.get('approval') and observation.get('approval') == piece['approval']
+            and observation.get('freeze_revision') == freeze.get('piece_revision')
+            and (reading.get('base_commit'), reading.get('carry_commit')) == (base, carry)
+            and (comparison.get('status'), comparison.get('base_commit'), comparison.get('carry_commit'))
+            == ('passed', base, carry),
+            'The pre-merge receipt has no passing comparison for the exact carry')
+
+    offer = piece['landing_offer']
+    message, round_number = check_carry_verdict(
+        live, recorder, item, original, base, carry, offer.get('audit') or {}, topic=topic)
+    check_single_auditor(recorder, spec, piece, record, message, int(round_number))
+    check_single_comparison(live, folder, attempt, spec, candidate, observation)
+
+
+def check_single_auditor(recorder, spec, piece, record, message, round_number):
+    reason = 'The conflict needs an independent Audit verdict for the approved Review round'
+    approval_ms = piece['approval']['at_ms']
+    review = next((stage for stage in piece.get('stages_so_far', ())
+                   if (stage.get('stage_id'), stage.get('left_outcome'), stage.get('left_ms'))
+                   == ('review', 'approved', approval_ms)), {})
+    freeze, offer = piece['freeze'], piece['landing_offer']
+    author = message['author']
+    require(bool(author) and review.get('round') == round_number
+            and freeze['at_ms'] <= message['sent_ms'] <= record['deployed_ms'], reason)
+    workspace = recorder.settings['workspace']
+    clock = recorder.view('pipeline_clock', {'piece_id': spec['piece']})['record']
+    require(clock.get('piece_id') == spec['piece']
+            and independent_auditors([author], freeze['by'], offer['recipient'], piece_build_lanes(clock)), reason)
+    stations = recorder.view('role_stations', {'workspace_id': workspace})
+    require(stations.get('workspace_id') == workspace, reason)
+    if any(stations['holders'][i]['actor_id'] == author for i in stations['stations']['audit']):
+        return
+    # The same reviewer can still verify the carry after leaving the Audit role.
+    source_ref = {'kind': 'message', 'id': spec['review']}
+    frozen_review = recorder.view('source', {'source_ref': source_ref})
+    require((frozen_review.get('author'), frozen_review.get('topic_id')) == (author, spec['topic'])
+            and frozen_review.get('source_ref') == source_ref
+            and frozen_review.get('author_kind') == 'agent'
+            and not any(frozen_review.get(key) for key in ('withheld', 'removal', 'whisper', 'withdrawal'))
+            and freeze['at_ms'] <= frozen_review['sent_ms'] <= approval_ms
+            and (frozen_review.get('edited_ms') or 0) <= approval_ms
+            and audit_decision(frozen_review.get('body'))
+            == ('ship', freeze['head_commit'], round_number, {spec['items'][0]}), reason)
+
+
+def check_single_comparison(live, folder, attempt, spec, candidate, observation):
+    require(attempt is not None, 'The reviewed carry needs its successful landing attempt')
+    absolute = Path(os.path.abspath(attempt))
+    require(absolute.parent == folder / 'attempts' and absolute == attempt.resolve(strict=True),
+            'The comparison receipt must belong to this landing attempt')
+    attempt = absolute
+    base, carry, tree = spec['base'], spec['source'], spec['tree']
+    receipts = attempt / 'node-suite-tap'
+    require(receipts == receipts.resolve(strict=True), 'The comparison receipt must belong to this landing attempt')
+    compared = read_json(receipts / 'comparison.json')
+    with regular_file(attempt / 'land.exit') as exit_receipt:
+        require(exit_receipt.read().strip() == b'0', 'The landing attempt did not complete successfully')
+    require((compared.get('status'), compared.get('exit'), compared.get('piece_id'), compared.get('observation'),
+             compared.get('base_commit'), compared.get('carry_commit'), compared.get('candidate_commit'))
+            == ('passed', 0, spec['piece'], observation, base, carry, candidate),
+            'The landing attempt has no passing comparison for the offered candidate')
+    # The preflight and the final landing can create different commit IDs for the same tree.
+    # The Node receipt binds the tested tree to the exact carry and predecessor.
+    with regular_file(receipts / 'binding.txt') as binding:
+        carry_line, base_line = binding.readline().decode().rstrip(), binding.readline().decode().rstrip()
+    base_tree = ref(live, base + '^{tree}')
+    require(re.fullmatch(r'carry .+ head %s tree %s' % (carry, tree), carry_line)
+            and re.fullmatch(r'live .+ head %s tree %s' % (base, base_tree), base_line),
+            'The compared Git trees differ from the released carry or its predecessor')
+
+
+def check_approved_tree(live, folder, spec, rows, original, recorder, record, *, attempt=None):
     base, source, tree = spec['base'], spec['source'], spec['tree']
     if 'startup_archive' in spec:
         require('source_piece_ids' not in spec and spec.get('kind', 'ordinary') == 'ordinary'
@@ -170,7 +284,14 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             return git(live, 'merge-tree', '--write-tree', left, right, env=env).decode().strip()
 
         if 'source_piece_ids' not in spec:
-            require(clean_merge(base, original) == tree, 'The carry changes more than the approved source')
+            try:
+                expected = clean_merge(base, original)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1 or len(rows) != 1 or spec.get('kind') != 'ordinary':
+                    raise
+                check_single_conflict(live, folder, attempt, spec, rows, original, recorder, record)
+            else:
+                require(expected == tree, 'The carry changes more than the approved source')
             return
         packet = read_json(folder / 'GROUP-PREMERGE.json')
         comparison = packet['comparison']
@@ -221,7 +342,7 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         return proof or None
 
 
-def verify(settings, folder, item, release):
+def verify(settings, folder, item, release, *, attempt=None):
     recorder = Recorder(settings)
     live = Path(settings['live']).resolve(strict=True)
     spec = read_json(folder / 'SPEC.json')
@@ -257,7 +378,7 @@ def verify(settings, folder, item, release):
     for head in dict.fromkeys(approved):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
-    archive_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record)
+    archive_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record, attempt=attempt)
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),
@@ -286,8 +407,9 @@ def verify(settings, folder, item, release):
 
 def main(argv):
     try:
-        folder, item, release, receipt = argv
-        answer = verify(config.load(), Path(folder), int(item), int(release))
+        folder, item, release, receipt, *attempt = argv
+        require(len(attempt) <= 1, 'Use at most one landing attempt')
+        answer = verify(config.load(), Path(folder), int(item), int(release), attempt=Path(attempt[0]) if attempt else None)
         target = Path(receipt)
         _atomic_write(target, _json_bytes(answer))
         sync_directory(target.parent)

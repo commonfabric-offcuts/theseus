@@ -4,6 +4,7 @@ import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,7 @@ class VerifyPublishedRelease(unittest.TestCase):
                          'instance': str(self.root / 'instance'), 'remote': 'fixture', 'release_branch': 'release'}
         self.recorder = Mock()
         self.recorder.binding = {'instance_id': 'publication-fixture'}
+        self.recorder.settings = self.settings
         self.recorder.view.side_effect = self.board
         self.records = []
         self.runner_live = True
@@ -146,11 +148,163 @@ class VerifyPublishedRelease(unittest.TestCase):
                    dict(self.settings, port=server.server_port))
         return prefix, responses
 
-    def verify(self, folder):
+    def verify(self, folder, **options):
         remote = self.records[0]['commit'] + '\trefs/heads/release\n'
         with patch.object(verification, 'Recorder', return_value=self.recorder), \
                 patch.object(verification, 'read_command', return_value=remote):
-            return verification.verify(self.settings, folder, 498, 9)
+            return verification.verify(self.settings, folder, 498, 9, **options)
+
+    def single_conflict(self, *, reversed_parents=False):
+        css = self.live / 'web' / 'aim.css'
+        self.git('checkout', '-qb', 'frozen', self.base)
+        css.write_text('p {color: green;}\n')
+        original = self.commit('Frozen stylesheet')
+        self.git('checkout', '-q', 'release')
+        css.write_text('p {color: blue;}\n')
+        base = self.commit('Previous release')
+        css.write_text('p {color: blue; background: green;}\n')
+        self.git('add', '.')
+        tree = self.git('write-tree')
+        parents = [base, original] if reversed_parents else [original, base]
+        carry = self.git('commit-tree', tree, '-p', parents[0], '-p', parents[1], '-m', 'Reviewed carry')
+        candidate = self.git('commit-tree', tree, '-p', base, '-p', carry, '-m', 'Compared candidate')
+        release = self.git('commit-tree', tree, '-p', base, '-p', carry, '-m', 'Release')
+        self.git('reset', '--hard', release)
+
+        folder = self.work / '498-land'
+        deploy = folder / 'deploy'
+        node = folder / 'attempts' / 'run' / 'node-suite-tap'
+        deploy.mkdir(parents=True)
+        node.mkdir(parents=True)
+        attempt = node.parent
+        (attempt / 'land.exit').write_text('0\n')
+        audit = {'message_id': 'm-exact-carry', 'revision': 2}
+        spec = {'items': [498], 'kind': 'ordinary', 'release': 9, 'piece': 'piece-a',
+                'topic': 'topic-a', 'approved_head': original, 'review_head': original, 'review': 'm-original',
+                'base': base, 'source': carry, 'carry': carry, 'tree': tree}
+        self.write(folder / 'SPEC.json', spec)
+        train = {'kind': 'ordinary', 'items': [{'item': 498, 'approved_head': carry, 'review': 'm-original'}],
+                 'merge_commit': release, 'merged_tree': tree}
+        self.write(folder / 'TRAIN.json', train)
+        self.write(folder / 'DEPLOY-START.json', dict(spec, merge=release))
+        deployed_at = '2026-12-06T10:00:00Z'
+        self.write(deploy / '10-verify.json', {'root_status': 200, 'cli_exit': 0, 'server_alive': True,
+                                              'runner_alive': True, 'deployed_at': deployed_at})
+        comparison = {'status': 'passed', 'base_commit': base, 'carry_commit': carry}
+        observation = {'approval': {'seq': 10, 'at_ms': 20}, 'freeze_revision': 1}
+        path = dict(comparison, path='ordinary', needs_checking_again=False, candidate_commit=candidate,
+                    node_comparison=comparison, observation=observation)
+        offer = {'item': 498, 'status': 'ready', 'head': carry, 'base': base,
+                 'audit': audit, 'message_id': 'm-offer', 'recipient': 'lander'}
+        piece = {'id': spec['piece'], 'kind': 'piece', 'items': [498], 'topic': {'id': spec['topic']},
+                 'freeze': {'head_commit': original, 'piece_revision': 1, 'judged': False,
+                            'by': 'builder', 'at_ms': 9},
+                 'stages_so_far': [{'stage_id': 'review', 'round': 1, 'entered_ms': 10,
+                                    'left_outcome': 'approved', 'left_ms': 20},
+                                   {'stage_id': 'review', 'round': 2, 'entered_ms': 22,
+                                    'left_outcome': 'approved', 'left_ms': 24}],
+                 'approval': observation['approval'], 'landing_path': path, 'landing_offer': offer}
+        self.write(folder / 'ITEM-STAGE-PREMERGE.json',
+                   {'instance_id': 'publication-fixture', 'workspace_id': 'first-steps',
+                    'item': {'number': 498, 'piece': piece}})
+        self.write(node / 'comparison.json',
+                   dict(comparison, exit=0, candidate_commit=candidate, observation=observation, piece_id=spec['piece']))
+        (node / 'binding.txt').write_text(f'carry /fixture/carry head {carry} tree {tree}\n'
+                                         f'live /fixture/live head {base} tree {self.git("rev-parse", base + "^{tree}")}\n')
+        self.settings['workspace'] = 'first-steps'
+        self.records = [{'release': 9, 'source': 'deploy', 'commit': release, 'items': [498], 'previous': base,
+                         'evidence': str(deploy), 'deployed_at': deployed_at, 'deployed_ms': 40,
+                         'measurements': {'train': train}}]
+        source_ref = {'kind': 'message', 'id': audit['message_id']}
+        self.review = {'source_ref': source_ref, 'topic_id': spec['topic'], 'author_kind': 'agent', 'revision': 2,
+                       'author': 'reviewer', 'sent_ms': 30,
+                       'body': f'> Resolved the source conflict.\n\n(codex) ship — item 498, round 1 at {carry}\n'}
+        self.frozen_review = dict(self.review, sent_ms=19, source_ref={'kind': 'message', 'id': spec['review']},
+                                  body=f'(codex) ship — item 498, round 1 at {original}\n')
+        self.audit_holders = [{'actor_id': 'reviewer'}]
+        self.build_lanes = [{'lane': 'builder'}]
+
+        def board(name, args):
+            if name == 'source':
+                if args['source_ref']['id'] == spec['review']:
+                    return self.frozen_review
+                self.assertEqual(args, {'source_ref': source_ref})
+                return self.review
+            if name == 'pipeline_clock':
+                self.assertEqual(args, {'piece_id': spec['piece']})
+                return {'record': {'piece_id': spec['piece'], 'lanes': self.build_lanes}}
+            if name == 'role_stations':
+                self.assertEqual(args, {'workspace_id': 'first-steps'})
+                return {'workspace_id': 'first-steps', 'holders': self.audit_holders,
+                        'stations': {'audit': list(range(len(self.audit_holders)))}}
+            return self.board(name, args)
+
+        self.recorder.view.side_effect = board
+        return folder, attempt
+
+    def test_single_conflict_verifies_exact_carry_with_its_own_audit(self):
+        folder, attempt = self.single_conflict()
+        self.serve()
+        for selected in (attempt, Path(os.path.relpath(attempt))):
+            result = self.verify(folder, attempt=selected)
+            self.assertEqual(result['items'], [498])
+            self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+        symlink = attempt.with_name('another-attempt')
+        symlink.symlink_to(attempt)
+        with self.assertRaisesRegex(verification.Refused, 'must belong to this landing attempt'):
+            self.verify(folder, attempt=symlink)
+        self.audit_holders.clear()
+        self.assertEqual(self.verify(folder, attempt=attempt)['items'], [498])
+        self.frozen_review['edited_ms'] = 23
+        with self.assertRaisesRegex(verification.Refused, 'independent Audit verdict'):
+            self.verify(folder, attempt=attempt)
+
+    def test_single_conflict_refuses_changed_approval_comparison_or_binding(self):
+        folder, attempt = self.single_conflict()
+        stage = folder / 'ITEM-STAGE-PREMERGE.json'
+        spec = json.loads((folder / 'SPEC.json').read_text())
+        for key, value in [('revision', 3), ('topic_id', 'other-topic'),
+                           ('body', self.review['body'].replace(' ship ', ' hold ')),
+                           ('body', self.review['body'].replace(spec['source'], spec['approved_head']))]:
+            with self.subTest(key=key), patch.dict(self.review, {key: value}):
+                with self.assertRaisesRegex(verification.Refused, 'needs Audit approval'):
+                    self.verify(folder, attempt=attempt)
+        for key, value in [('author', 'builder'), ('author', 'other-agent'), ('sent_ms', 41),
+                           ('body', self.review['body'].replace('round 1', 'round 2'))]:
+            with self.subTest(key=key, value=value), patch.dict(self.review, {key: value}):
+                with self.assertRaisesRegex(verification.Refused, 'independent Audit verdict'):
+                    self.verify(folder, attempt=attempt)
+        with patch.object(self, 'build_lanes', [{'lane': 'reviewer'}]):
+            with self.assertRaisesRegex(verification.Refused, 'independent Audit verdict'):
+                self.verify(folder, attempt=attempt)
+
+        for path, replace, error in [
+            (stage, lambda body: body.replace('m-exact-carry', ''), 'needs Audit approval'),
+            (stage, lambda body: body.replace('publication-fixture', 'different-instance'), 'pre-merge receipt'),
+            (attempt / 'node-suite-tap' / 'comparison.json',
+             lambda body: body.replace('passed', 'failed'), 'no passing comparison for the offered candidate'),
+            (attempt / 'node-suite-tap' / 'binding.txt',
+             lambda body: body.replace(self.git('rev-parse', 'HEAD^{tree}'), '0' * 40), 'compared Git trees'),
+            (folder / 'DEPLOY-START.json',
+             lambda body: body.replace(self.git('rev-parse', 'HEAD^{tree}'), '0' * 40), 'receipts disagree'),
+        ]:
+            with self.subTest(path=path.name):
+                saved = path.read_text()
+                changed = replace(saved)
+                self.assertNotEqual(changed, saved)
+                path.write_text(changed)
+                try:
+                    with self.assertRaisesRegex(verification.Refused, error):
+                        self.verify(folder, attempt=attempt)
+                finally:
+                    path.write_text(saved)
+        self.serve()
+        self.assertEqual(self.verify(folder, attempt=attempt)['items'], [498])
+
+    def test_single_conflict_refuses_carry_with_wrong_parent_order(self):
+        folder, attempt = self.single_conflict(reversed_parents=True)
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval'):
+            self.verify(folder, attempt=attempt)
 
     def test_group_checks_both_approved_carries_and_every_served_asset(self):
         folder = self.source(group=True)

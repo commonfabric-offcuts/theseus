@@ -79,7 +79,9 @@ if [ "$PUBLISHED" = no ]; then
   if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
   printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
 fi
-step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||
+VERIFY=(/usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json")
+[ -n "$MODE" ] || VERIFY+=("$A")
+step "$P" verify "verified published release" "${VERIFY[@]}" ||
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 CLEANUP=(/usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL")
 [ "$MODE" = --judged ] || CLEANUP+=("$A")
