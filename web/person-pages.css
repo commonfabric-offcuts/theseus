@@ -164,6 +164,8 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
 #messages[data-direct] {
   --dm-own: #3d7a62;
   --dm-own-text: white;
+  --dm-chip: #2e2e31;
+  --dm-chip-text: #ececec;
   --dm-badge-gap: 3px;
   --dm-peer: #262628;
   --dm-text: var(--ink);
@@ -185,6 +187,18 @@ body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-pers
 body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
 body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-pins, .feed-filters, #agent-coordination-show),
 #messages[data-direct] #new-message-sheet:not([open]), #messages[data-direct][hidden] { display:none }
+/* Match Paper's floor in each scheme, retaining neutral paper if the
+   browser doesn't report a scheme. */
+@media (prefers-color-scheme:dark) {
+  :root[data-look=paper] #messages[data-direct] {
+    --dm-peer:#2b3236; --dm-text:#e6e8e9; --dm-chip:#343c41; --dm-chip-text:var(--dm-text);
+  }
+}
+@media (prefers-color-scheme:light) {
+  :root[data-look=paper] #messages[data-direct] {
+    --dm-peer:#e2ded5; --dm-chip:#d9d4c9; --dm-chip-text:var(--dm-text);
+  }
+}
 .dm-time, .dm-unread, .dm-before {
   color:var(--muted); align-self:center; font-size:.74rem; margin:1.1rem 0 .45rem;
 }
@@ -195,14 +209,38 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 .dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
 .dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
 .dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }
-.dm-before, .dm-parent { border:0; background:none; color:var(--muted); cursor:pointer }
-.dm-parent {
-  max-width:var(--dm-width); margin:.55rem 0 .15rem; padding:0 .6rem;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:.8rem; min-height:1.4rem;
+.dm-before { border:0; background:none; color:var(--muted); cursor:pointer }
+#messages[data-direct] .dm-parent, #messages[data-direct] .dm-jump, .dm-name {
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:.8rem; text-align:start;
 }
-.dm-parent:hover { text-decoration:underline }
+#messages[data-direct] .dm-parent {
+  --parent-fill:var(--dm-peer);
+  max-width:var(--dm-width); margin:.8rem 0 .18rem; padding:.25rem .65rem;
+  border-radius:1rem; border:1px solid color-mix(in srgb,var(--parent-fill) 72%,var(--ink));
+  color:var(--ink); background:color-mix(in srgb,var(--parent-fill) 32%,transparent);
+  min-height:1.65rem; cursor:pointer;
+}
+#messages[data-direct] .dm-own-parent { --parent-fill:var(--dm-own) }
+.dm-thread { max-width:var(--dm-width); color:var(--muted); font-size:.78rem; margin:0 .25rem }
+.dm-count { cursor:pointer; width:fit-content; padding:.3rem .45rem; list-style:none }
+.dm-count::-webkit-details-marker { display:none }
+.dm-mine > .dm-count { margin-inline-start:auto }
+.dm-thread[open] { padding-bottom:.35rem }
+#messages[data-direct] .dm-jump {
+  display:block; width:100%; padding:.45rem .65rem; cursor:pointer; color:var(--ink);
+  border:0; border-inline-start:2px solid var(--line); border-radius:0; background:none;
+}
+.dm-count:hover, .dm-thread[open] .dm-count, .dm-jump:hover, .dm-parent:enabled:hover { text-decoration:underline }
 #messages[data-direct] .dm-parent:disabled { cursor:default }
 #messages[data-direct] .dm-mine { align-self:flex-end }
+#messages[data-direct][data-dm-group] { padding-inline:2.1rem }
+.dm-name { max-width:var(--dm-width); margin:.65rem .65rem .15rem; color:var(--muted) }
+#messages[data-direct] .dm-bubble[data-dm-face]::before {
+  content:attr(data-dm-face); position:absolute; right:calc(100% + .35rem); bottom:0;
+  display:grid; place-items:center; width:1.5rem; height:1.5rem; border-radius:50%;
+  font-size:.68rem; color:var(--dm-chip-text); background:var(--dm-chip);
+}
+#messages[data-direct] .dm-bubble.own-message[data-dm-face]::before { left:calc(100% + .35rem); right:auto }
 #messages[data-direct] > .dm-bubble, #messages[data-direct] > .pending-send {
   --pointer-lit-field:color-mix(in srgb, var(--dm-fg) 14%, var(--dm-bg));
   --dm-bg:var(--dm-peer);
@@ -219,7 +257,7 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   --pointer-lit-field:color-mix(in srgb, #000 22%, var(--dm-own));
   --dm-bg:var(--dm-own); --dm-fg:var(--dm-own-text); align-self:flex-end; justify-content:flex-end;
 }
-#messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
+#messages[data-direct] > :is(.dm-parent,.dm-name) + .dm-bubble { margin-top:0 }
 #messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
 /* A short retraction still needs room for the status below it, which is
    capped at the width of the bubble. */
@@ -286,12 +324,9 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] .dm-bubble .reaction-count:not(.emoji-add) {
   display:inline-flex; position:relative; flex:none; box-sizing:border-box;
   width:1.9rem; height:1.9rem; min-width:0; min-height:0; max-width:none;
-  border:2px solid var(--look-bench, var(--paper)); border-radius:1rem;
-  padding:0; gap:0; font-size:1rem; line-height:1; box-shadow:none;
-  background:var(--dm-peer); color:var(--dm-text); overflow:visible;
-}
-#messages[data-direct] .dm-bubble .reaction-count.mine:not(.emoji-add) {
-  background:var(--dm-own); color:var(--dm-own-text);
+  border:2.5px solid var(--stack-ring-gap); border-radius:1rem;
+  padding:0; gap:0; font-size:1rem; line-height:1; box-shadow:0 1px 4px rgb(0 0 0 / .18);
+  background:var(--dm-chip); color:var(--dm-chip-text); overflow:visible;
 }
 #messages[data-direct] .dm-bubble .reaction-count:has(> .dm-reaction-number) {
   width:auto; min-width:1.9rem; padding:0 .35rem; gap:.35rem;
@@ -319,7 +354,6 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   height:2rem; min-height:0; min-width:2rem; padding:0 .35rem; margin:0; cursor:pointer;
   font-size:.8rem; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:1rem;
 }
-:root[data-look=paper] #messages[data-direct] .dm-bubble.own-message .dm-actions button { color:var(--dm-text) }
 #messages[data-direct] .dm-bubble:focus-within:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }
 @media(hover:hover) and (pointer:fine) {
   #messages[data-direct] .dm-bubble:hover:not([data-card-edit]) :is(.dm-actions,.emoji-add) { opacity:1; pointer-events:auto }

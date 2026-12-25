@@ -51,8 +51,17 @@ A retraction keeps the words struck through with the retraction time below.
 An incoming withdrawn question keeps its words and a withdrawal label. Hide
 the reader’s own withdrawn questions. A status label ends a group. Clear the
 unread divider when the topic releases its read marker.
-Show the day and time at day changes and gaps of an hour or more.
-A reply links back to its parent. Message actions and the registered writing
+Centre the day and time at the start, day changes and gaps of an hour or more.
+The header identifies the other person in a pair. For group presentation
+only, show the sender's name above the run and their initials at its end.
+
+Count distance by displayed messages, ignoring unrelated sequence numbers
+and hidden asks. Repeat the parent as a small outlined bubble only from
+three positions back, across a day or missing range, or outside the loaded
+window. Select it to jump to the original. Once a distant reply is visible,
+the original opens a list of its available direct replies in the loaded
+window. Select one to jump to it. Building the list requires no history read.
+Message actions and the registered writing
 session remain available. The bottom composer sends to the other person,
 including on subsequent sends. Shared topics keep their dossier feed.
 

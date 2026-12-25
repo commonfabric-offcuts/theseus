@@ -1,5 +1,5 @@
 import { DirectMessages, directAddress } from './direct-messages.mjs';
-import { PersonPage, privatePartner } from './person-pages.mjs';
+import { PersonPage, privatePartner, personInitials } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
@@ -13174,6 +13174,10 @@ async function initialize() {
   if (partner) {
     views.directMessages = new DirectMessages({
       list:$('messages'), viewer:bootstrap.actor, entries:messageEntries, create:createBubble,
+      groupSender: result.participants.length > 2 ? id => {
+        const name = displayActor(id);
+        return {name, face:personInitials({name})};
+      } : null,
       remove: card => { dropCardDocuments(card); dropCardImages(card); forgetReadEntry(card); card.remove(); },
       current: () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending(),
       older: () => listPage('messages', true),

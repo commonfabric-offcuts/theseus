@@ -328,7 +328,7 @@ async function check(width, look, attempt) {
       for (const [n,row] of rows.entries()) {
         assert.ok(!n || row.seq > rows[n-1].seq);
         assert.ok(row.title && row.overflow <= 1 && row.width <= column * (phone ? .8 : .68) + 1, JSON.stringify(row));
-        assert.equal(row.fill,row.mine ? 'rgb(61, 122, 98)' : look === 'paper' ? 'rgb(233, 233, 235)' : 'rgb(38, 38, 40)');
+        assert.equal(row.fill,row.mine ? 'rgb(61, 122, 98)' : look === 'paper' ? 'rgb(226, 222, 213)' : 'rgb(38, 38, 40)');
       }
       assert.ok(rows.at(-2).right > rows.at(-1).right);
       assert.ok(rows.at(-2).radius[1] < rows.at(-2).radius[2] && rows.at(-3).radius[2] < rows.at(-3).radius[1]);

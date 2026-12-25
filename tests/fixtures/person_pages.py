@@ -90,6 +90,19 @@ def main():
             at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
             at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
             at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+            if "--threads" in sys.argv:
+                start = today + timedelta(hours=2)
+                gate = at(start, "Which gate should we use?", "other-reader")
+                at(start + timedelta(minutes=1), "I’ll check with the school.", parent=gate)
+                tools = at(start + timedelta(minutes=2), "Do we have enough trowels?")
+                at(start + timedelta(minutes=3), "I have three.", "other-reader")
+                at(start + timedelta(minutes=4), "And two pairs of gloves.", "other-reader")
+                at(start + timedelta(minutes=5), "Let’s meet at the south gate.", parent=gate)
+                at(start + timedelta(minutes=6), "Bring two more if you can.", "other-reader", parent=tools)
+                case.committed(case.command("message.thumb", {"thumbed": True}, {"message_id": gate},
+                                            {"thumb_revision": 0}))
+                case.committed(case.command("message.react", {"emoji": "❤️", "reacted": True},
+                                            {"message_id": tools}, {"emoji_revision": 0}, actor="other-reader"))
             if "--emoji" in sys.argv:
                 at(today + timedelta(minutes=7), "🌷🌼🌷", "other-reader")
                 at(today + timedelta(minutes=8), "That's a lot of bulbs 😅🌱", "other-reader")
