@@ -116,6 +116,7 @@ async function check(width) {
       for (let i = 0; i < 2; i++) {
         await gesture(tile('harbor'));
         await press(action('Show in rail'));
+        assert.equal(await page.locator('.ol-strip-tip').isVisible(), false);
         assert.deepEqual(await selected(), ['harbor', 'school-yard']);
         await gesture(row('harbor'), i ? undefined : 'stacked');
         await press(action('Hide from rail'));

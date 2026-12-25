@@ -400,6 +400,16 @@ test('1534 a retired hover never opens after cancellation, removal, navigation o
   }
 });
 
+test('1716 returning focus after a pointer menu leaves the title hidden, keyboard focus shows it', () => {
+  const { strip, buttons: [, b] } = interactive();
+  b.matches = () => false;
+  b.onfocus();
+  assert.equal(strip.tip.hidden, true);
+  b.matches = selector => selector === ':focus-visible';
+  b.onfocus();
+  assert.equal(strip.tip.hidden, false);
+});
+
 test('1534 an uncaptured press cannot suppress the next keyboard tip', () => {
   for (const [modifiers, end] of [
     [{ button: 2 }, 'oncontextmenu'], [{ altKey: true }, 'onmouseleave'],

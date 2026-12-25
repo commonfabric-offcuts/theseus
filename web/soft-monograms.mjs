@@ -472,7 +472,11 @@ export class SoftMonograms {
         if (this.hovered === button && this.tiles.get(id) === button && this.outline.handles) this.showTip(button);
       }, 1500);
     };
-    button.onfocus = () => { if (this.pressed !== button && !this.drag) this.showTip(button); };
+    button.onfocus = () => {
+      // Closing a pointer menu restores focus too. Only keyboard focus
+      // should reveal the title immediately, without waiting for hover.
+      if (this.pressed !== button && !this.drag && button.matches?.(':focus-visible') !== false) this.showTip(button);
+    };
     button.onmouseleave = button.onblur = () => {
       // An uncaptured press can finish elsewhere, without a local pointerup.
       if (this.pressed === button) this.pressed = null;
