@@ -177,6 +177,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     const item = agent.not_answering;
     problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
   }
+  for (const agent of agents) {
+    if (agent.external_delivery_overdue) {
+      problems.push(`${actorName(agent)} — External delivery overdue: ${count(agent.waiting)} waiting since ${at(agent.waiting_since_ms, now)}.`);
+    }
+  }
   const machine = answer.machine;
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
@@ -268,7 +273,8 @@ function agentLines(agent, now, sending) {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
   return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
-    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution,
+    bad: Boolean(agent.failing || agent.not_answering || agent.external_delivery_overdue) };
 }
 
 // Settings can find the standard rows before the first Health read. Conditional

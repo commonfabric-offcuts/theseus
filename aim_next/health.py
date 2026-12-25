@@ -71,6 +71,8 @@ THROUGH = ("accepted", "queued", "acted", "completed")
 FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
+EXTERNAL_DELIVERY_GRACE_MS = 15 * MINUTE_MS
+EXTERNAL_SEAT_RECENT_MS = 24 * 60 * MINUTE_MS
 RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
@@ -1259,6 +1261,13 @@ class Health:
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
+            if route is None and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS:
+                # Authored activity is a proxy for an active seat, not proof of a watch.
+                last = db.execute(
+                    "SELECT sent_ms FROM messages INDEXED BY author_messages WHERE author_id=? "
+                    "ORDER BY seq DESC LIMIT 1", (row["id"],)).fetchone()
+                if last is not None and last["sent_ms"] is not None and 0 <= now - last["sent_ms"] < EXTERNAL_SEAT_RECENT_MS:
+                    item["external_delivery_overdue"] = True
             if row["question_in_tell"] or row["choices_needed"]:
                 item["ask_refusals"] = {reason: row[reason] for reason in ("question_in_tell", "choices_needed")}
             observation = wake_diagnostics.health(db, row['id'], now)
@@ -1387,6 +1396,9 @@ def report_lines(answer, at):
     problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
+        if agent.get("external_delivery_overdue"):
+            problems.append(f"{agent['actor_id']} — External delivery overdue: {agent['waiting']:,} waiting"
+                            + when(agent["waiting_since_ms"]) + ".")
         if failing:
             since = when(failing.get("since_ms"))
             line = "%s can't be woken: %s. Why: %s." % (agent["actor_id"], (

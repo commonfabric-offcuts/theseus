@@ -529,6 +529,13 @@ first), parked agents, and a Mac whose 1-minute load is
 above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
 
+CLI and board Health also report external delivery overdue. An enabled seat
+without a wake route shows this warning when its oldest visible pending
+delivery is more than 15 minutes old and it posted in the last 24 hours.
+Health adds `external_delivery_overdue: true` to that seat's row until the
+condition clears. The warning describes pending work. It does not measure
+watcher presence.
+
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
 check's counts passed only when its record keeps them; a release from a merged
