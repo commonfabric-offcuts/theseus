@@ -67,7 +67,7 @@ export class PersonReads {
     this.depth.delete(part);
     this.pages.delete(part);
   }
-  async load(part, more = false) {
+  async load(part, more = false, request = {}) {
     // A click on Older must not cancel an access check or reuse the old
     // cursor. Wait for that check, unless the tab or request was replaced.
     const active = this.requests.get(part);
@@ -77,7 +77,6 @@ export class PersonReads {
     }
     const before = this.pages.get(part);
     if (more && before?.next_cursor == null) return;
-    const request = {};
     this.requests.set(part, request);
     request.pending = this.fetchPages(part, more, before, request);
     try { return await request.pending; }
@@ -93,7 +92,7 @@ export class PersonReads {
     let count = more ? depth : 0;
     do {
       let answer;
-      try { answer = await this.read(shared ? part : 'person', { ...args }); }
+      try { answer = await this.read(shared ? part : 'person', { ...args }, { retryBusy: false }); }
       catch (error) {
         if (this.requests.get(part) !== request) return;
         throw error;
@@ -149,7 +148,10 @@ export class PeopleRail {
     this.cancel = afterPaint(this.doc.defaultView, () => {
       this.cancel = null;
       if (!current()) return;
-      handles.view('people', {}, 'background').then(answer => {
+      const page = handles.personPage;
+      page?.beginRead('profile');
+      const people = page ? page.read('people', {}, { retryBusy: false }) : handles.view('people', {}, 'background');
+      people.then(answer => {
         if (!current() || answer.instance_id !== handles.bootstrap.instance_id) return;
         this.items = answer.items;
         // People badges also include shared questions, already counted by
@@ -159,11 +161,14 @@ export class PeopleRail {
             this.items.some(person => person.dm_topic_id && person.asks_waiting))
           this.refreshPrivateWaiting(handles, current);
         else this.dmWaiting = 0;
-        const page = handles.personPage;
         page?.update(this.items.find(p => p.id === page.id));
         this.outline.paint();
-      }).catch(error => {
+      }, error => {
         if (!current()) return;
+        if (page && !hardStop(error)) {
+          page.failedRead('profile', () => { if (current()) this.refresh(handles); });
+          return;
+        }
         this.items = [];
         this.dmWaiting = 0;
         handles.personPage?.unavailable();
@@ -256,12 +261,20 @@ const waitingCards = new WeakMap();
 const activeReply = '.person-reply[data-card-reply],.person-reply[data-opening]';
 const parts = { messages:[], activity:['activity'], waiting:['waiting_on_me','waiting_on_them'], shared:['person_shared'] };
 
+const hardStop = error => ['forbidden','authority','reconnect'].includes(readFailure(error).kind);
+const retryDelays = [400, 1200, 3000];
+const sectionNames = { profile: 'this person', tells: 'tells', person_shared: 'shared items',
+  activity: 'activity', waiting_on_me: 'waiting on you', waiting_on_them: 'waiting on them' };
+
 export class PersonPage {
   constructor(options) {
     Object.assign(this, options);
     const { doc, id } = options;
     this.reads = new PersonReads(id, this.read);
     this.attempts = new Map();
+    this.stopRecovery = this.live?.listen(event => {
+      if (event.state === 'live' && !event.initial) this.retryReads();
+    });
     this.tab = 'messages';
     this.tells = node(doc, 'section', 'person-tells');
     this.chip = button(doc, 'chip person-message', el => this.message(el), glyph('pencil', doc, 14), node(doc,'span',''));
@@ -322,6 +335,8 @@ export class PersonPage {
   }
   dispose() {
     this.dead = true;
+    this.stopRecovery?.();
+    this.cancelReads();
     this.checkConfirmation?.();
     delete this.doc.body.dataset.personPage;
     delete this.doc.body.dataset.personTab;
@@ -333,6 +348,7 @@ export class PersonPage {
     this.notice.hidden = !words;
   }
   unavailable() {
+    this.cancelReads();
     this.person = null;
     this.chip.disabled = true;
     this.reads = new PersonReads(this.id, this.read);
@@ -345,6 +361,8 @@ export class PersonPage {
     this.notice.append(button(this.doc, 'chip', () => this.refresh(), 'Try again'));
   }
   update(person) {
+    if (this.dead || !this.current()) return;
+    this.clearFailure('profile');
     if (!person) return this.unavailable();
     if (!this.dm && person.dm_topic_id && this.tab === 'messages' &&
         !this.waitingPanel.querySelector(activeReply) && !this.attempts.has('dm')) {
@@ -368,7 +386,10 @@ export class PersonPage {
     const needed = new Set(['person_shared','tells', ...parts[this.tab]]);
     if (this.waitingPanel.querySelector(activeReply)) needed.add('waiting_on_me');
     for (const part of ['activity', ...parts.waiting]) {
-      if (!needed.has(part)) this.reads.forget(part);
+      if (!needed.has(part)) {
+        this.clearFailure(part);
+        this.reads.forget(part);
+      }
     }
     if (this.tab !== 'waiting') {
       if (needed.has('waiting_on_me')) this.waitingPanel.querySelector('.outgoing')?.remove();
@@ -376,27 +397,86 @@ export class PersonPage {
     } else this.panel.replaceChildren();
     for (const part of needed) this.load(part);
   }
+  // A warning belongs to this Person page, but each section owns its
+  // timer and Retry action. A sibling's success cannot dismiss either.
+  beginRead(part) {
+    const failure = this.failures?.get(part);
+    if (!failure) return;
+    clearTimeout(failure.timer);
+    failure.retry = null;
+    if (failure.button) failure.button.disabled = true;
+  }
+  clearFailure(part) {
+    const failure = this.failures?.get(part);
+    if (!failure) return;
+    this.beginRead(part);
+    failure.line?.remove();
+    this.failures.delete(part);
+    if (!this.failures.size) this.connection?.warning(this, null);
+  }
+  cancelReads() {
+    this.reads.requests.clear();
+    for (const part of this.failures?.keys() ?? []) this.clearFailure(part);
+  }
+  retryReads() {
+    for (const failure of this.failures?.values() ?? []) failure.retry?.();
+  }
+  failedRead(part, retry) {
+    if (this.dead || !this.current()) return;
+    this.failures ??= new Map();
+    const failure = this.failures.get(part) ?? { attempts: 0 };
+    this.failures.set(part, failure);
+    this.connection?.transport(this, 'Couldn’t refresh this person.', () => this.retryReads(), 'refresh');
+    const run = failure.retry = () => {
+      if (this.dead || !this.current() || failure.retry !== run) return;
+      this.beginRead(part);
+      return retry();
+    };
+    if (failure.button) failure.button.disabled = false;
+    const delay = retryDelays[failure.attempts];
+    if (delay !== undefined) {
+      // Only spend a retry when its timer runs. Background refreshes
+      // during a brief interruption must not exhaust the budget.
+      failure.timer = setTimeout(() => {
+        if (failure.retry !== run) return;
+        ++failure.attempts;
+        run();
+      }, delay);
+    } else if (!failure.line && (part === 'profile' ? !this.person : !this.reads.pages.has(part))) {
+      failure.button = button(this.doc, 'person-link', () => failure.retry?.(), 'Retry');
+      failure.line = node(this.doc, 'div', 'person-retry', 'Could not load ' + sectionNames[part] + ' · ', failure.button);
+      failure.line.setAttribute('role', 'status');
+      if (part === 'profile') this.bar.after(failure.line);
+      else if (part === 'tells') this.tells.append(failure.line);
+      else if (parts.waiting.includes(part)) this.renderWaiting();
+      else if (parts[this.tab].includes(part)) this.panel.append(failure.line);
+    }
+  }
   async load(part, more = false) {
-    const reads = this.reads, before = reads.pages.get(part);
-    try {
-      const page = await reads.load(part, more);
-      if (!page || !this.current() || this.reads !== reads) return;
-      if (part === 'waiting_on_me' && page === before) {
-        for (const entry of this.waitingPanel.querySelectorAll('.wh-wait')) waitingCards.get(entry)?.recheck();
-        return;
-      }
-      if (part === 'tells') this.renderTells();
-      else {
-        if (part === 'person_shared') this.drawColumn();
-        if (parts.waiting.includes(part)) this.renderWaiting();
-        else if (part === 'person_shared' || parts[this.tab].includes(part)) this.render();
-      }
-    } catch (error) {
-      if (this.current() && this.reads === reads) {
-        if (['forbidden','authority','reconnect'].includes(readFailure(error).kind)) return this.unavailable();
-        this.say('Could not load ' + part.replaceAll('_',' ') + '. ');
-        this.notice.append(button(this.doc, 'chip', () => { this.say(''); this.load(part, more); }, 'Retry'));
-      }
+    const reads = this.reads, before = reads.pages.get(part), request = {};
+    const current = () => !this.dead && this.current() && this.reads === reads && reads.requests.get(part) === request;
+    this.beginRead(part);
+    let page;
+    try { page = await reads.load(part, more, request); }
+    catch (error) {
+      if (!current()) return;
+      if (hardStop(error)) return this.unavailable();
+      return this.failedRead(part, () => this.load(part, more));
+    }
+    // An unchanged page also confirms recovery. A superseded read, or
+    // Older waiting behind a replaced access check, confirms nothing.
+    if (!current()) return;
+    this.clearFailure(part);
+    if (!page) return;
+    if (part === 'waiting_on_me' && page === before) {
+      for (const entry of this.waitingPanel.querySelectorAll('.wh-wait')) waitingCards.get(entry)?.recheck();
+      return;
+    }
+    if (part === 'tells') this.renderTells();
+    else {
+      if (part === 'person_shared') this.drawColumn();
+      if (parts.waiting.includes(part)) this.renderWaiting();
+      else if (part === 'person_shared' || parts[this.tab].includes(part)) this.render();
     }
   }
   async act(key, command, target, args) {
@@ -431,6 +511,13 @@ export class PersonPage {
     if (tab === 'messages' && !this.dm && this.person?.dm_topic_id)
       return this.open(personTarget(this.person), this.person.name);
     if (this.dm && tab === 'messages' && this.tab !== tab) this.messagesShown?.();
+    if (this.tab !== tab) {
+      for (const part of parts[this.tab]) {
+        if (part === 'waiting_on_me' && this.waitingPanel.querySelector(activeReply)) continue;
+        this.reads.requests.delete(part);
+        this.clearFailure(part);
+      }
+    }
     this.tab = tab;
     this.doc.body.dataset.personTab = tab;
     for (const el of this.tabs.children) {
@@ -509,6 +596,10 @@ export class PersonPage {
     } else if (tab === 'activity') this.renderActivity(pages.get(tab), shared);
     else if (tab === 'shared') this.renderShared(shared);
     else this.renderWaiting();
+    if (tab === 'shared' || tab === 'activity') {
+      const line = this.failures?.get(parts[tab][0])?.line;
+      if (line) panel.append(line);
+    }
   }
   renderWaiting() {
     this.checkConfirmation?.();
@@ -592,6 +683,8 @@ export class PersonPage {
     const section = previous ?? node(doc, 'section', 'wheelhouse wh-topic person-waiting');
     const heading = 'Waiting on ' + (incoming ? 'you' : name);
     const children = [node(doc,'h3','wh-status', heading + (page ? ' · ' + page.total : ''))];
+    const line = this.failures?.get(part)?.line;
+    if (line) children.push(line);
     if (!incoming) section.classList.add('outgoing');
     // Only keep the registered composer if its Ask is still in the reader's
     // projection. Do not let one open editor freeze updates to the other rows.

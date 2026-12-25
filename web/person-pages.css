@@ -84,6 +84,8 @@ body[data-person-page]:not([data-person-tab=messages]) :is(#feed-wheelhouse,#top
 .person-bar { position:relative; top:auto; min-height:44px }
 .person-bar .topic-header-wait { margin-left:auto; white-space:nowrap }
 .person-content { margin:1.35rem 0; overflow-wrap:anywhere; min-width:0 }
+.person-retry { margin:.5rem 0; min-width:0; color:var(--muted); font-size:.8125rem; line-height:1.5; overflow-wrap:anywhere }
+.person-retry .person-link { color:var(--ink); font-weight:600; text-decoration:underline; text-underline-offset:.16em }
 .person-summary { color:var(--muted); font-size:.75rem; line-height:1.5; margin:0 0 1.6rem }
 .person-summary strong, .person-summary .person-link { color:var(--ink); font-weight:600 }
 .person-link { text-decoration:underline dotted; text-underline-offset:.2em }
