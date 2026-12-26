@@ -12,7 +12,7 @@
 // Pipeline titles keep their own rule (pipeline-words.mjs, firstLine).
 import { parseBlocks, proseIdOffsets } from './message-format.mjs';
 import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
-import { bareIds, webLinks } from './links.mjs';
+import { bareIds, cardPreviewLabel, webLinks } from './links.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureTime } from './times.mjs';
 
@@ -146,8 +146,19 @@ export function attachmentTitle(item) {
 
 // A projected label is sent only for a wordless opening. A typed name and
 // the opening's own words keep their precedence on full-message surfaces.
-export function dossierPreview(item) {
+export function dossierPreview(item, { card = false, onNamed } = {}) {
   const line = previewLine(item);
+  if (card && !line.code && line.text && !line.raw.includes('`') && !line.raw.includes('](') &&
+      (line.text.includes('://') || line.text.includes('t-'))) {
+    let start = 0, result = '';
+    for (const link of webLinks(line.text, { partial: line.partial })) {
+      const label = cardPreviewLabel(link, onNamed);
+      if (!label) continue;
+      result += line.text.slice(start, link.start) + label;
+      start = link.end;
+    }
+    if (start) line.text = result + line.text.slice(start);
+  }
   if (line.text) return previewText(item, line);
   return attachmentTitle(item) || fallbackAttachmentPreview(visibleAttachments(item));
 }

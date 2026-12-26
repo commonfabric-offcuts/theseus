@@ -123,3 +123,26 @@ test('a generated reply basis alone is never a preview, and authored quote words
   assert.equal(messagePreview({ ...reply, body: basis + '> The writer quotes another source.' }),
     '“The writer quotes another source.”');
 });
+
+test('1859 a generated card heading shares an address name without initiating a lookup or rewriting code', async t => {
+  const { nameTopicsWith } = await import('../web/links.mjs');
+  const previous = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = previous; nameTopicsWith(() => null); });
+  const id = 't-' + 'e'.repeat(32), address = location.origin + '/?topic=' + id;
+  const item = { body: 'See ' + address + ' for details.' };
+  let finish, heading;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let title = pending;
+  nameTopicsWith(() => assert.fail('the heading started a read'), key => key === id && title);
+  const onNamed = () => { heading = dossierPreview(item, { card: true }); };
+  assert.equal(dossierPreview(item, { card: true, onNamed }), 'See topic for details.');
+  assert.equal(dossierPreview(item), item.body);
+  assert.equal(dossierPreview({ body: '`' + address + '`' }, { card: true }), address);
+  assert.equal(dossierPreview({ body: '[Pin](' + address + ')' }, { card: true }), '[Pin](' + address + ')');
+  title = 'Garden';
+  finish(title);
+  await pending;
+  assert.equal(heading, 'See Garden for details.');
+  assert.equal(dossierPreview({ body: 'Ask ' + id }, { card: true }), 'Ask Garden');
+});

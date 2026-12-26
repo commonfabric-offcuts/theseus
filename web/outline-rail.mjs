@@ -771,6 +771,30 @@ export class OutlineRail {
     }
     this.newOutcomeLine();
   }
+  // Names for feed links come only from the current reader's retained
+  // outline. Never open a fold or create a list to find one.
+  listedTopicName(id, reader) {
+    if (!reader || this.sessionFenced() || this.bootstrap?.actor !== reader.actor ||
+        this.bootstrap?.instance_id !== reader.instance_id) return null;
+    const listed = rail => {
+      if (!rail || rail.denied) return null;
+      for (const { pages } of rail.lists) {
+        const item = pages.started && pages.loaded.get(id);
+        if (item?.title) return item.title;
+      }
+    };
+    for (const outcome of this.outcomes.values()) {
+      if (outcome.rail?.denied || !this.pages?.loaded.has(outcome.id)) continue;
+      if (this.conversationTopicId(outcome) === id) return outcome.item.title;
+      const title = listed(outcome.rail);
+      if (title) return title;
+      for (const row of outcome.folders.rows.values()) {
+        const name = listed(row.rail);
+        if (name) return name;
+      }
+    }
+    return null;
+  }
   // The topic page consumes the same retained rail as its outcome home.
   topicsFor(bootstrap, topic, pageMax) {
     this.initialize(bootstrap, pageMax);

@@ -16,7 +16,7 @@ import { replyBasisPresentation, replyBasisMark } from './reply-basis.mjs';
 // (sourcePosition). Reading is linear in the message's length: each pass
 // moves forward, and every search for where a mark or code closes remembers
 // where it stopped.
-import { addressAt, addressStarts, bareIds, lastWords, linkNode, wordNodes, writtenLink } from './links.mjs';
+import { addressAt, addressStarts, bareIds, lastWords, cardLinkNode, linkNode, wordNodes, writtenLink } from './links.mjs';
 import { deferFencePaint, fenceCopyButton, placeLinkedCopy, wireInlineCode } from './fence-copy.mjs';
 import { fenceEnd, fenceOpen } from './fences.mjs';
 import { charAt, charBefore, isEscapable, isPunctuation, isSpace } from './characters.mjs';
@@ -788,10 +788,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     if (!inner) return renderLink(doc, text.slice(start, end), link, (node, previous) => {
-      if (node.nodeType === 3) return placed(node, { words: m.slice(start, end), bareId: link.bare });
       // A card can acquire a heading offset between drawing and resolution.
-      const current = SOURCE.get(previous)?.words;
-      return placed(node, { start: current?.left ?? m.at(start), end: current?.end() ?? m.at(end), link: true,
+      const old = SOURCE.get(previous);
+      if (node.nodeType === 3) {
+        const words = old?.link ? new Mapped(node.data, [[0, old.start]], old.start) : m.slice(start, end);
+        return placed(node, { words, bareId: link.bare });
+      }
+      return placed(node, { start: old?.words?.left ?? old?.start ?? m.at(start), end: old?.words?.end() ?? old?.end ?? m.at(end), link: true,
         ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) });
     });
     // A [named](link) shows other words than the message's, so it is quoted
@@ -1057,7 +1060,8 @@ function sentencePart(node, block) {
 // as a block, but for a table, which needs its own elements. cut: the block
 // ends an excerpt, so its last words may be cut.
 function blockNode(block, doc, cut, meter, copyFences = false, html = false, linkLabelRanges = false) {
-  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges });
+  const renderLink = copyFences === 'feed' ? cardLinkNode : linkNode;
+  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges, renderLink });
   const span = { start: block.start, end: block.end };
   if (block.kind === 'heading') return el(doc, 'span', `md-block md-heading md-h${Math.min(block.level, 4)}`, inline(block.words), span);
   if (block.kind === 'rule') return el(doc, 'span', 'md-block md-rule', [], span);
@@ -1103,7 +1107,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
       return row;
     }), span);
   }
-  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges);
+  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges, renderLink);
   return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
 }
 
@@ -1123,13 +1127,13 @@ export function replaceListMarker(doc, marker, glyph) {
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with
 // what was written, never with its rows times its columns.
-function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false) {
+function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false, renderLink = linkNode) {
   const width = block.rows.reduce((most, row) => Math.max(most, row.cells.length), block.head.cells.length);
   const cell = (tag, line, n) => {
     const words = line.cells[n];
     // Each cell's words keep their width up to a measure, so a wide table scrolls rather than crushing to a word a line.
     const cellSpan = words ? { start: words.left, end: words.end() } : { start: line.end, end: line.end };
-    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges }) : [], cellSpan)], cellSpan);
+    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges, renderLink }) : [], cellSpan)], cellSpan);
     if (block.aligns[n]) node.style.textAlign = block.aligns[n];
     return node;
   };

@@ -199,7 +199,14 @@ displayed name.
 A web address for a topic still shows the topic name when known. A message
 address shows “Message in” and the topic name. This name comes from the
 open topic, the topic list or a background topic read kept for the page.
-An unknown address remains a link showing its address.
+In the feed, a topic address without an authored label shows the known
+name immediately, or “topic”, “message” or “notebook page” until the name
+arrives. An automatically generated dossier heading may reuse that read.
+A complete bare topic ID already named on the page can show its name as
+plain text while Core checks access. It only becomes a link on confirmation.
+Other surfaces keep showing the address until the name is known. The feed
+keeps the reading position as names wrap. Copy and quote still use the
+written address or ID.
 
 ## A message's link
 

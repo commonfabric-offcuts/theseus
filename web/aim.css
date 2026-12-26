@@ -2158,6 +2158,11 @@ textarea.message-edit-field:focus-visible{outline:none}
 .card-images[data-whole-pictures]>.card-image[data-picture-folded]{min-height:var(--picture-fold)}
 .card-images[data-whole-pictures]>.card-image[data-picture-folded]>img.image-thumb{height:var(--picture-fold);object-fit:cover;object-position:top}
 .card-images[data-whole-pictures]>.card-image:not([data-picture-loaded])>img{visibility:hidden}
+/* Keep the image's final geometry without painting an empty tile. */
+.card-images>.card-image[data-coming],
+.card-images[data-whole-pictures]>.card-image:not([data-picture-loaded]):has(>img.image-thumb) {
+  border-color:transparent;background:transparent;outline-color:transparent
+}
 .card-picture-toggle{display:block;margin:.35rem 0 0;min-height:2.75rem;max-width:100%;border:0;background:transparent;color:var(--ink);font-size:.8rem}
 .card-image:not([data-picture-loaded])>.card-picture-toggle{display:none}
 .message-card:has(>.card-images[data-whole-pictures]>.card-image[data-picture-loaded])>.message-author .carry-image{display:none}

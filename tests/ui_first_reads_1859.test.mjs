@@ -141,3 +141,28 @@ test('1859 cancelling before the identity check ends drops the thumbnail but kee
   await direct;
   assert.deepEqual(sent, ['opened']);
 });
+
+test('1859 link names can reuse loaded outline rows, including folders and outcome conversations, only for their reader', async () => {
+  const { OutlineRail } = await import('../web/outline-rail.mjs');
+  const rail = (id, title) => ({ lists: [{ pages: { started: true, loaded: new Map([[id, { title }]]) } }], pages: {} });
+  const folder = rail('filed', 'Ferns');
+  const outcome = { id: 'w', item: { title: 'Garden', conversation_id: 'conversation' }, rail: rail('listed', 'Shifts'),
+    folders: { rows: new Map([['row', { rail: folder }]]) } };
+  const reader = { actor: 'jane', instance_id: 'here' };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    bootstrap: reader, sessionFenced: () => false, outcomes: new Map([['w', outcome]]), pages: { loaded: new Map([['w', outcome.item]]) },
+  });
+  assert.equal(outline.listedTopicName('conversation', reader), 'Garden');
+  assert.equal(outline.listedTopicName('listed', reader), 'Shifts');
+  assert.equal(outline.listedTopicName('filed', reader), 'Ferns');
+  assert.equal(outline.listedTopicName('missing', reader), null);
+  assert.equal(outline.listedTopicName('listed', { ...reader, actor: 'tom' }), null);
+  assert.equal(outline.listedTopicName('filed', { ...reader, instance_id: 'there' }), null);
+  folder.denied = true;
+  assert.equal(outline.listedTopicName('filed', reader), null);
+  outcome.rail.denied = true;
+  assert.equal(outline.listedTopicName('conversation', reader), null);
+  outcome.rail.denied = false;
+  outline.sessionFenced = () => true;
+  assert.equal(outline.listedTopicName('listed', reader), null);
+});

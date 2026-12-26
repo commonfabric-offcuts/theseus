@@ -142,9 +142,15 @@ function pictureUnavailable(tile) {
 
 function readCardPicture(host, key, read, name) {
   whenNear(host, () => {
-    delete host.dataset.coming;
     paintThumb(host, key, read, undefined, { later: true, alt: name, cardControl: true,
-      onUnavailable: () => pictureUnavailable(host) });
+      onUnavailable: () => { delete host.dataset.coming; pictureUnavailable(host); } });
+    const image = host.querySelector(':scope > img.image-thumb');
+    // Adoption can retain this image under a new key or replace it outright.
+    const complete = () => {
+      if (image.parentElement === host || host.dataset.key === key) delete host.dataset.coming;
+    };
+    image.addEventListener('load', complete, { once: true });
+    image.addEventListener('error', complete, { once: true });
   });
 }
 

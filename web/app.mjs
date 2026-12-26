@@ -11840,6 +11840,7 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   resolveIdsWith(null);
+  topicNames.clear();
   api = new Api(token); api.refused = () => run(reconnect);
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);
@@ -14487,22 +14488,35 @@ openLinksWith((target, title, link, writtenQuery) => openDestination(target, tit
 const topicNames = new Map();
 function knownTopicName(id) {
   if (topic?.id === id) return topicDisplayTitle(topic) || null;
+  if (topicRail?.denied) return null;
   const listed = topicRail?.title(id);
-  return listed && listed !== id ? listed : null;
+  if (listed && listed !== id) return listed;
+  return shell.outline?.listedTopicName?.(id, bootstrap) ?? null;
 }
 function topicName(id) {
   const known = knownTopicName(id);
   if (known) return known;
   if (!api || !bootstrap) return null;
   if (!topicNames.has(id)) {
-    topicNames.set(id, api.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+    const client = api;
+    topicNames.set(id, client.view('topic', { topic_id: id }, { readClass: 'background' }).then(answer => {
+      if (retired || api !== client || client.signedOut) return null;
       const found = checkedView(answer, bootstrap.instance_id).topic;
-      return found?.id === id ? topicDisplayTitle(found) || null : null;
-    }).catch(error => { if (readFailure(error).kind !== 'forbidden') topicNames.delete(id); return null; }));
+      const title = found?.id === id ? topicDisplayTitle(found) || null : null;
+      // Subsequent cards can paint the name synchronously.
+      if (title) topicNames.set(id, title);
+      return title;
+    }).catch(error => {
+      if (client === api && readFailure(error).kind !== 'forbidden') topicNames.delete(id);
+      return null;
+    }));
   }
   return topicNames.get(id);
 }
-nameTopicsWith(topicName);
+nameTopicsWith(topicName, id => knownTopicName(id) || topicNames.get(id), draw => {
+  if (retired || !views) return draw();
+  return keepListAnchor(draw, null, { incoming: true, holdHeader: topicHeaderInView() });
+});
 function navigateDestination(target, still, title, started, opening, depart) {
   // The departure guard checked the editors. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.

@@ -29,7 +29,12 @@ let opener = null, namer = () => null, shareOrigin = null;
 export function openLinksWith(open) { opener = open; }
 // name(topicId): the topic's name, null when it is unknown or cannot be read,
 // or a promise of either.
-export function nameTopicsWith(name) { namer = name; }
+let listedName = () => null, holdCards = draw => draw();
+export function nameTopicsWith(name, listed = () => null, hold = draw => draw()) {
+  namer = name;
+  listedName = listed;
+  holdCards = hold;
+}
 // The origin a copied link names: the instance's tailnet address when it has
 // one, so a link copied on the Mac opens on a phone too. A link naming it is
 // one of this Theseus's own places wherever the page is open.
@@ -189,7 +194,9 @@ export function resolveIdsWith(read, prose = null, limit = 50) {
         const answer = route && typeof row.title === 'string' && row.title ? { route, title: row.title } : null;
         if (answers) cache.set(id, answer);
         else cache.delete(id);
-        pending.get(id)(answer);
+        // A dropped read leaves an already painted label alone. An
+        // authoritative omission restores the original spelling.
+        pending.get(id)(answers ? answer : undefined);
         pending.delete(id);
       }
     }
@@ -204,7 +211,38 @@ export function resolveIdsWith(read, prose = null, limit = 50) {
   };
 }
 
-function idNode(doc, words, mark) {
+// One page can resolve many IDs in the same response. Take one reading
+// anchor and measure all affected blocks together, after first paint.
+let arriving = [];
+function updateCardLabel(node, draw) {
+  const block = node.parentElement?.closest?.('#messages .message-preview .md-block');
+  if (!block?.isConnected) return draw();
+  if (!arriving.length) queueMicrotask(() => {
+    const batch = arriving;
+    arriving = [];
+    const blocks = new Set(batch.map(entry => entry.block).filter(el => el.isConnected));
+    if (!blocks.size) return batch.forEach(entry => entry.draw());
+    holdCards(() => {
+      const sizes = Array.from(blocks, el => [el, el.getBoundingClientRect()]);
+      for (const entry of batch) entry.draw();
+      // A shorter name must not pull a picture or the next card upward.
+      // Let longer names wrap, and let a resized column lay out afresh.
+      const shrunk = sizes.filter(([el, box]) => el.getBoundingClientRect().height < box.height);
+      for (const [el, box] of shrunk) {
+        el.style.minHeight = box.height + 'px';
+        const watch = new ResizeObserver(() => {
+          if (el.isConnected && el.getBoundingClientRect().width === box.width) return;
+          watch.disconnect();
+          el.style.removeProperty('min-height');
+        });
+        watch.observe(el);
+      }
+    });
+  });
+  arriving.push({ block, draw });
+}
+
+function idNode(doc, words, mark, topicId) {
   const find = lookup, answer = find(words);
   const draw = (result, previous) => {
     const a = anchor(doc, result.title, result);
@@ -213,20 +251,27 @@ function idNode(doc, words, mark) {
     return mark(a, previous);
   };
   if (answer?.route) return draw(answer);
-  const held = mark(doc.createTextNode(words));
+  // An exact, already visible topic name can be plain text immediately.
+  // Only id_links may grant the destination. Keep prefixes and misses literal.
+  const listed = answer && topicId && listedName(topicId);
+  const label = typeof listed === 'string' && listed;
+  const held = mark(label ? doc.createElement('span') : doc.createTextNode(words));
+  if (label) { held.textContent = label; held.dataset.words = String(words.length); }
   answer?.then(result => {
-    if (!result) return;
+    if (result === undefined || (!result && !label)) return;
     const replace = () => {
-      if (lookup !== find || !held.parentNode || held.data !== words) return;
+      if (lookup !== find || !held.parentNode || (label ? held.textContent !== label : held.data !== words)) return;
       // Replacing a selection endpoint removes it from the native Range.
       const selection = doc.getSelection?.();
       if (selection && !selection.isCollapsed && selection.containsNode(held, true)) {
-        doc.addEventListener('selectionchange', replace, { once: true });
+        doc.addEventListener('selectionchange', () => updateCardLabel(held, replace), { once: true });
         return;
       }
-      held.parentNode.replaceChild(draw(result, held), held);
+      const next = result ? draw(result, held) : mark(doc.createTextNode(words), held);
+      held.parentNode.replaceChild(next, held);
     };
-    replace();
+    if (label === result?.title) replace();
+    else updateCardLabel(held, replace);
   });
   return held;
 }
@@ -260,16 +305,47 @@ function showName(a, words, link, name) {
   a.textContent = shown(link.route, name); a.dataset.words = String(words.length);
   return true;
 }
-// A topic's id or address as a link with the topic's name. A bare id the page
-// cannot name stays words: as a link it would show only the id; once a read
-// names it, it becomes one. An address stays a link either way.
-function topicLink(doc, words, link, place) {
+const shortName = route => route.message ? 'message' : route.page ? 'notebook page' : 'topic';
+// A generated, single-line stack heading can share a card's pending name.
+// It must never initiate a request of its own.
+export function cardPreviewLabel(link, onNamed) {
+  if (!named(link)) return null;
+  const name = listedName(link.route.id);
+  if (typeof name === 'string' && name) return shown(link.route, name);
+  if (link.bare) return null;
+  if (name?.then && onNamed) name.then(title => { if (title) onNamed(); }, () => {});
+  return shortName(link.route);
+}
+// Feed addresses stay links even when a name is unavailable. Keep the
+// ordinary rendering on other surfaces, such as the Reader.
+function topicLink(doc, words, link, place, card) {
   let name;
   try { name = namer(link.route.id); } catch { name = null; }
   const pending = name && typeof name.then === 'function';
+  if (card && !link.bare && (pending || !name)) {
+    const a = place(anchor(doc, shortName(link.route), link));
+    a.dataset.words = String(words.length);
+    a.title = words;
+    if (pending) name.then(title => {
+      if (!title) return;
+      const replace = () => {
+        const selection = doc.getSelection?.();
+        if (selection && !selection.isCollapsed && selection.containsNode(a, true)) {
+          doc.addEventListener('selectionchange', () => updateCardLabel(a, replace), { once: true });
+          return;
+        }
+        showName(a, words, link, title);
+      };
+      updateCardLabel(a, replace);
+    }, () => {});
+    return a;
+  }
   if (!pending) {
     if (link.bare && !(typeof name === 'string' && name)) return place(doc.createTextNode(words));
-    const a = place(anchor(doc, words, link)); showName(a, words, link, name); return a;
+    const a = place(anchor(doc, words, link));
+    if (card) a.title = words;
+    showName(a, words, link, name);
+    return a;
   }
   const a = place(anchor(doc, words, link)), held = link.bare ? place(doc.createTextNode(words)) : a;
   name.then(title => {
@@ -308,10 +384,13 @@ export function writtenLink(target, { meter, localReference = false } = {}) {
 // reference that copies the author's destination on click.
 // mark(node): told of each node that stands for the words, an anchor that
 // takes a bare id's place once its topic is named among them.
-export function linkNode(doc, words, link, mark = node => node) {
+export function cardLinkNode(doc, words, link, mark) {
+  return linkNode(doc, words, link, mark, true);
+}
+export function linkNode(doc, words, link, mark = node => node, card = false) {
   if (link.bare) {
-    if (lookup) return idNode(doc, words, mark);
-    if (!link.route) return mark(doc.createTextNode(words));
+    if (lookup) return idNode(doc, words, mark, card && link.route?.id);
+    if (card || !link.route) return mark(doc.createTextNode(words));
   }
   if (link.reference !== undefined) {
     const reference = doc.createElement('span');
@@ -322,7 +401,7 @@ export function linkNode(doc, words, link, mark = node => node) {
     copyLocalFileOnClick(reference, link.reference, doc);
     return mark(reference);
   }
-  return named(link) ? topicLink(doc, words, link, mark) : mark(anchor(doc, words, link));
+  return named(link) ? topicLink(doc, words, link, mark, card) : mark(anchor(doc, words, link));
 }
 
 // A reply clips its first line. An opening also folds whitespace. Read the

@@ -1506,3 +1506,135 @@ test('1697 selecting final Ask code after CRLFs includes both delimiters in the 
     assert.equal(format.copyDrawnPassage(question, start, end), '`Pier 7`');
   }
 });
+
+test('1859 cards label internal addresses immediately and use the complete late name without changing the source', async t => {
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = before; nameTopicsWith(() => null); });
+  const known = 't-' + 'a'.repeat(32), other = 't-' + 'b'.repeat(32), page = '?topic=' + other;
+  const address = location.origin + '/' + page;
+  const title = 'The whole garden planting schedule and all of the shifts for the autumn harvest';
+  let finish;
+  const read = new Promise(resolve => { finish = resolve; });
+  nameTopicsWith(id => id === known ? 'Planning' : read);
+  const body = 'Visit ' + address + ' or ' + location.origin + '/?topic=' + known + '. ' +
+    '[The plan](' + address + ') ' + address + '&message=m1 https://elsewhere.test/';
+  const card = render(body, { copyFences: 'feed' });
+  const raw = render(address), table = render('| Link | More |\n| --- | --- |\n| ' + address + ' | Later |', { copyFences: 'feed' });
+  assert.equal(raw.textContent, address);
+  assert.deepEqual(webLinksOf(card), ['topic', 'Planning', 'The plan', 'message', 'https://elsewhere.test/']);
+  assert.deepEqual(webLinksOf(table), ['topic']);
+  const anchor = byTag(card, 'a')[0];
+  const selected = () => {
+    const text = anchor.childNodes[0];
+    return body.slice(format.sourcePosition(text, 1), format.sourcePosition(text, 2, true));
+  };
+  assert.equal(selected(), address);
+  assert.equal(anchor.href, page);
+  finish(title);
+  await read;
+  assert.deepEqual(webLinksOf(card), [title, 'Planning', 'The plan', 'Message in ' + title, 'https://elsewhere.test/']);
+  assert.equal(byTag(card, 'a')[0], anchor);
+  assert.equal(selected(), address);
+  assert.deepEqual(webLinksOf(table), [title]);
+  nameTopicsWith(async () => { throw Error('offline'); });
+  const failed = render(address, { copyFences: 'feed' });
+  await Promise.resolve();
+  assert.deepEqual(webLinksOf(failed), ['topic']);
+  assert.equal(byTag(failed, 'a')[0].href, page);
+});
+
+test('1859 a listed full ID starts as plain text and requires a readable result before linking, even under selection', async t => {
+  const links = await import('../web/links.mjs'), before = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => {
+    globalThis.location = before;
+    delete doc.getSelection; delete doc.addEventListener;
+    links.resolveIdsWith(null); nameTopicsWith(() => null);
+  });
+  const id = 't-' + 'a'.repeat(32), denied = 't-' + 'b'.repeat(32), prefix = id.slice(0, 10);
+  const source = 'Visit ' + id + ' or ' + denied + ' or ' + prefix + '.';
+  let answer, selected = true, resume;
+  const reads = [];
+  links.resolveIdsWith(batch => { reads.push(batch); return new Promise(resolve => { answer = resolve; }); });
+  nameTopicsWith(() => assert.fail('bare IDs must not start a topic read'), value => value === id ? 'Planning' : 'Garden');
+  const card = render(source, { copyFences: 'feed', editablePlain: true });
+  assert.equal(card.textContent, 'Visit Planning or Garden or ' + prefix + '.');
+  assert.deepEqual(webLinksOf(card), []);
+  const name = walk(card).find(node => node.data === 'Planning');
+  const original = text => source.slice(format.sourcePosition(text, 1), format.sourcePosition(text, 2, true));
+  assert.equal(original(name), id);
+  doc.getSelection = () => ({ isCollapsed: !selected, containsNode: node => node === name.parentNode });
+  doc.addEventListener = (type, fn) => { assert.equal(type, 'selectionchange'); resume = fn; };
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(reads, [[id, denied, prefix]]);
+  answer([{ id, title: 'Planning', link: '?topic=' + id }]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(card.textContent, 'Visit Planning or ' + denied + ' or ' + prefix + '.');
+  assert.deepEqual(webLinksOf(card), []);
+  const literal = walk(card).find(node => node.data === denied);
+  assert.equal(format.sourcePosition(literal, 3), source.indexOf(denied) + 3);
+  selected = false;
+  resume();
+  assert.deepEqual(webLinksOf(card), ['Planning']);
+  assert.equal(original(byTag(card, 'a')[0].childNodes[0]), id);
+  const repeat = render(source, { copyFences: 'feed' });
+  assert.equal(card.textContent, repeat.textContent);
+  assert.deepEqual(webLinksOf(repeat), ['Planning']);
+  assert.equal(reads.length, 1);
+});
+
+test('1859 simultaneous names hold the reading point once, with a height floor only until the column resizes', async t => {
+  const before = globalThis.location, observer = globalThis.ResizeObserver;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = before; globalThis.ResizeObserver = observer; nameTopicsWith(() => null); });
+  let finish, holds = 0, width = 320, resize, watching;
+  const read = new Promise(resolve => { finish = resolve; });
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(el) { watching = el; }
+    disconnect() { watching = null; }
+  };
+  nameTopicsWith(() => read, () => null, draw => { holds++; draw(); });
+  const address = 'https://example.test/?topic=t-' + 'c'.repeat(32);
+  const card = render(address + ' and ' + address, { copyFences: 'feed' }), block = card.children[0];
+  block.closest = () => block;
+  for (const a of byTag(card, 'a')) a.parentElement = block;
+  block.getBoundingClientRect = () => ({ width, height: block.textContent === 'topic and topic' ? 54 : 27 });
+  block.style.removeProperty = key => { assert.equal(key, 'min-height'); delete block.style.minHeight; };
+  finish('A');
+  await read; await Promise.resolve();
+  assert.equal(holds, 1);
+  assert.equal(block.textContent, 'A and A');
+  assert.equal(watching, block);
+  resize();
+  assert.equal(block.style.minHeight, '54px');
+  width = 640;
+  resize();
+  assert.equal(watching, null);
+  assert.equal(block.style.minHeight, undefined);
+});
+
+test('1859 a failed check leaves a listed name plain and the next card retries', async t => {
+  const links = await import('../web/links.mjs');
+  const previous = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = previous; links.resolveIdsWith(null); nameTopicsWith(() => null); });
+  const id = 't-' + 'f'.repeat(32);
+  nameTopicsWith(() => 'Garden', () => 'Garden');
+  const card = () => render(id, { copyFences: 'feed' });
+  assert.deepEqual(webLinksOf(card()), [], 'no lookup owner');
+  let checks = 0;
+  links.resolveIdsWith(async () => {
+    if (!checks++) throw Error('offline');
+    return [{ id, title: 'Garden', link: '?topic=' + id }];
+  });
+  const first = card();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(first.textContent, 'Garden');
+  assert.deepEqual(webLinksOf(first), []);
+  const again = card();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(webLinksOf(again), ['Garden']);
+  assert.equal(checks, 2);
+});
