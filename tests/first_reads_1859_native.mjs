@@ -33,7 +33,12 @@ try {
   const root = await post(b, 'Morning shift at the south gate.', { join: true });
   const message = await post(b, 'Bring the spare key.', { reply_to: root });
   // The addressed dossier is older than the eight most recent previews.
-  for (let i = 1; i <= 10; ++i) await post(b, 'Afternoon shift ' + i + '. Water the raised beds and collect tools.');
+  // Bare IDs, unlisted topic addresses and thumbnails all start their own
+  // lookups during card construction or the first visible layout.
+  for (let i = 1; i <= 10; ++i) {
+    const words = 'Afternoon shift ' + i + '. See ' + root + ' and ' + origin + '/?topic=t-' + 'e'.repeat(32) + ' for details.';
+    await post(b, words, i === 10 ? { attachments: [{ name: 'flowers.png', png: [48, 48] }] } : {});
+  }
   const star = await control({ method: 'stack_act', operation_id: 'garden-star', sender: actor,
     kind: 'message.star', message_id: root, args: { starred: true } });
   assert.equal(star.status, 'committed');
@@ -144,6 +149,10 @@ try {
   if (mode === 'after') for (const trial of report.trials) {
     assert.ok(trial.record.first_card_ms > 0);
     assert.deepEqual(trial.pre.map(r => r.name).sort(), ['/api/bootstrap', '/api/build', 'topic_opening']);
+    // A deferred lookup still has to run. A linked Reader can move the
+    // picture out of view before its visibility callback.
+    if (trial.step === 'ordinary') for (const name of ['id_links', 'topic', '/api/media/read'])
+      assert.ok(trial.requests.some(read => read.name === name && read.at >= trial.paint), name);
     assert.ok(trial.first && trial.readyFrame && trial.writingFrame);
     if (summary === 'hold') {
       assert.ok(trial.held);

@@ -92,11 +92,38 @@ for (const [readClass, slots] of [['foreground', 4], ['background', 3]]) {
 test('1859 only background lookups wait for the paint when their foreground counterparts can authorize a landing', async () => {
   const { api, sent } = fixture();
   const hold = api.holdOpeningReads();
-  const names = ['source', 'workspace', 'stack_positions'];
+  const names = ['source', 'workspace', 'stack_positions', 'id_links', 'topic', 'reply_destination'];
   const optional = names.map(name => api.view(name, {}, { readClass: 'background' }));
   await Promise.all(names.map(name => api.view(name, {}, { readClass: 'foreground' })));
   assert.deepEqual(sent.sort(), [...names].sort());
   hold.finish(true);
   await Promise.all(optional);
   assert.deepEqual(sent.sort(), [...names, ...names].sort());
+});
+
+test('1859 visible thumbnails wait for paint but a requested attachment opens immediately', async () => {
+  const { api, sent } = fixture();
+  api.readMedia = async (_, attachment) => sent.push(attachment.id);
+  const hold = api.holdOpeningReads();
+  const thumb = api.media('instance', { id: 'preview' }, null, { readClass: 'background' });
+  const gone = api.media('instance', { id: 'removed' }, null, { readClass: 'background', whileBusy: () => false });
+  await api.media('instance', { id: 'opened' });
+  assert.deepEqual(sent, ['opened']);
+  hold.finish(true);
+  await assert.rejects(gone, { name: 'AbortError' });
+  await thumb;
+  assert.deepEqual(sent, ['opened', 'preview']);
+});
+
+test('1859 a cancelled page never sends a queued thumbnail, even during an identity check', async () => {
+  const { api, sent } = fixture();
+  api.peopleChecking = true;
+  const thumb = api.media('instance', { id: 'private' }, null, { readClass: 'background' });
+  const hold = api.holdOpeningReads();
+  api.peopleChecking = false;
+  await turn();
+  assert.deepEqual(sent, []);
+  hold.finish(false);
+  await assert.rejects(thumb, { name: 'AbortError' });
+  assert.deepEqual(sent, []);
 });
