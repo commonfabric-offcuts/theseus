@@ -180,7 +180,7 @@ def _archive_window(db, actor, topic, context):
     return context["archive_window"]
 
 
-def _archived(db, actor, topic, root, through, context):
+def _archived(db, actor, topic, root, through, context, *, pending=None):
     if through is None:
         return False
     human = human_reader(db, actor, context)
@@ -192,10 +192,41 @@ def _archived(db, actor, topic, root, through, context):
             if root in latest_by_root:
                 context.setdefault("dossiers", {})[root] = (latest_by_root[root], returned or None)
             return returned <= through
+    if pending is not None:
+        pending[root] = through
+        return None
     latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
     return newest_other is None or newest_other <= through
+
+
+def _returned_roots(db, actor, archived, context):
+    """Carry each root's own return boundary through a single visible member walk."""
+    if not archived:
+        return set()
+    members = dossier_members("SELECT key,key,value FROM json_each(:archived)", carried=("root", "boundary"))
+    returns = ARCHIVE_RETURN if human_reader(db, actor, context) else "m.seq>:through AND m.author_id<>:actor"
+    return {row[0] for row in db.execute(
+        members + " SELECT DISTINCT d.root FROM members d CROSS JOIN messages m ON m.id=d.id WHERE "
+        + returns.replace(":through", "d.boundary"), {"actor": actor, "archived": json.dumps(archived)})}
+
+
+def _page_placements(db, actor, topic, rows, count_trashed, context):
+    # Most roots are open or decided by the recent window. Batch only the
+    # rest, retaining display order and bounding memory on long histories.
+    while batch := list(islice(rows, 128)):
+        pending, placements = {}, []
+        for row in batch:
+            if count_trashed and row["trashed"]:
+                placements.append((row, None, None))
+                continue
+            aside = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
+            archived = _archived(db, actor, topic, row["id"], aside[0], context, pending=pending)
+            placements.append((row, aside, archived))
+        returned = _returned_roots(db, actor, pending, context)
+        for row, aside, archived in placements:
+            yield row, aside, (row["id"] in returned if archived is None else not archived)
 
 
 class VisibleWaitDossiers:
@@ -237,15 +268,8 @@ class VisibleWaitDossiers:
             self.visible[root] = through is None and not trashed
             if through is not None and not trashed:
                 archived[root] = through
-        if archived:
-            # The same exact return test as _dossier_totals, carrying each
-            # root's own boundary through the shared member walk.
-            members = dossier_members("SELECT key,key,value FROM json_each(:archived)", carried=("root", "boundary"))
-            returns = (ARCHIVE_RETURN if human_reader(self.db, self.actor, {}) else "m.seq>:through AND m.author_id<>:actor")
-            for (root,) in self.db.execute(
-                    members + " SELECT DISTINCT d.root FROM members d CROSS JOIN messages m ON m.id=d.id WHERE "
-                    + returns.replace(":through", "d.boundary"), {"actor": self.actor, "archived": json.dumps(archived)}):
-                self.visible[root] = True
+        for root in _returned_roots(self.db, self.actor, archived, {}):
+            self.visible[root] = True
 
     def includes(self, topic_id, message_id):
         return not self._has_placements() or self.includes_root(topic_id, self.roots.root(message_id))
@@ -359,14 +383,11 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
-    for row in rows:
-        if tag is None and row["trashed"]:
+    for row, aside, in_feed in _page_placements(db, actor, topic["id"], rows, tag is None, context):
+        if aside is None:
             trashed += 1
             continue
-        boundary, keep, choice_done, done, until, revision = (
-            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
-        )
-        in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
+        boundary, keep, choice_done, done, until, revision = aside
         if in_feed:
             open_count += 1
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):
