@@ -304,7 +304,7 @@ def _shown(kind, row):
 
 
 def _current_rows(db, actor, message_ids, *, page_lookup, summary):
-    if page_lookup:
+    if page_lookup or not summary:
         # Seek once per distinct kind and owner in the unique
         # (message_id,kind,owner,revision) index. An old dossier can have
         # thousands of edits to one cover, none of which need decoding here.
@@ -320,21 +320,12 @@ def _current_rows(db, actor, message_ids, *, page_lookup, summary):
             ON a.id=(SELECT id FROM message_acts WHERE message_id=k.mid AND kind=k.kind AND owner=o.owner
                      ORDER BY revision DESC LIMIT 1)
             WHERE k.kind IS NOT NULL""", {"ids": json.dumps(message_ids), "actor": actor}).fetchall()
-    if summary:
-        # Drive list reads from the requested IDs. An owner-first scan can
-        # visit every shared act in the store to obtain the rows for one page.
-        selected = "json_each(?) requested CROSS JOIN message_acts a ON a.message_id=requested.value"
-        filters = "a.owner IN ('',?)"
-        bindings = [json.dumps(message_ids), actor]
-    else:
-        marks = ",".join("?" * len(message_ids))
-        selected = "message_acts a"
-        filters = "a.message_id IN (%s) AND a.owner IN ('',?)" % marks
-        bindings = message_ids + [actor]
+    # Drive lightweight list reads from the requested IDs.
     return db.execute(
-        "SELECT a.* FROM " + selected + " WHERE " + filters + " AND a.revision="
+        "SELECT a.* FROM json_each(?) requested CROSS JOIN message_acts a ON a.message_id=requested.value "
+        "WHERE a.owner IN ('',?) AND a.revision="
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)",
-        bindings).fetchall()
+        [json.dumps(message_ids), actor]).fetchall()
 
 
 def current_acts(db, actor, message_ids, *, source_items=True, section_times=True, context=None, page_lookup=False):
