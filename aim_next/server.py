@@ -16,6 +16,7 @@ import socket
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -748,10 +749,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
                     return self._session_answer(callback(self._scope_store(store)))
-            # Only the request that runs the shared read labels the SQLite work.
-            # A follower with a different label still shares the same admission slot.
-            with request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", [])):
-                return self._session_answer(callback(self._scope_store(store, read=True)))
+            return self._session_answer(callback(self._scope_store(store, read=not command)))
         finally:
             try:
                 if store is not None:
@@ -769,7 +767,13 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, action):
         self._action_timing = {}
         try:
-            with serving_clock(self.server.serving_started_ms):
+            # Scope the label before dispatch, including any fast path for capabilities.
+            # Each handler keeps its own context. Only the one running a shared read
+            # opens the traced connection, so the label never enters the sharing key.
+            cause = nullcontext()
+            if urlsplit(self.path).path in ("/api/view", "/api/bootstrap"):
+                cause = request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", []))
+            with serving_clock(self.server.serving_started_ms), cause:
                 action()
         except RequestError as error:
             if self.binary_headers_started:

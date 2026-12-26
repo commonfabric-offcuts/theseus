@@ -163,6 +163,22 @@ const start = app.indexOf('view: async (name, args, readClass', app.indexOf('fun
 const readyView = new Function('api', 'bootstrap', 'checkedView',
   'return ({' + app.slice(start, app.indexOf('    open: (target, title, from)', start)) + '}).view;');
 
+test('1822 the actual rail adapter labels sidebar checks independently of scope', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { headers }) => {
+    calls.push([headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i' });
+  });
+  const view = readyView(api, { instance_id: 'i' }, checkedView);
+  for (const kind of ['actor', 'workspace', 'topic'])
+    await view('changes', { scope: { kind, id: 'private' } });
+  await view('workspace_counts', {});
+  assert.deepEqual(calls, [
+    ['background', 'sidebar_check'], ['background', 'sidebar_check'], ['background', 'sidebar_check'],
+    ['background', 'rail_view'],
+  ]);
+});
+
 test('1486 a scoped rail read keeps its trigger and busy owner, and retirement aborts the pipeline fetch', async t => {
   const { notices, doc, host } = fixture(t);
   const requests = [], options = [], timers = [];

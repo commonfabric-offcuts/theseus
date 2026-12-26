@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Api } from '../web/api.mjs';
 import { Freshness, actorBaseline, initialViews } from '../web/freshness.mjs';
-import * as sidebar from '../web/sidebar-refresh.mjs';
 
 const bootstrap = { instance_id: 'fixture', actor: 'a-private', authority: { authority_id: 'a', authority_epoch: 'e' },
   transport: { read_admission: { version: 1, header: 'X-AIM-Read-Class',
@@ -62,17 +61,6 @@ test('1822 private refresh keys stay local with or without the live read notice 
     assert.deepEqual(calls.map(c => c.headers[cause]),
       ['acts', 'topic', 'whisper', 'memory', 'edit_placement', 'design', 'reaction', 'yours', 'other', 'other']);
   }
-});
-
-test('1822 sidebar checks override scan scope and ordinary rail reads stay distinct', async () => {
-  const { api, calls } = fixture();
-  const view = (name, args, readClass) => sidebar.railView(api, name, args, { readClass });
-  const checks = new sidebar.SidebarChanges({ bootstrap, read: view, current: () => true,
-    context: () => ({ scopes: [topic, { kind: 'workspace', id: 'w-private' }] }) });
-  (await checks.next()).accept();
-  await view('workspace_counts', {}, 'background');
-  assert.deepEqual(calls.map(c => c.headers[cause]), ['sidebar_check', 'sidebar_check', 'sidebar_check', 'rail_view']);
-  assert.ok(calls.every(c => c.headers['X-AIM-Read-Class'] === 'background'));
 });
 
 test('1822 untrusted options cannot supply raw header text, including on direct dispatch and bootstrap', async () => {
