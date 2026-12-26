@@ -136,11 +136,18 @@ export class ReadNotices {
 export function displayView(api, name, args, options) {
   // During cold opening there may be no other background reads yet to
   // confirm HTTP recovery. Let the retry itself supply that confirmation.
-  return displayRead(api, name, args, retry => api.view(name, args,
-    retry && api.connectionGate?.() ? { ...options, readClass: 'background' } : options), options);
+  const observeRetry = options?.readClass !== 'background' && Boolean(api.openingTiming && !api.openingTiming.finished);
+  return displayRead(api, name, args, (retry, waitMs) => {
+    if (!retry) return api.view(name, args, options);
+    return api.view(name, args, {
+      ...options,
+      ...(api.connectionGate?.() && { readClass: 'background' }),
+      ...(observeRetry && { openingRetryMs: waitMs }),
+    });
+  }, options, observeRetry);
 }
 
-export function displayRead(api, name, args, read, { signal, whileBusy, onRetry } = {}) {
+export function displayRead(api, name, args, read, { signal, whileBusy, onRetry } = {}, observeRetry = false) {
   if (!readSubject(name)) return read();
   // The outline may queue a list before the shell has a page. Resolve the
   // page owning that read when it answers, then keep that owner for retries.
@@ -158,6 +165,7 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
     let row = notices.rows.get(key);
     if (!row) {
       const waiting = new Set();
+      let failedAt = observeRetry ? performance.now() : undefined;
       const settle = (value, failure) => {
         if (notices.rows.get(key) === row) notices.clear(key);
         for (const owner of waiting) owner.finish(value, failure);
@@ -180,13 +188,16 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
         const owner = [...waiting].at(-1);
         if (!owner) return;
         try {
-          const value = await owner.read(true);
+          const value = await owner.read(true, failedAt === undefined ? undefined : performance.now() - failedAt);
           if (owner.current()) settle(value);
           else owner.finish(null, cancelled());
         } catch (failure) {
           if (!owner.current()) owner.finish(null, cancelled());
           else if (!failedRead(failure)) settle(null, failure);
-          else row.failed();
+          else {
+            if (failedAt !== undefined) failedAt = performance.now();
+            row.failed();
+          }
         }
         if (waiting.size) later();
       };

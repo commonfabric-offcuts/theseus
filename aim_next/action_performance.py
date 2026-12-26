@@ -144,8 +144,10 @@ class ActionPerformance:
         for row in records:
             if isinstance(row, dict) and row.get("kind") == "topic_open":
                 opening = topic_open_timing.validate(row)
-                topic = self._topic(db, actor, opening["topic_id"])
-                openings.append(dict(opening, workspace_id=topic["workspace_id"], received_ms=now))
+                workspace = None
+                if "outcome" not in opening:
+                    workspace = self._topic(db, actor, opening["topic_id"])["workspace_id"]
+                openings.append(dict(opening, workspace_id=workspace, received_ms=now))
             else:
                 actions.append(validate(row))
         require(len({(r["tab"], r["id"]) for r in actions}) == len(actions))

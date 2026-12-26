@@ -28,7 +28,7 @@ import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, sessionRefused, waitForRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
-import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { openingTopic, readTopicOpening, reportFailedOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicPreview } from './topic-preview.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
@@ -913,7 +913,12 @@ export class Shell {
       else if (this.owed) this.stay({ ready: way.ready });
       else if (!current() || !allowed || failure) {
         this.stay(way);
-        if (failure && current()) this.page?.refused?.(failure);
+        if (failure && current()) {
+          const handles = this.handles;
+          reportFailedOpening(way.timing, handles?.api, handles?.bootstrap, failure,
+            () => this.page === page && current());
+          this.page?.refused?.(failure);
+        }
       } else this.decide(way, build);
     } finally {
       finishOpening?.();

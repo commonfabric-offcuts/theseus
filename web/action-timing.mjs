@@ -444,6 +444,38 @@ function taskTime(start, end, Observer, later) {
   });
 }
 
+class OpeningReadTransport {
+  constructor(clock, displayRetryMs) {
+    this.clock = clock;
+    this.row = {
+      tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+      busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+      ...(displayRetryMs !== undefined && { display_retry_ms: reportMs(finite(displayRetryMs)) }),
+    };
+  }
+
+  dispatch() { this.row.tries++; }
+
+  server(metric, ms) {
+    const samples = metric === 'aim_admission' ? 'admission_samples' : 'store_samples';
+    const duration = metric + '_ms';
+    this.row[samples]++;
+    this.row[duration] = reportMs(finite((this.row[duration] ?? 0) + ms));
+  }
+
+  busy(code) { this.row.busy[code] = (this.row.busy[code] ?? 0) + 1; }
+
+  failure(kind) { this.row[kind]++; }
+
+  wait() {
+    const start = this.clock();
+    this.row.busy_waits++;
+    return () => {
+      this.row.busy_wait_ms = reportMs(finite(this.row.busy_wait_ms + this.clock() - start));
+    };
+  }
+}
+
 export class TopicOpeningTiming {
   constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
@@ -454,6 +486,7 @@ export class TopicOpeningTiming {
     this.pending = 0;
     this.dropped = 0;
     this.starReads = 0;
+    this.busyFallbacks = 0;
     this.pendingStars = 0;
   }
 
@@ -504,10 +537,11 @@ export class TopicOpeningTiming {
     });
   }
 
-  read(view, trigger = 'initial') {
+  read(view, trigger = 'initial', transport) {
     if (this.finished) return;
     if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
-    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null };
+    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null,
+      ...(transport && { transport }) };
     this.reads.push(row);
     this.pending++;
     return () => {
@@ -515,6 +549,15 @@ export class TopicOpeningTiming {
       if (--this.pending === 0) this.drained?.();
     };
   }
+
+  transportRead(view, trigger, displayRetryMs) {
+    if (this.finished) return;
+    const transport = new OpeningReadTransport(this.clock, displayRetryMs);
+    transport.end = this.read(view, trigger, transport.row);
+    return transport.end ? transport : undefined;
+  }
+
+  busyFallback() { if (!this.finished) this.busyFallbacks++; }
 
   modulesRan(scriptUrl, at = this.clock()) {
     this.scriptTime = at;
@@ -537,14 +580,14 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, actions, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, send, actions, current, starsStarted, starsCurrent = current, outcome }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
     const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
     const publish = async () => {
       if (!current()) return;
-      const firstCard = this.firstCard ? await this.firstCard : null;
+      const firstCard = !outcome && this.firstCard ? await this.firstCard : null;
       if (!current()) return;
       const end = Math.max(ready, firstCard ?? ready);
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
@@ -557,15 +600,16 @@ export class TopicOpeningTiming {
       const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
       const row = {
-        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
-        messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(),
+        ...(outcome && { outcome }), topic_id: outcome ? null : topicId,
+        messages: outcome ? 0 : messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
         elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd || null),
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
-        burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
-        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
-        star_reads: starReads,
+        burst_ms: outcome ? null : elapsed(this.burstTime), ready_ms: outcome ? null : elapsed(ready),
+        reads: copy(this.reads), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads, busy_fallbacks: this.busyFallbacks,
       };
       if (actions) await actions.reportOpening(row, send);
       else await send(row);

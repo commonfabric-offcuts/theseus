@@ -1632,27 +1632,52 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def do_opens(self):
         args = {} if self.options.reader is None else {"reader": self.options.reader}
         answer = self.view("topic_open_timings", args, project=topic_open_timing.display_rows)
-        if not answer["items"]:
+        items, attempts = answer["items"], answer.get("attempts", [])
+        if not items and not attempts:
             self.out.plain("No openings recorded.")
             return
-        def duration(value):
+
+        def display(value):
             return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
 
-        rows = [("Time", "Browser", "Kind", "Messages", "Card after reads", "Ready after card",
-                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped",
-                 "Burst", "First card", "Ready", "Last read end", "Missing ends")]
-        for item in answer["items"]:
-            at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["started_ms"] / 1000.0))
-            rows.append((at, item["browser"], item["opening"], str(item["messages"]),
-                         duration(item["card_after_reads_ms"]), duration(item["ready_after_card_ms"]),
-                         *(duration(item["waits_ms"][key]) for key in topic_open_timing.WAIT_LABELS),
-                         str(item["reads"]), str(item["dropped_reads"]),
-                         duration(item["burst_ms"]), duration(item["first_card_ms"]), duration(item["ready_ms"]),
-                         duration(item["last_read_end_ms"]), str(item["missing_read_ends"])))
-        self.out.plain("Opening times in ms. — means unavailable.")
-        widths = [max(map(len, column)) for column in zip(*rows)]
-        for row in rows:
-            self.out.plain("  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+        def when(item):
+            return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["started_ms"] / 1000.0))
+
+        def table(rows):
+            widths = [max(map(len, column)) for column in zip(*rows)]
+            for row in rows:
+                self.out.plain("  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+
+        if items:
+            rows = [("Time", "Browser", "Kind", "Messages", "Card after reads", "Ready after card",
+                     "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped",
+                     "Burst", "First card", "Ready", "Last read end", "Missing ends")]
+            for item in items:
+                rows.append((when(item), item["browser"], item["opening"], str(item["messages"]),
+                             display(item["card_after_reads_ms"]), display(item["ready_after_card_ms"]),
+                             *(display(item["waits_ms"][key]) for key in topic_open_timing.WAIT_LABELS),
+                             str(item["reads"]), str(item["dropped_reads"]),
+                             display(item["burst_ms"]), display(item["first_card_ms"]), display(item["ready_ms"]),
+                             display(item["last_read_end_ms"]), str(item["missing_read_ends"])))
+            self.out.plain("Opening times in ms. — means unavailable.")
+            table(rows)
+
+        measurements = [item for item in (*items, *attempts) if "transport" in item]
+        if measurements:
+            self.out.plain("Opening read transport. Times are in ms. Sample counts show Server-Timing coverage.")
+            fields = ("measured_reads", "tries", "aim_admission_ms", "admission_samples", "aim_store_ms",
+                      "store_samples", "busy_waits", "busy_wait_ms", "display_retries", "display_retry_ms",
+                      "busy_fallbacks", "refused", "failed")
+            rows = [("Time", "Kind", "Outcome", "Measured reads", "Tries", "Admission", "Samples", "Store",
+                     "Samples", "Busy waits", "Busy wait", "Display retries", "Display wait", "Fallbacks",
+                     "Refused reads", "Failed reads", "Server busy", "Database busy", "Authority busy")]
+            for item in measurements:
+                transport = item["transport"]
+                busy = transport["busy"] or {}
+                rows.append((when(item), item["opening"], item.get("outcome", "complete"),
+                             *(display(transport[key]) for key in fields),
+                             *(display(busy.get(code)) for code in topic_open_timing.BUSY_CODES)))
+            table(rows)
 
     def update_topic(self, args):
         topic = self.view("topic", {"topic_id": self.options.topic})["topic"]

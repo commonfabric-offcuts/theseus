@@ -31,6 +31,11 @@ def opening(index, **changes):
                      tasks=dict(source=None, busy_ms=None, script_ms=None, layout_ms=None)), **changes)
 
 
+def opening_transport(**changes):
+    return dict(dict(tries=2, aim_admission_ms=0, admission_samples=1, aim_store_ms=12.5, store_samples=2,
+                     busy={"SERVER_BUSY": 1}, busy_waits=1, busy_wait_ms=251, refused=0, failed=1), **changes)
+
+
 class ActionTimingCase(fixtures.StoreCase):
     def record(self, records, **kwargs):
         receipt = self.command("performance.record", {"records": records}, **kwargs)
@@ -221,6 +226,62 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertNotIn("private-", json.dumps(result))
         self.assertEqual(result["limit"], 20)
         self.assertEqual(answer, before)
+
+    def test_open_transport_keeps_zero_missing_headers_and_private_bounded_fields(self):
+        self.create_topic()
+        first = dict(view="topic_opening", start_ms=1, end_ms=9, transport=opening_transport())
+        second = dict(view="topic", start_ms=10, end_ms=22, transport=opening_transport(
+            tries=1, admission_samples=0, aim_admission_ms=None, store_samples=0, aim_store_ms=None,
+            busy={}, busy_waits=0, busy_wait_ms=0, failed=0, display_retry_ms=750))
+        self.record([opening(1), opening(2, reads=[first, second], busy_fallbacks=1)])
+        raw = self.store.view("owner", "topic_open_timings", {})
+        newer, older = topic_open_timing.display_rows(raw)["items"]
+        self.assertNotIn("transport", older)
+        self.assertEqual((newer["burst_ms"], newer["first_card_ms"], newer["ready_ms"]), (14, 16, 20))
+        self.assertEqual(newer["transport"], dict(
+            measured_reads=2, tries=3, aim_admission_ms=0, admission_samples=1, aim_store_ms=12.5,
+            store_samples=2, busy_waits=1, busy_wait_ms=251, display_retries=1, display_retry_ms=750,
+            busy_fallbacks=1, refused=0, failed=1, busy={"SERVER_BUSY": 1, "DATABASE_BUSY": 0, "AUTHORITY_BUSY": 0}))
+        self.assertEqual(raw["items"][0]["reads"][1]["transport"]["aim_store_ms"], None)
+        for invalid in ({"url": "private path"}, {"busy": {"private reason": 1}},
+                        {"aim_admission_ms": None}, {"store_samples": 3}, {"tries": True},
+                        {"display_retry_ms": -1}, {"failed": 2}):
+            with self.subTest(invalid=invalid):
+                read = dict(first, transport=dict(first["transport"], **invalid))
+                receipt = self.command("performance.record", {"records": [opening(3, reads=[read])]})
+                self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT", receipt)
+        maximum = [dict(first, transport=opening_transport(display_retry_ms=750)) for _ in range(96)]
+        self.record([opening(4, reads=maximum, busy_fallbacks=0)])
+        self.assertEqual(len(self.store.view("owner", "topic_open_timings", {})["items"][0]["reads"]), 96)
+
+    def test_failed_openings_are_owner_only_and_do_not_displace_speed_samples(self):
+        self.create_topic()
+        self.record([opening(1)])
+        speed = self.store.view("owner", "health", {})["speed"]
+        read = dict(view="topic_opening", start_ms=2, end_ms=9, transport=opening_transport(
+            busy={}, busy_waits=0, busy_wait_ms=0, refused=1, failed=0))
+        terminal = dict(outcome="refused", topic_id=None, messages=0, reads=[read],
+                        first_card_ms=None, burst_ms=None, ready_ms=None)
+        self.record([opening(index, **terminal) for index in range(2, 18)])
+        self.record([opening(index, **terminal) for index in range(18, 24)])
+        own = self.store.view("owner", "topic_open_timings", {})
+        projected = topic_open_timing.display_rows(own)
+        self.assertEqual([row["started_ms"] for row in projected["items"]], [1])
+        self.assertEqual([row["started_ms"] for row in projected["attempts"]], list(range(23, 3, -1)))
+        self.assertEqual(projected["attempts"][0]["transport"]["refused"], 1)
+        self.assertNotIn("topic_id", projected["attempts"][0])
+        self.assertEqual(self.store.view("owner", "health", {})["speed"], speed)
+        self.assertNotIn("attempts", self.store.view("owner", "topic_open_timings", {"workspace_id": "w1"}))
+        from aim_next import delegation
+        with patch.object(delegation, "ENABLED", True):
+            result = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                                  {"workspace_id": "w1"})
+            self.assertEqual(result["status"], "committed", result)
+            self.assertNotIn("attempts", self.store.view("agent-a", "topic_open_timings", {"reader": "owner"}))
+        for invalid in ({"topic_id": "t1"}, {"ready_ms": 12}, {"reads": []}):
+            record = opening(24, **dict(terminal, **invalid))
+            receipt = self.command("performance.record", {"records": [record]})
+            self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT", receipt)
 
     def test_opens_cli_projects_only_timings_and_health_reuses_the_speed_line(self):
         self.create_topic()
