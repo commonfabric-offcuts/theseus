@@ -303,6 +303,16 @@ export class Deadline {
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
 const answerOf = response => response.json().then(publicAnswer).catch(() => null);
+// A rail read can already be queued when the user switches topics.
+// Return its wait to the caller so it holds neither a lane nor a rail turn.
+class DeferredOpeningRead {
+  constructor(holds) { this.waiting = Promise.all(holds); }
+  async resume({ signal, whileBusy } = {}) {
+    const results = await waitForRead(this.waiting, signal);
+    if (results.includes(false) || signal?.aborted || (whileBusy && !whileBusy())) throw readReason(signal);
+  }
+}
+
 const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
@@ -322,7 +332,7 @@ async function attempted(api, attempt, signal, read = null) {
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try {
     const result = await attempt();
-    if (result !== PEOPLE_CHECKING) {
+    if (result !== PEOPLE_CHECKING && !(result instanceof DeferredOpeningRead)) {
       if (!signal?.aborted && busyCode(result?.error?.code)) problem('Theseus was busy');
       doubted = false; answered(Boolean(read && !result?.error)); api.connectionAnswered?.(result, connection);
     }
@@ -453,7 +463,10 @@ async function waitForConnection(ready, options, error) {
 
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
-  'outcome_light', 'workspace_members', 'pipeline',
+  'outcome_light', 'workspace_members', 'pipeline', 'topic_open_dossiers', 'topic_open_dossiers_by_tag',
+  'workspace_counts', 'workspace_topics', 'outline_star_pages', 'topic_dossier_counts', 'dossier_topic_tags',
+  'people', 'capabilities', 'coming_up', 'for_you', 'colors', 'topic_pulse', 'topic_links',
+  'topic_pins', 'topic_unread', 'wakes', 'stars', 'dossier_moves', 'message_acts',
 ]);
 
 export class Api {
@@ -534,6 +547,10 @@ export class Api {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          if (path === '/api/view') {
+            const deferred = this.deferredOpeningRead(data.name, data.args, options);
+            if (deferred) return deferred;
+          }
           // Recheck the reader on reconnect and each busy retry without
           // opting the command into whileBusy's continuing retry policy.
           if (!read && data.kind === 'topic.read_through' && options?.automaticRead && !options.automaticRead())
@@ -566,6 +583,10 @@ export class Api {
         if (!read && unconfirmed(error)) this.commandChecks?.waiting(data, options);
         await waitForConnection(back, options, error);
         return send(reading, false);
+      }
+      if (answer instanceof DeferredOpeningRead) {
+        await answer.resume(options);
+        return send(reading, replay);
       }
       // A private read queued before the check must yield its foreground slot to confirmation.
       return answer === PEOPLE_CHECKING ? send(reading, replay) : answer;
@@ -694,14 +715,19 @@ export class Api {
     return { waiting, finish: allowed => { holds.delete(waiting); resolve(allowed); } };
   }
 
-  view(name, args = {}, options) {
+  deferredOpeningRead(name, args, options) {
     const holds = this.openingReadHolds;
-    if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
-      const { signal, whileBusy } = options ?? {};
-      if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
-        throw readReason(signal);
-      return this.view(name, args, options);
-    });
+    if (!holds?.size) return null;
+    // A direct conversation still needs its initial transcript to paint.
+    // A supplemental dossier page can wait for the admitted previews.
+    const secondary = options?.readClass === 'background' && ['workspace', 'source', 'stack_positions'].includes(name);
+    return secondary || openingBackgroundViews.has(name) || (name === 'topic_messages' && args?.dossier_id)
+      ? new DeferredOpeningRead(holds) : null;
+  }
+
+  view(name, args = {}, options) {
+    const deferred = this.deferredOpeningRead(name, args, options);
+    if (deferred) return deferred.resume(options).then(() => this.view(name, args, options));
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;

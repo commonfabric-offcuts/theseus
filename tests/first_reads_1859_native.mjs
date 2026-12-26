@@ -1,0 +1,159 @@
+// Run this same harness from either checkout against its own disposable server.
+// Give each run a fresh output prefix so fixture teardown can be verified.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { execFileSync, spawn } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, mode = 'after', engine = 'chromium', look = 'paper'] = process.argv.slice(2);
+assert.ok(output && ['before', 'after'].includes(mode));
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
+  '--teardown-observations', output + '-cleanup.jsonl']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { mode, engine, look, head: execFileSync('git', ['rev-parse','HEAD'], { encoding: 'utf8' }).trim(), trials: [], errors: [] };
+
+let browser, page;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const a = { id: 't-' + 'a'.repeat(32), title: 'Planning' };
+  const b = { id: 't-' + 'b'.repeat(32), title: 'Garden shifts' };
+  const topics = await control({ method: 'navigation_topics', topics: [a, b] });
+  assert.ok(topics.every(result => result.status === 'committed'));
+  let serial = 0;
+  const post = async (topic, body, options = {}) => {
+    const result = await control({ method: 'agent_message', operation_id: 'garden-' + ++serial, topic_id: topic.id,
+      sender: agent, read: true, body, ...options, ...(options.reply_to
+        ? { reply_without_quote: 'New details for the volunteers.' }
+        : { source: 'topic', divergence_reason: 'Plan a separate shift.' }) });
+    assert.equal(result.status, 'committed', JSON.stringify(result.error));
+    return result.result.message_id;
+  };
+  const root = await post(b, 'Morning shift at the south gate.', { join: true });
+  const message = await post(b, 'Bring the spare key.', { reply_to: root });
+  // The addressed dossier is older than the eight most recent previews.
+  for (let i = 1; i <= 10; ++i) await post(b, 'Afternoon shift ' + i + '. Water the raised beds and collect tools.');
+  const star = await control({ method: 'stack_act', operation_id: 'garden-star', sender: actor,
+    kind: 'message.star', message_id: root, args: { starred: true } });
+  assert.equal(star.status, 'committed');
+  const link = await post(a, 'See ' + origin + '/?topic=' + b.id + '&message=' + message, { join: true });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+
+  for (const width of [390, 1280]) for (const step of ['ordinary', 'star', 'message', 'failure']) {
+    const kind = step === 'failure' ? 'ordinary' : step;
+    const phone = width === 390;
+    page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, isMobile: phone,
+      reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
+    page.setDefaultTimeout(9500);
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.addInitScript(({ look, title, fail }) => {
+      localStorage.setItem('theseus-look', look);
+      const original = window.fetch;
+      window.fetch = function(input, init) {
+        const path = new URL(input.url || input, location.href).pathname;
+        if (window.sample && path.startsWith('/api/')) {
+          const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+          if (path === '/api/command') {
+            const record = body.args?.records?.find?.(row => row.kind === 'topic_open' && row.opening === 'switch');
+            if (record) sample.record = record;
+          } else {
+            sample.requests.push({ name: body.name || path, at: performance.now() });
+            if (fail && ['actors', 'attention', 'topic_open_dossiers'].includes(body.name)) {
+              sample.failed.push(body.name);
+              return new Promise(resolve => setTimeout(() => resolve(Response.json({
+                error: { code: 'REQUEST_UNCONFIRMED', message: 'Late fixture failure' },
+              }, { status: 503 })), 150));
+            }
+          }
+        }
+        return original.apply(this, arguments);
+      };
+      function observe() {
+        const time = performance.now();
+        if (document.getElementById('topic-title')?.textContent.includes(title)) {
+          const visible = el => { const rect = el.getBoundingClientRect(); return rect.height && rect.bottom > 0 && rect.top < innerHeight; };
+          const first = [...document.querySelectorAll('#messages .message-card')].find(visible);
+          // An unmounted writing box has no geometry. Track the first
+          // laid-out field and retain its identity when the Reader opens.
+          const field = document.querySelector('#reader[open] #writing-body') ?? document.getElementById('inline-writing-body');
+          const box = field?.getBoundingClientRect();
+          if (first) sample.frames.push({
+            time, first: first.dataset.id, top: first.getBoundingClientRect().top,
+            field: box?.height ? field.id : null, writing: box?.height ? box.top : null,
+            notice: [...document.querySelectorAll('#page-notices .read-notice,#page-notices [role="alert"]')].some(visible),
+          });
+        }
+        if (!sample.finished) requestAnimationFrame(observe);
+      }
+      window.arm = () => addEventListener('click', () => {
+        window.sample = { start: performance.now(), requests: [], frames: [], failed: [] };
+        requestAnimationFrame(observe);
+      }, { once: true, capture: true });
+    }, { look, title: b.title, fail: step === 'failure' });
+    await page.goto(origin + '/?topic=' + a.id);
+    await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: a.title }).waitFor();
+    const press = el => phone ? el.tap() : el.click();
+    if (kind !== 'message') {
+      if (phone) await press(page.locator('#rail-open'));
+      const disclosure = page.locator('#outline .ol-disclosure[aria-controls="ol-topics-w1"]');
+      await disclosure.waitFor();
+      if (await disclosure.getAttribute('aria-expanded') !== 'true') await press(disclosure);
+    }
+    const target = kind === 'star' ? page.locator('#outline a[data-dossier-id="' + root + '"]')
+      : kind === 'ordinary' ? page.locator('#outline a[data-topic-id="' + b.id + '"]:not([data-dossier-id])').first()
+      : page.locator('#messages [data-id="' + link + '"] a.words-link').first();
+    await target.waitFor();
+    await page.evaluate(() => window.arm());
+    await press(target);
+    await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: b.title }).waitFor();
+    await page.waitForFunction(() => Boolean(window.sample?.record));
+    if (kind === 'message') await page.locator('#reader[open] #source-body').filter({ hasText: 'Bring the spare key.' }).waitFor();
+    if (kind === 'star') await page.locator('#messages .message-card[data-id="' + root + '"]').waitFor();
+    await page.waitForTimeout(step === 'failure' ? 3200 : 250);
+    const trial = await page.evaluate(() => {
+      sample.finished = true;
+      const { started_ms, first_card_ms, ready_ms } = sample.record;
+      const paint = started_ms - performance.timeOrigin + first_card_ms;
+      const ready = started_ms - performance.timeOrigin + ready_ms;
+      const pre = sample.requests.filter(read => read.at < paint);
+      const first = sample.frames[0];
+      const readyFrame = sample.frames.find(f => f.time >= Math.max(ready, paint));
+      const writingFrame = sample.frames.find(f => f.field);
+      return { ...sample, paint, ready, pre, first, readyFrame, writingFrame };
+    });
+    report.trials.push({ width, step, ...trial });
+    console.log(width, step, trial.pre.map(r => r.name).join(','), trial.requests.length,
+      trial.first?.top, trial.readyFrame?.top, trial.writingFrame?.writing, trial.readyFrame?.writing,
+      trial.failed, trial.frames.some(frame => frame.notice));
+    await page.close();
+  }
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.trials.length, 8);
+  if (mode === 'after') for (const trial of report.trials) {
+    assert.ok(trial.record.first_card_ms > 0);
+    assert.deepEqual(trial.pre.map(r => r.name).sort(), ['/api/bootstrap', '/api/build', 'topic_opening']);
+    assert.ok(trial.first && trial.readyFrame && trial.writingFrame);
+    assert.equal(trial.first.first, trial.readyFrame.first);
+    assert.equal(trial.first.top, trial.readyFrame.top);
+    assert.equal(trial.readyFrame.field, trial.step === 'message' ? 'writing-body' : 'inline-writing-body');
+    assert.equal(trial.writingFrame.field, trial.readyFrame.field);
+    assert.equal(trial.writingFrame.writing, trial.readyFrame.writing);
+    if (trial.step === 'failure') {
+      for (const name of ['actors', 'attention', 'topic_open_dossiers']) assert.ok(trial.failed.includes(name), name);
+      assert.equal(trial.frames.some(frame => frame.notice), false);
+    }
+  }
+} catch (error) {
+  report.failure = error.stack;
+  if (page && !page.isClosed()) report.current = await page.evaluate(() => ({ data: window.sample, text: document.body.innerText.slice(0,500) })).catch(() => null);
+  if (page && !page.isClosed()) await page.screenshot({path: output+'-failed.png'}).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.exit = await exit;
+  report.errorsFromFixture = errors();
+  await writeFile(output + '.json', JSON.stringify(report, null, 2));
+  assert.equal(report.exit.code, 0, errors());
+}

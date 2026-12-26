@@ -826,7 +826,11 @@ export class Shell {
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
-        sourceReads = way.noteOpening?.holdSourceReads?.();
+        // The displayed run can still be refreshing its rails while we
+        // check the destination. Keep its reads behind the opening too.
+        const hold = way.noteOpening?.holdSourceReads ??
+          (openingTopic(way.target) && !way.writing ? this.handles?.holdSourceReads : null);
+        sourceReads = hold?.();
         // Keep the source usable when a read hangs after the build answers.
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
         let snapshot = this.prepareOpening(way);
