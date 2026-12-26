@@ -72,8 +72,8 @@ export function sidebarInvalidation(windows, context) {
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, onMemoryStars = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, onMemoryStars });
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
@@ -87,10 +87,10 @@ export class SidebarChanges {
     try {
       for (const scope of unique) {
         const key = JSON.stringify(scope); let cursor = this.cursors.get(key), page; const items = [];
-        // The page's bound actor checkpoint predates the first outline
-        // projection. Keep it as that projection's starting window.
-        if (baseline && scope.kind === 'actor' && this.actorCheckpoint) {
-          checkpoints.set(key, structuredClone(this.actorCheckpoint));
+        // Only the exact scopes read by the opening can share its baseline.
+        const opening = scope.kind === 'actor' ? this.actorCheckpoint : this.workspaceCheckpoint;
+        if (baseline && opening?.scope?.kind === scope.kind && opening.scope.id === scope.id) {
+          checkpoints.set(key, structuredClone(opening));
           continue;
         }
         if (!cursor) newScopes.push(scope);
@@ -130,7 +130,7 @@ export class SidebarChanges {
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => {
       if (this.current()) {
-        this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = null;
+        this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = this.workspaceCheckpoint = null;
       }
     } };
   }

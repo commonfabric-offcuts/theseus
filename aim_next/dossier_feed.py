@@ -180,11 +180,8 @@ def _archive_window(db, actor, topic, context):
     return context["archive_window"]
 
 
-def _archived(db, actor, topic, root, through, context, *, pending=None):
-    if through is None:
-        return False
-    human = human_reader(db, actor, context)
-    window = _archive_window(db, actor, topic, context) if human else None
+def _archived_in_window(db, actor, topic, root, through, context):
+    window = _archive_window(db, actor, topic, context)
     if window is not None:
         floor, latest_by_root, returns_by_root = window
         returned = returns_by_root.get(root, 0)
@@ -192,6 +189,17 @@ def _archived(db, actor, topic, root, through, context, *, pending=None):
             if root in latest_by_root:
                 context.setdefault("dossiers", {})[root] = (latest_by_root[root], returned or None)
             return returned <= through
+    return None
+
+
+def _archived(db, actor, topic, root, through, context, *, pending=None):
+    if through is None:
+        return False
+    human = human_reader(db, actor, context)
+    if human:
+        recent = _archived_in_window(db, actor, topic, root, through, context)
+        if recent is not None:
+            return recent
     if pending is not None:
         pending[root] = through
         return None
@@ -268,6 +276,20 @@ class VisibleWaitDossiers:
             self.visible[root] = through is None and not trashed
             if through is not None and not trashed:
                 archived[root] = through
+        if not archived:
+            return
+        human = human_reader(self.db, self.actor, {})
+        if human:
+            # Preserve the same 64-message shortcut as the scalar read.
+            # Even one archived thread may have thousands of older replies.
+            for root, topic in self.db.execute(
+                    "SELECT r.id,r.topic_id FROM json_each(?) a CROSS JOIN messages r ON r.id=a.key",
+                    (json.dumps(archived),)):
+                context = self.topics.setdefault(topic, {"roots": self.roots})
+                recent = _archived_in_window(self.db, self.actor, topic, root, archived[root], context)
+                if recent is not None:
+                    self.visible[root] = not recent
+                    del archived[root]
         for root in _returned_roots(self.db, self.actor, archived, {}):
             self.visible[root] = True
 
