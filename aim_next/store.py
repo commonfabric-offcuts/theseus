@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 import json
 import os
@@ -163,6 +165,27 @@ SCHEMA = [
 
 READ_BUSY_MS = 250
 WRITE_BUSY_MS = 5000
+_one_shot_cli = ContextVar("one_shot_cli", default=False)
+
+
+@contextmanager
+def cli_read_wait(*, one_shot=True):
+    """Scope the longer wait to this invocation, including profile checks and readbacks."""
+    token = _one_shot_cli.set(one_shot)
+    try:
+        yield
+    finally:
+        _one_shot_cli.reset(token)
+
+
+def cli_direct_read(read, *args):
+    """Give reads outside Store.view the same retryable SQLite busy result."""
+    try:
+        return read(*args)
+    except sqlite3.OperationalError as error:
+        if not runner_faults.busy(error):
+            raise
+        raise StoreOpenError("DATABASE_BUSY", "Read is temporarily unavailable", retryable=True) from error
 
 
 def _write_wait(db):
@@ -172,11 +195,13 @@ def _write_wait(db):
         raise StoreError("The selected write lock wait is not active")
 
 
-def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
+def _connect(path, busy_ms=None, *, write=False):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
         busy_ms = WRITE_BUSY_MS
+    elif busy_ms is None:
+        busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
     uri = Path(path).absolute().as_uri() + "?mode=rw"
     trace = request_trace.configuration.get()
     if trace is None:
@@ -441,8 +466,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         if self._person_access is not None and not allow_person_session:
             raise Refusal("FORBIDDEN", "This action requires the local operator")
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path, write=True)
+            db = None
             try:
+                db, _ = _connect(self.path, write=True)
                 db.execute("BEGIN IMMEDIATE")
                 fence.verify()
                 self._check_instance(db)
@@ -453,18 +479,20 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 db.commit()
                 return changed
             except sqlite3.Error as error:
-                if isinstance(error, sqlite3.OperationalError) and ("locked" in str(error).lower() or "busy" in str(error).lower()):
+                if runner_faults.busy(error):
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy; nothing was " + done, retryable=True) from error
                 raise StoreError("The %s could not be confirmed" % noun) from error
             finally:
-                if db.in_transaction:
-                    db.rollback()
-                db.close()
+                if db is not None:
+                    if db.in_transaction:
+                        db.rollback()
+                    db.close()
 
     def _passkey_read(self, read, *, noun="passkey records"):
         with self._authority.shared() as fence:
-            db, _ = _connect(self.path)
+            db = None
             try:
+                db, _ = _connect(self.path)
                 db.execute("BEGIN")
                 fence.verify()
                 self._check_instance(db)
@@ -474,7 +502,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
                 raise StoreError("The %s could not be read" % noun) from error
             finally:
-                db.close()
+                if db is not None:
+                    db.close()
 
     def for_person_session(self, token):
         """Return a request-scoped Store and its authenticated session facts."""
@@ -597,6 +626,35 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     self._publish_wiki_done_offer(offer)
         return receipt
 
+    @staticmethod
+    def _for_you_unchanged(db, envelope, actor_kind, affected, since):
+        # Keep the broader content stamp for the inbox, unread counts and
+        # badges. Only positively classified writes can reuse For you.
+        kind, args = envelope["kind"], envelope["args"]
+        if kind in ("draft.save", "submission.prepare", "opening.save", "opening.discard",
+                    "message.mark", "message.star", "image.star", "memory.star", "memory.read"):
+            return True
+        if kind == "delivery.ack" and actor_kind == "agent":
+            # Releasing held deliveries or settling a linked reply wait
+            # can affect another reader. Only skip a routine acknowledgment.
+            return (all(item["kind"] == "delivery" for item in affected)
+                    and db.execute("SELECT 1 FROM changes WHERE seq>? AND NOT "
+                                   "(resource_kind='delivery' AND resource_id=? AND version=2) LIMIT 1",
+                                   (since, envelope["target"]["delivery_id"])).fetchone() is None)
+        if (kind == "message.post" and args.get("intent") == "tell"
+                and not args.get("reply_to") and not args.get("whisper")
+                and not (set(args) - {"body", "intent", "addressees", "reply_to", "divergence_reason"})):
+            # A new Tell can be unread but cannot be an Answer. Its optional
+            # first cover only explains the new subject and has no waits.
+            # Any other change in this transaction requires a fresh read.
+            message = next((item["id"] for item in affected if item["kind"] == "message"), None)
+            return db.execute(
+                "SELECT 1 FROM changes c WHERE c.seq>? AND c.resource_kind NOT IN ('topic','delivery') "
+                "AND NOT (c.resource_kind='acts' AND EXISTS (SELECT 1 FROM message_acts a "
+                "WHERE a.id=c.version AND a.kind='cover' AND a.message_id=? AND a.revision=1)) LIMIT 1",
+                (since, message)).fetchone() is None
+        return False
+
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
         # Media streaming uses a short preflight and this same receipt path
         # for its final metadata write. Neither adapter owns another journal.
@@ -717,7 +775,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 opening_sample = kinds == {"topic_open"}
                 completion_sample = not COMPLETION_SAMPLE_KINDS.isdisjoint(kinds)
             # Team follows even commits that leave the feed's content version alone.
-            self._health_commit(db, now, always=not completion_sample,
+            for_you_unchanged = (receipt["status"] == "committed" and writer is None and effect is None
+                                 and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
+            self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
                                 content_unchanged=opening_sample or completion_sample, read_through=reading)
             db.commit()
             hold.released()
@@ -1008,6 +1068,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
+    def _workspace_attention(self, db, actor, row, rail):
+        """Counts and short light use one reader snapshot on both outline reads."""
+        workspace = row["id"]
+        batch, snoozed = rail.batches[workspace], rail.timers.active
+        covers = self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=snoozed, batch=batch)
+        stands = self._outcome_stands(db, actor, row, snoozed=snoozed, batch=batch)
+        return {"cover_waiting": sum(covers.values()), "light": stands["light"]}
+
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
         reached, ended = args.get("reached", False), args.get("ended", False)
@@ -1046,8 +1114,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                     **counts.outcome(row["id"], build), "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
-                    "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"], snoozed=counts.timers.active).values()),
-                    "light": self._outcome_stands(db, actor, row, snoozed=counts.timers.active)["light"],
+                    **self._workspace_attention(db, actor, row, counts),
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
         return _bounded_page({"instance_id": self.instance_id, "reached_count": reached_count, "ended_count": ended_count,
@@ -1079,8 +1146,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             workspace = row["id"]
             build = self._build_counts(rail, self._open_build_topics(db, workspace))
             items.append({"id": workspace, **rail.outcome(workspace, build),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace, snoozed=rail.timers.active).values()),
-                          "light": self._outcome_stands(db, actor, row, snoozed=rail.timers.active)["light"],
+                          **self._workspace_attention(db, actor, row, rail),
                           **self._outcome_color(db, actor, workspace)})
         answer = {"instance_id": self.instance_id, "items": items}
         room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
@@ -1221,6 +1287,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
 
     def _workspace_member_added(self, db, workspace, member):
         """After an enabled member joins, fill a vacancy and advance the team once."""
+        from .reminder_proposals import check_readers
+        check_readers(db, workspace["id"], [member])
         coordinator = workspace["coordinator_id"]
         if coordinator is None and self._actor_kind(db, member) == "agent":
             coordinator = member

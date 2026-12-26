@@ -180,6 +180,9 @@ body[data-person-page]:has(#messages[data-direct]) .topic-title-area > #topic-ti
   box-sizing: border-box;
   overflow-anchor: none;
 }
+@media (prefers-color-scheme: light) {
+  :root:not([data-look]) #messages[data-direct] { --dm-peer: #e9e9eb }
+}
 :root[data-look=paper] #messages[data-direct] { --dm-peer: #e9e9eb; --dm-text: #111 }
 body[data-person-tab=messages]:has(#messages[data-direct]) :is(#things[data-person],.open-dossiers-count),
 body[data-person-page]:not([data-person-tab=messages]) #messages[data-direct],
@@ -192,6 +195,12 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   max-width:var(--dm-width); margin:.2rem 0 0; font-size:.74rem; color:var(--muted); overflow-wrap:anywhere;
 }
 #messages[data-direct] > .dm-status.dm-mine { text-align:end }
+#messages[data-direct] > .dm-pending .pending-send-state { font:inherit; opacity:1; margin:0 }
+#messages[data-direct] > .dm-pending .pending-send-reason { margin:0 }
+#messages[data-direct] > .dm-pending .pending-send-check {
+  margin:0 0 0 auto; padding:.15rem 0; background:transparent; border:0;
+  color:inherit; font:inherit; text-decoration:underline; text-underline-offset:.15em;
+}
 .dm-time strong { font-weight:600; color:color-mix(in srgb,var(--ink) 75%,transparent) }
 .dm-unread { display:flex; align-items:center; gap:.7rem; width:100% }
 .dm-unread::before,.dm-unread::after { content:""; height:1px; background:var(--line); flex:1 }
@@ -220,10 +229,10 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
   --dm-bg:var(--dm-own); --dm-fg:var(--dm-own-text); align-self:flex-end; justify-content:flex-end;
 }
 #messages[data-direct] > .dm-parent + .dm-bubble { margin-top:0 }
-#messages[data-direct] > .dm-bubble + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
+#messages[data-direct] > :is(.dm-bubble,.dm-pending[hidden]) + .dm-bubble:is([data-group=middle],[data-group=last]) { margin-top:2px }
 /* A short retraction still needs room for the status below it, which is
    capped at the width of the bubble. */
-#messages[data-direct] > .dm-bubble:has(+ .dm-status) { min-width:min(8.5rem,var(--dm-width)) }
+#messages[data-direct] > .dm-bubble:has(+ .dm-status:not(.dm-pending)) { min-width:min(8.5rem,var(--dm-width)) }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=first],[data-group=middle]) { border-bottom-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble.own-message:is([data-group=last],[data-group=middle]) { border-top-right-radius:.35rem }
 #messages[data-direct] > .dm-bubble:not(.own-message):is([data-group=first],[data-group=middle]) { border-bottom-left-radius:.35rem }
@@ -339,9 +348,17 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-writing-body:focus { outline:none }
 #messages[data-direct] #inline-composer :is(.compose-head,.compose-actions) { display:contents }
 #messages[data-direct] #inline-composer :is(.sheet-close,.pencil-destination,.who-chip,.taller-field,.to-note,
-  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has([data-save=saved])) { display:none }
+  .design-picker-toggle,.design-picker-mobile,#inline-writing-hint,.save-status:has(> #inline-save-state:empty)) { display:none }
 #messages[data-direct] #inline-composer :is(.notice,.review-chips,.save-status,.attachments,.compose-panel) {
   grid-column:1/-1; min-width:0;
+}
+/* Track the live region's message as an attribute so WebKit restores the
+   row when a quiet save changes to a warning. */
+#messages[data-direct] #inline-composer .save-status:has(> #inline-save-state[data-save-message=yes]:not([data-save=saved],[data-save=saving])) {
+  display:flex;
+  grid-row:10;
+  margin-block-start:.25rem;
+  > span { white-space:normal; overflow-wrap:anywhere }
 }
 #messages[data-direct] #inline-mode-panel { display:block; grid-column:2; grid-row:9; width:100%; min-width:0; padding:0; margin:0; border:0; background:none }
 #messages[data-direct] #inline-writing-body {
@@ -357,7 +374,24 @@ body[data-person-page]:has(#messages[data-direct]) :is(#feed-wheelhouse, #topic-
 #messages[data-direct] #inline-send > span { display:none }
 #messages[data-direct] #inline-send::before { content:'↑' }
 @media(max-width:760px) {
-  #messages[data-direct] { --dm-width:80% }
+  /* Put a short transcript's spare room above its first row. Focusing or
+     clearing the dock must not open a gap above the writing field. */
+  #messages[data-direct] { --dm-width:80%; justify-content:flex-end }
+  #messages[data-direct] .dm-dock { margin-top:0; bottom:var(--dm-inset,0px) }
+  /* Safari can move and shrink only the visual viewport. Reserve the
+     obscured part once, so the last bubble ends above the sticky dock. */
+  #messages[data-direct]:has(.dm-dock #inline-writing-body:focus) {
+    --dm-inset:max(0px, 100dvh - var(--vv-height,100dvh) - var(--vv-top,0px));
+    /* Keep one spare line for the temporary Sending status when a
+       short conversation fills the space above the keyboard. */
+    min-height:calc(100dvh + 1lh);
+    padding-bottom:var(--dm-inset);
+  }
+  /* Keep the transient saving indicator in the dock's gutter. Problems
+     and local-only drafts retain their own row. */
+  #messages[data-direct] #inline-composer .save-status:has([data-save=saving]) {
+    position:absolute; inset-inline-end:1rem; bottom:100%; line-height:1rem;
+  }
   /* The shared mobile rule requires a 44px target. The transparent
      extension below supplies it outside the 36px painted circle. */
   #messages[data-direct] #inline-composer :is(#inline-plus-button,#inline-send) {

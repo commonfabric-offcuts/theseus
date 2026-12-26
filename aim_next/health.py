@@ -71,6 +71,8 @@ THROUGH = ("accepted", "queued", "acted", "completed")
 FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
+EXTERNAL_DELIVERY_GRACE_MS = 15 * MINUTE_MS
+EXTERNAL_PICKUP_WINDOW_MS = 7 * 24 * 60 * MINUTE_MS
 RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
@@ -96,17 +98,52 @@ def _review_role_warnings(db, workspace_id, auditors):
     return warnings
 
 
+def _release_observation(value):
+    """Allow only the public release notice fields understood by Web (1135)."""
+    def positive(n):
+        return type(n) is int and 0 < n <= 2**53 - 1
+
+    if (not isinstance(value, dict) or value.get("phase") not in ("starting", "failed", "live")
+            or not positive(value.get("number")) or not positive(value.get("started_ms"))
+            or not isinstance(value.get("commit"), str) or not re.fullmatch("[0-9a-f]{40}", value["commit"])):
+        return None
+    result = {key: value[key] for key in ("phase", "number", "commit", "started_ms")}
+    if value["phase"] != "starting":
+        end = value["phase"] + "_ms"
+        if not positive(value.get(end)) or value[end] < value["started_ms"]:
+            return None
+        result[end] = value[end]
+    for key, pattern in (("dossier", "m-[0-9a-f]{32}"), ("build", "[0-9a-f]{20}")):
+        if value.get(key) is not None:
+            if not isinstance(value[key], str) or not re.fullmatch(pattern, value[key]):
+                return None
+            result[key] = value[key]
+    return result
+
+
 def committed_health_light(text, seq):
     """Validate the kept light and optional browser content stamp for this commit."""
+    light, content, _ = committed_browser_light(text, seq)
+    return light, content
+
+
+def committed_browser_light(text, seq):
+    """Read the optional stamps from the same validated commit as the light."""
     try:
         value = json.loads(text) if isinstance(text, str) else None
     except ValueError:
-        return None, None
+        return None, None, None
     if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
             or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
-        return None, None
+        return None, None, None
     content = value.get("browser_content")
-    return {"red": value["red"], "seq": seq}, content if type(content) is int and 0 <= content <= seq else None
+    light = {"red": value["red"], "seq": seq}
+    if "release" in value:
+        light["release"] = _release_observation(value["release"])
+    if type(content) is not int or not 0 <= content <= seq:
+        return light, None, None
+    stamp = value.get("browser_for_you")
+    return light, content, stamp if type(stamp) is int and 0 <= stamp <= content else None
 
 
 # How long a runner may be absent with no recorded fault before the team is
@@ -770,7 +807,8 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, notice_posted=False,
+                       for_you_unchanged=False):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -834,8 +872,22 @@ class Health:
             if acknowledged:
                 db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            ("browser_read_seq:" + actor, str(seq)))
+        # A coalesced frame must retain an earlier arrival across a later
+        # unrelated write. An unclassified predecessor forces a fresh read.
+        for_you = content
+        if not posted and (for_you_unchanged or content < seq):
+            prior = previous.get("browser_content")
+            stamp = previous.get("browser_for_you")
+            if (type(previous.get("seq")) is int and previous["seq"] == seq - 1
+                    and type(prior) is int and type(stamp) is int and 0 <= stamp <= prior < seq):
+                for_you = stamp
+        light = {"red": red, "seq": seq, "browser_content": content, "browser_for_you": for_you}
+        # A release notifier may set or clear the optional public observation
+        # in the kept light. Ordinary writers retain it across coalesced commits.
+        if previous.get("seq") == seq - 1 and "release" in previous:
+            light["release"] = _release_observation(previous["release"])
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq, "browser_content": content}, separators=(",", ":"))))
+                   (LIGHT_KEY, json.dumps(light, separators=(",", ":"))))
         if due is None:
             db.execute("DELETE FROM metadata WHERE key=?", (DUE_KEY,))
         else:
@@ -1067,7 +1119,13 @@ class Health:
     def _view_health_light(self, db, actor, args):
         """What is red, by key, for the link that heads every page: one read of the rule the page uses."""
         from .delivery import _now_ms
-        return {"instance_id": self.instance_id, "red": sorted(self._health_reds(db, _now_ms())), "commit_seq": self._commit_seq(db)}
+        seq = self._commit_seq(db)
+        answer = {"instance_id": self.instance_id, "red": sorted(self._health_reds(db, _now_ms())), "commit_seq": seq}
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (LIGHT_KEY,)).fetchone()
+        light, _ = committed_health_light(row[0] if row else None, seq)
+        if light and light.get("release"):
+            answer["release"] = light["release"]
+        return answer
 
     @staticmethod
     def _commit_seq(db):
@@ -1209,6 +1267,7 @@ class Health:
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
+        from .team_activity import READABLE_ACK
         from . import wake_diagnostics
         from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
         now = _now_ms()
@@ -1253,9 +1312,11 @@ class Health:
             # What waits, as the reader may see it: an agent's whispers count for that agent itself, and each for the
             # person who wrote it (whispers.READ_BY).
             waiting, oldest = db.execute(
-                "SELECT count(*),min(coalesce(ar.at_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
+                "SELECT count(*),min(coalesce(ar.at_ms,edit.edited_ms,m.sent_ms)) FROM delivery_groups g INDEXED BY eligible_groups "
                 "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
-                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
+                "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id "
+                "LEFT JOIN message_revisions edit ON d.revision>1 AND edit.message_id=d.message_id AND edit.revision=d.revision "
+                "WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
             item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
                     "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
@@ -1279,6 +1340,19 @@ class Health:
                     item["waking"] = True
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
+            if (route is None and execution is None and not item.get("failing") and not item.get("not_answering")
+                    and oldest is not None and now - oldest > EXTERNAL_DELIVERY_GRACE_MS):
+                # A hosted seat can lose its pin. A fresh public pickup clears
+                # the warning even if an older delivery is still waiting.
+                last = db.execute(
+                    "SELECT recorded_ms FROM operations INDEXED BY operations_actor_recorded "
+                    "WHERE actor_id=:agent AND recorded_ms>:since AND recorded_ms<=:now AND kind='delivery.ack' "
+                    "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent) "
+                    "AND json_extract(outcome,'$.status')='committed' "
+                    f"AND {READABLE_ACK} ORDER BY recorded_ms DESC LIMIT 1",
+                    {"agent": row["id"], "actor": actor, "since": now - EXTERNAL_PICKUP_WINDOW_MS, "now": now}).fetchone()
+                if last is not None and now - last["recorded_ms"] > EXTERNAL_DELIVERY_GRACE_MS:
+                    item["external_delivery_overdue"] = True
             agents.append(item)
         workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
@@ -1387,6 +1461,9 @@ def report_lines(answer, at):
     problems.extend(answer.get("connector_sign_in", ()))
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
+        if agent.get("external_delivery_overdue"):
+            problems.append(f"{agent['actor_id']} hasn't picked up its messages"
+                            + when(agent["waiting_since_ms"]) + ", so its watcher may have stopped.")
         if failing:
             since = when(failing.get("since_ms"))
             line = "%s can't be woken: %s. Why: %s." % (agent["actor_id"], (

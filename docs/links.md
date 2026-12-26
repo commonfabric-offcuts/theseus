@@ -223,6 +223,16 @@ bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's
 places.
 
+## Waiting on you
+
+On the outcome page, a Waiting on you title and its Open action link to
+`?topic=T&message=M&land=cover`, where M is the Ask, even when it is a reply.
+The feed folds that dossier for this visit and focuses the Ask on its cover,
+or its visible card if there is no cover row for that Ask.
+The reader's saved fold stays unchanged. If the Ask has been answered in
+the meantime, the link still goes to the dossier without opening the Reader.
+The topic name beneath the title opens the topic itself.
+
 ## A topic's oldest unread message
 
 `?topic=T&at=unread` opens topic T at the oldest message still unread for the

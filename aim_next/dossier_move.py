@@ -258,7 +258,12 @@ class DossierMove:
         marks = ",".join("?" * len(ids))
         removed = {row[0]: row[1] for row in db.execute(
             "SELECT message_id,kind FROM message_removals WHERE message_id IN (%s)" % marks, ids)}
-        for table, key in (("messages", "id"), ("message_acts", "message_id"), ("message_marks", "message_id"),
+        # Moving an outstanding mark changes both topic lists without
+        # changing its revision. Only the mark owner needs those two reads.
+        marked = {reader for reader, revision in db.execute(
+            "UPDATE message_marks SET topic_id=? WHERE message_id IN (%s) RETURNING actor_id,revision" % marks,
+            [destination["id"]] + ids) if revision % 2}
+        for table, key in (("messages", "id"), ("message_acts", "message_id"),
                            ("message_blocks", "message_id"), ("message_reactions", "message_id"), ("message_addressees", "seq")):
             values = [item["seq"] for item in found] if key == "seq" else ids
             db.execute("UPDATE %s SET topic_id=? WHERE %s IN (%s)" % (table, key, marks), [destination["id"]] + values)
@@ -303,6 +308,8 @@ class DossierMove:
             for reader in before | after:
                 if message["private_to"] is None or reader in (message["author_id"], message["private_to"]):
                     self._change(db, "actor", reader, "dossier_move", topic["id"], move)
+                    if reader in marked and (topic is source or reader in after):
+                        self._change(db, "actor", reader, "moved_marks", topic["id"], move)
         for item in found:
             if item["private_to"] is None or db.execute("SELECT kind FROM actors WHERE id=?", (item["author_id"],)).fetchone()[0] == "human":
                 db.execute("INSERT INTO reply_horizons VALUES (?,?,?) ON CONFLICT(topic_id,actor_id) DO UPDATE SET seq=max(seq,excluded.seq)",

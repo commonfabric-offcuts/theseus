@@ -313,7 +313,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     doubt(editor, options) { return EditorRegistry.prototype.doubt.call({ pages: { get: () => this.pending(editor) }, sessions: this.sessions }, editor, options); },
     sessionFor() { return { uploads }; }, status() { return 'Saved'; }, saveSign() { return { state: 'saved', text: 'Saved' }; },
     cleanup: { foregroundListeners: new Set(), resumeListeners: new Set(), foreground() { return { read: action => action({}), release() { events.push(['release']); } }; },
-      list: action => action({ readClass: 'foreground' }) },
+      list: action => action({ readClass: 'foreground' }), reconnected() { events.push(['cleanup-reconnect']); } },
     runtime: { current: bootstrap.authority },
   };
   const reader = { keepReplyVisible: RealReader.prototype.keepReplyVisible, narrow: { addEventListener() {} }, layoutChoice: null, notice: what => { showLine(get('reader-notice'), what); events.push(['reader-notice', lineText(what)]); }, paintOffer() {}, paintStatus() {}, hideUnavailableSource() {}, drawSource() {}, drawAttachments() {}, paintOrigin: source => events.push(['origin', source]), paintTitle: source => events.push(['title', source.title]) };
@@ -1023,6 +1023,7 @@ test('reaching Theseus again resumes held replies, and nothing does while the se
   assert.equal(resumed(), 2);
   live.emit({ kind: 'state', state: 'live' }); await drain();
   assert.equal(resumed(), 3, 'the live feed back up');
+  assert.equal(f.events.filter(e => e[0] === 'cleanup-reconnect').length, 3, 'deferred cleanup resumes on renewal, reconnect and live recovery');
 });
 
 // Reconnect pressed while Theseus is not answering says so; the page then
@@ -6453,6 +6454,7 @@ async function editClick890(options = {}) {
   options.beforeInitialize?.(f);
   await f.initialize(); await settle();
   const item = { id: 'm890', seq: 1, topic_id: 't1', author_id: options.author ?? 'fixture-person', author_kind: 'human', body: 'My exact words', revision: 1 };
+  if (options.excerpt) item.preview = true;
   f.views.messages.set(item.id, item); f.paintViews('messages');
   const entry = entryIn(f, item.id), card = f.runObservation('cardIn')(entry), words = card.children.find(child => child.classList?.contains('message-preview'));
   assert.ok(words, 'actual painted message body: ' + card.children.map(child => child.className).join(', '));
@@ -6499,6 +6501,63 @@ async function editClick890(options = {}) {
   return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens,
     cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
+
+test('1731 pointer replies start inside this card’s plain or designed text and skip controls', async () => {
+  for (const designed of [false, true]) {
+    const x = await editClick890({ author: 'another-person' });
+    const body = designed ? x.control('div', x.card) : x.words;
+    if (designed) body.setAttribute('data-designed-words', '');
+    for (const tag of ['a', 'button', 'select', 'input', 'textarea', 'img']) x.click(x.control(tag, body));
+    const editable = x.control('span', body), button = x.control('span', body);
+    editable.setAttribute('contenteditable', 'true');
+    button.setAttribute('role', 'button');
+    x.click(x.control('strong', editable));
+    x.click(x.control('em', button));
+    assert.equal(x.inlineOpens(), 0, 'interactive text remains independent');
+    x.click(x.control('strong', body));
+    await settle();
+    assert.equal(x.inlineOpens(), 1);
+    x.click(x.card, { timeStamp: 1500 });
+    await settle();
+    assert.equal(x.opened(), 0, 'padding cannot advance an existing reply to Reader');
+  }
+});
+
+test('1731 the excerpt cue on a truncated card opens the Reader directly', async () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const x = await editClick890({ author: 'another-person', excerpt: true });
+    const cue = x.card.children.find(child => child.classList?.contains('message-preview-cue'));
+    assert.ok(cue);
+    cue.closest = x.words.closest;
+    x.click(cue, { pointerType });
+    await settle();
+    assert.equal(x.opened(), 1);
+    assert.equal(x.inlineOpens(), 0);
+  }
+});
+
+test('1731 Ask gaps, card padding and footer clicks do not start a reply', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  const area = (name, parent = x.card) => {
+    const node = x.control('div', parent);
+    node.classList.add(name);
+    return node;
+  };
+  const panel = area('ask-choice-panel'), group = area('ask-choice-group', panel);
+  const controls = area('ask-choice-controls', group), row = area('ask-choice-row', controls);
+  x.control('button', row);
+  const nested = area('message-card');
+  const foreignDesign = x.control('div', nested);
+  foreignDesign.setAttribute('data-designed-words', '');
+  for (const target of [x.card, panel, group, controls, row, area('message-reactions'), area('attachments'),
+    area('reply-wait'), area('message-preview', nested), foreignDesign]) {
+    x.click(target, { pointerType: 'mouse' });
+    assert.equal(x.inlineOpens(), 0, target.className);
+    assert.equal(x.opened(), 0, target.className);
+  }
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.inlineOpens(), 1);
+});
 
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
   const x=await editClick890({ author: 'another-person' });
@@ -9718,11 +9777,11 @@ test('931 R2 a plain other-tab journal row without snapshot keeps the recovery d
   list([{ ...held, active: 0, superseded_by: 'new-writer' }]);
   assert.equal(f.runObservation('reviewState(registry.inline.editors.reply)').hidden, true, 'retired rows need no recovery action');
 });
-test('931 R2 cleanup failure keeps the only door to retry', () => {
+test('1736 cleanup alone adds no recovery action', () => {
   const { f, needs } = review931(); f.editor.cleanupError = 'Could not check the saved writing';
   assert.equal(needs(), false);
   const state = f.runObservation('reviewState(registry.inline.editors.reply)');
-  assert.equal(state.hidden, false); assert.equal(state.text, 'Check recovery');
+  assert.equal(state.hidden, true); assert.equal(state.warning, '');
 });
 test('931 R2 own retained bytes and unsettled image attempts keep recovery reachable', () => {
   const { f, needs } = review931();

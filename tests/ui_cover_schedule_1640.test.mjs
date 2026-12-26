@@ -47,12 +47,16 @@ test('1640 calendar and interval labels do not display the background activity p
   assert.equal(scheduleNext({ ...plan, kind:'after_activity', next_ms:null }), 'After new activity');
 });
 
-test('1640 new schedules tell by default and risky schedules cannot lose confirmation', () => {
+test('1640 warned schedules default to asking and preserve an explicit opt-out', () => {
   const draft = scheduleDraft(item);
   assert.equal(draft.tell, true);
   assert.equal(draft.confirm, false);
   assert.equal(scheduleDraft({ ...item, risky:'Publish' }).confirm, true);
-  assert.equal(scheduleArgs(draft, true).confirm_first, true);
+  const unchecked = scheduleDraft({ ...item, risky:'Publish', schedule:{ ...plan, confirm_first:false } });
+  assert.equal(unchecked.confirm, false);
+  assert.equal(scheduleArgs(unchecked).confirm_first, false);
+  unchecked.confirm = true;
+  assert.equal(scheduleArgs(unchecked).confirm_first, true);
   const existing = scheduleDraft({ ...item, schedule:{ ...plan, paused:true, tell_when_done:false, confirm_first:true } });
   assert.deepEqual(scheduleArgs(existing), { kind:'weekdays', time:'07:00', aim:'starts', tz, tell_when_done:false, confirm_first:true });
   for (const [preset, key] of [['every_hours','every_hours'],['after_activity','min_gap_hours']]) {

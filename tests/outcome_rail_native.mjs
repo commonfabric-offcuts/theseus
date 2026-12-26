@@ -1,3 +1,4 @@
+import { seedMessage, seedAsk, pieceTopic } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
@@ -438,7 +439,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const waitingBefore = parseInt((await outline(p)).waiting.text, 10);
     const before = await loaded(p);
     // An agent on its team asks the reader there, through its CLI.
-    await control({ method: 'agent_message', operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t', addressees: [facts.actor], intent: 'ask' });
+    const deckAsk = await seedAsk(control, { operation_id: 'rail-ask', body: 'Which deck do we send?', topic_id: 'rail-ask-t' }, facts.actor, ['Short deck', 'Full deck']);
     const lit = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-ask-o'].lit && seen; }, 'the ask lights that outcome\'s row, live');
     assert.match(lit.outcomes['rail-ask-o'].standing, /Waiting on you/, 'its standing line says it waits on the reader');
     assert.equal(parseInt(lit.waiting.text, 10), waitingBefore + 1, 'and the waiting total counts it: ' + lit.waiting.text);
@@ -448,13 +449,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // An ask in an outcome the reader is not on the team of cannot be listed:
     // the outcome page's ← Outcomes says it in words.
     const asked = await control({ method: 'elsewhere_ask', operation_id: 'rail-ask-elsewhere', body: 'And the cover?' });
+    // Read the opening Ask from the new topic returned by elsewhere_ask.
+    const coverAsk = (await view('topic', { topic_id: asked.topic_id })).topic.asks.find(ask => ask.actor_id === facts.actor);
+    assert.ok(coverAsk?.message_id, 'the other outcome has an Ask for this reader');
     const o = await open('rail-light-outcome', '/?workspace=w1');
     const there = await until(async () => { const h = await home(o); return h.lit && h.words && h; }, 'the outcome page lights ← Outcomes, with its words');
     assert.match(there.words, /^\d+ other outcomes? (is|are) waiting on you$/);
     await shot(o, 'rail-light-outcome');
     // The reader answers both: the lights go, live.
-    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true, body: 'The short one.' });
-    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer', sender: 'person', topic_id: 'rail-ask-t', whole_topic: true,
+      post_args: { reply_to: deckAsk.result.message_id }, body: 'The short one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-answer-elsewhere', sender: 'person', topic_id: asked.topic_id, whole_topic: true,
+      post_args: { reply_to: coverAsk.message_id }, body: 'The blue one.' });
     await until(async () => (await home(o)).lit === false, 'answered, ← Outcomes goes dark on the outcome page');
     await p.send('Page.bringToFront');
     await until(async () => !(await outline(p)).outcomes['rail-ask-o'].lit, 'and the row goes dark on the topic page');
@@ -464,7 +470,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail on a phone, waited on only in the outcome being read, the line under the header never says so; a wait in another outcome shows there', async () => {
     // An agent asks the reader in t1, in this outcome w1: only this outcome waits.
-    await control({ method: 'agent_message', operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1', addressees: [facts.actor], intent: 'ask' });
+    const hereAsk = await seedAsk(control, { operation_id: 'rail-here-ask', body: 'Is the outline right?', topic_id: 't1' }, facts.actor, ['Yes', 'No']);
     // Every state the line under the header is drawn in, from the page's first script on.
     const watch = `(()=>{window.lineSeen=[];const seen=()=>{const l=document.getElementById('outline-elsewhere');
       const now=l?{shown:!l.hidden,words:l.textContent}:null,last=lineSeen.at(-1);
@@ -477,7 +483,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => (await outline(p)).outcomes.w1?.lit, 'the outline has read that this outcome waits');
     const loading = await p.evaluate('lineSeen.length');
     await control({ method: 'light_outcome', outcome: 'rail-here-o', title: 'Waiting elsewhere', topic: { id: 'rail-here-t', title: 'Elsewhere topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t', addressees: [facts.actor], intent: 'ask' });
+    const elsewhereAsk = await seedAsk(control, { operation_id: 'rail-here-elsewhere', body: 'And the cover?', topic_id: 'rail-here-t' }, facts.actor, ['Yes', 'No']);
     const line = await until(async () => { const seen = await p.evaluate('lineSeen.at(-1)'); return seen?.shown && /waiting on you/.test(seen.words) && seen; }, 'the wait elsewhere shows under the header, live');
     assert.match(line.words, /^\d+ new in \d+ other outcomes? · \d+ waiting on you›$/, 'how much is new elsewhere and what waits there: ' + line.words);
     const seen = await p.evaluate('lineSeen');
@@ -486,8 +492,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await tap(p, '#outline-elsewhere');
     await until(async () => (await drawer(p)).open, 'the line opens the outline over the topic');
     // Both answered, so the checks after this one start with nothing waiting.
-    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true, body: 'Yes.' });
-    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true, body: 'The blue one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-answer', sender: 'person', topic_id: 't1', whole_topic: true,
+      post_args: { reply_to: hereAsk.result.message_id }, body: 'Yes.' });
+    await control({ method: 'agent_message', operation_id: 'rail-here-elsewhere-answer', sender: 'person', topic_id: 'rail-here-t', whole_topic: true,
+      post_args: { reply_to: elsewhereAsk.result.message_id }, body: 'The blue one.' });
     await until(async () => !(await outline(p)).outcomes['rail-here-o'].lit && !(await outline(p)).outcomes.w1.lit, 'answered, the lights go');
     assert.deepEqual(p.errors, []); await p.close();
   });
@@ -637,7 +645,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-writes', '/?topic=t1');
     const before = await loaded(p);
     const text = 'Written by an agent through its CLI while the page is open';
-    await control({ method: 'agent_message', operation_id: 'rail-write', body: text, topic_id: 't1' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-write', body: text, topic_id: 't1' });
     await until(() => p.evaluate(`document.querySelector('#messages').textContent.includes(${JSON.stringify(text)})`), 'the write shows');
     assert.equal(await loaded(p), before, 'with no reload');
     // A state change whose answer is lost: Core took it, the page was not told.
@@ -817,7 +825,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const first = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-count-o'] && seen; }, 'the outline lists the outcome');
     assert.equal(first.outcomes['rail-count-o'].open, false, 'an outcome not being read starts folded');
     const before = await loaded(p), count = first.outcomes['rail-count-o'].count, total = parseInt(first.fresh.text, 10);
-    await control({ method: 'agent_message', operation_id: 'rail-count-1', sender: 'fixture-notebook-agent', topic_id: 'rail-count-t', body: 'A new line in the counting topic' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-count-1', sender: 'fixture-notebook-agent', topic_id: 'rail-count-t', body: 'A new line in the counting topic' });
     const raised = await until(async () => { const seen = await outline(p); return seen.outcomes['rail-count-o'].count === count + 1 && seen; }, 'the folded outcome counts the new message, live');
     assert.equal(parseInt(raised.fresh.text, 10), total + 1, 'and so does the new total');
     assert.deepEqual(Object.keys(raised.outcomes), Object.keys(first.outcomes), 'nothing moved: the outcomes keep their order');
@@ -838,7 +846,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   });
 
   await check('rail the right rail shows the topic\'s things on a topic, the whole outcome one tap away, and the outcome\'s on its Conversation; an empty section says so or hides', async () => {
-    await control({ method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-things-links', sender: 'fixture-notebook-agent', topic_id: 't1',
       body: 'The fix is [Sort species by common name](https://github.com/acme/field/pull/12); try it at http://bench.example.ts.net:5192/preview/species.' });
     const p = await open('rail-things', '/?topic=t1');
     const things = () => p.evaluate(`(()=>{const t=document.getElementById('things'),shown=e=>Boolean(e)&&e.getClientRects().length>0;
@@ -1007,7 +1015,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         await shot(p, tag + '-before-activity');
         const target = a;
         const unread = (await outline(p)).outcomes[oid].topics.find(row => row.id === target).unread;
-        const sent = await control({ method: 'agent_message', operation_id: tag + '-news', topic_id: target, join: true, addressees: [], body: 'Another person’s new message leaves topic positions alone.' });
+        const sent = await seedMessage(control, { method: 'agent_message', operation_id: tag + '-news', topic_id: target, join: true, addressees: [], body: 'Another person’s new message leaves topic positions alone.' });
         assert.equal(sent.status, 'committed', 'the message actually committed');
         await until(async () => (await outline(p)).outcomes[oid]?.topics.find(row => row.id === target)?.unread > unread, tag + ': the message updates the row');
         // Move the pointer out so the hover protection cannot mask a recency reorder.
@@ -1204,7 +1212,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail the chips show only the outcomes with something new or waiting on the reader, ⇧⌘→ and ⇧⌘← open and fold every outcome until the next place tidies them, and the pencil beside another outcome starts a topic there', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-chip-ask', title: 'Asking for the chips', topic: { id: 'rail-chip-ask-t', title: 'Chip ask topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t', addressees: [facts.actor], intent: 'ask' });
+    const chipAsk = await seedAsk(control, { operation_id: 'rail-chip-ask', body: 'Which one?', topic_id: 'rail-chip-ask-t' }, facts.actor, ['First', 'Second']);
     const p = await page('rail-chips', null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); } });
     await settled(p, 'the topic is up');
     // What Core says each outcome holds as the outline is read, and what the outline shows.
@@ -1264,7 +1272,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'up');
     const seen = await rails(p);
     assert.deepEqual([seen.holder, seen.currentTopics], ['rail-chip-ask', ['rail-chip-ask/' + id]], 'and the outline shows it under that outcome, marked as the page');
-    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true, body: 'This one.' });
+    await control({ method: 'agent_message', operation_id: 'rail-chip-answer', sender: 'person', topic_id: 'rail-chip-ask-t', whole_topic: true,
+      post_args: { reply_to: chipAsk.result.message_id }, body: 'This one.' });
     assert.deepEqual(p.errors, []); await p.close();
   });
 
@@ -1303,7 +1312,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   let pics = null;
   const pictured = () => pics ??= (async () => {
     await control({ method: 'light_outcome', outcome: 'rail-pics-o', title: 'Pictures outcome', topic: { id: 'rail-pics-t', title: 'Pictures topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-pics', topic_id: 'rail-pics-t', source: 'topic', body: 'Five pictures',
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-pics', topic_id: 'rail-pics-t', source: 'topic', body: 'Five pictures',
       attachments: PICTURES.map((image, n) => ({ name: `picture-${n}${image.slice(image.lastIndexOf('.'))}`, image })) });
   })();
   // Each picture the right rail lists, as drawn: shown (its image drawn) or blank.
@@ -1402,7 +1411,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // The right rail's next reads are held, so only what the page does at the refusal itself can hide the pictures.
     p.intercept(thingsRead);
     await control({ method: 'read_fault', name: 'changes', status: 200, body: { instance_id: facts.instance_id, error: { code: 'FORBIDDEN', message: 'Fixture FORBIDDEN', retryable: false } }, count: 1 });
-    await control({ method: 'agent_message', operation_id: 'rail-denied-news', topic_id: 'rail-pics-t', source: 'topic', body: 'News the reader may no longer read' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-denied-news', topic_id: 'rail-pics-t', source: 'topic', body: 'News the reader may no longer read' });
     await until(() => p.evaluate("document.getElementById('topic-title').textContent==='Topic unavailable'"), 'the page says the topic is unavailable');
     assert.deepEqual(await p.evaluate("({pictures:document.querySelectorAll('#things img.image-thumb').length,bytes:railBlobs.size})"), { pictures: 0, bytes: 0 },
       'the right rail shows none of its pictures and holds none of their bytes, with its reads still held');
@@ -1413,7 +1422,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail a back the page refuses while the Reader is open says why in the Reader, where the person is looking', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-stay-a', title: 'Staying topic A' }, { id: 'rail-stay-b', title: 'Staying topic B' }] });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-stay-ask', topic_id: 'rail-stay-b', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page tries to go back.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-stay-ask', topic_id: 'rail-stay-b', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page tries to go back.' });
     const words = `#messages .message-card[data-id="${asked.result.message_id}"] > .message-preview`;
     const p = await open('rail-stay', '/?topic=rail-stay-a');
     await until(() => p.evaluate('document.querySelector("#outline a[data-topic-id=rail-stay-b]")?.getClientRects().length>0'), 'the outline is ready');
@@ -1445,7 +1454,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // 390×464, which the browser reports as a visual viewport resize.
   await check('rail at 390 after a move in place the keyboard leaves the Reader\'s reply and Send in view, as on a fresh load', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-keys-o', title: 'Keyboard outcome', topic: { id: 'rail-keys-t', title: 'Keyboard topic' } });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-keys-ask', topic_id: 'rail-keys-t', source: 'topic', addressees: [facts.actor], body: 'A question to answer on a phone.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-keys-ask', topic_id: 'rail-keys-t', source: 'topic', addressees: [facts.actor], body: 'A question to answer on a phone.' });
     const card = `#messages .message-card[data-id="${asked.result.message_id}"]`, words = card + ' > .message-preview', KEYBOARD = 380;
     const ready = p => until(() => p.evaluate("document.body?.dataset.ready==='true'").catch(() => false), 'the page is up');
     for (const moved of [false, true]) {
@@ -1490,7 +1499,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail after moves in place the window and the document hear what a fresh load of the same place hears, after the same acts', async () => {
     await control({ method: 'light_outcome', outcome: 'rail-heard-o', title: 'Hearing outcome', topic: { id: 'rail-heard-t', title: 'Hearing topic' } });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-heard-ask', topic_id: 'rail-heard-t', source: 'topic', addressees: [facts.actor], body: 'A question to reply to.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-heard-ask', topic_id: 'rail-heard-t', source: 'topic', addressees: [facts.actor], body: 'A question to reply to.' });
     await control({ method: 'agent_message', operation_id: 'rail-heard-reply', sender: 'person', topic_id: 'rail-heard-t', reply_to: asked.result.message_id, addressees: ['fixture-notebook-agent'], body: 'My reply to it.' });
     const laptop = async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); };
     // Every listener on the window and the document, by its type, its options and its function.
@@ -2221,7 +2230,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail a press on a right-rail row that moves in place puts the focus on the page reached, with no ring, so Space rings nothing; Return on the row keeps the keys on it, with its ring', async () => {
     // A piece being built on another topic of w1: the Conversation's right rail lists it under Pipeline, Now.
     const pipeline = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-things-press-' + operation, target, args });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rv-pipe-t', title: 'Piece topic' }] });
+    await pieceTopic(control, facts, 'rv-pipe-t', 'Piece topic');
     await pipeline('on', 'pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
     try {
       await pipeline('stages', 'pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
@@ -2587,7 +2596,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail in the right rail → and ← open and fold a section without ⌘: → opens a folded one and goes to its first row, ← goes from a row to its section, folds it, and from a folded section goes back to the messages', async () => {
     const pipeline = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-things-arrows-' + operation, target, args });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rail-arrows-t', title: 'Arrows piece topic' }] });
+    await pieceTopic(control, facts, 'rail-arrows-t', 'Arrows piece topic');
     await pipeline('on', 'pipeline.configure', { workspace_id: 'w1' }, { enabled: true });
     try {
       await pipeline('stages', 'pipeline.stages_set', { workspace_id: 'w1' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
@@ -2716,7 +2725,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   await check('rail a press on a row whose move the page refuses keeps the keys on the row pressed, without a ring: the page says why it stayed and moves nothing, ↑ and ↓ go on from the row and → into the messages', async () => {
     await control({ method: 'navigation_topics', topics: [{ id: 'rail-refused-a', title: 'Refusing topic A' }, { id: 'rail-refused-b', title: 'Refusing topic B' }] });
-    const asked = await control({ method: 'agent_message', operation_id: 'rail-refused-ask', topic_id: 'rail-refused-a', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page is offline.' });
+    const asked = await seedMessage(control, { method: 'agent_message', operation_id: 'rail-refused-ask', topic_id: 'rail-refused-a', join: true, source: 'topic', addressees: [facts.actor], body: 'A question answered while the page is offline.' });
     const words = `#messages .message-card[data-id="${asked.result.message_id}"] > .message-preview`, row = '#outline a[data-topic-id="rail-refused-b"]';
     const p = await open('rail-refused', '/?topic=rail-refused-a');
     await settled(p, 'the topic is up');
@@ -2854,8 +2863,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const oid = 'rail-148', a = oid + '-a', b = oid + '-b';
     await control({ method: 'light_outcome', outcome: oid, title: 'Oldest first', topic: { id: a, title: 'Topic A older ask' } });
     await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Topic B newer ask' } });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b }, facts.actor, ['First', 'Second']);
     const asks = (await view('outcome_light', { workspace_id: oid })).facts.filter(fact => fact.kind === 'ask');
     assert.deepEqual(asks.map(fact => fact.topic_id), [b, a], 'the server lists the asks newest first, so the order is the page\'s to choose');
     const p = await open(oid + '-outline', '/?topic=' + a);
@@ -2895,8 +2904,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(away.errors, []); await away.close();
     // The Conversation's own questions come after the topics'.
     const conversation = (await view('conversation', { workspace_id: oid })).conversation;
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
     const o = await open(oid + '-page', '/?workspace=' + oid);
     const words = `#outcome-standing .state-line button`;
     await until(() => o.evaluate(`document.querySelector(${JSON.stringify(words)})?.textContent==='Waiting on you · 3 questions'`), 'the outcome light says three questions, and is a control');
@@ -2923,11 +2932,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const oid = 'rail-148-back', a = oid + '-a', b = oid + '-b';
     await control({ method: 'light_outcome', outcome: oid, title: 'Press, back, press', topic: { id: a, title: 'Back topic A' } });
     await control({ method: 'light_outcome', outcome: oid, exists: true, topic: { id: b, title: 'Back topic B' } });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-a', body: 'OLDEST question in A', topic_id: a }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-b', body: 'NEWER question in B', topic_id: b }, facts.actor, ['First', 'Second']);
     const conversation = (await view('conversation', { workspace_id: oid })).conversation;
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
-    await control({ method: 'agent_message', operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id, addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: oid + '-ask-c1', body: 'OLDEST question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
+    await seedAsk(control, { operation_id: oid + '-ask-c2', body: 'NEWER question in C', topic_id: conversation.topic_id }, facts.actor, ['First', 'Second']);
     const shown = p => p.evaluate(`(r=>({open:Boolean(r?.open),text:r?.textContent??'',origin:(window.documentOrigin??=performance.timeOrigin)}))(document.querySelector('#reader'))`).catch(() => null);
     // A press, the question the Reader shows (on a page loaded since the press, when it says so), then Escape.
     const asked = async (p, selector, words, { loads = true } = {}) => {
@@ -3189,8 +3198,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
         divergence_reason: 'Separate fixture question for measuring the header.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{
-          actor_id: facts.actor, text: words, options: [], default: null,
-          reason: 'The fixture measures a wait for a written reply.'
+          actor_id: facts.actor, text: words, options: ['Yes', 'No'], default: 'No', reason: null
         }] }
       }
     });
@@ -3502,7 +3510,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const buildOutcome = () => (buildMade ??= (async () => {
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-build-o', title: 'Build topics', team: [BUILD_AGENT] }] });
     await control({ method: 'navigation_topics', topics: [['rb-plain', 'Plain talk'], ['rb-now', 'Built now'], ['rb-review', 'Built and live'], ['rb-wait', 'Built, asking you']]
-      .map(([id, title]) => ({ id, title, workspace_id: 'rail-build-o' })) });
+      .map(([id, title]) => ({ id, title, workspace_id: 'rail-build-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     await buildPipe('on', 'pipeline.configure', { workspace_id: 'rail-build-o' }, { enabled: true });
     await buildPipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-build-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const pieces = {};
@@ -3513,9 +3521,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const topic of ['rb-review', 'rb-wait']) await buildPipe('finish-' + topic, 'pipeline.piece_finish', { piece_id: pieces[topic] }, {});
     await control({ method: 'topic_state', operation_id: 'rail-build-review', topic_id: 'rb-review', args: { state: 'review', note: 'Live in release 5' } });
     await control({ method: 'topic_state', operation_id: 'rail-build-wait-active', topic_id: 'rb-wait', args: { state: 'active', note: '' } });
-    await control({ method: 'agent_message', operation_id: 'rail-build-new-1', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'Built the first part' });
-    await control({ method: 'agent_message', operation_id: 'rail-build-new-2', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'This one is for you', post_args: { addressees: [facts.actor], intent: 'tell' } });
-    await control({ method: 'agent_message', operation_id: 'rail-build-ask', sender: BUILD_AGENT, topic_id: 'rb-wait', whole_topic: true, body: 'Which one should ship first?', post_args: { addressees: [facts.actor], intent: 'ask' } });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-build-new-1', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'Built the first part' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'rail-build-new-2', sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: 'This one is for you', post_args: { addressees: [facts.actor], intent: 'tell' } });
+    await seedAsk(control, { operation_id: 'rail-build-ask', sender: BUILD_AGENT, topic_id: 'rb-wait', body: 'Which one should ship first?' }, facts.actor, ['First', 'Second']);
   })());
   // The right rail's Build topics as drawn, each with its group, its marks, the
   // line under it and its size; and the outline's topic rows of the outcome,
@@ -3657,7 +3665,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // Build count to the sheet; each topic there keeps its own count.
   // Each count is read from Core as it stands when the case runs.
   const buildNews = async (operation, n) => {
-    for (let at = 0; at < n; ++at) await control({ method: 'agent_message', operation_id: `rail-build-news-${operation}-${at}`, sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: `News ${operation} ${at}` });
+    for (let at = 0; at < n; ++at) await seedMessage(control, { method: 'agent_message', operation_id: `rail-build-news-${operation}-${at}`, sender: BUILD_AGENT, topic_id: 'rb-now', whole_topic: true, body: `News ${operation} ${at}` });
   };
   // Core's counts: what is new in an outcome's open Build topics, summed from their own rows, and in its Conversation.
   const buildCounts = async id => {
@@ -3754,7 +3762,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const manyOutcome = () => (manyMade ??= (async () => {
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-many-' + operation, target, workspace_id: 'rail-many-o', args });
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-many-o', title: 'Many Build topics', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: Array.from({ length: MANY }, (_, n) => ({ id: `rm-${String(n).padStart(2, '0')}`, title: `Built ${n}`, workspace_id: 'rail-many-o' })) });
+    await control({ method: 'navigation_topics', topics: Array.from({ length: MANY }, (_, n) => ({ id: `rm-${String(n).padStart(2, '0')}`, title: `Built ${n}`, workspace_id: 'rail-many-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-many-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-many-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     for (let n = 0; n < MANY; ++n) {
@@ -3847,7 +3855,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   let flagMade = null;
   const flagOutcome = () => (flagMade ??= (async () => {
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-flag-o', title: 'Flagged Build topics', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rf-built', title: 'Built here', workspace_id: 'rail-flag-o' }, { id: 'rf-plain', title: 'Plain here', workspace_id: 'rail-flag-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'rf-built', title: 'Built here', workspace_id: 'rail-flag-o', sender: BUILD_AGENT, participants: [facts.actor] }, { id: 'rf-plain', title: 'Plain here', workspace_id: 'rail-flag-o', sender: BUILD_AGENT, participants: [facts.actor] }] });
     await flagPipe('on', 'pipeline.configure', { workspace_id: 'rail-flag-o' }, { enabled: true });
     await flagPipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-flag-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const item = async name => (await flagPipe('item-' + name, 'pipeline.item_add', { workspace_id: 'rail-flag-o' }, { title: 'Item ' + name, section: 'now', size: 'small', sources: [{ note: 'the check' }] })).result.number;
@@ -3897,7 +3905,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const doneOutcome = () => (doneMade ??= (async () => {
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-done-' + operation, target, workspace_id: 'rail-done-o', args });
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-done-o', title: 'Done while building', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'rd-built', title: 'Built, then Done', workspace_id: 'rail-done-o' }, { id: 'rd-plain', title: 'Plain talk', workspace_id: 'rail-done-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'rd-built', title: 'Built, then Done', workspace_id: 'rail-done-o', sender: BUILD_AGENT, participants: [facts.actor] }, { id: 'rd-plain', title: 'Plain talk', workspace_id: 'rail-done-o' }] });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-done-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-done-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const { result: { number } } = await pipe('item', 'pipeline.item_add', { workspace_id: 'rail-done-o' }, { title: 'Item for rd-built', section: 'now', size: 'small', sources: [{ note: 'the check' }] });
@@ -3938,13 +3946,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const pipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-older-' + operation, target, workspace_id: 'rail-older-o', args });
     const item = async name => (await pipe('item-' + name, 'pipeline.item_add', { workspace_id: 'rail-older-o' }, { title: 'Item for ' + name, section: 'now', size: 'small', sources: [{ note: 'the check' }] })).result.number;
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-older-o', title: 'Older Build topic', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 'ro-now', title: 'Built long ago', workspace_id: 'rail-older-o' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: 'ro-now', title: 'Built long ago', workspace_id: 'rail-older-o', sender: BUILD_AGENT, participants: [facts.actor] }] });
     await pipe('on', 'pipeline.configure', { workspace_id: 'rail-older-o' }, { enabled: true });
     await pipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-older-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     await pipe('start-ro-now', 'pipeline.piece_start', { workspace_id: 'rail-older-o' }, { numbers: [await item('ro-now')], topic_id: 'ro-now', stage_id: 'build' });
-    await control({ method: 'agent_message', operation_id: 'rail-older-ask', sender: BUILD_AGENT, topic_id: 'ro-now', whole_topic: true, body: 'Which one first?', post_args: { addressees: [facts.actor], intent: 'ask' } });
+    await seedAsk(control, { operation_id: 'rail-older-ask', sender: BUILD_AGENT, topic_id: 'ro-now', body: 'Which one first?' }, facts.actor, ['First', 'Second']);
     const topics = Array.from({ length: OLDER }, (_, n) => `ro-${String(n).padStart(2, '0')}`);
-    await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: 'Built ' + id, workspace_id: 'rail-older-o' })) });
+    await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: 'Built ' + id, workspace_id: 'rail-older-o', sender: BUILD_AGENT, participants: [facts.actor] })) });
     for (const topic of topics) {
       const { result: { piece_id } } = await pipe('start-' + topic, 'pipeline.piece_start', { workspace_id: 'rail-older-o' }, { numbers: [await item(topic)], topic_id: topic, stage_id: 'build' });
       await pipe('finish-' + topic, 'pipeline.piece_finish', { piece_id }, {});
@@ -4023,7 +4031,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       topic_id: 're-plain', whole_topic: true, body: 'Which edge?',
       post_args: { addressees: [facts.actor], intent: 'ask', divergence_reason: 'Separate question for measuring the header.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'Which edge?',
-          options: [], default: null, reason: 'The fixture measures a wait for a written reply.' }] } },
+          options: ['Left', 'Right'], default: 'Left', reason: null }] } },
     });
     let sent = 0;
     for (const [built, digits] of [[5, 1], [12, 2]]) {
@@ -4800,7 +4808,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail arrows on a topic and a Conversation, ↑ from the header\'s top row goes on to what lies above it, ← and → with nothing focused land on a control, and no arrow from any control stays put where a control lies that way, at 320, 375, 390, 820, 1024 and 1280', async () => {
     // A question waits in another outcome, so on a phone the line under the header says so.
     await control({ method: 'light_outcome', outcome: 'rail-arrows-panes-o', title: 'Panes elsewhere', topic: { id: 'rail-arrows-panes-t', title: 'Panes elsewhere topic' } });
-    await control({ method: 'agent_message', operation_id: 'rail-arrows-panes-elsewhere', body: 'Anything new?', topic_id: 'rail-arrows-panes-t', addressees: [facts.actor], intent: 'ask' });
+    await seedAsk(control, { operation_id: 'rail-arrows-panes-elsewhere', body: 'Anything new?', topic_id: 'rail-arrows-panes-t' }, facts.actor, ['Yes', 'No']);
     const elsewhere = [];
     for (const size of ['320', '375', '390', '820', '1024', 'laptop']) for (const [name, url] of [['topic', '/?topic=t1'], ['conversation', '/?conversation=w1']]) {
       const where = `${size} ${name}`;
@@ -4927,7 +4935,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [size, theme] of [['laptop', 'light'], ['laptop', 'dark'], ['phone', 'light'], ['phone', 'dark'], ['w375', 'dark'], ['w320', 'light']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop';
       // A card of its own each time, not starred yet.
-      const message = (await control({ method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose star is not settled (${at}).` })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose star is not settled (${at}).` })).result.message_id;
       const p = await page('rail-notices-' + size + theme, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
         await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await q.send('Emulation.setDeviceMetricsOverride', laptop ? { ...SIZES.laptop, height: 560 } : SIZES[size]);
@@ -5011,7 +5019,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const faults = [];
     for (const [size, theme] of [['laptop', 'light'], ['laptop', 'dark'], ['phone', 'light'], ['phone', 'dark'], ['w375', 'dark'], ['w320', 'light']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop';
-      const message = (await control({ method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose thumbs-up was not taken (${at}).` })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: `${topic}-${size}-${theme}`, topic_id: topic, join: true, addressees: [facts.actor], body: `A card whose thumbs-up was not taken (${at}).` })).result.message_id;
       const p = await page('rail-thumb-busy-' + size + theme, null, true, { url: facts.origin + '/?topic=' + topic, beforeNavigate: async q => {
         await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
         await q.send('Emulation.setDeviceMetricsOverride', SIZES[size]);
@@ -5109,7 +5117,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const [size, theme] of [['laptop', 'light'], ['phone', 'dark']]) {
       const at = `${size} ${theme}`, laptop = size === 'laptop', topic = `rail-together-${size}`, other = `rail-together-${size}-away`;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Together ' + size }, { id: other, title: 'Away ' + size }] });
-      const message = (await control({ method: 'agent_message', operation_id: topic + '-m', topic_id: topic, join: true, addressees: [facts.actor], body: 'The card starred while Theseus is busy.' })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: topic + '-m', topic_id: topic, join: true, addressees: [facts.actor], body: 'The card starred while Theseus is busy.' })).result.message_id;
       const p = await open('rail-together-' + size, '/?topic=' + topic, size, theme);
       const card = `#messages .message-card[data-id="${message}"]`, row = `#outline a[data-topic-id="${other}"]`;
       await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card)})) && Boolean(document.getElementById('inline-writing-body')) && Boolean(document.querySelector(${JSON.stringify(row)}))`), at + ': the card, the writing box and the outline are up');
@@ -5153,7 +5161,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // Theseus takes the star now, at its next try from the page that has gone: it is made once.
       const tries = starTries();
       net.hold(null); net.always(null);
-      await control({ method: 'agent_message', operation_id: topic + '-later', topic_id: other, join: true, addressees: [facts.actor], body: 'Something new, so Theseus answers.' });
+      await seedMessage(control, { method: 'agent_message', operation_id: topic + '-later', topic_id: other, join: true, addressees: [facts.actor], body: 'Something new, so Theseus answers.' });
       await until(() => starTries() > tries, at + ': the page that has gone sends the star again as Theseus answers');
       await until(async () => (await view('message_acts', { topic_id: topic })).items.find(item => item.message_id === message)?.acts?.starred === true, at + ': Core holds the star');
       assert.equal((await view('message_acts', { topic_id: topic })).items.find(item => item.message_id === message).acts.star_revision, 1, `${at}: made once`);

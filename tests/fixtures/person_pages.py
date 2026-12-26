@@ -89,7 +89,8 @@ def main():
             at(today + timedelta(minutes=3), "Also, the bulbs arrived. 120 tulips and 60 daffodils.", "other-reader")
             at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
             at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
-            at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+            last_bubble = today + timedelta(minutes=6)
+            at(last_bubble, "I'll add the receipts tonight. Seed order was $84.", "other-reader")
             if "--emoji" in sys.argv:
                 at(today + timedelta(minutes=7), "🌷🌼🌷", "other-reader")
                 at(today + timedelta(minutes=8), "That's a lot of bulbs 😅🌱", "other-reader")
@@ -114,16 +115,27 @@ def main():
                 case.view(actor, "topic_messages", topic_id=dm)
                 case.committed(case.command("topic.read_through", {"seq": 10**9}, {"topic_id": dm}, actor=actor))
             case.committed(case.command("message.mark", {"marked": True}, {"message_id": marked}, {"mark_revision": 0}))
-        tell = None if bubbles else post(dm, "The school gate opens late on Saturdays.")
-        incoming = None if bubbles else post(dm, "Can we move the bulb planting to 10 AM?", "ask")
-        outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
-        activity = post("t1", "The sign shop needs the artwork by Thursday.")
-        shared_body = "Can we use blue for the signs at 10 AM?"
-        if "--ask-code" in sys.argv:
-            shared_body = 'Use `blue` for the signs?\n\n~~~sh\npaint --blue\n  check "café"\n~~~'
-        shared = post("t1", shared_body, "ask")
-        jordan = post("t1", "Can I order the green paint?", "ask", "third")
-        if "--rail" in sys.argv:
+        if "--manual-wait" in sys.argv:
+            incoming = outgoing = shared = jordan = activity = None
+            tell = post("t1", "The date is on the noticeboard.", actor="agent-a")
+            revision = case.view("agent-a", "dossier_cover", message_id=tell)["cover_revision"]
+            case.committed(case.command("stack.cover", {
+                "nature": "Question", "waiting": [{"text": "Read the date", "default": "Keep Friday", "message_id": tell}],
+            }, {"message_id": tell}, {"cover_revision": revision}, actor="agent-a"))
+            window = case.view("owner", "for_you", window=True)
+            case.assertEqual(window["count"], 1)
+            case.assertEqual(window["items"][0]["wait"]["kind"], "message")
+        else:
+            tell = None if bubbles else post(dm, "The school gate opens late on Saturdays.")
+            incoming = None if bubbles else post(dm, "Can we move the bulb planting to 10 AM?", "ask")
+            outgoing = post("t1", "Could you check the sign layout?", "ask", "owner")
+            activity = post("t1", "The sign shop needs the artwork by Thursday.")
+            shared_body = "Can we use blue for the signs at 10 AM?"
+            if "--ask-code" in sys.argv:
+                shared_body = 'Use `blue` for the signs?\n\n~~~sh\npaint --blue\n  check "café"\n~~~'
+            shared = post("t1", shared_body, "ask")
+            jordan = post("t1", "Can I order the green paint?", "ask", "third")
+        if "--rail" in sys.argv or "--manual-wait" in sys.argv:
             for topic, title in (("t2", "Paint gate"), ("t3", "Shopping list")):
                 source = {"kind": "new_topic", "id": "open-" + topic, "workspace_id": "w1"}
                 case.committed(case.save_draft("draft-" + topic, source, topic, "Garden supplies",
@@ -131,6 +143,7 @@ def main():
                 case.committed(case.prepare("draft-" + topic, topic, submission="send-" + topic, send_op="create-" + topic))
                 case.committed(case.command("topic.create_and_send", {"submission_id": "send-" + topic},
                                target={"topic_id": topic}, op="create-" + topic))
+        if "--rail" in sys.argv:
             case.committed(case.command("folder.create", {"name": "Filing"}, {"workspace_id": "w1"}))
             case.committed(case.command("message.star", {"starred": True}, {"message_id": activity}, {"star_revision": 0}))
             case.committed(case.memory(item="garden-note", actor="owner", title="Garden note"))
@@ -147,12 +160,20 @@ def main():
                 if request["method"] == "ready":
                     answer = dict(origin=server.origin, dm=dm, jordan=jordan, shared=shared, incoming=incoming, outgoing=outgoing,
                                   tell=tell, activity=activity, instance=case.store.instance_id)
+                elif request["method"] == "incoming_dm":
+                    answer = post(dm, request["body"])
                 elif request["method"] in ("edit", "edit_again"):
                     first = request["method"] == "edit"
                     hour = 11 if first else 12
                     answer = case.committed(case.command("message.edit", {
                         "body": f"Can we use blue for the signs at {hour} AM?",
                     }, {"message_id": shared}, {"message_revision": 1 if first else 2}, actor="other-reader"))
+                elif request["method"] == "bubble_send_clock":
+                    # Give the confirmed message the same send time as the pending bubble.
+                    answer = int(last_bubble.timestamp() * 1000) + request["gap_minutes"] * 60_000
+                    clock = patch("aim_next.conversation._now_ms", return_value=answer)
+                    clock.start()
+                    case.addCleanup(clock.stop)
                 elif request["method"] == "reach":
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")
@@ -183,6 +204,21 @@ def main():
                     answer = dict(ask=ask, intent=source["intent"], waiting=original["question"]["waiting_on"],
                                   person=any(item["message_id"] == ask for item in waiting["items"]),
                                   feed=any(item["wait"].get("ask_id") == ask for item in feed["items"]))
+                elif request["method"] == "elsewhere":
+                    answer = case.committed(case.command("message.post", {
+                        "body": request["body"], "intent": "tell", "addressees": ["third"],
+                    }, {"topic_id": "t1"}, actor="other-reader"))
+                elif request["method"] == "arrival":
+                    answer = post(dm if request.get("private") else "t1", request["body"], request["intent"])
+                elif request["method"] == "edit_arrival":
+                    answer = case.committed(case.command("message.edit", {"body": request["body"]},
+                        {"message_id": request["message"]}, {"message_revision": 1}, actor="other-reader"))
+                elif request["method"] == "read_and_star":
+                    seq = case.sql("SELECT seq FROM messages WHERE id=?", (tell,))[0][0]
+                    case.committed(case.command("topic.read_through", {"seq": seq}, {"topic_id": "t1"}))
+                    case.committed(case.command("message.star", {"starred": True}, {"message_id": tell},
+                                                {"star_revision": 0}, actor="agent-a"))
+                    answer = case.view("owner", "for_you", window=True)["count"]
                 elif request["method"] == "people":
                     answer = case.people()
                 else:

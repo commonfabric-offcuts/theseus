@@ -50,6 +50,13 @@ export function bubbleRows(items, viewer, unread, today = new Date(), gaps = new
   return rows;
 }
 
+export function paintBubbleTime(stamp, day, date) {
+  const clock = time.format(date);
+  if (!stamp.firstElementChild || stamp.textContent !== day + ' ' + clock)
+    stamp.replaceChildren(element(stamp.ownerDocument, 'strong', '', day), ' ' + clock);
+  stamp.dateTime = date.toISOString();
+}
+
 export function directAddress(peer, draft) {
   return { addressees:[peer], intent:draft.intent === 'ask' ? 'ask' : 'tell', whisper:false };
 }
@@ -84,10 +91,32 @@ export class DirectMessages {
     this.navigation = 0;
     this.events = new win.AbortController();
     const on = (type, handler) => win.addEventListener(type, handler, {passive:true, signal:this.events.signal});
+    const phoneField = target => target?.id === 'inline-writing-body' && this.bottom.contains(target) &&
+      win.matchMedia('(max-width:760px)').matches;
+    // Let new lines take space from the offscreen start of the transcript.
+    // Measure around the field's fitter, before the browser clamps scrollY.
+    this.draftOffset = 0;
+    let beforeEdit;
+    on('beforeinput', ({target}) => {
+      beforeEdit = this.pinned && phoneField(target) ? list.getBoundingClientRect().height : null;
+    });
+    on('input', ({target}) => {
+      if (beforeEdit == null || !this.pinned || !phoneField(target)) return;
+      const {height, top} = list.getBoundingClientRect();
+      const added = Math.min(height - beforeEdit, Math.max(0, -top));
+      beforeEdit = null;
+      if (!added) return;
+      // A deletion can only return space this draft actually borrowed.
+      this.draftOffset = Math.max(0, this.draftOffset + added);
+      list.style.marginBlockStart = this.draftOffset ? -this.draftOffset + 'px' : '';
+    });
+    // Keep the same baseline through keyboard dismissal and refocus.
     // WebKit can deliver an old scroll offset after the person header grows.
     // During opening, only a reader gesture or a targeted jump releases the end.
     const release = () => {
-      if (this.visible()) this.opening = this.pinned = false;
+      if (!this.visible()) return;
+      this.opening = this.pinned = false;
+      this.restoreStart();
     };
     on('wheel', event => { if (event.deltaY && !event.ctrlKey) release(); });
     on('touchmove', release);
@@ -99,6 +128,14 @@ export class DirectMessages {
       if (event.key === 'Tab' || (!event.defaultPrevented &&
           !event.target.closest?.('input,textarea,select,[contenteditable]') &&
           ['Home','End','PageUp','PageDown','ArrowUp','ArrowDown',' '].includes(event.key))) release();
+    });
+    // A resizing layout viewport may leave the transcript's size unchanged.
+    on('resize', () => {
+      const field = doc.activeElement;
+      if (!this.pinned || !phoneField(field)) return;
+      // An overflowing draft is capped by the viewport, not its line count.
+      if (field.scrollHeight > field.clientHeight) this.restoreStart(false);
+      this.latest();
     });
     on('scroll', () => {
       if (!this.visible()) return;
@@ -135,7 +172,15 @@ export class DirectMessages {
     this.resize.observe(list);
   }
   visible() { return this.current() && this.doc.body.dataset.personTab === 'messages' && this.list.isConnected; }
+  restoreStart(keepPosition = true) {
+    if (!this.draftOffset) return;
+    // Give history its full extent back without moving the row under the finger.
+    this.list.style.marginBlockStart = '';
+    if (keepPosition && this.visible()) this.win.scrollBy({top:this.draftOffset, behavior:'instant'});
+    this.draftOffset = 0;
+  }
   dispose() {
+    this.restoreStart(false);
     this.events.abort();
     this.resize.disconnect();
   }
@@ -159,6 +204,7 @@ export class DirectMessages {
     this.lastY = this.win.scrollY;
   }
   show() {
+    this.restoreStart(false);
     const navigation = ++this.navigation;
     this.opening = this.pinned = true;
     this.win.requestAnimationFrame(() => {
@@ -168,6 +214,7 @@ export class DirectMessages {
   async jump(id, current = () => true) {
     const navigation = ++this.navigation;
     this.opening = this.pinned = false;
+    this.restoreStart();
     const active = () => navigation === this.navigation && current() && this.visible();
     // Resolve even an evicted parent by identity, without walking the history.
     if (!this.entries.has(id) && active()) {
@@ -244,6 +291,7 @@ export class DirectMessages {
       entries.delete(id);
     }
     this.first = rows[0]?.item.id;
+    this.lastBubble = rows.at(-1)?.item;
     let cursor = this.before;
     const place = el => {
       if (cursor.nextElementSibling !== el) cursor.after(el);
@@ -267,8 +315,7 @@ export class DirectMessages {
       }
       if (day) {
         const stamp = line('time'+item.id, 'time', 'dm-time', day + ' ' + time.format(date));
-        if (!stamp.firstElementChild) stamp.replaceChildren(element(doc,'strong','',day), ' ' + time.format(date));
-        stamp.dateTime = date.toISOString();
+        paintBubbleTime(stamp, day, date);
       }
       if (unread) line('new', 'div', 'dm-unread', 'New messages');
       if (showsParent(item)) {

@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from aim_next import cli
+from aim_next import cli, store as storage
 from aim_next.health import FAILING_AFTER, HANDOVER_MS, WHY, machine_load as _real_machine_load, report_lines, why_words
 from aim_next.profile import write_profile
 from aim_next.runner import RunnerError
@@ -84,6 +84,242 @@ class HealthCase(HostedFixture):
     def deliveries_of(self, body_start):
         return self.sql("SELECT d.recipient_id,d.state FROM deliveries d JOIN messages m ON m.id=d.message_id "
                         "WHERE m.author_id='theseus' AND m.body LIKE ? ORDER BY d.recipient_id", (body_start + "%",))
+
+
+class ExternalDeliveryCase(HealthCase):
+    def join_external(self):
+        joined = self.command("participation.set", {"actor_id": "agent-b", "present": True},
+                              target={"topic_id": "t1"})
+        self.assertEqual(joined["status"], "committed", joined)
+
+    def pickup(self, message_id):
+        (delivery_id,), = self.sql("SELECT id FROM deliveries WHERE recipient_id='agent-b' AND message_id=?",
+                                   (message_id,))
+        receipt = self.ack(delivery_id, actor="agent-b")
+        self.assertTrue(receipt["result"]["acknowledged"], receipt)
+        self.assertFalse(receipt["result"]["already_acknowledged"], receipt)
+        return delivery_id
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_follows_pending_age_and_acknowledgement_twice(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.send_next("Picked up by both agents", ["agent-a", "agent-b"])
+        for actor in ("agent-a", "agent-b"):
+            for delivery in self.store.view(actor, "deliveries", {})["items"]:
+                self.assertTrue(self.ack(delivery["id"], actor=actor)["result"]["acknowledged"])
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+
+        for cycle in range(2):
+            sent_ms = self.now
+            message_id = self.send_next(f"Waiting on external review {cycle}", ["agent-a", "agent-b"])
+            self.now += 15 * 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            self.now += 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-a"))
+            delayed = self.agent("agent-b")
+            self.assertTrue(delayed.get("external_delivery_overdue"), delayed)
+            self.assertEqual((delayed["waiting"], delayed["waiting_since_ms"]), (1, sent_ms))
+            self.assertIn(f"  - agent-b hasn't picked up its messages since {sent_ms}, so its watcher may have stopped.",
+                          report_lines(self.health(), str))
+
+            self.send_next("Fresh work can still wait", ["agent-b"])
+            pending = self.store.view("agent-b", "deliveries", {})["items"]
+            old, = [item for item in pending if item["message_id"] == message_id]
+            result = self.ack(old["id"], actor="agent-b")
+            self.assertTrue(result["result"]["acknowledged"], result)
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            fresh, = self.store.view("agent-b", "deliveries", {})["items"]
+            self.ack(fresh["id"], actor="agent-b")
+            self.assertEqual(self.agent("agent-b")["waiting"], 0)
+
+        self.assertFalse(any("its watcher may have stopped" in body for _, body in self.notices()))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ages_each_correction_from_its_edit(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        message_id = self.send_next("Original instructions", ["agent-b"])
+        original, = self.store.view("agent-b", "deliveries", {})["items"]
+        source = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": message_id}})
+        self.assertEqual(source["body"], "Original instructions")
+        self.assertTrue(self.ack(original["id"], actor="agent-b")["result"]["acknowledged"])
+        self.now += 60 * 60_000
+
+        for revision in (2, 3):
+            edited_ms = self.now
+            edited = self.command("message.edit", {"body": f"Corrected instructions {revision}"},
+                                  target={"message_id": message_id}, expected={"message_revision": revision - 1})
+            self.assertEqual(edited["status"], "committed", edited)
+            self.assertEqual(edited["result"]["edited_ms"], edited_ms)
+            correction, = self.store.view("agent-b", "deliveries", {})["items"]
+            self.assertEqual(correction["correction"], {"revision": revision})
+            fresh = self.agent("agent-b")
+            self.assertEqual((fresh["waiting"], fresh["waiting_since_ms"], fresh.get("external_delivery_overdue")),
+                             (1, edited_ms, None))
+            self.now += 15 * 60_000
+            self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+            self.now += 1
+            overdue = self.agent("agent-b")
+            self.assertTrue(overdue.get("external_delivery_overdue"))
+            self.assertEqual(overdue["waiting_since_ms"], edited_ms)
+
+        self.assertTrue(self.ack(correction["id"], actor="agent-b")["result"]["acknowledged"])
+        cleared = self.agent("agent-b")
+        self.assertEqual((cleared["waiting"], cleared["waiting_since_ms"]), (0, None))
+        self.assertNotIn("external_delivery_overdue", cleared)
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_excludes_posts_and_auto_settled_corrections(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.send_next("Waiting for an external agent", ["agent-b"])
+        self.now += 16 * 60_000
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+        posted = self.command("message.post", {"body": "External activity"}, target={"topic_id": "t1"},
+                              actor="agent-b")
+        self.assertEqual(posted["status"], "committed", posted)
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+
+        # Another device saves twice during an open edit. Core settles the first
+        # correction without the recipient deliberately picking anything up.
+        message = self.send_next("Changing instructions", ["agent-b"])
+        target = {"message_id": message}
+        source = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": message}})
+        self.assertEqual(source["body"], "Changing instructions")
+        opened = self.command("message.edit_open", {"holder": "h-phone"}, target=target)
+        self.assertEqual(opened["status"], "committed", opened)
+        for revision in (1, 2):
+            edited = self.command("message.edit", {"body": f"Revision {revision + 1}", "holder": "h-laptop"},
+                                  target=target, expected={"message_revision": revision})
+            self.assertEqual(edited["status"], "committed", edited)
+        self.assertEqual(self.sql("SELECT revision,state FROM deliveries WHERE message_id=? AND recipient_id='agent-b' "
+                                  "AND revision>1 ORDER BY revision", (message,)), [(2, "acknowledged"), (3, "held")])
+        self.now += 16 * 60_000
+        row = self.agent("agent-b")
+        self.assertGreater(row["waiting"], 0)
+        self.assertNotIn("external_delivery_overdue", row)
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_requires_a_public_pickup_in_the_last_week(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        picked = self.now
+        delivery = self.pickup(self.send_next("Collected", ["agent-b"]))
+        self.now += 60_000
+        self.send_next("Still pending", ["agent-b"])
+        self.now += 15 * 60_000
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+        self.now += 1
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-b'")
+        self.assertNotIn("agent-b", {row["actor_id"] for row in self.health()["agents"]})
+        self.sql("UPDATE actors SET enabled=1 WHERE id='agent-b'")
+        self.now = picked + 7 * 24 * 60 * 60_000 - 1
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+        repeat = self.ack(delivery, actor="agent-b")
+        self.assertTrue(repeat["result"]["already_acknowledged"], repeat)
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+        self.now += 1
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+        self.now += 16 * 60_000
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_uses_latest_pickup_even_with_older_backlog(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.pickup(self.send_next("First pickup", ["agent-b"]))
+        self.send_next("Older pending request", ["agent-b"])
+        self.now += 16 * 60_000
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+        self.pickup(self.send_next("Newer request", ["agent-b"]))
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+        self.now += 15 * 60_000
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+        self.now += 1
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_ignores_private_activity(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        topic = {"topic_id": "t1"}
+        self.join_external()
+        sent_ms = self.now
+        self.send_next("Public work for the external agent", ["agent-b"])
+        self.now += 16 * 60_000
+
+        private = self.command("message.post", {"body": "Between us", "addressees": ["agent-b"], "whisper": True},
+                               target=topic)
+        self.assertEqual(private["status"], "committed", private)
+        self.pickup(private["result"]["message_id"])
+        reply = self.command("message.post", {"body": "I saw your note", "addressees": ["owner"], "whisper": True,
+                             "reply_to": private["result"]["message_id"], "reply_without_quote": "Answering the note"},
+                             target=topic, actor="agent-b")
+        self.assertEqual(reply["status"], "committed", reply)
+        row = self.agent("agent-b", reader="agent-a")
+        self.assertEqual((row["waiting"], row["waiting_since_ms"]), (1, sent_ms))
+        self.assertNotIn("external_delivery_overdue", row)
+
+        public = self.command("message.post", {"body": "I am here for public work"}, target=topic, actor="agent-b")
+        self.assertEqual(public["status"], "committed", public)
+        self.now += 16 * 60_000
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b", reader="agent-a"))
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_uses_only_pickups_the_reader_can_see(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.send_next("Visible backlog", ["agent-b"])
+        hidden = self.command("workspace.create", {"id": "hidden-outcome", "title": "Hidden", "team": ["agent-b"]},
+                              actor="agent-a")
+        self.assertEqual(hidden["status"], "committed", hidden)
+        posted = self.command("message.post", {"body": "Other work", "addressees": ["agent-b"], "intent": "tell"},
+                              target={"topic_id": hidden["result"]["conversation_id"]}, actor="agent-a")
+        self.assertEqual(posted["status"], "committed", posted)
+        self.pickup(posted["result"]["message_id"])
+        self.now += 16 * 60_000
+        self.assertTrue(self.agent("agent-b", reader="agent-a").get("external_delivery_overdue"))
+        self.assertNotIn("external_delivery_overdue", self.agent("agent-b", reader="owner"))
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_uses_a_bounded_index_range(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.send_next("Waiting for a pickup", ["agent-b"])
+        self.now += 16 * 60_000
+        statements = []
+        connect = storage._connect
+
+        def traced(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, runtime
+
+        with mock.patch.object(storage, "_connect", side_effect=traced):
+            self.agent("agent-b")
+        query, = [sql for sql in statements if "operations_actor_recorded" in sql and "delivery.ack" in sql]
+        plan = [row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + query)]
+        self.assertTrue(any("SEARCH operations USING INDEX operations_actor_recorded "
+                            "(actor_id=? AND recorded_ms>? AND recorded_ms<?)" in step for step in plan), plan)
+        self.assertFalse(any("TEMP B-TREE" in step for step in plan), plan)
+
+    @mock.patch("aim_next.conversation._now_ms")
+    def test_external_delivery_warning_excludes_hosted_seat_with_missing_route(self, sent_clock):
+        sent_clock.side_effect = lambda: self.now
+        self.join_external()
+        self.pickup(self.send_next("Picked up before hosting", ["agent-b"]))
+        self.send_next("Waiting for a hosted agent", ["agent-b"])
+        self.now += 16 * 60_000
+        self.assertTrue(self.agent("agent-b").get("external_delivery_overdue"))
+
+        self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms) "
+                 "VALUES ('seat-b','w1','agent-b','owner','owner','Reviewer','ready','ready',1,0)")
+        row = self.agent("agent-b")
+        self.assertIsNone(row["route"])
+        self.assertNotIn("execution", row)
+        self.assertNotIn("external_delivery_overdue", row)
 
 
 @own_cases
