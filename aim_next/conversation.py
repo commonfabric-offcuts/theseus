@@ -636,30 +636,38 @@ class Conversation:
         return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
-        """The actor's pending addressed deliveries for one topic's messages in [start, through].
+        """Find pending first deliveries in the active direct group for this message range.
 
-        Two walks each give the whole answer: the direct group's pending rows,
-        kept when their message is in this topic and range, and the messages
-        addressed to the actor in this topic and range, kept when their
-        delivery is still pending. They step one row in turn and the first to
-        finish answers, so the work is at most twice the smaller of the actor's
-        pending addressed deliveries and this range's addressed messages."""
+        Step through this topic's pending direct rows and the range's messages
+        together. Either walk gives the entire answer, so we can stop at the
+        shorter one. Retirement copies need not have an address and may be
+        corrections. Thumb answers can share a message with a direct delivery.
+        """
         group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='direct' AND topic_id='' AND participant_epoch=0 "
                            "AND active=1 AND pending_count>0", (actor,)).fetchone()
         if group is None:
             return []
-        pending = db.execute("SELECT d.*,m.topic_id AS message_topic_id,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_deliveries "
-                             "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=? AND d.state='pending' ORDER BY d.seq", (group["id"],))
-        # Probe one ordinary delivery per address, in the same group as the
-        # pending walk. A self-addressed Ask can also have an answer receipt.
-        addressed = db.execute("SELECT d.* FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
-                               "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
-                               "ON d.message_id=m.id AND d.recipient_id=a.actor_id AND d.revision=1 "
-                               "AND d.answer_id IS NULL AND d.group_id=? "
-                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>=? AND a.seq<=? ORDER BY a.seq",
-                               (group["id"], topic_id, actor, start, through))
-        walks = ((pending, lambda row: row["message_topic_id"] == topic_id and start <= row["message_seq"] <= through, []),
-                 (addressed, lambda row: row["state"] == "pending", []))
+        # Test the message sequence, not the delivery sequence. A handoff
+        # can enqueue a new delivery for an older message.
+        pending = db.execute("SELECT d.*,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+                             "CROSS JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                             "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' AND d.recipient_id=? ORDER BY d.seq",
+                             (group["id"], topic_id, actor))
+        # Keep one step per message, including misses, so a sparse range
+        # cannot make a single fetch scan the whole topic.
+        messages = db.execute("SELECT d.* FROM messages m INDEXED BY topic_messages "
+                              "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
+                              "ON d.message_id=m.id AND d.recipient_id=? AND d.revision=1 "
+                              "AND d.answer_id IS NULL AND d.group_id=? AND d.topic_id=m.topic_id "
+                              "WHERE m.topic_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq",
+                              (actor, group["id"], topic_id, start, through))
+
+        def in_range(row):
+            # Check each row here so a backlog of corrections also yields
+            # control after each step of the pending walk.
+            return row["revision"] == 1 and row["answer_id"] is None and start <= row["message_seq"] <= through
+
+        walks = ((pending, in_range, []), (messages, lambda row: row["state"] == "pending", []))
         try:
             while True:
                 for cursor, keep, kept in walks:
@@ -670,7 +678,7 @@ class Conversation:
                         kept.append(row)
         finally:
             pending.close()
-            addressed.close()
+            messages.close()
 
     def _open_topic(self, db, actor, topic_id, workspace_id, title, participants, untitled):
         """Create a topic with its author and chosen participants, ready for its first message."""

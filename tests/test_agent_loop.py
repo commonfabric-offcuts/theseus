@@ -267,45 +267,48 @@ class ReadThroughCase(AgentLoopCase):
         self.assertLess(max(steps), steps[0] + 250, steps)
         self.assertEqual(len(self.pending("agent-a")), 2001)
 
-    def test_repeated_read_probes_one_ordinary_delivery_per_addressed_message(self):
+    def test_repeated_read_probes_one_ordinary_delivery_per_message(self):
         self.committed(self.through(10 ** 9))
-        self.committed(self.post(actor="owner", topic="t2", addressees=["agent-a"]))
-        self.seed_addressed(40, "t2", "pending")
-        self.seed_addressed(12, "t1", "acknowledged")
-        # An unrelated direct backlog keeps the addressed walk in play even
-        # when nothing in this topic remains to acknowledge.
+        message = self.committed(self.post(actor="owner", addressees=["agent-a"]))["message_id"]
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (message,))[0][0]
+        self.committed(self.through(seq))
+        # Keep the message walk shorter. The read must not grow with either
+        # later work in this topic or the recipient's settled history.
         def repeat():
-            receipt, costs = measured(lambda: self.through(10 ** 9))
+            receipt, costs = measured(lambda: self.through(seq, from_seq=seq))
             self.assertEqual(self.committed(receipt)["acknowledged"], 0)
             return costs
 
+        self.seed_addressed(2, "t1", "pending")
         before = repeat()
+        self.seed_addressed(2000, "t1", "pending")
         self.seed_addressed(500, "t2", "acknowledged")
         after = repeat()
-        query, = [q for q in after["statements"] if "FROM message_addressees" in q and "JOIN deliveries" in q]
-        plan = [row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + query)]
-        self.assertTrue(any("SEARCH" in step and "ordinary_message_delivery" in step for step in plan), plan)
+        for index in ("ordinary_message_delivery", "pending_group_topic_deliveries"):
+            query, = [q for q in after["statements"] if index in q and "JOIN" in q]
+            plan = [row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + query)]
+            self.assertTrue(any("SEARCH" in step and index in step for step in plan), plan)
+            self.assertFalse(any("TEMP B-TREE" in step for step in plan), plan)
         self.assertLess(after["vm_steps"], before["vm_steps"] + 250)
         self.consistent()
 
-    def test_addressed_walk_cannot_settle_a_different_group(self):
+    def test_message_walk_cannot_settle_a_different_group(self):
         message = self.committed(self.post(actor="owner"))["message_id"]
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (message,))[0][0]
         self.participation("agent-a", False)
         self.participation("agent-a", True)
-        # Model an address pointing at an old subscription. Even if this
-        # address exists, only the direct group is eligible on this walk.
-        with sqlite3.connect(str(self.path)) as db:
-            db.execute("INSERT INTO message_addressees SELECT topic_id,'agent-a',seq FROM messages WHERE id=?", (message,))
-        for _ in range(3):
-            self.committed(self.post(actor="owner", topic="t2", addressees=["agent-a"]))
+        # The cancelled subscription has an ordinary delivery for this
+        # message, but the message walk can only settle the direct group.
+        for _ in range(2):
+            self.committed(self.post(actor="owner", addressees=["agent-a"]))
         before = self.pending("agent-a")
-        self.assertEqual(self.committed(self.through(10 ** 9))["acknowledged"], 0)
+        self.assertEqual(self.committed(self.through(seq, from_seq=seq))["acknowledged"], 0)
         self.assertEqual(self.pending("agent-a"), before)
         self.consistent()
 
     def test_read_through_settles_the_same_rows_whichever_walk_answers(self):
         # The direct group is read by whichever walk finishes first: few
-        # pending with a long addressed range, or the reverse, with settled
+        # pending with a long message range, or the reverse, with settled
         # rows inside the range on the walk that answers. Either way only
         # this actor's own pending deliveries in t1 within [from_seq, seq] settle.
         for settled_in_range, pending_elsewhere in ((0, 0), (40, 0), (0, 40), (40, 60)):
@@ -321,6 +324,7 @@ class ReadThroughCase(AgentLoopCase):
                 self.committed(self.post(actor="owner", topic="t2", body="Other topic, in range", addressees=["agent-a"]))
                 cut = self.committed(self.post(actor="agent-b", body="Last in range", addressees=["agent-a"]))["message_id"]
                 self.committed(self.post(actor="agent-b", body="Above the range", addressees=["agent-a"]))
+                self.seed_addressed(pending_elsewhere, "t1", "pending")
                 start, end = (self.sql("SELECT seq FROM messages WHERE id=?", (m,))[0][0] for m in (first, cut))
                 mine, others = self.pending("agent-a"), self.pending("agent-b")
                 expected = [row for row in mine if row[1] == "t1" and start <= row[2] <= end]

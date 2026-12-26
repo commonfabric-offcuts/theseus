@@ -168,7 +168,7 @@ class AnswerDelivery625(ReaderCase):
         before = [item["id"] for item in self.inbox() if item.get("answer")]
         self.assertEqual(len(before), 1)
         # No pending direct group, then a tie (pending wins), then the
-        # addressed walk wins. The later direct messages are out of range.
+        # message walk wins. The later direct messages are out of range.
         for backlog in range(3):
             with self.subTest(backlog=backlog):
                 if backlog:
