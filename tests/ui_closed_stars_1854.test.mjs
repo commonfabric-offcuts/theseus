@@ -289,6 +289,8 @@ async function cold(code, { active = true, enabled = true, land = 'dossier' } = 
   const tasks = [];
   const env = {
     route: { kind: 'topic', id: 'topic', message: 'middle', land }, readingGesture: 0, topicId: 'topic',
+    // A missing prepared opening exercises the fallback source read.
+    openingId: null, retired: false, supersededOpening: () => false,
     api: { view: async () => ({ error: { code, message: code } }) },
     checkedView, readFailure, bootstrap: { instance_id: 'fixture', steady_dossier_order: { enabled } },
     singleDossier: f.view, firstReading: Promise.resolve(), still: () => active,

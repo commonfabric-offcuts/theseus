@@ -141,7 +141,7 @@ export class OutlineDossiers {
     const rail = outline.host.closest('.rail');
     if (rail) this.observer.observe(rail, {attributes:true, attributeFilter:['class']});
   }
-  begin() {
+  begin(retained = false) {
     // The next owner must never join a view the retired run already sent.
     this.outline.handles?.api?.invalidateViews?.();
     this.clearRecoveries();
@@ -149,9 +149,9 @@ export class OutlineDossiers {
     // Retire reads, retaining drawn stars and their links through a move.
     // The next run refreshes them; a late old reply cannot publish or clear it.
     for (const state of this.states.values()) {
-      // The new run can accept sidebar changes while its star reads wait
-      // for writing recovery. Refresh any retained pages when visible again.
-      state.stale = true;
+      // A retained change window covers settled rows. Interrupted reads
+      // are still owed even if the next window contains no changes.
+      if (!retained || state.busy || state.error) state.stale = true;
       if (state.previews?.size) { state.previews.clear(); this.paint(state); }
       state.pendingMore = null;
       state.busy = null; state.again = false; state.box.setAttribute('aria-busy','false');
@@ -352,6 +352,10 @@ export class OutlineDossiers {
     if (!handles || current()) state.pendingMore = { cursor, current };
   }
   refresh(alreadyReading = null, topicIds = null) {
+    // Changes can be accepted while the new topic waits for writing recovery.
+    if (this.outline.starsPaused) {
+      for (const state of this.states.values()) if (!topicIds || topicIds.has(state.id)) state.stale = true;
+    }
     const parents = this.sync() ?? [];
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
       const state = this.states.get(starTopicId(parent));

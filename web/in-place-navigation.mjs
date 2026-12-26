@@ -1036,12 +1036,12 @@ export class Shell {
   }
   mayLeave(way) {
     if (!way.still()) return false;
-    this.checkWriting();
+    this.checkWriting(way.still);
     return true;
   }
-  checkWriting() {
+  checkWriting(still) {
     // Cover Asks and Notebook writing can be held outside the editor registry.
-    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    if (this.guards.some(holds => holds(still))) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
   proceed(way, cached) {

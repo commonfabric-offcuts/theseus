@@ -103,7 +103,9 @@ try {
       }, { key: JSON.stringify(['theseus.topicPlace', instance_id, actor, topic_id]), saved, look });
       if (deny) await page.route('**/api/view', route => {
         const { name, args } = route.request().postDataJSON();
-        if (name !== 'source' || args.source_ref?.id !== middle.id) return route.fallback();
+        const linked = name === 'topic_opening' && args.message_id === middle.id;
+        const source = name === 'source' && args.source_ref?.id === middle.id;
+        if (!linked && !source) return route.fallback();
         return route.fulfill({ json: { instance_id, error: { code: deny, message: 'Fixture stale link', retryable: false } } });
       });
       await page.goto(url);

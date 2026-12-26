@@ -554,7 +554,9 @@ def _parser(verbs_out=None):
     verb("retry").add_argument("operation")
     verb("reconcile").add_argument("operation")
     verb("releases").add_argument("--limit", type=int)
-    verb("health")
+    health = verb("health")
+    health.add_argument("--capacity", action="store_true")
+    health.add_argument("--topic", metavar="TOPIC")
     attention = verb("attention").add_mutually_exclusive_group(required=True)
     attention.add_argument("text", nargs="?")
     attention.add_argument("--clear", action="store_true")
@@ -1608,7 +1610,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_health(self):
         """What is healthy and what is not, from Core's facts, in the Health page's words (docs/health.md)."""
-        answer = self.view("health", {})
+        args = {"capacity": True} if self.options.capacity or self.options.topic is not None else {}
+        if self.options.topic is not None:
+            args["topic_id"] = self.options.topic
+        answer = self.view("health", args)
         for line in report_lines(answer, lambda ms: time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0))):
             self.out.plain(line)
 

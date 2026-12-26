@@ -41,6 +41,10 @@ export function sidebarInvalidation(windows, context) {
       if (['workspace', 'participation'].includes(kind)) return all();
       if (kind === 'outcome_order') dirty.add('outcomes');
       else if (kind === 'unfollowed_outcomes') dirty.add('following');
+      else if (kind === 'actors' || kind === 'color') {
+        // The human directory projects both membership and each reader’s colors.
+        if (context.people) dirty.add('people');
+      }
       else if (kind === 'outcome_color') dirty.add('counts');
       else if (kind === 'topic_order') { dirty.add('topics'); dirty.topicWorkspaces?.add(id); }
       else if (['acts', 'dossier_move'].includes(kind)) {
@@ -59,7 +63,7 @@ export function sidebarInvalidation(windows, context) {
         dirty.add('counts'); topic(id); stars(context.topics.has(id) ? id : null);
       } else if (['source_cover', 'source_cover_read'].includes(kind)) { topic(id); stars(); }
       else if (['edit', 'withdrawal', 'removal', 'reaction', 'question'].includes(kind)) stars();
-      else if (!['actors', 'draft', 'dossier_draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat', 'message_design'].includes(kind)) return all();
+      else if (!['draft', 'dossier_draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat', 'message_design'].includes(kind)) return all();
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
@@ -75,6 +79,20 @@ export class SidebarChanges {
   constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null, invalidatePreview = null }) {
     Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars, invalidatePreview });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
+  }
+  // Only accept() publishes checkpoints. Never carry an in-flight window,
+  // callbacks, or a page's (possibly newer) opening checkpoint across runs.
+  snapshot() {
+    if (!this.enabled || !this.cursors.size) return null;
+    return { cursors: new Map(this.cursors), readOutcomesKey: this.readOutcomesKey, initialized: this.initialized };
+  }
+  resume(snapshot) {
+    if (!this.enabled || !snapshot) return false;
+    this.cursors = snapshot.cursors;
+    this.readOutcomesKey = snapshot.readOutcomesKey;
+    this.initialized = snapshot.initialized;
+    this.actorCheckpoint = this.workspaceCheckpoint = null;
+    return true;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
