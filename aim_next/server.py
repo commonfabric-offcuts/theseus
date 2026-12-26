@@ -22,6 +22,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
+from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
@@ -445,6 +446,20 @@ class AIMHTTPServer(ThreadingHTTPServer):
         super().server_close()
 
 
+class ProfileStores:
+    """Production factory. Injected store factories keep their own view dispatch."""
+
+    def __init__(self, profile):
+        self.profile = profile
+
+    def __call__(self):
+        return self.profile.store()
+
+    def capabilities(self, actor, person):
+        session = (person.cookie, person.person_id) if person is not None else None
+        return Store.read_capabilities(self.profile, actor, session=session)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     default_request_version = "HTTP/1.0"
@@ -711,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -743,7 +758,10 @@ class Handler(BaseHTTPRequestHandler):
         begun()
         store = None
         try:
-            store = self.server.store_factory()
+            factory = self.server.store_factory
+            if capabilities and isinstance(factory, ProfileStores):
+                return self._session_answer(factory.capabilities(self.request_actor, self.person_request))
+            store = factory()
             if command:
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
@@ -848,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
                 return store.view(self.request_actor, value["name"], value["args"])
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view,
+                view, capabilities=value["name"] == "capabilities" and not value["args"],
                 begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
                 self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
@@ -1051,7 +1069,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}))
+            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
