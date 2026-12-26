@@ -204,9 +204,15 @@ name immediately, or “topic”, “message” or “notebook page” until the
 arrives. An automatically generated dossier heading may reuse that read.
 A complete bare topic ID already named on the page can show its name as
 plain text while Core checks access. It only becomes a link on confirmation.
+If Core omits the ID, both the body and the generated heading return to
+the written ID. Inline code and authored Markdown links keep their own
+wording even when a separate address on the line receives a name.
 Other surfaces keep showing the address until the name is known. The feed
-keeps the reading position as names wrap. Copy and quote still use the
-written address or ID.
+keeps the reading position as names wrap and waits for the reader to clear
+a selection before replacing a selected label or heading. Selecting even
+part of an automatic label in the body copies and quotes the whole written
+address or ID. A rich paste links the complete name (or the address while
+the name is unknown). An unconfirmed ID pastes as plain text.
 
 ## A message's link
 

@@ -719,6 +719,13 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
+// Automatically named destinations in prose, excluding code and the words
+// and destinations of links the author explicitly named.
+export function automaticLinks(text, { partial = false } = {}) {
+  return readInlineSpans(Mapped.of(text), { partial })
+    .filter(span => span?.link && !span.inner).map(span => span.link);
+}
+
 // A literal excerpt (for example the original message above a reply)
 // keeps its marks. Only link IDs that the formatted card would read.
 export function proseIdOffsets(text, { partial = false } = {}) {
@@ -1530,15 +1537,15 @@ const MESSAGE_DRAWINGS = new WeakMap();
 // a held fence press still defers their redraw.
 const DISPLAY_RULES = new WeakMap();
 export const hasTextDisplayRules = host => Boolean(DISPLAY_RULES.get(host)?.length);
-// Copy a selected ID from its source span, including a partial selection
-// of the displayed name. Leave unrelated native selections alone.
-export function needsSourceCopy(host, range) {
-  if (hasTextDisplayRules(host)) return true;
-  for (const link of host.querySelectorAll?.('a[data-bare-id]') ?? []) {
+// Any part of an automatically substituted name stands for its whole
+// source. Leave authored links and unrelated native selections alone.
+export function selectsSourceLabel(host, range) {
+  for (const link of host.querySelectorAll?.('[data-source-label]') ?? []) {
     if (range.intersectsNode(link)) return true;
   }
   return false;
 }
+export const needsSourceCopy = (host, range) => hasTextDisplayRules(host) || selectsSourceLabel(host, range);
 export const drawnDisplayRules = host => DISPLAY_RULES.get(host) ?? [];
 // Redraw an opted-in message only, retaining its exact revision, strike and
 // excerpt options. No fetch, read mark or writing lifecycle is involved.

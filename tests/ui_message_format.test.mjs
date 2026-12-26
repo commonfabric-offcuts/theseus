@@ -1638,3 +1638,52 @@ test('1859 a failed check leaves a listed name plain and the next card retries',
   assert.deepEqual(webLinksOf(again), ['Garden']);
   assert.equal(checks, 2);
 });
+
+test('1859 only automatic card names require source Copy without text display rules', async t => {
+  const before = globalThis.location;
+  globalThis.location = new URL('https://example.test/');
+  t.after(() => { globalThis.location = before; nameTopicsWith(() => null); });
+  const address = location.origin + '/?topic=t-' + 'a'.repeat(32);
+  let finish;
+  const read = new Promise(resolve => { finish = resolve; });
+  nameTopicsWith(() => read);
+  const card = render(address + ' [Manual](' + address + ') https://elsewhere.test/', { copyFences: 'feed' });
+  const [pending, authored, external] = byTag(card, 'a');
+  card.querySelectorAll = query => {
+    assert.equal(query, '[data-source-label]');
+    return all(card, node => node.dataset.sourceLabel !== undefined);
+  };
+  const needs = target => format.needsSourceCopy(card, { intersectsNode: node => node === target });
+  assert.equal(format.hasTextDisplayRules(card), false);
+  assert.equal(needs(pending), true);
+  assert.equal(pending.dataset.sourceLabel, address);
+  assert.equal(needs(authored), false);
+  assert.equal(needs(external), false);
+  finish('Garden');
+  await read;
+  assert.equal(needs(pending), true);
+  assert.equal(pending.dataset.sourceLabel, 'Garden');
+});
+
+test('1859 an omitted ID loses its retained name in both heading and card with one shared read', async t => {
+  const { resolveIdsWith } = await import('../web/links.mjs');
+  const { dossierPreview } = await import('../web/message-preview.mjs');
+  const id = 't-' + 'c'.repeat(32), item = { body: 'Meet at ' + id + '.' };
+  const reads = [];
+  t.after(() => { resolveIdsWith(null); nameTopicsWith(() => null); });
+  nameTopicsWith(() => assert.fail('no topic lookup'), () => 'Garden');
+  resolveIdsWith(async ids => { reads.push(ids); return []; });
+  const preview = onNamed => dossierPreview(item, { card: true, onNamed });
+  let latest;
+  assert.equal(preview(() => { latest = preview(); }), 'Meet at Garden.');
+  const card = render(item.body, { copyFences: 'feed' });
+  assert.equal(card.textContent, 'Meet at Garden.');
+  const label = walk(card).find(node => node.data === 'Garden').parentNode;
+  assert.equal(label.dataset.sourceLabel, id);
+  assert.equal(label.dataset.confirmedHref, undefined);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(card.textContent, item.body);
+  assert.equal(latest, item.body);
+  assert.equal(preview(), item.body);
+  assert.deepEqual(reads, [[id]]);
+});
