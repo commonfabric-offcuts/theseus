@@ -8,7 +8,7 @@ from test_pipeline_steering import PipelineCase
 
 
 class LinkedOpening(PipelineCase):
-    def read(self, message, actor="owner", topic="t1"):
+    def linked_opening(self, message, actor="owner", topic="t1"):
         return self.store.view(actor, "topic_opening", {"topic_id": topic, "message_id": message})
 
     def test_exact_position_without_copying_words_even_outside_the_first_page(self):
@@ -20,7 +20,7 @@ class LinkedOpening(PipelineCase):
             source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": mid}})
             with patch.object(self.store, "_message_access", wraps=self.store._message_access) as access, \
                     patch.object(self.store, "_view_topic", wraps=self.store._view_topic) as header:
-                opening = self.read(mid)
+                opening = self.linked_opening(mid)
                 self.assertNotIn("error", opening)
                 self.assertIs(access.call_args_list[0].args[0], header.call_args.args[0])
             self.assertEqual(opening["landing"], {
@@ -34,32 +34,32 @@ class LinkedOpening(PipelineCase):
     def test_message_and_topic_access_are_both_required(self):
         self.participation("other-reader", True)
         private = self.post("Private", actor="owner", whisper=True, addressees=["agent-a"])
-        self.assertEqual(self.read(private, "agent-a")["landing"]["source_ref"]["id"], private)
+        self.assertEqual(self.linked_opening(private, "agent-a")["landing"]["source_ref"]["id"], private)
         for mid, actor in ((private, "other-reader"), (self.post("Public"), "outsider"), ("missing", "owner")):
-            denied = self.read(mid, actor)
+            denied = self.linked_opening(mid, actor)
             self.assertEqual(denied["error"]["code"], "FORBIDDEN")
             self.assertFalse({"feed", "header", "landing"} & denied.keys())
         self.participation("other-reader", False)
-        self.assertEqual(self.read(self.post("Public again"), "other-reader")["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.linked_opening(self.post("Public again"), "other-reader")["error"]["code"], "FORBIDDEN")
 
     def test_wrong_topic_or_malformed_address_cannot_supply_a_landing(self):
         mid = self.post("A different topic")
         for message, topic in ((mid, "other"), (None, "t1"), ("", "t1"), ([], "t1")):
-            answer = self.read(message, topic=topic)
+            answer = self.linked_opening(message, topic=topic)
             self.assertEqual(answer["error"]["code"], "INVALID_ARGUMENT")
             self.assertNotIn("landing", answer)
 
     def test_the_position_counts_toward_the_response_limit(self):
         mid = self.post("Budget")
         self.committed(self.save_draft("draft", {"kind": "topic", "id": "t1"}, "t1", "Écrire " * 12000))
-        full = self.read(mid)
+        full = self.linked_opening(mid)
         size = len(_json(full).encode())
         with patch.dict(LIMITS, summary_utf8_bytes=size - 1):
-            trimmed = self.read(mid)
+            trimmed = self.linked_opening(mid)
             self.assertEqual(trimmed["landing"], full["landing"])
             self.assertLess(len(_json(trimmed).encode()), size)
         with patch.dict(LIMITS, summary_utf8_bytes=100):
-            self.assertEqual(self.read(mid)["error"]["code"], "VIEW_TOO_LARGE")
+            self.assertEqual(self.linked_opening(mid)["error"]["code"], "VIEW_TOO_LARGE")
 
     def test_delivery_alone_never_grants_the_opening(self):
         self.participation("outsider", True)
@@ -67,6 +67,6 @@ class LinkedOpening(PipelineCase):
         self.participation("outsider", False)
         source = self.source({"kind": "message", "id": mid}, actor="outsider")
         self.assertEqual(source["body"], "A delivery")
-        denied = self.read(mid, "outsider")
+        denied = self.linked_opening(mid, "outsider")
         self.assertEqual(denied["error"]["code"], "FORBIDDEN")
         self.assertFalse({"feed", "header", "landing"} & denied.keys())

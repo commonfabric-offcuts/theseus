@@ -41,6 +41,7 @@ function app({loaded=false, readerOpen=false}={}) {
     releaseTopArrivals:()=>calls.push(['releaseTopArrivals']),anchorHold:null,rememberListAnchor:()=>{},
     run:job=>Promise.resolve().then(job), closeTopicKnowledge:()=>{},
     openSource:async ref=>{calls.push(['openSource',copy(ref)]); scope.reader.dialog.open=true;},
+    openingId:null,supersededOpening:()=>false,
     notebookReturning:()=>false,notebookSheetOf:()=>({resume:()=>calls.push(['resume'])}),
     paintConversationPage:()=>calls.push(['conversation']),
     api:{view:async(name,args,options)=>{calls.push(['read',name,copy(args),options]);
@@ -220,6 +221,26 @@ for(const loaded of [true,false]) test(`780 same-topic ${loaded?'loaded':'unload
   if(!loaded){assert.ok(f.views.messages.has('root'));const reads=f.calls.filter(c=>c[0]==='read');
     assert.deepEqual(reads.map(c=>c[1]),['source','topic_messages']);
     assert.equal(reads[1][2].limit,30);assert.equal(reads[1][2].cursor,5);}
+});
+
+test('1831 an initial link uses its position once and checks the source again if bootstrap is newer',async()=>{
+  for(const commit of [4,5]){
+    const f=app();
+    let snapshots=0;
+    f.scope.openingId='t';
+    f.scope.bootstrap.transport={live:{seq:5}};
+    f.scope.preparedOpening={snapshot:async bootstrap=>{
+      assert.equal(bootstrap,f.scope.bootstrap);
+      snapshots++;
+      return {commit,landing:{instance_id:'i',source_ref:{kind:'message',id:'root'},topic_id:'t',seq:4}};
+    }};
+    await f.initial(target());
+    assert.equal(snapshots,1);
+    const reads=f.calls.filter(c=>c[0]==='read').map(c=>c[1]);
+    assert.deepEqual(reads,commit<5?['source','topic_messages']:['topic_messages']);
+    assert.equal(f.doc.activeElement,f.card);
+    assert.equal(f.scope.reader.dialog.open,false);
+  }
 });
 
 test('780 cross-topic initial anchor retains landing intent after URL consumption and opens no Reader',async()=>{

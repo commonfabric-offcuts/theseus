@@ -348,7 +348,8 @@ test('863 actual startup consumes Rename before landing and cannot open it after
   for (const lands of [true, false]) {
     const url = new URL('https://fixture.invalid/?topic=t-one&message=m-one&land=only#act=rename'), calls = [], queued = [];
     const win = { location: url, history: { replaceState(_state, _title, href) { url.href = href; calls.push('consume'); } } };
-    const env = { topicId: 't-one', route: parseRoute(url), bootstrap: { instance_id: 'instance' }, location: url,
+    const env = { openingId: null, supersededOpening: () => false,
+      topicId: 't-one', route: parseRoute(url), bootstrap: { instance_id: 'instance' }, location: url,
       checkedView: value => value, api: { view: async () => ({ instance_id: 'instance', topic_id: 't-one' }) },
       shell: { rename() {} }, run: job => { const p = job(); queued.push(p); return p; }, retired: false, topicUnavailable: false,
       consumeMenuRoute: route => consumeMenuRoute(route, win), landOnMessage: async () => { assert.equal(url.hash, ''); calls.push('land'); return lands; },
