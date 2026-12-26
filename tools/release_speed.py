@@ -19,8 +19,8 @@ from time import monotonic
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next import host_work, speed_checks
-from tools import checks as outcome_checks, release_check, release_speed_seed
+from aim_next import host_work, speed_checks, sqlite_runtime
+from tools import checks as outcome_checks, release_check, release_speed_seed, sqlite_build
 
 HARNESS = Path(__file__).resolve().parents[1]
 NATIVE = HARNESS / "tools/release_speed_native.mjs"
@@ -29,6 +29,20 @@ RUNTIME_TREES = ("aim_next", "web", "tools")
 HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", FIXTURE,
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
 RECIPE_FILES = (*HARNESS_FILES, Path(__file__), Path(release_speed_seed.__file__), Path(speed_checks.__file__))
+
+
+def seed_recipe():
+    inputs = b"".join(sha256(path.read_bytes()).digest() for path in RECIPE_FILES)
+    binding = sqlite_runtime.SHA256 if sqlite_runtime.BINARY is not None else "system"
+    return sha256(inputs + binding.encode("ascii")).hexdigest()
+
+
+def stage_sqlite(scratch, live, candidate):
+    """The independently launched fixtures import from the extracted trees."""
+    if sqlite_runtime.BINARY is not None:
+        sqlite_build.publish(scratch, sqlite_runtime.DIRECTORY, output=sqlite_runtime.BINARY.parent)
+        for root in (live, candidate):
+            sqlite_build.verify(root, "/usr/bin/python3")
 
 
 class SeedUnavailable(ValueError):
@@ -218,6 +232,7 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
             live, next_ = scratch / "live", scratch / "candidate"
             archives = {"live": archive(repo, base, live, scratch / "live.tar"),
                         "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
+            stage_sqlite(scratch, live, next_)
             harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
             browser_evidence = scratch / "browser"
             receipt = browser_evidence / "speed.json"
@@ -329,7 +344,7 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
     started = monotonic()
     options = {}
     if seeds is not None:
-        recipe = sha256(b"".join(sha256(path.read_bytes()).digest() for path in RECIPE_FILES)).hexdigest()
+        recipe = seed_recipe()
         proof = {"recipe": recipe}
         qualified = seeds.proof() == proof
         prepare = partial(prepare_seeds, seeds, base=base, candidate=candidate, recipe=recipe)
