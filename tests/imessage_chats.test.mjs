@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { coverSheet, copyOfCover, coverQuoteSource } from '../web/dossier-cover.mjs';
 import { choiceControls } from '../web/ask-choice-controls.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { question, statusWords, showGroupChats, bindChatAsk } from '../web/imessage-chats.mjs';
@@ -183,4 +184,27 @@ test('1810 a feed heading owns the full title and the selected chip shows the po
     answer: { kind: 'choice', ordinal: 0, option: 'Read and say hello' },
   }, { readOnly: true });
   assert.equal(group.querySelector('.ask-choice-label').text, '✓ Read and say hello');
+});
+
+test('1810 the dossier shows one private heading without making it a shared quote or copy', async () => {
+  const { doc, owner } = fixture();
+  doc.getSelection = () => null;
+  const text = 'Kalyan was added to a group chat.';
+  const wait = { ask_id: chat.ask_id, actor_id: 'owner', revision: 1, text, can_choose: true,
+    group_chat: true, options: ['Read this chat', 'Not now'], default: 'Read this chat' };
+  const cover = { root_id: chat.ask_id, owner: 'owner', revision: 1, waiting: [wait] };
+  const context = { viewer: 'owner', topicId: 'topic', nameOf: id => id,
+    choices: { ...owner, human: false, learn() {} } };
+  const sheet = coverSheet(doc, cover, context);
+  await new Promise(resolve => setImmediate(resolve));
+  const heading = sheet.querySelector('.cover-wait-question');
+  assert.equal(heading.textContent, 'Kalyan was added to a group chat · Family');
+  assert.equal(sheet.querySelector('.chat-title'), null);
+  assert.equal(coverQuoteSource(heading), null);
+  assert.equal(wait.text, text);
+  assert.doesNotMatch(copyOfCover(sheet)(), /Family/);
+  const ordinary = coverSheet(doc, { ...cover, waiting: [{ ...wait, group_chat: false }] },
+    { ...context, readOnly: true });
+  assert.equal(ordinary.querySelector('.cover-wait-question').dataset.coverQuotePart, 'wait.0');
+  assert.doesNotMatch(ordinary.text, /Family/);
 });

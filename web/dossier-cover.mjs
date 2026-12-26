@@ -1211,17 +1211,16 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       (inBlock ? row.children[0] : row).append(markSourceDecoration(button));
     }
-    if (ask) {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
-    }
-    else {
-      row.append(' ', quotable(words, `wait.${index}`, wait.text));
-      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
-    }
+    // The owner's chat title is private. It must never become a quote
+    // attributed to the generic Ask or replace the text copied from Core.
+    const chat = inBlock && wait.group_chat && wait.can_choose && !ctx.readOnly;
+    row.append(' ', chat ? words : quotable(words, `wait.${index}`, wait.text));
+    if (ask) drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id, { cover: true });
+    else if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
     wireCodeWords(words, { doc });
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
+    if (chat) waitContext.chatCard = { heading: words };
     const afterAnswer = waitContext.answering;
     waitContext.withCoverNote = (opener, send, option) => askField?.answer ? askField.answer(opener, send, option) : send();
     waitContext.withCoverReply = (opener, choice, fallback) =>
