@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 import json
 import os
 from pathlib import Path
@@ -7,12 +9,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from aim_next import journal, request_trace
-from aim_next import Store, initialize
+from aim_next import Store, initialize, server
 
 
 SETTING = 'AIM_DEV_SQLITE_TRACE'
@@ -43,8 +46,11 @@ class RequestTraceTests(unittest.TestCase):
             'args': {'id': 'private-board', 'title': 'Private words', 'team': []},
         })
 
+    def rows(self):
+        return list(map(json.loads, self.trace.read_text().splitlines()))
+
     def records(self):
-        return {row['operation']: row for row in map(json.loads, self.trace.read_text().splitlines())}
+        return {row['operation']: row for row in self.rows()}
 
     def test_interruption_starting_trace_closes_the_unreturned_handle(self):
         opened = []
@@ -217,3 +223,82 @@ with sqlite3.connect(uri, uri=True, timeout=0, isolation_level=None) as db:
                 self.assertNotIn('error', self.view())
         self.assertEqual(released, ['command/workspace.create', 'view/workspaces'])
         self.assertEqual(set(self.records()), set(released))
+
+    def serve_reads(self):
+        httpd = server.create_server(lambda: self.store, 'trace-test', 'test-human', self.root, token='test')
+        self.addCleanup(httpd.server_close)
+        worker = threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(httpd.shutdown)
+        return httpd
+
+    def read_http(self, httpd, *causes, bootstrap=False):
+        client = http.client.HTTPConnection(*httpd.server_address, timeout=6)
+        try:
+            body = b'' if bootstrap else b'{"name":"workspaces","args":{"limit":3}}'
+            client.putrequest('GET' if bootstrap else 'POST', '/api/bootstrap' if bootstrap else '/api/view')
+            client.putheader('Authorization', 'Bearer test')
+            client.putheader('Origin', httpd.origin)
+            client.putheader('Content-Type', 'application/json')
+            client.putheader('Content-Length', str(len(body)))
+            for cause in causes:
+                client.putheader('X-AIM-Read-Cause', cause)
+            client.endheaders(body)
+            response = client.getresponse()
+            answer = json.load(response)
+            self.assertEqual(response.status, 200, answer)
+            self.assertNotIn('error', answer)
+            return answer
+        finally:
+            client.close()
+
+    def test_http_read_cause_is_bounded_and_absent_from_commands(self):
+        httpd = self.serve_reads()
+        with patch.dict(os.environ, {SETTING: self.setting}):
+            for cause in ('changes_topic', 'changes_actor', 'sidebar_check', 'edit', 'reaction', 'wheelhouse', 'open_dossiers'):
+                self.read_http(httpd, cause)
+                self.assertEqual(self.records()['view/workspaces']['read_cause'], cause)
+            for supplied in ((), ('edit:m-private',), ('a-private',), ('x' * 8000,), ('edit', 'reaction'),
+                             ('edit', 'edit'), ('edit, reaction',), ('Edit',), ('',)):
+                with self.subTest(supplied=supplied):
+                    self.read_http(httpd, *supplied)
+                    self.assertEqual(self.records()['view/workspaces']['read_cause'], 'other')
+            self.read_http(httpd, 'actors', bootstrap=True)
+            self.assertEqual(self.records()['view/capabilities']['read_cause'], 'actors')
+            self.create()
+            self.assertNotIn('read_cause', self.records()['command/workspace.create'])
+        recorded = json.dumps(self.rows())
+        self.assertNotIn('private', recorded)
+        self.assertNotIn('x' * 100, recorded)
+
+    def test_concurrent_http_reads_share_one_store_call_despite_different_causes(self):
+        httpd = self.serve_reads()
+        admission = httpd.read_admission
+        queued, joined = threading.Event(), threading.Event()
+        admission.observer = lambda event: queued.set() if event['event'] == 'queued' else None
+        with patch.dict(os.environ, {SETTING: self.setting}), ThreadPoolExecutor(max_workers=2) as pool, \
+                patch.object(self.store, 'view', wraps=self.store.view) as view:
+            # Hold the single foreground slot so both HTTP requests reach the waiting
+            # window. Joining after the first read starts is intentionally forbidden.
+            ticket = admission.acquire('foreground', time.monotonic() + 5)
+            try:
+                first = pool.submit(self.read_http, httpd, 'edit')
+                self.assertTrue(queued.wait(2))
+                with httpd.shared_reads.lock:
+                    shared, = httpd.shared_reads.waiting.values()
+                join = shared.join
+
+                def observe_join(*args):
+                    join(*args)
+                    joined.set()
+
+                with patch.object(shared, 'join', side_effect=observe_join):
+                    second = pool.submit(self.read_http, httpd, 'reaction')
+                    self.assertTrue(joined.wait(2))
+            finally:
+                admission.release(ticket)
+            self.assertEqual(first.result(), second.result())
+            view.assert_called_once_with('test-human', 'workspaces', {'limit': 3})
+        row, = self.rows()
+        self.assertEqual((row['operation'], row['read_cause']), ('view/workspaces', 'edit'))

@@ -1,5 +1,6 @@
 // The strip is a view of the existing outline. It never owns a second set of
 // reads or writes to the remembered multi-outcome disclosure choices.
+import { menuDoor } from './menu-door.mjs';
 import { arrange } from './topic-navigation.mjs';
 import { needWords } from './dossier-waits.mjs';
 
@@ -68,6 +69,56 @@ export function startMonograms({ storage, tabStorage }, { bootstrap, workspaceId
   return { key, ids };
 }
 
+function choose(state, id, mode) {
+  if (!state.order.includes(id)) return false;
+  const closing = mode === 'toggle' && state.open.has(id);
+  if (closing && state.open.size === 1) return false;
+  state.destination = null;
+  // Keep the last press as the range anchor even when it closed a tree.
+  const from = state.order.indexOf(state.anchor ?? state.id), to = state.order.indexOf(id);
+  state.anchor = id;
+  if (mode === 'only') state.chosen.clear();
+  else for (const visible of state.open) state.chosen.add(visible);
+  if (closing) state.chosen.delete(id);
+  else {
+    if (mode === 'range' && from >= 0) {
+      for (const other of state.order.slice(Math.min(from, to), Math.max(from, to) + 1)) state.chosen.add(other);
+    }
+    state.chosen.add(id);
+    state.id = id;
+  }
+  return true;
+}
+
+function shownSelection(order, chosen) {
+  const open = new Set(order.filter(id => chosen.has(id)));
+  if (!open.size && order.length) open.add(order[0]);
+  return open;
+}
+
+// The Outcomes home has no mounted strip on a fresh visit. Edit the same
+// tab seed the first strip consumes, preserving choices outside a loaded page.
+export function homeMonograms(outline, bootstrap, order) {
+  const key = selectionKey(bootstrap);
+  const strip = outline.single?.key === key ? outline.single : null;
+  const start = outline.monogramStart;
+  const chosen = new Set(strip?.chosen ?? (start?.key === key ? start.ids : null) ?? readSelection(outline.tabStorage, key));
+  const open = shownSelection(order, chosen);
+  return { open, toggle(id) {
+    const state = { order, open, chosen, id: strip?.id };
+    if (!choose(state, id, 'toggle')) return;
+    if (strip) {
+      Object.assign(strip, { chosen, anchor: id, id: state.id, destination: null });
+      strip.save();
+    } else {
+      const ids = [...chosen];
+      outline.monogramStart = { key, ids };
+      writeSelection(outline.tabStorage, key, ids);
+      writeSelection(outline.storage, key, ids);
+    }
+  } };
+}
+
 export class SoftMonograms {
   constructor(outline, start) {
     this.outline = outline;
@@ -82,6 +133,13 @@ export class SoftMonograms {
     this.strip.className = 'ol-strip';
     this.strip.setAttribute('role', 'group');
     this.strip.setAttribute('aria-label', 'Show outcomes');
+    this.cancelMenu = menuDoor(this.strip, target => {
+      const tile = target.closest?.('button.ol-tile[data-workspace-id]');
+      return outline.handles && tile && this.tiles.get(tile.dataset.workspaceId) === tile ? tile : null;
+    }, (tile, at) => {
+      this.hideTip();
+      outline.menus.open(tile, at);
+    }, { doc, clearSecondarySelection: true, guardSheetRelease: true });
     // This final button has no outcome ID, selection state or saved position.
     const plus = this.plus = doc.createElement('button');
     plus.type = 'button';
@@ -241,8 +299,7 @@ export class SoftMonograms {
       }
     }
     if (arrived || !this.outline.restored || this.outline.listRead) this.destination = null;
-    const next = new Set(this.order.filter(id => this.chosen.has(id)));
-    if (!next.size && this.order.length) next.add(this.order[0]);
+    const next = shownSelection(this.order, this.chosen);
     if (next.size && !next.has(this.id)) this.id = next.values().next().value;
     if (this.id !== this.previous || this.open?.size !== next.size || arrived) {
       const old = this.outline.outcomes.get(this.previous)?.topics;
@@ -264,35 +321,13 @@ export class SoftMonograms {
     };
   }
   select(id, mode) {
-    if (!this.order.includes(id)) return false;
-    const closing = mode === 'toggle' && this.open.has(id);
-    if (closing && this.open.size === 1) return false;
-    this.destination = null;
-    // Keep the last press as the range anchor even when it closed a tree.
-    const from = this.order.indexOf(this.anchor ?? this.id), to = this.order.indexOf(id);
-    this.anchor = id;
-    if (mode === 'only') this.chosen.clear();
-    else for (const visible of this.open) this.chosen.add(visible);
-    if (closing) this.chosen.delete(id);
-    else {
-      if (mode === 'range' && from >= 0) {
-        for (const other of this.order.slice(Math.min(from, to), Math.max(from, to) + 1)) this.chosen.add(other);
-      }
-      this.chosen.add(id);
-      this.id = id;
-    }
+    if (!choose(this, id, mode)) return false;
     this.save();
     return true;
   }
-  cancelHold() {
-    clearTimeout(this.hold);
-    this.hold = null;
-    if (this.holdButton) this.holdButton.onpointermove = null;
-    this.holdButton = null;
-  }
   cancelGestures() {
     this.pressed = null;
-    this.cancelHold();
+    this.cancelMenu();
     this.hideTip();
     this.endDrag();
   }
@@ -300,7 +335,7 @@ export class SoftMonograms {
     return this.order.filter(id => !this.outline.outcomes.get(id)?.item?.provisional);
   }
   // Capture a plain desktop press so a fast drag can cross gaps or leave
-  // the strip. Touch keeps its native scroll and long-press selection.
+  // the strip. Touch keeps its native scroll and opens the shared menu on hold.
   startDrag(button, id, event) {
     if (event.button !== 0 || !event.isPrimary || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return;
     const group = this.movable();
@@ -390,43 +425,34 @@ export class SoftMonograms {
       this.suppress = null;
       if (event.isPrimary && (event.pointerType === 'touch' || event.button === 0)) this.pressed = button;
       if (event.pointerType !== 'touch') return this.startDrag(button, id, event);
-      if (!event.isPrimary) return;
-      const { clientX, clientY } = event;
-      this.holdButton = button;
-      button.onpointermove = move => {
-        if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) this.cancelHold();
-      };
-      this.hold = setTimeout(() => {
-        this.cancelHold();
-        this.suppress = button;
-        press('toggle');
-        this.hideTip();
-      }, 500);
     };
     button.onpointerup = event => {
       this.pressed = null;
-      this.cancelHold();
       this.endDrag(event);
       released();
     };
-    button.onpointercancel = button.onlostpointercapture = () => {
+    button.onpointercancel = () => { this.cancelGestures(); released(); };
+    button.onlostpointercapture = () => {
+      // A touch loses implicit capture before touchend. Leave the sheet's
+      // release guard armed until then.
+      if (!this.drag) return;
       this.cancelGestures();
       released();
     };
     button.oncontextmenu = event => {
       if (this.pressed === button) this.pressed = null;
-      if (this.suppress === button || this.hold) event.preventDefault();
+      this.hideTip();
     };
     button.onclick = event => {
       this.hideTip();
-      // Compatibility clicks after a hold or drag can have zero detail.
+      // Compatibility clicks after a drag can have zero detail.
       if (this.suppress === button) { clearPress(); return; }
       if (event?.altKey) return;
       press(event?.metaKey ? 'toggle' : event?.shiftKey ? 'range' : 'only');
       if (event?.detail) this.hideTip();
     };
     button.onkeydown = event => {
-      if (event.key === 'Enter' || event.key === ' ') clearPress();
+      if (event.key === 'Enter' || event.key === ' ') { this.cancelMenu(); clearPress(); }
       if (event.altKey || event.ctrlKey || event.shiftKey ||
           !(event.key === ' ' || event.metaKey && event.key === 'Enter')) return;
       event.preventDefault();
@@ -446,7 +472,11 @@ export class SoftMonograms {
         if (this.hovered === button && this.tiles.get(id) === button && this.outline.handles) this.showTip(button);
       }, 1500);
     };
-    button.onfocus = () => { if (this.pressed !== button && !this.drag) this.showTip(button); };
+    button.onfocus = () => {
+      // Closing a pointer menu restores focus too. Only keyboard focus
+      // should reveal the title immediately, without waiting for hover.
+      if (this.pressed !== button && !this.drag && button.matches?.(':focus-visible') !== false) this.showTip(button);
+    };
     button.onmouseleave = button.onblur = () => {
       // An uncaptured press can finish elsewhere, without a local pointerup.
       if (this.pressed === button) this.pressed = null;
@@ -492,7 +522,6 @@ export class SoftMonograms {
     });
     for (const [id, button] of this.tiles) if (!labels.has(id)) {
       if (this.tipped === button || this.hovered === button) this.hideTip();
-      if (this.holdButton === button) this.cancelHold();
       this.tiles.delete(id);
     }
     buttons.unshift(...(this.outline.peopleRail?.tiles(this) ?? []));

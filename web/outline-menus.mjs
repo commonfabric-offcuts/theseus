@@ -4,6 +4,7 @@ import { busyCode } from './api.mjs';
 import { bindingOf, readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
+import { OutcomeFollowing } from './outcome-following.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { hasPlacement, routeHref } from './topic-navigation.mjs';
 import { dossierMenuRoute } from './menu-route.mjs';
@@ -53,13 +54,46 @@ export class OutlineMenus {
   }
   row(target) {
     if (!this.outline.handles || target.closest?.('[inert], input, textarea, select, [contenteditable]')) return null;
+    if (target.matches?.('.ol-row') && this.outline.list.contains(target)) return target.querySelector('a.ol-name');
     const row = target.closest?.('a.ol-name, a.ol-conversation-control, button.ol-folder-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], a.ol-image[data-image-key], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() {
+    this.cancelHome?.(); this.cancelHome = this.home = null;
     ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null;
     this.dismissUndo?.();
     this.dismissUndo = this.dismissRestored = null;
+  }
+  bindHome(handles, opened) {
+    this.cancelHome?.();
+    const root = handles.homeOutcomes.host.closest('#outcome-navigation');
+    this.home = { handles, opened, root };
+    // menuDoor cancels an in-progress gesture but retains its listeners.
+    // Reusing this navigation element must not install a second door.
+    this.homeDoors ??= new WeakMap();
+    if (!this.homeDoors.has(root)) this.homeDoors.set(root, menuDoor(root,
+      target => this.home?.root === root && this.home.handles.current() && target.closest('a.nav-item[data-workspace-id]'),
+      (row, at) => this.open(row, at, { home: this.home }),
+      { clearSecondarySelection: true, guardSheetRelease: true }));
+    this.cancelHome = this.homeDoors.get(root);
+  }
+  async homeAction(home, workspace, key, revision, current) {
+    const { handles } = home, { id } = workspace;
+    const { homeOutcomes, bootstrap } = handles;
+    try {
+      if (key === 'copy') return await handles.copyOutcomeLink(id);
+      if (key === 'dim') return this.outline.dimming.toggleOutcome(id);
+      if (['completed', 'archived', 'open'].includes(key)) {
+        await this.commands.end(handles, workspace, key);
+        if (handles.current()) await homeOutcomes.load();
+        return;
+      }
+      // The editor, folder creator, order and handover picker need an active
+      // outline. Carry this one choice through the guarded in-place move.
+      await handles.openOutcomeChoice(workspace, { id, key, revision, binding: bindingOf(bootstrap) });
+    } catch (error) {
+      if (current() && !error.checking) this.notice(error, homeOutcomes.host);
+    }
   }
   resumeTopicBatch(handles) {
     const finish = this.topicBatchAfterClose;
@@ -104,13 +138,16 @@ export class OutlineMenus {
   linkItems(row, items, current) {
     // The header is a button. Rail links already encode their landing, including
     // unread or waiting messages and the exact starred dossier.
-    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : linkHref(row);
+    const tile = row.matches?.('button.ol-tile');
+    const link = tile ? this.outline.outcomes.get(row.dataset.workspaceId)?.name : row;
+    if (!link) return []; // The outcome vanished while its menu was loading.
+    const href = row.id === 'topic-menu' ? routeHref({ kind: 'topic', id: row.dataset.topicId }) : linkHref(link);
     if (!href) return items;
     const { doc, drawerMedia } = this.outline;
     const open = { key: 'open-link-tab', label: 'Open in new tab', glyph: 'openpage',
-      ...(!drawerMedia?.matches && { keys: '⌘-click' }),
+      ...(!drawerMedia?.matches && !tile && { keys: '⌘-click' }),
       act: () => { if (current()) doc.defaultView.open(href, '_blank', 'noopener'); } };
-    if (items.length) items[0] = { ...items[0], separator: true };
+    if (items.length) items[0] = { separator: true, ...items[0] };
     return [open, ...items];
   }
   showFolderMenu(row, at, items, label, options = {}) {
@@ -375,17 +412,17 @@ export class OutlineMenus {
     this.dismissUndo = showDossierUndo(this.outline.doc, status, undo, undefined, 'Undo',
       { tone: trouble ? 'trouble' : undefined, preserveFocus: Boolean(rail), onNotice: rail ? wrapRailArchive : undefined });
   }
-  async open(row, at = null, { topicOnly = false, focusKey = null } = {}) {
-    const outline = this.outline, handles = outline.handles, serial = ++this.serial;
+  async open(row, at = null, { topicOnly = false, focusKey = null, home = null } = {}) {
+    const outline = this.outline, handles = home?.handles ?? outline.handles, serial = ++this.serial;
     if (!handles || row.isConnected === false || handles.readable?.() === false) return;
-    if (outline.folderSelection?.moves?.attention(row)) return;
+    if (!home && outline.folderSelection?.moves?.attention(row)) return;
     this.dismissRestored?.();
     this.dismissRestored = null;
     this.menu?.close(false); this.menu = null; this.pending = row;
     const workspaceId = row.dataset.workspaceId, target = row.pageTarget, topicId = row.dataset.topicId, pageId = row.dataset.pageId;
     const outcome = outline.outcomes?.get(row.closest?.('.ol-outcome')?.dataset.workspaceId);
     const folder = this.folderAt(row, outcome);
-    const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
+    const current = () => serial === this.serial && (home ? handles.current() : outline.handles === handles) && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
     if (row.matches?.('a.ol-conversation-control')) {
       this.showFolderMenu(row, at, this.linkItems(row, [], current), 'Conversation');
@@ -449,7 +486,7 @@ export class OutlineMenus {
       readingMode: row.id === 'topic-menu',
       act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles, row)) });
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
-    const hotkeys = railHotkeysFor(outline.doc);
+    const hotkeys = !home && !row.matches?.('button.ol-tile') ? railHotkeysFor(outline.doc) : null;
     const withRailActions = items => {
       if (topicId) {
         const dimmed = outline.dimming?.dimmed(row);
@@ -469,6 +506,7 @@ export class OutlineMenus {
     const show = (items, status = null) => {
       const render = pageId && this.show === openMessageMenu ? openNotebookMenu : this.show;
       const menu = render({ anchor: row, at, items, label, sheet: true,
+        ...(workspaceId && { fit: true, markExpanded: !row.matches?.('a.ol-name') }),
         ...(row.openResource && { heading: pageTitle || row.title, markExpanded: false }), doc: outline.doc, win: outline.doc.defaultView,
         scrollContainer: at ? row.closest?.('.rail') : null, status });
       hotkeys?.decorateMenu(menu, items, at);
@@ -481,9 +519,34 @@ export class OutlineMenus {
         const answer = await handles.view('workspace', { workspace_id: workspaceId }, 'foreground');
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace?.id !== workspaceId) throw Error('The outcome could not be confirmed.');
-        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed: outline.dimming?.dimmed(row),
-          following: outline.following,
-          act: (key, revision) => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision)) });
+        let following = home ? null : outline.following;
+        let dimmed = home ? null : outline.dimming?.dimmed(row);
+        if (home && handles.bootstrap.actor_kind === 'human') {
+          try {
+            const preference = await handles.view('unfollowed_outcomes', {}, 'foreground');
+            if (!current()) return;
+            following = new OutcomeFollowing();
+            following.accept(preference, handles.bootstrap.instance_id);
+          } catch (error) {
+            if (!current()) return;
+            if (readFailure(error).code !== 'UNKNOWN_VIEW') throw error;
+          }
+          outline.dimming.bind(handles.bootstrap.instance_id, handles.bootstrap.actor, handles);
+          dimmed = outline.dimming.dimmedOutcome(workspaceId);
+        }
+        const visibility = outline.outcomeVisibility?.(workspaceId, home);
+        items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor, dimmed, following,
+          act: (key, revision) => current() && (home
+            ? this.homeAction(home, answer.workspace, key, revision, current)
+            : this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles, revision))) });
+        if (visibility) {
+          items[0].separator = true;
+          items.unshift({ ...visibility, separator: false, act: () => {
+            if (!current()) return;
+            const latest = outline.outcomeVisibility(workspaceId, home);
+            if (!latest.disabled && latest.key === visibility.key) latest.act();
+          } });
+        }
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
         if (cached?.id === topicId && cached.kind !== 'conversation') {
@@ -532,7 +595,8 @@ export class OutlineMenus {
           busyCode(code) ? 'Topic is busy. Reopen to retry.' :
           kind === 'retry' ? 'Topic read unavailable. Reopen to retry.' : 'Could not check topic. Reopen to retry.';
         provisional.settle(accessChanged ? [] : null, words);
-      } else if (!reportScriptFault(error)) this.notice(`The menu could not be opened: ${error.message}`);
+      } else if (home) this.notice(error, row);
+      else if (!reportScriptFault(error)) this.notice(`The menu could not be opened: ${error.message}`);
     }
     finally { if (serial === this.serial) this.pending = null; }
   }
@@ -575,8 +639,13 @@ export class OutlineMenus {
       await this.copyLink(link, handles);
       return;
     }
-    if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
-    if (key === 'new-folder') { this.outline.createFolder(workspace.id); return; }
+    if (key === 'new-topic' || key === 'new-folder') {
+      const outcome = this.outline.outcomes.get(workspace.id);
+      if (!outcome) return;
+      if (outcome.li.hidden) this.outline.setOpen(outcome, true);
+      if (key === 'new-topic') return outcome.newTopic.click();
+      return this.outline.createFolder(workspace.id);
+    }
     if (key === 'dim') return this.outline.dimming?.toggle(row);
     if (key === 'follow') return this.outline.setUnfollowed(workspace.id, false, revision);
     if (key === 'unfollow' || key === 'stand-in') return this.outline.chooseStandIn(workspace, key === 'stand-in');
