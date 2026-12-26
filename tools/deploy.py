@@ -48,12 +48,12 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import backup, passkey_helper, speed_checks
+from aim_next import backup, passkey_helper, speed_checks, sqlite_runtime
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed, release_speed_seed
+from tools import backup_retention, release_speed, release_speed_seed, sqlite_build
 from tools.landing import backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -188,6 +188,30 @@ def check_people_route(config, sha):
         raise Refused(str(error)) from error
 
 
+def check_sqlite_runtime(config, candidate, policy):
+    """Refuse a partially staged native installation before stopping any process."""
+    try:
+        guard = Path(sqlite_runtime.__file__).resolve().parents[1]
+        parents = {config.live.resolve().parent, guard.parent}
+        source = policy.get('prepared_source') or policy.get('source')
+        if source:
+            parents.add(Path(source['root']).resolve().parent)
+        managed = sqlite_runtime.BINARY is not None
+        if any((sqlite_runtime.installed(parent) is not None) != managed for parent in parents):
+            raise Refused("deploy, server and runner must use the same SQLite runtime")
+        if managed:
+            for name in ('aim_next/sqlite_runtime.py', 'aim_next/__init__.py'):
+                loader = runner_runtime.git(config.live, 'show', candidate + ':' + name)
+                require(loader == (guard / name).read_bytes(),
+                        "install the candidate SQLite guard before deploying this build")
+            for python in dict.fromkeys((PYTHON, config.python)):
+                sqlite_build.verify(config.live, python)
+            if source:
+                sqlite_build.verify(Path(source['root']), config.python)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, runner_runtime.Refused) as error:
+        raise Refused("the guarded SQLite runtime could not be verified") from error
+
+
 def runner_policy(config, candidate):
     """Preflight before an outer seat boundary; only restart policies need it."""
     try:
@@ -206,6 +230,7 @@ def runner_policy(config, candidate):
             # Export and verify now: a bad candidate, path, route or existing
             # snapshot must refuse while the old server/runner still run.
             policy['prepared_source'] = runner_runtime.prepare(config, candidate)
+        check_sqlite_runtime(config, candidate, policy)
         return policy
     except (runner_runtime.Refused, OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(str(error)) from error
@@ -1389,6 +1414,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
         require(backup_database(config) == database, 'the server profile database changed after backup admission; nothing was stopped')
+        check_sqlite_runtime(config, sha, host_policy)
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
