@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 
@@ -73,26 +74,41 @@ final class Database {
     }
 }
 
+func hexHash(_ text: String) -> String {
+    SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
 struct GroupPolicy: Codable {
     let alias: String
     let chat: String
+    let digest: String
     let identifier: String
     let members: [String: String]
+    let since_ms: Int64
+
+    static func key(_ chat: String, _ handles: [String]) -> String {
+        hexHash(([chat] + handles.sorted()).joined(separator: "\n"))
+    }
+
+    static func validChat(_ chat: String, _ identifier: String) -> Bool {
+        (1...254).contains(identifier.utf8.count) && identifier.utf8.allSatisfy { (33...126).contains($0) } &&
+            chat.range(of: #"\A(?:iMessage|any);\+;[!-~]{1,254}\z"#, options: .regularExpression) != nil
+    }
+
+    // Exactly the sender's HANDLES formats. Never fold case for identity.
+    static func validHandle(_ value: String) -> Bool {
+        let handle = #"\A(?:\+[1-9][0-9]{1,14}|[A-Za-z0-9_+.'%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\z"#
+        return value.utf8.count <= 254 && value.utf8.allSatisfy { $0 < 128 } &&
+            value.range(of: handle, options: .regularExpression) != nil
+    }
 
     func valid(direct: Policy) -> Bool {
-        guard validAlias(alias), alias != direct.alias, members[alias] == nil,
-              !identifier.isEmpty, identifier.utf8.count <= 254,
-              identifier.utf8.allSatisfy({ $0 >= 33 && $0 <= 126 }),
-              chat.range(of: #"\A(?:iMessage|any);\+;[!-~]{1,254}\z"#, options: .regularExpression) != nil,
-              members.count == 2, members.keys.allSatisfy(validAlias),
-              Set(members.values.map { $0.lowercased() }).count == 2 else { return false }
-        // One alias cannot name different people in the two chats.
-        if let common = members[direct.alias], common != direct.handle { return false }
-        // The group sender approves individual iMessage handles in these formats.
-        let handle = #"\A(?:\+[1-9][0-9]{1,14}|[A-Za-z0-9_+.'%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\z"#
-        return members.values.allSatisfy {
-            $0.utf8.count <= 254 && $0.range(of: handle, options: .regularExpression) != nil
-        }
+        since_ms > 0 && Self.validChat(chat, identifier) && members.count == 2 &&
+            members.values.contains(direct.handle) && !members.values.contains(direct.account) &&
+            Set(members.values.map { $0.lowercased() }).count == 2 &&
+            members.allSatisfy { Self.validHandle($1) && $0 == "m-" + hexHash($1).prefix(12) } &&
+            digest == Self.key(chat, Array(members.values)) && alias == "g-" + digest.prefix(12) &&
+            alias != direct.alias && members[direct.alias] == nil
     }
 }
 
@@ -109,24 +125,43 @@ struct Policy: Codable {
     let chat: String
     let handle: String
     let host_uid: uid_t
-    let group: GroupPolicy?
+    var groups: [GroupPolicy]?
     let lapse: Lapse?
 
-    static func load(_ dir: Directory, _ host: uid_t) throws -> (Policy, Data) {
-        guard var data = try dir.read("policy.json", limit: 4096) else { throw Fault.invalidPolicy }
+    static func read(_ dir: Directory) throws -> Data {
+        guard var data = try dir.read("policy.json", limit: recordLimit) else { throw Fault.invalidPolicy }
         if data.last == 10 { data.removeLast() }
+        return data
+    }
+
+    static func load(_ dir: Directory, _ host: uid_t) throws -> (Policy, Data) {
+        let data = try read(dir)
         guard let p = try? JSONDecoder().decode(Policy.self, from: data),
               p.generation > 0, p.generation <= 9_007_199_254_740_991, p.host_uid == host,
-              !p.enabled || p.lapse != nil, validAlias(p.alias), p.group?.valid(direct: p) ?? true,
+              !p.enabled || p.lapse != nil, validAlias(p.alias),
               // Match the same bytes as the binary chat GUID comparison in Messages.
               p.chat.utf8.elementsEqual(("iMessage;-;" + p.handle).utf8) ||
               p.chat.utf8.elementsEqual(("any;-;" + p.handle).utf8),
               [p.account, p.handle].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 254 &&
                   $0.utf8.allSatisfy { $0 >= 33 && $0 <= 126 } }) else { throw Fault.invalidPolicy }
+        var prior = ""
+        for group in p.groups ?? [] {
+            try require(group.alias > prior && group.valid(direct: p), .invalidPolicy)
+            prior = group.alias
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try require(try encoder.encode(p) == data, .invalidPolicy)
         return (p, data)
+    }
+
+    // Use the same canonical encoding as a pre-groups direct policy.
+    func consentFingerprint() throws -> String {
+        var consent = self
+        consent.groups = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return digest(try encoder.encode(consent))
     }
 }
 
@@ -151,6 +186,12 @@ struct FirstFault: Codable {
     let at_ms: Int64
 }
 
+struct GroupBoundary: Codable {
+    let boundary: Int64
+    let activation: Int64
+    let identifier: String
+}
+
 struct Checkpoint: Codable {
     var generation: Int64
     var policy: String
@@ -163,6 +204,27 @@ struct Checkpoint: Codable {
     var active: Bool
     var renewal: Renewal?
     var first_fault: FirstFault?
+    var groups: [String: GroupBoundary]?
+
+    // Save with the same cursor and renewal pair. A retry keeps the original
+    // boundary. A stop and re-approval between scans changes since_ms.
+    @discardableResult
+    mutating func reconcileGroups(_ policy: Policy) -> Set<String> {
+        var continuing = Set<String>()
+        var next = [String: GroupBoundary]()
+        for group in policy.groups ?? [] {
+            if let old = groups?[group.digest], old.activation == group.since_ms,
+               old.identifier == group.identifier {
+                next[group.digest] = old
+                continuing.insert(group.alias)
+            } else {
+                next[group.digest] = GroupBoundary(boundary: cursor, activation: group.since_ms,
+                                                   identifier: group.identifier)
+            }
+        }
+        groups = next
+        return continuing
+    }
 
     static func stopped(generation: Int64, at now: Int64, first: FirstFault) -> Checkpoint {
         Checkpoint(generation: generation, policy: "", store: "", activation: 0,
@@ -181,6 +243,7 @@ struct Checkpoint: Codable {
 
     mutating func disable(_ fault: FirstFault) {
         active = false
+        groups = nil
         renewal = nil
         if first_fault == nil {
             first_fault = fault
@@ -202,8 +265,13 @@ final class Ledger {
         try db.execute("""
             CREATE TABLE IF NOT EXISTS events(guid TEXT PRIMARY KEY, hash TEXT NOT NULL,
                 sent INTEGER NOT NULL, pending INTEGER NOT NULL, conflict INTEGER NOT NULL DEFAULT 0,
-                prior_receipt TEXT NOT NULL)
+                prior_receipt TEXT NOT NULL, group_alias TEXT)
             """)
+        // Old direct reservations have no group. Persist the alias in the
+        // reservation itself, including across an exit before the file rename.
+        if try db.scalar("SELECT 1 FROM pragma_table_info('events') WHERE name='group_alias'") == nil {
+            try db.execute("ALTER TABLE events ADD COLUMN group_alias TEXT")
+        }
         try db.execute("CREATE INDEX IF NOT EXISTS outstanding ON events(guid) WHERE pending=1")
     }
 
