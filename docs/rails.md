@@ -921,12 +921,13 @@ move to another build is a load.
   can draw at the same position before it reads again.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
-  server uses the archive when its source hash matches the modules in
-  `web/`. A stale or absent archive falls back to the source modules. After
+  server checks the source hash and module names against `web/` and limits
+  the expanded archive to 16 MiB. A missing, stale, malformed or oversized
+  archive falls back to the source modules. After
   changing a module, run `npm ci` and `npm run build` in `tools/web-bundle`
-  to refresh the archive. The landing test compares the committed archive's
-  digest with the carry's modules. The server reads the archive with Python's
-  standard library.
+  to refresh the archive. The landing test checks the digest and uses the
+  Python loader to verify that the server can serve `startup-app.mjs` at
+  the build's stamped address. It reports expanded bytes and the module count.
 - Pencil Search assembles its scope controls and results layout the first
   time Search opens. The Knowledge tab and Pencil Search fact cards load
   their module on demand. Leaving either surface or choosing another fact
