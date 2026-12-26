@@ -48,6 +48,10 @@ signature against a malicious operator. Pending media bytes are not ready bytes.
 Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
 while serving, giving the SQLite copy a 20-second deadline even when writes
 restart it. The stopped backup can finish a copy that keeps making progress.
+Both paths read committed WAL changes when the source uses WAL. After copying,
+the writer switches the private snapshot to DELETE journaling before it closes
+and publishes the bundle. The source keeps its journal mode. A completed
+snapshot opens read-only from a read-only directory as a single SQLite file.
 A busy attempt or an expired copy returns retryable `DATABASE_BUSY`.
 An unsuccessful bounded attempt removes its partial bundle. A completed
 backup reports its bundle directory identity and `snapshot_at_ms`, the time
