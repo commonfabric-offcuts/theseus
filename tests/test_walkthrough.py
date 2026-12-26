@@ -1,0 +1,154 @@
+"""The ordinary check never opens the rehearsal seed or requires a browser."""
+from __future__ import annotations
+
+from contextlib import closing
+from hashlib import sha256
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import time
+from threading import Thread
+import unittest
+
+from aim_next import request_trace
+from aim_next.server import create_server
+from tools import walkthrough as walk
+from tools.walkthrough_history import project
+from tools.walkthrough_report import comparison, markdown
+
+
+class WalkthroughTest(unittest.TestCase):
+    def test_synthetic_request_and_cleanup_even_on_failure(self):
+        cap = request_trace.MAX_BYTES
+        setting = os.environ.get(request_trace.SETTING)
+        original = request_trace.Connection
+        with self.assertRaisesRegex(RuntimeError, "exercise cleanup"):
+            with walk.fixture() as (path, factory, plan, _):
+                token = secrets.token_urlsafe(32)
+                web = Path(__file__).resolve().parents[1] / "web"
+                with create_server(factory, plan["instance"], plan["actor"], web, token=token) as http:
+                    with walk.capture(http, path) as rows:
+                        thread = Thread(target=http.serve_forever, args=(0.01,))
+                        thread.start()
+                        try:
+                            client = HTTPConnection(*http.server_address, timeout=5)
+                            client.request("POST", "/api/view?request=fixture", json.dumps({"name": "topic_messages",
+                                           "args": {"topic_id": plan["home"], "limit": 10}}),
+                                           {"Content-Type": "application/json", "Authorization": "Bearer " + token,
+                                            "X-Replay-Request": "17", "Origin": http.origin})
+                            with client.getresponse() as response:
+                                self.assertEqual(response.status, 200)
+                            client.close()
+                        finally:
+                            http.shutdown()
+                            thread.join()
+                        row = rows[17]
+                        self.assertEqual(row["name"], "topic_messages")
+                        self.assertGreater(row["response_bytes"], 0)
+                        self.assertGreater(row["sql_count"], 1)
+                        self.assertGreater(row["sqlite_ms"], 0)
+                        self.assertGreater(row["sqlite_cpu_ms"], 0)
+                        self.assertGreater(row["python_cpu_ms"], 0)
+                        for secret in (token, plan["home"], plan["actor"], plan["card"], *plan["options"]):
+                            self.assertNotIn(secret, json.dumps(rows))
+                        self.assertGreater(request_trace.MAX_BYTES, cap)
+                        raise RuntimeError("exercise cleanup")
+        self.assertEqual(cap, request_trace.MAX_BYTES)
+        self.assertIs(original, request_trace.Connection)
+        self.assertEqual(setting, os.environ.get(request_trace.SETTING))
+        self.assertFalse(path.parent.exists())
+
+    def test_projection_keeps_open_history_and_source(self):
+        with walk.fixture() as (path, factory, plan, _):
+            store = factory()
+            actor, target = plan["actor"], {"topic_id": plan["filed"]}
+            pin = {k: store.binding[k] for k in ("authority_id", "authority_epoch")}
+            revision = store.view(actor, "topic", target)["topic"]["version"]
+            receipt = store.command(actor, dict(v=1, instance_id=plan["instance"], kind="topic.update",
+                                    operation_id="finish", args={"state": "done"}, target=target,
+                                    expected=dict(authority=pin, topic_revision=revision)))
+            self.assertEqual(receipt["status"], "committed")
+            self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
+            other, count = project(path)
+            self.assertGreater(count, 0)
+            with closing(sqlite3.connect(other)) as db:
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(db.execute("SELECT count(*) FROM topics WHERE id=?", (plan["filed"],)).fetchone(), (0,))
+                self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE topic_id=?", (plan["home"],)).fetchone(), (5,))
+                self.assertGreater(db.execute("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").fetchone()[0], 0)
+            self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
+            with self.assertRaises(FileExistsError):
+                project(path)
+        self.assertFalse(other.exists())
+
+    def test_background_writes_and_isolation(self):
+        with walk.fixture() as (path, factory, plan, _):
+            with walk.traffic(factory, True) as counts:
+                time.sleep(0.6)
+            self.assertGreaterEqual(counts["write_count"], 2)
+            self.assertTrue(path.exists())
+            self.assertEqual(len(factory().view(plan["actor"], "topic_messages",
+                                              {"topic_id": plan["home"]})["items"]), 5)
+        self.assertFalse(path.exists())
+
+    def test_comparison_ranks_and_rejects_mismatched_samples(self):
+        before = dict(server_cpu_ms=350, moves=[dict(move=n, frame="immediate_draw", first_frame_ms=16,
+                      first_card_ms=100, settled_ms=390, sample_ms=121) for n in walk.MOVES], requests=[])
+        after = json.loads(json.dumps(before))
+        after["requests"].append(dict(move="fold", kind="command", name="stack.level", elapsed_ms=12,
+                                 response_bytes=25, sql_count=6, admission_ms=1, sqlite_ms=5, sqlite_cpu_ms=2,
+                                 python_cpu_ms=3, failed_count=0, secret="confidential"))
+        after["moves"][walk.MOVES.index("fold")]["first_card_ms"] += 5
+        single = comparison(before)
+        self.assertIn("Baseline timings", markdown(single))
+        self.assertNotIn("→", markdown(single))
+        result = comparison(before, after)
+        self.assertEqual(result["ranked_moves"][0]["delta_ms"], 5)
+        self.assertIn("stack.level", markdown(result))
+        self.assertNotIn("confidential", json.dumps(result))
+        after["moves"].pop()
+        with self.assertRaises(ValueError):
+            comparison(before, after)
+
+    def test_mode_and_position_checks_fail_closed(self):
+        with self.assertRaises(ValueError):
+            walk.run(writes=True, pruned=True)
+        with self.assertRaises(ValueError):
+            walk.run(pruned=True)
+        before = dict(server_cpu_ms=10, moves=[dict(move=n, frame="blank", first_frame_ms=16,
+                      first_card_ms=100, settled_ms=390, sample_ms=121) for n in
+                      ("switch_0", "return_from_switches", *walk.MOVES)], requests=[])
+        before["moves"][0].update(messages=3, linked_count=1, visible_count=2)
+        for name in ("messages", "linked_count", "visible_count"):
+            after = json.loads(json.dumps(before))
+            after["moves"][0][name] += 1
+            with self.assertRaises(ValueError):
+                comparison(before, after)
+
+    def test_ranking_counts_frequency_and_both_kinds(self):
+        def event(kind, name, elapsed):
+            return dict(kind=kind, name=name, elapsed_ms=elapsed, response_bytes=18, sql_count=5)
+
+        table = walk.ranked([event("view", "topic", 8), event("command", "message.send", 12),
+                             event("view", "topic", 7)])
+        self.assertEqual([r["total_ms"] for r in table], [15, 12])
+        self.assertEqual([r["count"] for r in table], [2, 1])
+
+    def test_allowlist_and_missing_samples(self):
+        moves = [dict(name=name, start=10 * i, stop=10 * i + 9, frame="blank", sample_ms=120,
+                      first_frame_ms=5, first_card_ms=6, settled_ms=7, text="confidential", typing_ms=12001)
+                 for i, name in enumerate(walk.MOVES)]
+        start = moves[walk.MOVES.index("typing")]["start"]
+        requests = [dict(seq=i, start=start+i, end=start+i+2, status=200, body="confidential") for i in (1, 2)]
+        rows = {i: dict(kind="command", name="draft.save", response_bytes=10, sql_count=1) for i in (1, 2)}
+        raw = dict(requests=requests, moves=moves)
+        self.assertNotIn("confidential", json.dumps(walk.combine(raw, rows, [], sha256())))
+        for key, bad in (("frame", "confidential"), ("name", "confidential"), ("first_frame_ms", float("nan"))):
+            invalid = [dict(moves[0], **{key: bad}), *moves[1:]]
+            with self.assertRaises(ValueError):
+                walk.combine(dict(raw, moves=invalid), rows, [], sha256())
+        with self.assertRaises(ValueError):
+            walk.combine(raw, {}, [], sha256())
