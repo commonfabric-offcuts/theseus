@@ -47,7 +47,7 @@ try {
     await page.locator('.topic-preview').waitFor({state:'detached'});
     assert.equal(await page.getByText('Try again in a moment.', {exact:true}).count(),0);
   };
-  const cases = mode === 'control' ? ['once'] : ['once','twice','header','dossiers','superseded','replace','forbidden','denied','session'];
+  const cases = mode === 'control' ? ['once'] : ['once','twice','header','dossiers','superseded','replace','forbidden','denied','session','direct'];
   for (scenario of cases) {
     page = await browser.newPage({viewport:{width:Number(width),height:phone ? 844 : 900}, isMobile:phone, hasTouch:phone,
       colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
@@ -57,11 +57,14 @@ try {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
     },{instance,actor,look});
-    await page.goto(origin + '/?topic=' + home.id);
-    await ready(home);
-    await drawer();
-    await row(other).waitFor();
-    const before = await page.evaluate(() => history.length);
+    let before;
+    if (scenario !== 'direct') {
+      await page.goto(origin + '/?topic=' + home.id);
+      await ready(home);
+      await drawer();
+      await row(other).waitFor();
+      before = await page.evaluate(() => history.length);
+    }
     const counts = {}, lane = ['dossiers','replace'].includes(scenario) ? 'topic_dossiers' : 'topic';
     let recover = false;
     await page.route('**/api/view', async route => {
@@ -78,8 +81,23 @@ try {
       }
       return route.continue().catch(() => {});
     });
-    await press(row(other));
-    if (mode === 'control') {
+    if (scenario === 'direct') await page.goto(origin + '/?topic=' + other.id);
+    else await press(row(other));
+    if (scenario === 'direct') {
+      // A cold link has no pressed preview. Its normal notice ignores pointer events.
+      const retry = page.getByRole('button',{name:'Try again',exact:true});
+      await retry.waitFor();
+      assert.equal(counts.topic,4);
+      assert.equal(await page.locator('#start-reload:visible,#inline-writing-body:enabled:visible,#new-message:visible').count(),0);
+      await shot(scenario);
+      const historySize = await page.evaluate(() => history.length);
+      recover = true;
+      await press(retry);
+      await ready(other);
+      assert.equal(counts.topic,5);
+      assert.equal(await page.evaluate(() => history.length),historySize);
+      await shot(scenario + '-ready');
+    } else if (mode === 'control') {
       await page.getByText('Try again in a moment.',{exact:false}).first().waitFor();
       assert.equal(new URL(page.url()).searchParams.get('topic'),home.id);
       assert.equal(counts.topic_opening,1);
