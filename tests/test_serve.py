@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from aim_next import initialize
+from aim_next import initialize, journal
 from aim_next.live import LiveFeed
 from aim_next.profile import write_profile, ProfileError
 from aim_next.serve import main, serve_pair, server_for_profile
@@ -65,6 +65,50 @@ class InstanceLauncherTests(unittest.TestCase):
         finally:
             server.server_close()
 
+    def test_parallel_reads_are_opt_in_and_share_the_verified_partition(self):
+        with server_for_profile(self.profile_path, 0, self.web) as default:
+            self.assertEqual(default.read_admission.capability()["foreground"]["slots"], 1)
+        if journal.preferred() == "delete":
+            with self.assertRaisesRegex(ValueError, "WAL"):
+                server_for_profile(self.profile_path, 0, self.web, parallel_reads=True)
+            return
+        with patch("aim_next.serve.verify_tailnet_route"), server_for_profile(
+                self.profile_path, 0, self.web, parallel_reads=True, people_port=free_port(),
+                tailnet_origin="https://fixture.example.ts.net:5192") as local:
+            self.assertIs(local.read_admission, local.people_listener.read_admission)
+            self.assertIsNot(local.shared_reads, local.people_listener.shared_reads)
+            self.assertEqual(local.read_admission.capability(), {
+                "header": "X-AIM-Read-Class", "version": 2,
+                "foreground": {"slots": 2, "max_waiters": 8, "queue_timeout_ms": 5000},
+                "background": {"slots": 1, "max_waiters": 2, "queue_timeout_ms": 500}})
+
+    def test_parallel_reads_need_observed_wal_before_bind(self):
+        from aim_next.profile import load_profile
+        # Even on a capable runtime, the flag alone must never authorize DELETE.
+        profile = load_profile(self.profile_path)
+        for preferred, runtime in (("wal", {}), ("wal", None), ("wal", {"journal_mode": "delete"}),
+                                   ("delete", {"journal_mode": "wal"})):
+            with self.subTest(preferred=preferred, runtime=runtime), patch("aim_next.serve.load_profile") as load, \
+                    patch("aim_next.serve.journal.preferred", return_value=preferred), \
+                    patch("aim_next.serve.create_server") as create:
+                load.return_value.instance_id = profile.instance_id
+                load.return_value.store.return_value.view.return_value = {
+                    "instance_id": profile.instance_id, "runtime": runtime}
+                with self.assertRaisesRegex(ValueError, "WAL"):
+                    server_for_profile(self.profile_path, 0, self.web, parallel_reads=True)
+                create.assert_not_called()
+
+    def test_parallel_reads_explicit_flag_only(self):
+        for value in (1, "false", None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "boolean"):
+                server_for_profile(self.profile_path, 0, self.web, parallel_reads=value)
+        with patch("aim_next.serve.server_for_profile", side_effect=ValueError("WAL required")) as launch, \
+                patch("sys.stderr", io.StringIO()) as error:
+            self.assertEqual(main(["--profile", str(self.profile_path), "--port", "0", "--parallel-reads"]), 2)
+            self.assertIn("WAL required", error.getvalue())
+        launch.assert_called_once_with(str(self.profile_path), 0, tailnet_origin=None, people_port=None,
+                                       agents_port=None, parallel_reads=True)
+
     def test_wrong_instance_profile_refuses_before_bind(self):
         profile = json.loads(self.profile_path.read_text())
         profile["instance_id"] = "old-instance"
@@ -86,6 +130,13 @@ class InstanceLauncherTests(unittest.TestCase):
             server.server_close()
 
     def test_unverified_tailnet_route_refuses_without_opening_people(self):
+        self._assert_route_refusal(parallel_reads=False)
+
+    @unittest.skipUnless(journal.preferred() == "wal", "needs SQLite with the WAL reset fix")
+    def test_unverified_tailnet_route_refuses_with_parallel_reads(self):
+        self._assert_route_refusal(parallel_reads=True)
+
+    def _assert_route_refusal(self, *, parallel_reads):
         entered, release, timed_out = threading.Event(), threading.Event(), threading.Event()
         original_read_seq = LiveFeed._read_seq
 
@@ -107,7 +158,7 @@ class InstanceLauncherTests(unittest.TestCase):
                     patch("aim_next.serve.create_people_listener") as open_people:
                 with self.assertRaisesRegex(ValueError, "route refused"):
                     server_for_profile(self.profile_path, 0, self.web, people_port=free_port(),
-                                       tailnet_origin="https://fixture.ts.net")
+                                       tailnet_origin="https://fixture.ts.net", parallel_reads=parallel_reads)
                 open_people.assert_not_called()
                 if sys.platform == "darwin":
                     self.assertEqual(len(self.feeds), 1, "the native launcher must exercise the feed")
@@ -154,7 +205,8 @@ class InstanceLauncherTests(unittest.TestCase):
                 patch('aim_next.serve.serve_pair', side_effect=pair), patch('aim_next.serve.signal.signal'), patch('sys.stdout', output):
             self.assertEqual(main(['--profile', str(self.profile_path), '--port', '5192',
                                    '--people-port', '5193', '--tailnet-origin', origin]), 0)
-        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193, agents_port=5295)
+        launch.assert_called_once_with(str(self.profile_path), 5192, tailnet_origin=origin, people_port=5193, agents_port=5295,
+                                       parallel_reads=False)
         self.assertEqual(json.loads(output.getvalue()), {
             'status': 'ready', 'url': 'http://127.0.0.1:5192', 'tailnet_url': origin,
             'instance_id': 'launcher-test', 'actor': 'test-human', 'people_port': 5193, 'agents_port': 5295})
