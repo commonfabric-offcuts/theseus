@@ -3449,6 +3449,9 @@ main:has(#messages[data-notices-page]) .new-above,
 }
 .topic-pins, .topic-pins-space { margin-block: 1.5rem 2.75rem; }
 .topic-pins { padding: .8rem 1rem .7rem; }
+.topic-pins:has(.topic-pin-restoring, .topic-pin-picture[data-loading]) {
+  min-block-size: var(--restored-pin-height, auto);
+}
 #topic-pins:not([hidden]) + .topic-pins-space,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {

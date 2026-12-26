@@ -20,12 +20,18 @@ function fixture() {
     disconnect() { this.closed = true; }
   } };
   const pins = doc.byId('topic-pins'), feed = doc.byId('feed-wheelhouse'), main = doc.byId('main');
+  for (const host of [pins, feed]) {
+    host.style.setProperty = (key, value) => { host.style[key] = value; };
+    host.style.removeProperty = key => { delete host.style[key]; };
+  }
   main.append(feed, pins);
   pins.after = node => main.append(node);
   Object.defineProperty(feed, 'firstElementChild', { get: () => feed.children[0] });
   const panels = new TopicPanelSpace(doc);
   const open = (options = {}, topic = 'roses', binding = bootstrap) => {
+    panels.close();
     feed.replaceChildren();
+    pins.replaceChildren();
     pins.hidden = true;
     panels.open(binding, topic, { single: false, top: true, session: 1, ...options });
   };
@@ -66,6 +72,29 @@ test('Feed remembers fractional panel heights only at the top and never puts a s
   assert.equal(main.children.length, 2, 'confirmed empty pins remove their reservation on future visits');
   panels.close();
   assert.equal(feed.children.length, 0);
+});
+
+test('leaving during restored pin and schedule reads keeps the last complete sizes', () => {
+  const { open, measure, doc, feed, pins, panels } = fixture();
+  open();
+  measure();
+  open();
+  measure(130, 100);
+  pins.append(Object.assign(doc.createElement('p'), { className: 'topic-pin-restoring' }));
+  const pending = doc.createElement('section');
+  pending.className = 'wh-upcoming';
+  pending.setAttribute('hidden', '');
+  feed.firstElementChild.append(pending);
+  open();
+  assert.equal(pins.style['--restored-pin-height'], '141.125px');
+  assert.equal(feed.style['--restored-summary-height'], '222.25px');
+  measure(150, 90);
+  open({ top: false });
+  assert.equal(pins.style['--restored-pin-height'], undefined);
+  assert.equal(feed.style['--restored-summary-height'], undefined);
+  open();
+  assert.equal(panels.pinSpace.style.height, '90px');
+  assert.equal(panels.summarySpace.style.height, '150px');
 });
 
 test('topic, viewport, appearance, authority and session changes cannot reuse the wrong panel heights', () => {

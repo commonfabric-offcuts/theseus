@@ -792,9 +792,10 @@ export class TopicPins {
     const current = () => this.current() && row.open === request && !row.host.hidden && row.host.isConnected;
     row.panel.hidden = false;
     row.button.setAttribute('aria-expanded', 'true');
-    if (row.pin.kind !== 'picture') this.panelBody(row, this.node('p', 'muted', 'Opening…'));
-    else row.panel.append(row.head);
     const foreground = readClass === 'foreground';
+    if (row.pin.kind !== 'picture')
+      this.panelBody(row, this.node('p', foreground ? 'muted' : 'muted topic-pin-restoring', 'Opening…'));
+    else row.panel.append(row.head);
     if (foreground && row.line.contains(this.doc.activeElement)) this.focusPin(row);
     // Keep the tile in its original slot until it finishes fading. Fold can
     // cancel this opening, even while the panel content is still loading.

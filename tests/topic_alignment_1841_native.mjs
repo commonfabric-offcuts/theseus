@@ -1,4 +1,4 @@
-// From either checkout: node /path/to/this/test OUTPUT [control|verify] [WIDTH] [feed|one] [paper|black].
+// From either checkout: node /path/to/this/test OUTPUT [control|verify] [WIDTH] [feed|one] [paper|black] [--nested].
 // Delay real responses so each panel paints alone, in both orders. Keep one fixture open at a time.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,7 +12,8 @@ const { Api } = await here('web/api.mjs');
 const { pencilBuild, verifyPencilBuild } = await here('tests/pencil_browser_build.mjs');
 const build = pencilBuild(['topic-preview.mjs', 'outline-rail.mjs']);
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const [out, mode = 'verify', onlyWidth, onlyView, onlyLook] = process.argv.slice(2);
+const nested = process.argv.includes('--nested');
+const [out, mode = 'verify', onlyWidth, onlyView, onlyLook] = process.argv.slice(2).filter(arg => arg !== '--nested');
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME,
   args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] });
@@ -59,11 +60,19 @@ async function exercise(width, view, look) {
       await command('submission.prepare', { topic_id }, { draft_id, submission_id, send_operation_id }, { draft_revision: 1 });
       await command('topic.create_and_send', { topic_id }, { submission_id }, {}, send_operation_id);
     }
+    if (nested && !single) await control({ method: 'coordinator', coordinator: agent, operation_id: crypto.randomUUID() });
     const post = async t => (await commit(control({ method: 'agent_message', operation_id: crypto.randomUUID(),
-      topic_id: t.id, source: 'topic', sender: agent, body: 'Water the garden.', read: true,
+      topic_id: t.id, source: 'topic', sender: agent, read: true,
+      body: nested && t === other ? 'Water the garden. Check the soil and bring a spade. '.repeat(9) : 'Water the garden.',
       divergence_reason: 'A new shift.' }))).message_id;
     await post(home);
     const root = await post(other);
+    if (nested && !single) {
+      // Schedule a note, leaving the pinned card's own cover unchanged.
+      const at = new Date(Date.now() + 3600000).toISOString().slice(11, 13) + ':15';
+      await command('wiki.create', { topic_id: other.id }, { name: 'Garden routes', keeper_id: agent,
+        purpose: 'keeps', cadence: 'daily', schedule: { at, timezone: 'UTC', aim: 'start' } });
+    }
     await command('topic_pin.set', { topic_id: other.id, message_id: root }, { kind: 'message', pinned: true });
     if (single) await command('dossier_order.set', {}, { enabled: true }, { order_revision: 0 });
     const key = JSON.stringify(['theseus.topicPlace', instance_id, actor, other.id]);
@@ -71,6 +80,8 @@ async function exercise(width, view, look) {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance_id, actor]), JSON.stringify({ w1: true }));
     }, { look, actor, instance_id });
+    if (nested) await page.addInitScript(key => localStorage.setItem(key, 'open'),
+      'aim-next-pin-open:' + JSON.stringify([instance_id, actor, other.id, 'message', root]));
     const ready = t => page.locator('body[data-ready=true] #topic-title').filter({ hasText: t.title }).waitFor();
     const press = node => phone ? node.tap() : node.click();
     const visit = async t => {
@@ -83,7 +94,10 @@ async function exercise(width, view, look) {
     await verifyPencilBuild(page, build);
     await page.route('**/api/view', async route => {
       const { name, args } = route.request().postDataJSON();
-      if (gates && (args?.topic_id === other.id || name === 'workspace') && gates[name]) {
+      const schedule = name === 'coming_up' && args?.scope?.kind === 'topic' && args.scope.id === other.id;
+      const pinBody = name === 'topic_messages' && args?.window_snapshot && args.message_ids?.includes(root);
+      if (gates?.[name] && (schedule || name === 'workspace' ||
+          args?.topic_id === other.id && (name !== 'topic_messages' || pinBody))) {
         visits.at(-1).held.push(name);
         await gates[name].promise;
       }
@@ -119,11 +133,21 @@ async function exercise(width, view, look) {
       }, other.id);
       gates = Object.fromEntries(['topic_opening', 'topic_pins', 'topic_pulse', 'workspace']
         .map(name => [name, Promise.withResolvers()]));
+      if (nested) {
+        gates.topic_messages = Promise.withResolvers();
+        if (!single) gates.coming_up = Promise.withResolvers();
+      }
       await visit(other);
       await page.locator('.topic-preview .preview-title').filter({ hasText: other.title }).waitFor();
       result.preview = await page.evaluate(({ title, root }) => {
         const find = selector => document.querySelector(selector);
         const top = selector => find(selector)?.getBoundingClientRect().top;
+        // Equal touch-target tops can hide a shift within the title row.
+        const titleLines = selector => {
+          const range = document.createRange();
+          range.selectNodeContents(find(selector));
+          return Array.from(range.getClientRects(), ({ top, bottom }) => [top, bottom]);
+        };
         const frames = window.arrival = [];
         function sample() {
           if (window.arrival !== frames) return;
@@ -134,7 +158,8 @@ async function exercise(width, view, look) {
           const composer = find('#inline-composer');
           const box = [...composer.querySelectorAll('textarea')].find(n => n.offsetHeight);
           const rect = composer.getBoundingClientRect(), card = stack.getBoundingClientRect().top;
-          const frame = { title: top('#topic-title'), tabs: top('.topic-header-bar .topic-header-tabs'),
+          const frame = { title: top('#topic-title'), lines: titleLines('#topic-title'),
+            tabs: top('.topic-header-bar .topic-header-tabs'),
             outcome: find('#workspace-name').textContent, scroll: scrollY, ready: document.body.dataset.ready,
             card, entry: entry?.getBoundingClientRect().top, field: box?.getBoundingClientRect().top,
             fieldOffset: box ? box.getBoundingClientRect().top - card : null,
@@ -143,12 +168,15 @@ async function exercise(width, view, look) {
             composer: rect.height ? rect.top : null, height: rect.height, save: find('#inline-save-state')?.offsetHeight,
             pins: find('#topic-pins').getBoundingClientRect().height,
             summary: find('#feed-wheelhouse .wheelhouse')?.getBoundingClientRect().height ?? 0,
+            openingPin: Boolean(find('#topic-pins .topic-pin-panel > p.muted')),
+            schedulePending: Boolean(find('#feed-wheelhouse .wh-upcoming[hidden]')),
             pinReserve: find('.topic-pins-space')?.getBoundingClientRect().height ?? 0,
             summaryReserve: find('.feed-summary-space')?.getBoundingClientRect().height ?? 0 };
           if (JSON.stringify(frame) !== JSON.stringify(frames.at(-1))) frames.push(frame);
         }
         requestAnimationFrame(sample);
-        return { title: top('.preview-title'), tabs: top('.topic-preview .topic-header-tabs'),
+        return { title: top('.preview-title'), lines: titleLines('.preview-title'),
+          tabs: top('.topic-preview .topic-header-tabs'),
           outcome: find('.topic-preview .eyebrow').textContent };
       }, { title: other.title, root });
       if (pass === 1) await shot('preview');
@@ -185,6 +213,19 @@ async function exercise(width, view, look) {
         if (single && add === summary) continue;
         const before = await measure();
         await add();
+        if (nested) {
+          const pin = add === pins;
+          const pending = pin ? '#topic-pins .topic-pin-panel > p.muted' : '#feed-wheelhouse .wh-upcoming[hidden]';
+          await page.locator(pending).first().waitFor({ state: 'attached' });
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const held = await measure();
+          assert.ok(pin ? held.openingPin : held.schedulePending);
+          const read = pin ? 'topic_messages' : 'coming_up';
+          gates[read].resolve();
+          await page.locator(pin ? '#topic-pins .topic-pin-panel > .message-card' : '#feed-wheelhouse .wh-upcoming-row')
+            .first().waitFor();
+          assert.ok(result.held.includes(read), read);
+        }
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         const after = await measure(), pin = add === pins;
         result.panels.push({ panel: pin ? 'pins' : 'summary', reserved: pin ? before.pinReserve : before.summaryReserve,
@@ -239,8 +280,10 @@ async function exercise(width, view, look) {
     assert.deepEqual(faults, []);
     if (mode === 'verify') for (const { pass, frames, delta, preview, panels } of visits) {
       assert.ok(preview.outcome && preview.outcome !== 'w1');
+      assert.ok(preview.lines.length && preview.lines.every(([top, bottom]) => bottom > top));
       for (const frame of frames) {
         assert.equal(frame.title, preview.title);
+        assert.deepEqual(frame.lines, preview.lines, 'title text moved within the header');
         assert.equal(frame.tabs, preview.tabs);
         if (phone) assert.equal(frame.outcome, preview.outcome);
         assert.equal(frame.scroll, 0);

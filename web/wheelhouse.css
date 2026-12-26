@@ -364,6 +364,11 @@
 
 /* The three-bar Feed owns this slot above private Pins. */
 .feed-summary-space { height: 8rem; margin-bottom: 1rem; }
+/* An unresolved schedule has a hidden section. An empty or failed one
+   removes it, so a smaller summary can immediately take its real size. */
+#feed-wheelhouse > .wheelhouse:has(> .wh-upcoming[hidden]) {
+  min-block-size: var(--restored-summary-height, auto);
+}
 #feed-wheelhouse:empty,
 body:is([data-topic-agents], [data-topic-knowledge], :has(#messages:is([hidden], [data-notices-page], [data-single-dossier-view]))) #feed-wheelhouse { display: none; }
 

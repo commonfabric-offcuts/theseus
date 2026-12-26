@@ -17,6 +17,17 @@ export class TopicPanelSpace {
   close() {
     this.observer?.disconnect();
     this.observer = null;
+    if (this.visit) {
+      // A partial paint is not the height to reuse. An empty schedule can
+      // settle without another resize, so check its state on departure.
+      const { pins, summary, sizes, measured } = this.visit;
+      if (measured.pins && !pins.querySelector('.topic-pin-restoring, .topic-pin-picture[data-loading]'))
+        sizes.pins = measured.pins;
+      if (measured.summary && !summary.querySelector('.wh-upcoming[hidden]'))
+        sizes.summary = measured.summary;
+      pins.style.removeProperty('--restored-pin-height');
+      summary.style.removeProperty('--restored-summary-height');
+    }
     this.summarySpace?.remove();
     this.pinSpace?.remove();
     this.summarySpace = this.pinSpace = this.visit = null;
@@ -36,7 +47,7 @@ export class TopicPanelSpace {
     this.sizes.set(id, sizes);
     if (this.sizes.size > 100) this.sizes.delete(this.sizes.keys().next().value);
     const pins = doc.getElementById('topic-pins'), summary = doc.getElementById('feed-wheelhouse');
-    const visit = this.visit = { sizes, pins };
+    const visit = this.visit = { sizes, pins, summary, measured: {} };
     const reserve = (name, height) => {
       const space = doc.createElement('div');
       space.className = name;
@@ -46,15 +57,21 @@ export class TopicPanelSpace {
     };
     // Saved places, unread replies and explicit links have a reading anchor
     // already. Do not add a second hold or change the scroll position here.
-    if (top && !single) summary.append(this.summarySpace = reserve('feed-summary-space', sizes.summary));
-    if (top && sizes.pins) pins.after(this.pinSpace = reserve('topic-pins-space', sizes.pins));
+    if (top && !single) {
+      summary.append(this.summarySpace = reserve('feed-summary-space', sizes.summary));
+      if (sizes.summary) summary.style.setProperty('--restored-summary-height', sizes.summary + 'px');
+    }
+    if (top && sizes.pins) {
+      pins.after(this.pinSpace = reserve('topic-pins-space', sizes.pins));
+      pins.style.setProperty('--restored-pin-height', sizes.pins + 'px');
+    }
     this.observer = new win.ResizeObserver(entries => {
       if (visit !== this.visit || id !== layout()) return;
       for (const { target, borderBoxSize } of entries) {
         const height = borderBoxSize?.[0]?.blockSize;
         if (!(height > 0)) continue;
-        if (target === pins) sizes.pins = height;
-        else if (summary.firstElementChild?.classList.contains('wheelhouse')) sizes.summary = height;
+        if (target === pins) visit.measured.pins = height;
+        else if (summary.firstElementChild?.classList.contains('wheelhouse')) visit.measured.summary = height;
       }
     });
     this.observer.observe(pins);
@@ -62,7 +79,11 @@ export class TopicPanelSpace {
   }
 
   pinsReady(confirmed) {
-    if (confirmed && this.visit?.pins.hidden) delete this.visit.sizes.pins;
+    if (confirmed && this.visit?.pins.hidden) {
+      delete this.visit.sizes.pins;
+      delete this.visit.measured.pins;
+      this.visit.pins.style.removeProperty('--restored-pin-height');
+    }
     this.pinSpace?.remove();
     this.pinSpace = null;
   }
