@@ -472,7 +472,7 @@ def _original(request, record, staged):
         path = Path(record['db_path'])
         before = io.original_checked(path)
         require(io.identity(before) == [record['db_device'], record['db_inode']], 'ORIGINAL_UNAVAILABLE')
-        metadata = io.read_metadata(path, 'ORIGINAL_UNAVAILABLE', require_delete=False, policy='original')
+        metadata = io.read_metadata(path, 'ORIGINAL_UNAVAILABLE', policy='original')
         require(_metadata_matches(metadata, request, record['epoch']), 'ORIGINAL_UNAVAILABLE')
         require(io.identity(io.original_checked(path)) == io.identity(before), 'ORIGINAL_UNAVAILABLE')
     except (RecoveryError, OSError, sqlite3.Error) as error:

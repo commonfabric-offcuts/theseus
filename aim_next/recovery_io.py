@@ -13,6 +13,7 @@ import stat
 import sys
 import time
 
+from . import journal
 from .contract import StoreError, _json
 
 _timings = ContextVar('recovery_timings', default=None)
@@ -238,20 +239,34 @@ def copy_file(source, dest, expected, *, clone=False, defer_full_flush=False):
                 full_flush(target.fileno())
 
 
-RUNTIME = {'journal_mode': 'delete', 'synchronous': 3, 'fullfsync': 1,
+RUNTIME = {'synchronous': 3, 'fullfsync': 1,
            'foreign_keys': 1, 'busy_timeout': 250}
 META = ('instance_id', 'schema_version', 'authority_id', 'authority_path', 'authority_epoch',
         'commit_seq', 'commit_id')
 
 
 @contextmanager
-def connection(path, *, write=False, code='CANDIDATE_INVALID', require_delete=True, policy='immutable'):
+def connection(path, *, write=False, code='CANDIDATE_INVALID', policy='immutable', require_delete=None):
+    # The guarded backup reads the original on either side of a stopped
+    # journal change. Its relaxation must never apply to a sealed bundle.
+    require(require_delete is None or (require_delete is False and policy == 'live'))
     require(policy in ('immutable', 'live', 'original') and (not write or policy == 'immutable'))
+    # A bundle and an unpublished candidate are single-file snapshots. A
+    # normal read-only WAL open may create sidecars or fail on read-only
+    # media. Never use immutable for a live source or original observation.
+    sealed = policy == 'immutable'
+    immutable = sealed and not write
+
     def observe():
+        if sealed:
+            for suffix in ('-journal', '-wal', '-shm'):
+                require(not os.path.lexists(str(path) + suffix), code)
         return original_checked(path) if policy == 'original' else checked(path, code=code)
+
     before = observe()
     busy_ms = 5000 if write else 250
-    db = sqlite3.connect(Path(path).as_uri() + ('?mode=rw' if write else '?mode=ro'),
+    flags = '?mode=rw' if write else '?mode=ro&immutable=1' if immutable else '?mode=ro'
+    db = sqlite3.connect(Path(path).as_uri() + flags,
                          uri=True, isolation_level=None, timeout=busy_ms / 1000.0)
     try:
         db.execute('PRAGMA synchronous=EXTRA')
@@ -259,22 +274,38 @@ def connection(path, *, write=False, code='CANDIDATE_INVALID', require_delete=Tr
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('PRAGMA busy_timeout=%d' % busy_ms)
         actual = {key: db.execute('PRAGMA ' + key).fetchone()[0] for key in RUNTIME}
-        # Availability is a read-only history observation, not candidate
-        # acceptance. A readable WAL original still forbids choosing a gap.
-        compared = actual if require_delete else dict(actual, journal_mode='delete')
-        require(compared == dict(RUNTIME, busy_timeout=busy_ms), 'RECOVERY_UNCONFIRMED' if policy == 'original' else code)
-        after = observe()
+        refusal = 'RECOVERY_UNCONFIRMED' if policy == 'original' else code
+        require(actual == dict(RUNTIME, busy_timeout=busy_ms), refusal)
+        # SQLite reports DELETE for an immutable snapshot even when its
+        # header is WAL. A copied database can also be from a legacy bundle.
+        mode = db.execute('PRAGMA journal_mode').fetchone()[0]
+        if require_delete is False:
+            require(mode in ('delete', 'wal'), refusal)
+        elif policy != 'original':
+            expected = 'delete' if immutable else journal.preferred()
+            require(mode == expected or (write and mode == 'delete'), refusal)
+        after = checked(path, code=code) if write else observe()
         require(identity(after) == identity(before), code)
         if policy == 'immutable':
             require(facts(after) == facts(before), code)
+        if write and mode != expected:
+            journal.select(db, expected)
         yield db
-        after = observe()
+        if write and expected == 'wal':
+            # Receipts hash and flush the main file. A retained reader or
+            # failed checkpoint must prevent publication of an incomplete copy.
+            require(db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone() == (0, 0, 0), code)
+        after = checked(path, code=code) if write else observe()
         require(identity(after) == identity(before), code)
+        if immutable:
+            require(facts(after) == facts(before), code)
     finally:
         try:
             db.close()
         except BaseException as error:
             raise RecoveryError('RECOVERY_UNCONFIRMED') from error
+    if write:
+        require(identity(observe()) == identity(before), code)
 
 
 def metadata(db, code='CANDIDATE_INVALID'):
@@ -301,8 +332,8 @@ def metadata(db, code='CANDIDATE_INVALID'):
     return result
 
 
-def read_metadata(path, code='CANDIDATE_INVALID', *, require_delete=True, policy='immutable'):
-    with connection(path, code=code, require_delete=require_delete, policy=policy) as db:
+def read_metadata(path, code='CANDIDATE_INVALID', *, policy='immutable'):
+    with connection(path, code=code, policy=policy) as db:
         db.execute('BEGIN')
         return metadata(db, code)
 

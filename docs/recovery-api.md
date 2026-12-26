@@ -45,6 +45,14 @@ ready media, including private attachments. The manifest is capped at 16 MiB;
 oversize fails rather than truncating. Inspection checks hashes and actual DB
 metadata/media rows. Its SHA256 is a caller-pinned content identity, not a
 signature against a malicious operator. Pending media bytes are not ready bytes.
+A serving WAL can hold committed rows that have not reached the main file.
+Use SQLite's online backup API for both online and stopped backups. Copy only
+the verified, self-contained bundle. Inspection opens sealed snapshots with
+`mode=ro&immutable=1` and rejects journal sidecars. Original availability and
+live backup observations use ordinary read-only connections that see the WAL.
+Candidate staging checkpoints before hashing and flushing the database.
+A checkpoint blocked by a reader fails staging. Never remove a sidecar by hand.
+
 Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
 while serving, giving the SQLite copy a 20-second deadline even when writes
 restart it. Pre-merge and stopped backups can take longer while progressing.

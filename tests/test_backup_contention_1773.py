@@ -71,6 +71,18 @@ class BackupContentionCase(unittest.TestCase):
         return error.evidence
 
     def test_real_late_sqlite_busy_recovers_and_verifies(self):
+        # A rollback journal forces the backup to wait for the writer.
+        # BEGIN EXCLUSIVE in WAL mode leaves the previous snapshot readable.
+        self.assertEqual(self.fixture.sql(self.fixture.path, 'PRAGMA journal_mode=DELETE'), [('delete',)])
+        result = self.copy_during_exclusive_write()
+        self.assert_metrics(result, 2.25, .25, 1, 0., 0)
+
+    def test_wal_backup_can_progress_during_an_exclusive_write(self):
+        self.assertEqual(self.fixture.sql(self.fixture.path, 'PRAGMA journal_mode=WAL'), [('wal',)])
+        result = self.copy_during_exclusive_write()
+        self.assert_metrics(result, 1., 0., 0, 0., 0)
+
+    def copy_during_exclusive_write(self):
         self.fixture.sql(self.fixture.path, 'CREATE TABLE padding (content BLOB)')
         self.fixture.sql(self.fixture.path, 'INSERT INTO padding VALUES (zeroblob(1048576))')
         with closing(sqlite3.connect(str(self.fixture.path), isolation_level=None)) as writer:
@@ -85,8 +97,7 @@ class BackupContentionCase(unittest.TestCase):
                     clock[0] = 2.25
                 progress(status, remaining, total)
 
-            result = self.copy(observe)
-        self.assert_metrics(result, 2.25, .25, 1, 0., 0)
+            return self.copy(observe)
 
     def test_progress_resets_busy_streak_and_slow_copy_can_finish(self):
         result = self.trace([(1, 0, 300), (2, 5, 0), (6, 0, 200), (24, 6, 0), (28, 0, 100)])

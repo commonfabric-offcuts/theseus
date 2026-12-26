@@ -17,7 +17,7 @@ import time
 import unittest
 from unittest import mock
 
-from aim_next import initialize, Store
+from aim_next import initialize, journal, Store
 from aim_next import live as live_module
 from aim_next import server as server_module
 from aim_next.effects_watch import WatchError
@@ -192,6 +192,22 @@ class LiveStreamTests(unittest.TestCase):
             expected = self.message()
             self.assertEqual(self.line(client), expected)
             self.assertEqual(self.line(other), expected)
+
+    @unittest.skipUnless(journal.preferred() == 'wal', 'needs SQLite with the WAL reset fix')
+    def test_commit_reaches_stream_twice_before_the_pinned_reader_releases(self):
+        client = self.open()
+        start = self.line(client)["seq"]
+        reader = sqlite3.connect(self.db, isolation_level=None)
+        try:
+            reader.execute("BEGIN")
+            seq = "SELECT value FROM metadata WHERE key='commit_seq'"
+            self.assertEqual(int(reader.execute(seq).fetchone()[0]), start)
+            for n in (1, 2):
+                self.commit()
+                self.assertEqual(self.line(client), self.message(start + n))
+                self.assertEqual(int(reader.execute(seq).fetchone()[0]), start)
+        finally:
+            reader.close()
 
     def test_the_feed_never_fails_a_writer_in_its_own_process(self):
         # The feed reads the commit number right after each write, inside the
@@ -681,10 +697,15 @@ class LiveStreamTests(unittest.TestCase):
         holder.execute("CREATE TABLE spill(v TEXT)")
         holder.executemany("INSERT INTO spill VALUES (?)", [("x" * 200,)] * 5000)
         holder.execute("COMMIT")
+        holder.close()
         self.commit()
         self.assertEqual(self.line(client), self.message())
         settled()
         opens, opened = self.count_opens()
+        # WAL ordinarily permits readers during a spill. Take the exclusive
+        # lock before this fresh connection opens any shared memory.
+        holder = sqlite3.connect(str(self.db), isolation_level=None)
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
         holder.execute("PRAGMA cache_size=2")
         holder.execute("PRAGMA cache_spill=1")
         holder.execute("BEGIN IMMEDIATE")
@@ -766,6 +787,7 @@ class LiveStreamTests(unittest.TestCase):
     def test_a_writer_that_holds_its_lock_at_start_delays_the_feed_on_one_connection(self):
         self.stop()
         holder = sqlite3.connect(str(self.db), isolation_level=None)
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
         holder.execute("BEGIN EXCLUSIVE")
         opens, opened = self.count_opens()
         try:
@@ -829,19 +851,41 @@ class LiveStreamTests(unittest.TestCase):
                 return settled()
             finally:
                 done.set()
-        for step in ("grow", "die"):
+        def run_writer(step):
             subprocess.run([sys.executable, "-I", "-c", child, str(self.db), str(Path(__file__).resolve().parents[1]), step], check=True)
-            if step == "grow":
-                before = hashlib.sha256(self.db.read_bytes()).digest()
-                feed._settled_seq = held
-        self.assertTrue(entered.wait(5))
-        self.assertTrue(Path(str(self.db) + "-journal").exists())
-        self.assertNotEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
-        release.set()
-        # The feed's read rolls the journal back rather than end the feed.
-        self.assertTrue(done.wait(5))
-        self.assertFalse(Path(str(self.db) + "-journal").exists())
-        self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
+
+        run_writer("grow")
+        if journal.preferred() == "wal":
+            # The failed transaction spills to the WAL. Keep it pinned so
+            # no connection can remove the evidence before we inspect it.
+            reader = sqlite3.connect(self.db, isolation_level=None)
+            try:
+                reader.execute("BEGIN")
+                self.assertEqual(reader.execute("SELECT count(*) FROM spill").fetchone(), (5000,))
+                wal = Path(str(self.db) + "-wal")
+                before_size = wal.stat().st_size
+                run_writer("die")
+                self.assertGreater(wal.stat().st_size, before_size)
+                self.assertEqual(self.seq(), start)
+                with sqlite3.connect(self.db) as check:
+                    self.assertEqual(check.execute("SELECT count(*) FROM spill WHERE length(v)=200").fetchone(), (5000,))
+                    self.assertEqual(check.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            finally:
+                reader.close()
+        else:
+            before = hashlib.sha256(self.db.read_bytes()).digest()
+            feed._settled_seq = held
+            try:
+                run_writer("die")
+                self.assertTrue(entered.wait(5))
+                self.assertTrue(Path(str(self.db) + "-journal").exists())
+                self.assertNotEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
+            finally:
+                release.set()
+            # The feed rolls the hot rollback journal back and continues.
+            self.assertTrue(done.wait(5))
+            self.assertFalse(Path(str(self.db) + "-journal").exists())
+            self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
         self.assertIsNone(feed.state()[1])
         self.commit()
         self.assertEqual(self.line(client), self.message(start + 1))
