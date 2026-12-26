@@ -668,7 +668,7 @@ without shifting the reader's current position.
 
 ## Opening a topic by dossier
 
-`topic_opening {topic_id}` opens a topic or outcome Conversation in one authenticated
+`topic_opening {topic_id, message_id?}` opens a topic or outcome Conversation in one authenticated
 snapshot. `header` is the ordinary topic view, `feed` is its first dossier
 page, and `topic_changes` and `actor_changes` are the two cursorless changes
 views at that snapshot. The result includes the instance and topic id. Both
@@ -679,8 +679,17 @@ visibility, exposure and removal checks as the separate reads.
 submissions, or null when it cannot fit. The bundled feed admits up to 32
 message rows. The complete projection has one 128 KiB JSON limit. Sparse replies
 use space left after the ordinary feed and editor. If the required views cannot fit, Core refuses the combined
-read and the browser uses the separate reads. Links that first resolve a
-message or Notebook page retain their own opening paths.
+read and the browser uses the separate reads.
+
+With a message address, Core checks access to both the message and its topic
+in the same snapshot. The required `landing` field contains only the instance,
+topic, message source reference, sequence and reader-visible dossier root.
+It counts against the same response limit. Ordinary message links, landing-only
+links and starred dossiers use this position for the existing scroll and focus
+behavior. The Reader still loads its own content. If the message has moved,
+the separate source lookup resolves the current destination. An unavailable
+message confers no access to the topic or its cards. Wait and menu addresses
+keep their separate paths.
 
 After the feed, editor and waiting roots, Core uses any remaining space for
 `marks` (the reader's first page of up to 50 marks in this topic) and then

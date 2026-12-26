@@ -705,6 +705,9 @@ export class Shell {
     return true;
   }
   async checkMove(way) {
+    // A starred dossier's name can be private even in a readable topic.
+    // Neither a slow opening nor a paused Send may display it before admission.
+    if (way.target?.message) way.title = null;
     const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
     const confirm = way.noteOpening?.confirm;
@@ -854,7 +857,7 @@ export class Shell {
     // A pending ordinary move needs the actual failure to distinguish a
     // refused session from an unavailable combined view.
     void bootstrap.catch(() => {});
-    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
+    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals, way.target.message);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
       noteOpening: way.noteOpening,
@@ -897,7 +900,7 @@ export class Shell {
   reconnectingTo(way) {
     const target = way.target ?? way.open ?? way.go;
     const title = typeof way.title === 'string' ? way.title.trim() : '';
-    const named = target && !way.popped && title && title !== target.id && title !== target.kind;
+    const named = target && !target.message && !way.popped && title && title !== target.id && title !== target.kind;
     this.reconnecting(true, named ? title : 'The selected page');
   }
   reconnecting(waiting, title) {

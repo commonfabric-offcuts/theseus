@@ -12040,13 +12040,24 @@ async function initialize() {
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
   const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting' || anchoredLand === 'preview');
-  let anchoredSource;
+  // A link needs its position before the route drops the message address.
+  // Consume the prepared snapshot once, under the same run and identity checks
+  // as a plain opening. A missing or incompatible snapshot keeps the old path.
+  const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
+  if (retired || supersededOpening()) return;
+  const loadOpening = () => preparedSnapshot === undefined
+    ? readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals, anchored) : preparedSnapshot;
+  let opening, anchoredSource;
   if (anchored && !atWaiting) {
     try {
-      anchoredSource = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
+      opening = await loadOpening();
+      if (retired || supersededOpening()) return;
+      if (opening && opening.commit < (bootstrap.transport?.live?.seq ?? 0)) opening = null;
+      anchoredSource = opening?.landing ?? checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
         { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
       topicId = anchoredSource.topic_id;
     } catch (error) {
+      if (supersededOpening()) return;
       if (openingMessageLink) attention.refresh();
       throw error;
     }
@@ -12072,11 +12083,9 @@ async function initialize() {
     if (!teamAgentArrival) shell.rename(route, location.hash);
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
-  const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
   if (supersededOpening()) return;
-  let opening;
   try {
-    opening = preparedSnapshot === undefined ? await readTopicOpening(api, bootstrap, topicId, undefined, shell.forYouDismissals) : preparedSnapshot;
+    if (!anchored) opening = await loadOpening();
   } catch (error) {
     if (supersededOpening()) return;
     throw error;
@@ -14364,7 +14373,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     topicNavigation?.cancelPending();
     // A Reader preview still loading its editor keeps the ordinary lookup.
     const authored = writtenQuery && !reader?.pendingSource && movesInPlace(topicNavigation?.current, target) &&
-      Object.keys(target).length === 2 && openingTopic(target) && target.id !== topic?.id;
+      (Object.keys(target).length === 2 || target.message) && openingTopic(target) && target.id !== topic?.id;
     const timing = authored || target.kind === 'topic' && target.page && !target.revision ? new TopicOpeningTiming('switch') : null;
     const binding = bindingOf(bootstrap), token = api.token;
     const resolve = async (confirmOpening, wanted = () => true, signal) => {
