@@ -503,8 +503,9 @@ in `imessage_chats` or approve, decline or stop via `imessage_chat.change`.
 Filter the view by `ask_id`, or follow its `after` alias for the next 32
 chats. The command targets `alias` and the full `digest`, requires
 `expected.chat_seq` and takes `action` (`approve`, `decline` or `stop`) and
-a boolean `greet`. Only approval can request a greeting. An ordinary
-reply or choice cannot enable reading. Settings → Group chats also lets the
+a boolean `greet`. Only approval can request a greeting. The posted answer
+records the button the owner chose, even if the greeting later fails.
+An ordinary reply or choice cannot enable reading. Settings → Group chats also lets the
 owner start later or stop reading. Existing Terminal enrollments need new
 approval. Neither enrollment nor greeting grants anyone Theseus access.
 

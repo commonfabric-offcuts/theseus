@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { choiceControls } from '../web/ask-choice-controls.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { question, statusWords, showGroupChats, bindChatAsk } from '../web/imessage-chats.mjs';
 
@@ -13,7 +14,9 @@ const chat = {
 function fixture(initial = chat) {
   const doc = miniDocument(), timers = [], calls = [];
   doc.defaultView = { setTimeout: (callback, delay) => timers.push({ callback, delay }) };
-  const host = Object.assign(doc.byId('chat'), { ownerDocument: doc });
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
+  const host = doc.byId('chat');
   const owner = {
     current: () => true, instanceId: 'instance',
     api: { view: async name => {
@@ -36,7 +39,7 @@ function fixture(initial = chat) {
   return { host, doc, owner, timers, calls };
 }
 
-function ask(item) {
+function ask(item, feed = false) {
   const f = fixture(item), { doc, host, owner } = f;
   const card = { heading: doc.createElement('strong'), hold: value => { f.held = value; } };
   const buttons = (item.members.length === 2 ? ['Read this chat', 'Not now'] : ['Dismiss']).map(words => {
@@ -47,6 +50,7 @@ function ask(item) {
     host.append(button);
     return button;
   });
+  if (feed) delete card.hold;
   f.ready = bindChatAsk(host, chat, owner, () => true, buttons, card);
   return { ...f, buttons, card, press: index => buttons[index].onclick({ stopPropagation() {} }) };
 }
@@ -164,4 +168,19 @@ test('1810 a transport failure does not look like a fresh choice', async () => {
   await f.press(0);
   assert.match(f.host.querySelector('.chat-state').text, /Couldn’t confirm the change/);
   assert.ok(f.buttons.every(b => b.disabled));
+});
+
+test('1810 a feed heading owns the full title and the selected chip shows the posted label', async () => {
+  const f = ask(chat, true);
+  await f.ready;
+  assert.equal(f.card.heading.textContent, 'Kalyan was added to a group chat · Family');
+  assert.equal(f.host.querySelector('.chat-title'), null);
+  await f.press(0);
+  assert.deepEqual(f.calls, [{ action: 'approve', greet: true }]);
+  const group = choiceControls(f.doc, {
+    ask_id: 'ask', actor_id: 'owner', revision: 1, text: 'Kalyan was added to a group chat.',
+    options: ['Read this chat', 'Not now'], default: 'Read this chat',
+    answer: { kind: 'choice', ordinal: 0, option: 'Read and say hello' },
+  }, { readOnly: true });
+  assert.equal(group.querySelector('.ask-choice-label').text, '✓ Read and say hello');
 });

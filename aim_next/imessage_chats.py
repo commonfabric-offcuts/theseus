@@ -344,7 +344,7 @@ def change(store, db, actor, envelope):
         require(mid and _metadata(db, ASK + mid) == alias)
         if db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=? AND active=1",
                       (mid, actor)).fetchone():
-            choice = dict(envelope, target={"message_id": mid}, expected={"message_revision": 1}, args={})
+            choice = dict(envelope, target={"message_id": mid}, expected={"message_revision": 1}, args={"greet": greet})
             ordinal = 1 if action == "decline" and len(chat["members"]) == 2 else 0
             _, affected = store._answer_linked_choice(db, actor, choice, ordinal)
     chat.update(seq=chat["seq"] + 1, state=new_state, by=actor, at_ms=_now_ms(), greet=greet,

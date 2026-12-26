@@ -851,7 +851,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     const done = ordinal === row.closes;
     const selected = answer?.ordinal === ordinal;
     const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
-    const words = selected ? '✓ ' + option : option;
+    const words = selected ? '✓ ' + (answer.option ?? option) : option;
     const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
     chip.dataset.option = option;
     if (done) {

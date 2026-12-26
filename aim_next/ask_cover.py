@@ -163,6 +163,10 @@ class AskCover:
         group = _metadata(db, ASK + ask_id)
         if group and envelope["kind"] != "imessage_chat.change":
             raise Refusal("FORBIDDEN", "Review this group chat before choosing")
+        if group and envelope["args"]["greet"]:
+            # The checked and unchecked buttons share the approval ordinal.
+            # Record the owner's choice independently of later delivery.
+            option = "Read and say hello"
         generated = confirmation or proposal or group
         # Publishing a reply can itself grant writer status.
         if confirmation and ordinal == 0 and not self._may_say(db, topic, actor):

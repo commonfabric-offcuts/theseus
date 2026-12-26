@@ -87,6 +87,20 @@ class ChatCase(IntakeFixture):
         self.rejected(self.change(chat, "approve"), "REVISION_CONFLICT")
         self.committed(self.change(self.chats()[0], "approve"))
 
+    def test_posted_choice_matches_the_consent_button(self):
+        for index, (action, greet, label) in enumerate((
+                ("approve", True, "Read and say hello"), ("approve", False, "Read this chat"),
+                ("decline", False, "Not now"), ("decline", False, "Dismiss"))):
+            with self.subTest(label=label):
+                chat = self.offer(chat=f"iMessage;+;answer{index}", other=f"+1555555002{index}",
+                                  more=("+15555550044",) if label == "Dismiss" else ())
+                self.committed(self.change(chat, action, greet))
+                mid = chat["ask_id"]
+                (answer,) = self.sql("SELECT body,intent,addressees FROM messages WHERE reply_to=?", (mid,))
+                self.assertEqual(answer, (label, None, "[]"))
+                ((value,),) = self.sql("SELECT value FROM ask_cover_links WHERE ask_id=? AND active=0", (mid,))
+                self.assertEqual(json.loads(value)["choice"]["option"], label)
+
     def helper(self, *words, error=False, actor=RELAY):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(imessage_replies.Spool, "hosted", return_value=self.spool), \

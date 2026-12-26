@@ -85,8 +85,8 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
   let chat, agent, busy = false, hello;
   const live = () => owner.current() && current() && group.isConnected;
   function finish() {
-    card?.hold(false);
-    if (live()) card?.finish();
+    card?.hold?.(false);
+    if (live()) card?.finish?.();
   }
   function details() {
     const checked = hello?.checked ?? true;
@@ -147,14 +147,14 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       } else if (!waiting) doc.defaultView.setTimeout(finish, chat.error || chat.greeting && chat.greeting !== 'sent' ? 15000 : 5000);
     } catch {
       line.textContent = 'Couldn’t check this chat. Open Group chats in Settings.';
-      card?.hold(false);
+      card?.hold?.(false);
     }
   }
   async function press(event, action) {
     event.stopPropagation();
     if (!chat || busy || !live()) return;
     busy = true;
-    card?.hold(true);
+    card?.hold?.(true);
     for (const chip of group.querySelectorAll('button')) chip.disabled = true;
     if (hello) hello.disabled = true;
     line.textContent = action === 'decline' ? 'Saving…' : 'Setting up…';
@@ -162,7 +162,7 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       await change(owner, chat, action, action === 'approve' && Boolean(hello?.checked));
       if (live()) await load();
     } catch (error) {
-      card?.hold(false);
+      card?.hold?.(false);
       if (error?.code === 'REVISION_CONFLICT' && live()) await load(true);
       else line.textContent = 'Couldn’t confirm the change. Check Group chats in Settings.';
     } finally { busy = false; }
