@@ -30,7 +30,7 @@ try {
   const command = (kind, target, args, expected) => api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
     kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } }).then(must);
   await command('dossier_order.set', {}, { enabled: true }, { order_revision: 0 });
-  for (const file of ['app.mjs', 'single-dossier.mjs', 'one-dossier-workflow.css', 'outline-dossiers.mjs']) {
+  for (const file of ['app.mjs', 'single-dossier.mjs', 'reply-stacks.mjs', 'stack-look.css', 'one-dossier-workflow.css', 'outline-dossiers.mjs']) {
     const served = await fetch(new URL('/' + file, origin));
     assert.ok(served.ok, file);
     assert.ok(Buffer.from(await served.arrayBuffer()).equals(await readFile('web/' + file)), file);
@@ -125,11 +125,22 @@ try {
       const section = center(item);
       await section.waitFor();
       await section.locator('.stack-head').filter({ hasText: item.name }).first().waitFor();
-      await section.getByText(item.body, { exact: false }).first().waitFor();
+      await section.getByText(item.body, { exact: false }).filter({ visible: true }).first().waitFor();
       await page.locator('#inline-center-dossier-reply [aria-label="Reply in ' + item.name + '"]').waitFor({ state: 'attached' });
       await settled();
       assert.equal(await page.locator('#messages [data-center-dossier]:visible').count(), 1);
       assert.equal(await unavailable().count(), 0);
+      const closed = item === middle ? row.before.below : scenario === 'close-all';
+      const label = section.locator('.stack-tab-details .stack-closed');
+      assert.equal(await label.count(), Number(closed));
+      if (closed) {
+        assert.equal(await label.innerText(), 'closed');
+        assert.ok(await label.evaluate(el => {
+          const rect = el.getBoundingClientRect(), tab = el.parentElement.getBoundingClientRect();
+          return rect.width > 0 && el.scrollWidth <= el.clientWidth &&
+            rect.left >= tab.left - 1 && rect.right <= tab.right + 1;
+        }), 'closed label fits the visible tab');
+      }
       const rail = page.locator('[data-open-dossier="' + item.id + '"]');
       if (!phone && !(item === middle && scenario === 'answered')) await rail.first().waitFor({ state: 'attached' });
       if (await rail.count()) {
@@ -144,14 +155,15 @@ try {
     const address = origin + '/?topic=' + topic_id;
     await visit(address);
     if (scenario === 'close-all') {
-      await page.locator('.one-dossier-caught-up').waitFor();
+      await page.locator('.one-dossier-caught-up').waitFor({ state: 'attached' });
       assert.equal(await page.locator('#messages [data-center-dossier]:visible').count(), 0);
       await click(middle);
       await verify(middle, 'empty after closing all');
       await shot('closed');
     } else if (scenario !== 'refusal') {
       if (scenario !== 'active') {
-        await page.locator('.one-dossier-caught-up').waitFor();
+        await page.locator('.one-dossier-caught-up').waitFor({ state: 'attached' });
+        assert.equal(await page.locator('#messages [data-center-dossier]:visible').count(), 0);
         await click(middle);
         await verify(middle, 'empty with open neighbors');
       }
@@ -177,7 +189,7 @@ try {
         await page.reload();
         await verify(middle, 'reloaded address');
         await visit(address, middle.id);
-        await page.locator('#messages [data-center-dossier]:visible,.one-dossier-caught-up:visible').first().waitFor();
+        await page.locator('#messages [data-center-dossier]:visible,.one-dossier-caught-up').first().waitFor({ state: 'attached' });
         assert.equal(await center(middle).count(), 0);
         row.checks.push('unaddressed restoration skips closed star');
         await click(middle);
@@ -187,7 +199,7 @@ try {
     if (scenario === 'refusal') {
       const path = '**/api/view';
       const intercept = async (code, delay) => {
-        let entered, resume, finished;
+        let entered, resume, finished, failure;
         const started = new Promise(resolve => { entered = resolve; });
         const held = new Promise(resolve => { resume = resolve; });
         const done = new Promise(resolve => { finished = resolve; });
@@ -196,21 +208,19 @@ try {
           const { name, args } = route.request().postDataJSON();
           if (used || name !== 'topic_messages' || args.dossier_id !== middle.id) return route.fallback();
           used = true;
-          const response = await route.fetch();
-          const json = await response.json();
-          entered();
-          if (delay) await held;
           try {
-            if (code === 'trash') {
-              // A stale outline row can outlive the newer server Trash revision.
-              for (const item of json.items) {
-                item.stack_position.trashed = true;
-                item.stack_position.trash_revision++;
-              }
-            }
-            const denied = code && code !== 'trash';
-            await route.fulfill({ response, json: denied
-              ? { instance_id, error: { code, message: 'Unavailable in fixture', retryable: false } } : json });
+            // Let a real Trash receipt overtake a still-clickable outline row.
+            if (code === 'trash') await act('stack.trash', middle.id, { trashed: true });
+            const response = await route.fetch();
+            entered();
+            if (delay) await held;
+            if (code && code !== 'trash') await route.fulfill({ json: { instance_id,
+              error: { code, message: 'Unavailable in fixture', retryable: false } } });
+            else await route.fulfill({ response });
+          } catch (error) {
+            failure = error;
+            entered();
+            await route.abort().catch(() => {});
           } finally { finished(); }
         };
         await page.route(path, handler);
@@ -227,10 +237,11 @@ try {
           resume();
         }
         await done;
+        if (failure) throw failure;
         await page.unroute(path, handler);
         await settled();
       };
-      for (const code of ['FORBIDDEN', 'NOT_FOUND', 'trash']) {
+      const checkRefusal = async code => {
         await click(first);
         await verify(first, 'before ' + code);
         await intercept(code, false);
@@ -240,7 +251,9 @@ try {
         assert.equal(await page.locator('#inline-center-dossier-reply [aria-label="Reply in Orchard"]:visible').count(), 0);
         await shot(code);
         row.checks.push('cleared on ' + code);
-      }
+      };
+      await checkRefusal('FORBIDDEN');
+      await checkRefusal('NOT_FOUND');
       for (const code of ['NOT_FOUND', 'FORBIDDEN', null]) {
         await click(first);
         await verify(first, 'before slow ' + (code || 'success'));
@@ -254,9 +267,13 @@ try {
         await click(last);
         await verify(last, 'fresh tab recovers after ' + code);
       }
+      await visit(address);
+      assert.deepEqual(await state(), row.before);
+      await checkRefusal('trash');
     }
     row.after = await state();
-    assert.deepEqual(row.after, row.before);
+    if (scenario === 'refusal') assert.equal(row.after.trashed, true);
+    else assert.deepEqual(row.after, row.before);
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.writes, []);
     console.log(scenario, row.checks.length, 'checks passed');
