@@ -57,13 +57,21 @@ pages remain than on any previous pass. Each interval counts only once.
 SQLite callbacks enforce these limits. A completed copy needs no further
 contention retries, but the online deadline still applies on the final step.
 
-All three paths read committed WAL changes when the source uses WAL. After copying,
-the writer switches the private snapshot to DELETE journaling before it closes
-and publishes the bundle. The source keeps its journal mode. A completed
-snapshot opens read-only from a read-only directory as a single SQLite file.
+For a WAL source, all three paths read the commit identity in one read
+transaction and keep that snapshot through the last SQLite step. Writers
+can commit during the copy without restarting it. Later commits stay on
+the source. The reader releases its snapshot on success or failure. For
+DELETE sources, writers can still commit between steps and restart the copy.
+After copying, the writer switches the private snapshot to DELETE journaling
+before it closes and publishes the bundle. The source keeps its journal mode.
+The completed snapshot opens read-only from a read-only directory as a
+single SQLite file.
 
-A completed backup reports its bundle directory identity and `snapshot_at_ms`,
-the time the SQLite copy completed. The result also includes `copy_seconds`
+A completed backup reports its bundle directory identity and the last
+included `commit_seq` and `commit_id` as strings from the verified copy.
+Compare both with the inspected manifest's `metadata` to confirm the restore
+boundary. `snapshot_at_ms` records when SQLite finished copying, which can
+be later than the last included commit. The result also includes `copy_seconds`
 for SQLite alone, `busy_callbacks` and `busy_seconds` for busy or locked steps,
 and `stalled_steps` and `stall_seconds` for steps without new progress.
 These measures stay outside the manifest. A timeout or busy error returns

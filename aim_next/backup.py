@@ -100,6 +100,21 @@ class _CopyProgress:
                              retryable=True, evidence=dict(bundle_path=str(self.root), **metrics))
 
 
+@contextmanager
+def _pin_wal_snapshot(source):
+    # A long read in rollback mode would block writers between backup steps.
+    if source.execute('PRAGMA main.journal_mode').fetchone() != ('wal',):
+        yield None
+        return
+    source.execute('BEGIN')
+    try:
+        # BEGIN is deferred. Read the boundary now to establish the snapshot
+        # before the first step, and check it against the private copy later.
+        yield io.metadata(source, 'BUNDLE_INVALID')
+    finally:
+        source.rollback()
+
+
 def media_rows(db):
     rows = []
     for name, size, digest in db.execute(
@@ -210,8 +225,9 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
                         # The target is private. Exclusive locking keeps SQLite
                         # from leaving shared-memory sidecars during conversion.
                         snapshot.execute('PRAGMA main.locking_mode=EXCLUSIVE')
-                        progress.copy(source, snapshot)
-                        snapshot_at_ms = time.time_ns() // 1_000_000
+                        with _pin_wal_snapshot(source) as pinned:
+                            progress.copy(source, snapshot)
+                            snapshot_at_ms = time.time_ns() // 1_000_000
                         if snapshot.execute('PRAGMA main.journal_mode=DELETE').fetchone() != ('delete',):
                             raise RecoveryError('BACKUP_UNCONFIRMED', 'The snapshot could not switch to DELETE journaling')
                 finally:
@@ -223,6 +239,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
             with io.connection(target, code='BUNDLE_INVALID') as snapshot:
                 snapshot.execute('BEGIN')
                 metadata = io.metadata(snapshot, 'BUNDLE_INVALID')
+                require(pinned is None or metadata == pinned, 'BACKUP_UNCONFIRMED')
                 require(metadata['instance_id'] == instance_id and all(metadata[k] == v for k,v in expected_binding.items()),
                         'BUNDLE_INVALID')
                 media = media_rows(snapshot)
@@ -249,6 +266,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounde
             os.replace(temporary, root/'manifest.json')
             io.flush_path(root, True)
         result = dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
+                      commit_seq=metadata['commit_seq'], commit_id=metadata['commit_id'],
                       snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds, **progress.telemetry())
         complete = True
         return result
