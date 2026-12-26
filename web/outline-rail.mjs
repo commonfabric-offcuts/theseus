@@ -377,7 +377,7 @@ export class OutlineRail {
     // the checkpoints with the projection they actually describe, here.
     if (!feed || this.sidebarChanges) {
       const snapshot = feed && this.sidebarChanges?.snapshot();
-      this.retainedSidebar = snapshot ? { snapshot, identity: this.identity, open: this.openLists() } : null;
+      this.retainedSidebar = snapshot ? { snapshot, identity: this.identity, ...this.openLists() } : null;
     }
     this.replayTopic = null;
     this.dossiers.begin(Boolean(this.retainedSidebar));
@@ -404,15 +404,18 @@ export class OutlineRail {
     this.paintHeader();
   }
   openLists() {
-    const open = new Set();
+    const open = new Set(), folders = new Set();
     for (const [id, outcome] of this.outcomes) {
       const rail = outcome.rail;
-      // A canceled folder read may postdate its root's accepted window.
-      if (this.folderRefresh?.has(outcome) || this.folderRefreshReading?.has(outcome.folderRefreshToken)) continue;
-      if (this.isOpen(id) && !outcome.li.hidden && rail?.pages.started && !rail.denied &&
-          !rail.loading && rail.retry?.hidden !== false) open.add(id);
+      if (!this.isOpen(id) || outcome.li.hidden || !rail?.pages.started || rail.denied ||
+          rail.loading || rail.retry?.hidden === false) continue;
+      open.add(id);
+      // A direct folder expansion can also be interrupted, independently
+      // of a scheduled folder refresh. Keep the settled root in either case.
+      if (this.folderRefresh?.has(outcome) || this.folderRefreshReading?.has(outcome.folderRefreshToken) ||
+          [...outcome.folders.rows.values()].some(row => !row.body.hidden && row.rail?.loading)) folders.add(id);
     }
-    return open;
+    return { open, folders };
   }
   // The topic's OutcomeScope normally reads its own list before ready().
   // Where that row is already known, let the retained window cover the gap
@@ -422,8 +425,12 @@ export class OutlineRail {
     if (!kept || kept.identity !== this.identity || !supportsAdmission(bootstrap) || !kept.open.has(id)) return false;
     const outcome = this.outcomes.get(id), topic = rail.selected?.id;
     if (outcome?.rail !== rail || !topic) return false;
-    const known = list => list?.pages.loaded.has(topic) && !list.denied;
-    if (!known(rail) && ![...outcome.folders.rows.values()].some(row => !row.body.hidden && known(row.rail))) return false;
+    // An alias alone cannot establish which row should own the highlight.
+    // Let the normal root read confirm missing or truncated placement.
+    if (!rail.pages.loaded.has(topic) && ![...outcome.folders.rows].some(([id, row]) => {
+      const item = row.rail?.pages.loaded.get(topic);
+      return !row.body.hidden && !row.rail?.denied && hasPlacement(item) && item.home === id;
+    })) return false;
     this.replayTopic = rail;
     return true;
   }
@@ -582,7 +589,11 @@ export class OutlineRail {
     if (resumed) {
       const targets = new Set();
       for (const [id, outcome] of this.outcomes) {
-        if (!this.isOpen(id) || outcome.li.hidden || kept.open.has(id)) continue;
+        if (!this.isOpen(id) || outcome.li.hidden) continue;
+        if (kept.open.has(id)) {
+          if (kept.folders.has(id)) this.refreshFolders(outcome);
+          continue;
+        }
         targets.add(id);
         // Until the first list arrives, use its own status line. TopicRail
         // clears this on success or replaces it with the actual read error.
@@ -592,8 +603,12 @@ export class OutlineRail {
           message.hidden = false;
         }
       }
-      if (openingHome || targets.size) {
+      // A direct link can reach a provisional row beyond the loaded page.
+      // Discover its real counts and workspace scope even on a quiet switch.
+      const findHere = this.here && this.pages?.next != null && !this.pages.loaded.has(this.here);
+      if (openingHome || targets.size || findHere) {
         const routeReads = new Set();
+        if (findHere) routeReads.add('outcomes');
         if (openingHome) routeReads.add('cards');
         if (targets.size) routeReads.add('topics');
         mergeSidebarDirty(pending, Object.assign(routeReads, { sidebar: true, topicWorkspaces: targets,
@@ -997,7 +1012,10 @@ export class OutlineRail {
     for (const item of this.shownItems()) {
       const newlyShown = this.filter === 'new' && previous?.has(item.id) && !this.following?.has(item.id);
       if (!newlyShown && !newlyOpen(item.id) && (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id))) continue;
-      if (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following)) continue;
+      // A newly folded or filtered selection still owes any update skipped
+      // by OutcomeScope. Later disclosures rely on the page-owned list.
+      const replay = this.replayTopic && item.id === here;
+      if (!replay && (!this.isOpen(item.id) || !shownUnder(this.filter, item, this.following))) continue;
       const outcome = this.outcome(item);
       if (outcome === first && !handles.outcomeTopics) continue;
       reads.push(this.loadTopics(outcome));

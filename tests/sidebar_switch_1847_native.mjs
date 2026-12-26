@@ -99,7 +99,11 @@ try {
   };
   const settle = () => until(() => {
     const {reads, start, first, at120} = window.traceSwitch;
-    return (!start || at120 && first != null) && reads.length && reads.every(r => r.end && performance.now() - r.end > 320);
+    if (start && (!at120 || first == null) || !reads.length || !reads.every(r => r.end && performance.now() - r.end > 320)) return false;
+    // Capture in the same turn as the quiet check. A later command may
+    // start between this check and the driver's next evaluation.
+    window.traceSwitch.settled = reads.slice();
+    return true;
   });
   const snapshot = () => page.locator('#outline').evaluate(el => [...el.querySelectorAll('a[data-topic-id],button[aria-expanded]')]
     .filter(n => n.getClientRects().length).map(n => [n.dataset.topicId, n.textContent, n.getAttribute('aria-expanded')]));
@@ -131,7 +135,7 @@ try {
     await ready(target);
     await settle();
     const move = await page.evaluate(() => {
-      const {reads,start,first,at120} = window.traceSwitch;
+      const {settled:reads,start,first,at120} = window.traceSwitch;
       const ms = Math.round(Math.max(first,...reads.map(r => r.end - start)));
       const bytes = performance.getEntriesByType('resource').filter(e => e.startTime >= start && e.name.includes('/api/'))
         .reduce((sum,e) => sum + e.transferSize,0);
@@ -174,6 +178,25 @@ try {
     const opened = await switchTo(home,null,true);
     if (!baseline) assert.deepEqual(opened.lists,[orchard.outcome]);
     await shot('loaded');
+
+    // Exercise actual read-through separately from the quiet measurements.
+    // A delivery keyed only by its ID can invalidate more than one list.
+    const unread = topic => row(topic).locator('.rail-pip[data-lands="unread"]');
+    for (const dest of [garden, filed]) {
+      await commit({method:'agent_message',sender:agent,topic_id:dest.id,source:'topic',
+        divergence_reason:'A separate road survey.',body:'Road survey available.'});
+      await unread(dest).waitFor();
+    }
+    await settle();
+    await row(garden).scrollIntoViewIfNeeded();
+    await shot('unread-before');
+    await switchTo(garden);
+    await unread(garden).waitFor({state:'hidden'});
+    assert.equal(await unread(filed).count(),1);
+    await shot('unread-after');
+    await switchTo(filed);
+    await unread(filed).waitFor({state:'hidden'});
+    await shot('unread-folder');
   }
   if (!baseline) {
     assert.deepEqual(after,before);

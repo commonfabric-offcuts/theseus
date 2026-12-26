@@ -253,6 +253,10 @@ test('only an already projected selection can defer its initial read to the side
   f.outcomes.get('b').folders.rows.set('folder',row);
   assert.equal(list(),false);
   row.body.hidden = false;
+  assert.equal(list(),false,'missing placement must be confirmed');
+  row.rail.pages.loaded.set('tb',{home:null,aliases:['folder']});
+  assert.equal(list(),false,'an alias is not the selected root row');
+  row.rail.pages.loaded.set('tb',{home:'folder',aliases:[]});
   assert.equal(list(),true);
   let reads = 0;
   topicRail.load = async () => {reads++;return true;};
@@ -312,13 +316,52 @@ test('only the new owner publishes actor changes, including an edit predating th
   assert.deepEqual(activity,expected);
 });
 
-test('an interrupted folder update is retried only for the affected workspace', async () => {
+for (const mode of ['scheduled','direct']) test('an interrupted ' + mode + ' folder read retries without rereading the root', async () => {
   const f = await openedFixture();
-  const outcome = f.outcomes.get('b');
-  f.subject.folderRefresh = new Map([[outcome,false]]);
-  f.bind();
+  const outcome = f.outcomes.get('b'), refreshed = [];
+  if (mode === 'scheduled') f.subject.folderRefresh = new Map([[outcome,false]]);
+  else outcome.folders.rows.set('folder',{body:{hidden:false},rail:{loading:Promise.resolve()}});
+  f.subject.refreshFolders = row => refreshed.push(row.id);
+  const h = f.begin();
+  if (mode === 'direct') outcome.folders.rows.get('folder').rail.loading = null;
+  f.subject.ready(h);
   await flush();
-  assert.deepEqual(targets(f.loads),[['b']]);
+  assert.deepEqual(refreshed,['b']);
+  assert.deepEqual(f.loads,[]);
+});
+
+test('a direct destination beyond the first workspace page discovers its counts and scope', async () => {
+  const f = await openedFixture();
+  f.subject.pages = {loaded:new Map([['a',{}]]), next:'a'};
+  f.bind('b');
+  await flush();
+  assert.equal(f.loads.length,1);
+  assert.deepEqual([...f.loads[0]],['outcomes']);
+  f.clear();
+  f.subject.pages.next = null;
+  f.bind('b');
+  await flush();
+  assert.deepEqual(f.loads,[],'a readable unlisted workspace cannot have a later page');
+});
+
+for (const mode of ['folded','filtered']) test('a newly ' + mode + ' page list replays the accepted gap before disclosure', async () => {
+  const f = await openedFixture();
+  const h = f.begin('b'), reads = [];
+  assert.equal(f.subject.resumeTopicList(h.topicRail,bootstrap),true);
+  if (mode === 'folded') f.opened.delete('b');
+  else f.subject.filter = 'new';
+  f.change('b');
+  Object.assign(f.subject,{pages:{loaded:f.outcomes,items:[{id:'b',unread:0}],next:null},
+    restoreSnapshotScroll(){},refreshFolders(){},async loadCounts(){},reload:dirty=>f.subject.load(dirty)});
+  f.subject.dossiers.refresh = async () => [];
+  h.topicRail.load = async () => {reads.push(h.workspaceId);return true;};
+  f.subject.ready(h);
+  await flush();
+  assert.deepEqual(reads,['b']);
+  assert.equal(f.subject.replayTopic,null);
+  f.opened.add('b');
+  await f.subject.loadTopics(f.outcomes.get('b'));
+  assert.deepEqual(reads,['b']);
 });
 
 test('a failed reset retries a full baseline before the next incremental commit', async () => {
