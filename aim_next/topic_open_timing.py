@@ -129,13 +129,20 @@ def display_rows(answer):
     items = []
     for entry in answer["items"]:
         card, ready = opening_times(entry)
+        # Reads can overlap and finish after the first card or even after ready.
+        # Dropped reads have no interval and are counted separately.
+        reads = entry["reads"]
+        ends = [read["end_ms"] for read in reads if read["end_ms"] is not None]
         items.append({
             "started_ms": entry["started_ms"], "browser": entry["browser"], "opening": entry["opening"],
             "messages": entry["messages"], "card_after_reads_ms": card, "ready_after_card_ms": ready,
             "waits_ms": {key: entry.get("waits_ms", {}).get(key) for key in WAIT_LABELS},
-            "reads": len(entry["reads"]), "dropped_reads": entry["dropped_reads"],
+            "reads": len(reads), "dropped_reads": entry["dropped_reads"],
+            "burst_ms": entry["burst_ms"], "first_card_ms": entry["first_card_ms"], "ready_ms": entry["ready_ms"],
+            "last_read_end_ms": max(ends, default=None), "missing_read_ends": len(reads) - len(ends),
         })
-    return {**answer, "items": items}
+    envelope = {key: answer[key] for key in ("instance_id", "limit") if key in answer}
+    return {**envelope, "items": items}
 
 
 def _median(values):

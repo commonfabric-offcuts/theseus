@@ -26,7 +26,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, foldableClosedReply, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive, dossierHandle } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { archiveDossierKey, keyAction, pageItself, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -51,6 +51,9 @@ import { showDossierUndo } from './dossier-undo-notice.mjs';
 const LINES = [':scope > .stack-head', ':scope > .message-author', ':scope > .message-folded', ':scope > .message-earlier'];
 const lineOf = card => LINES.map(selector => card?.querySelector(selector)).find(line => line?.getClientRects().length) ?? card;
 const NOTE_FOLD = 'Fold saved; your private note keeps this message whole';
+function canRetainFold(feed, id, closingEmptyReply = false) {
+  return !feed.floatingEntry?.(id)?.isConnected && foldableClosedReply(feed.list, id, { closingEmptyReply });
+}
 const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'stack.tag': 'tag', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
 // Feed and rail commands share the same revision fence and envelope.
 export function stackActEnvelope({ instanceId, authority, kind, item, args, placeRevision, operationId = crypto.randomUUID() }) {
@@ -199,7 +202,7 @@ export class StackFeed {
   // being up over the page, it goes to that place at once.
   // reply(id, card): the Reader on a message, the cursor in the reply (a title bar's Reply). menu(item, anchor):
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
-  constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
+  constructor({ list, messages, viewer, instanceId, authority, send, beginTiming, keep, unread, headerUnread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, previewStar = null, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, replyToDossier = null, canReplyToDossier = () => true, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCounts = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
@@ -207,7 +210,7 @@ export class StackFeed {
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, previewStar, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
@@ -760,11 +763,12 @@ export class StackFeed {
     if (this.undos.length > 50) this.undos.shift();
     const take = () => this.undo(null, entry);
     entry.dismissNotice = () => take.dismissNotice?.();
-    take.discard = () => {
-      const index = this.undos.indexOf(entry);
-      if (index >= 0) this.undos.splice(index, 1);
-    };
+    take.discard = () => this.discardUndo(entry);
     return take;
+  }
+  discardUndo(entry) {
+    const index = this.undos.indexOf(entry);
+    if (index >= 0) this.undos.splice(index, 1);
   }
   async onceKeptDossier(root, action) {
     this.keptActs ??= new Set();
@@ -814,6 +818,26 @@ export class StackFeed {
     const timing = folding ? timingCall(this, 'beginTiming', 'fold') : null;
     const queued = timingCall(timing, 'span', 'session_queue');
     if (kind === 'stack.place') this.state.replyPlaces.delete(item.stack_position?.root_id ?? item.id);
+    if (kind === 'message.star' && this.previewStar) {
+      const stack = this.stackFor(item.id);
+      const root = stack ? dossierOf(stack) : item.stack_position?.root_id ?? item.id;
+      const title = args.starred && !item.withheld && stack && !stack.head.withheld
+        ? this.dossierName(item.id) || dossierPreview(stack.head) || 'Untitled dossier' : null;
+      const finish = this.previewStar(item.topic_id, root, title);
+      if (finish) {
+        // The existing replay path carries these callbacks until Core gives a
+        // definitive answer. A lost receipt is not a refusal.
+        const saved = committed, failed = refused;
+        committed = result => { finish(); saved?.(result); };
+        refused = error => {
+          const shown = finish(error instanceof ActFailure
+            ? notSaved(args.starred ? 'starring this message' : 'removing the star', notTaken(error))
+            : error.message);
+          failed?.(error);
+          return shown;
+        };
+      }
+    }
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
@@ -864,7 +888,12 @@ export class StackFeed {
   // something else. A refusal is said until that read shows the card (answered).
   // A failure after Core recorded the act (reading positions) says itself.
   failed(act, error, first) {
-    if (!(error instanceof ActFailure)) { this.paintNotice(); this.status(error); this.reread(); return; }
+    if (!(error instanceof ActFailure)) {
+      const inRail = act.kind === 'message.star' && act.refused?.(error);
+      this.paintNotice();
+      if (!inRail) this.status(error);
+      this.reread(); return;
+    }
     const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
     this.notices.delete(op);
     if (why) {
@@ -872,10 +901,14 @@ export class StackFeed {
       if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
-      // The Open dossiers placement shows the refusal in its own toast.
-      if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
+      // The rail and Open dossiers can report their own refusal. Do not
+      // duplicate it in a toast. Keep the normal page notice on a phone
+      // whose drawer is closed.
+      const inRail = act.kind === 'message.star' && act.refused?.(error);
+      if (inRail) this.paintNotice();
+      else if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
         this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
-      act.refused?.(error);
+      if (act.kind !== 'message.star') act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
   }
@@ -1155,11 +1188,14 @@ export class StackFeed {
     const root = dossierOf(stack), anchor = stack.head.id;
     if (this.gone || this.headerStars.has(root) || this.archivingNotice?.action.root === root) return;
     const starred = this.state.starredMembers?.get(root);
+    let cancelPreview;
     if (!starred) this.headerStars.add(root);
     try {
       if (starred) { await this.jumpToDossierStar(stack, starred); return; }
       if ([...this.doubts.values()].some(act => act.kind === 'message.star' && act.item.id === root)) { this.paintNotice(); return; }
       if (this.pending.get(root)?.some(mark => 'starred' in mark)) return;
+      if (!stack.head.withheld) cancelPreview = this.previewStar?.(stack.head.topic_id, root,
+        this.dossierName(anchor) || dossierPreview(stack.head) || 'Untitled dossier');
       // Read one named message, without inserting it into the loaded page or
       // navigating there. Its identity and revision must both come from Core.
       const page = await this.readNamed('topic_messages', { topic_id: stack.head.topic_id, message_ids: [root] });
@@ -1180,11 +1216,20 @@ export class StackFeed {
       // owns the command, revision fence, uncertain-result recovery and More.
       await this.cardAct(anchor, () => {
         const sent = this.toggleStar(known, true, current, { quiet: true });
+        cancelPreview?.(null);
+        cancelPreview = null;
         this.arrange(); return sent;
       });
       if (!this.gone) this.say('Starred, for you only');
-    } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
-    finally { if (!starred) this.headerStars.delete(root); }
+    } catch (error) {
+      if (!this.gone && !(error instanceof ActFailure)) {
+        if (!cancelPreview?.(error.message)) this.status(error);
+        cancelPreview = null;
+      }
+    } finally {
+      cancelPreview?.(null);
+      if (!starred) this.headerStars.delete(root);
+    }
   }
   toggleStar(item, starred, stack, options = {}) {
     const position = stack && positionOf(stack);
@@ -1885,8 +1930,19 @@ export class StackFeed {
   // takes the focus, so ⌘Z is at hand (not on a phone's swipe).
   setFold(item, on, { focus = true, undoable = true, readerView = null } = {}) {
     const acts = item && this.actsOf(item.id, item);
+    const closeReply = on && item && this.captureEmptyReply?.(item.id);
+    const retained = on && item && !readerView && canRetainFold(this, item.id, Boolean(closeReply));
     if (on && acts?.folded && !acts.starred) {
+      if (retained) {
+        const fold = this.retainExplicitFold(item.id);
+        if (undoable) this.remember(() => {
+          if (!fold.restore()) return false;
+          this.arrange();
+        });
+        return this.applySavedFold(item, focus, closeReply);
+      }
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
+        if (!readerView && canRetainFold(this, item.id, true)) return this.refuseFold('Close the reply before folding the message', item);
         const doc = this.list.ownerDocument, active = doc.activeElement;
         return Promise.resolve(this.closeReplyToFold(item.id, hide => {
           const current = this.actsOf(item.id, item);
@@ -1902,13 +1958,22 @@ export class StackFeed {
     const reason = this.foldReason(item, on);
     if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
+    const fold = retained ? this.retainExplicitFold(item.id) : null;
     if (on) this.releaseFoldPeek(item.id);
     else this.state.peeked.delete(item.id);
-    const closeReply = on && this.captureEmptyReply?.(item.id);
-    const sent = this.act('message.fold', item, { folded: on }, [], { committed: closeReply ? () => {
-      if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
-    } : null });
+    let undo;
+    const sent = this.act('message.fold', item, { folded: on }, [], {
+      committed: () => {
+        fold?.commit();
+        if (closeReply && this.actsOf(item.id, item).folded && closeReply()) this.arrange();
+      },
+      refused: () => {
+        if (undo) this.discardUndo(undo);
+        if (fold?.restore()) this.arrange();
+      },
+    });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
+    undo = undoable ? this.undos.at(-1) : null;
     if (on) this.paintMessageFold(item.id, focus);
     else {
       foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), false);
@@ -1920,8 +1985,28 @@ export class StackFeed {
   toggleFold(item, { focus = true } = {}) {
     if (!item) return false;
     const acts = this.actsOf(item.id, item);
-    const on = !acts.folded || (!acts.starred && (this.hasOpenCardReply(item.id) || this.state.peeked.has(item.id)));
+    const on = !acts.folded || (!acts.starred && (this.hasOpenCardReply(item.id) || this.state.peeked.has(item.id) || canRetainFold(this, item.id)));
     return this.setFold(item, on, { focus });
+  }
+  // Keep this row for the visit. Undo or a permanent refusal restores the
+  // previous presentation only while this gesture still owns it.
+  retainExplicitFold(id) {
+    const { explicitReplyFolds: folds, peeked, reading, landingPeeks, replySources, pendingPeeks } = this.state;
+    const shownBy = [peeked, reading, landingPeeks, replySources, pendingPeeks].filter(set => set?.has(id));
+    const mark = { previous: folds.get(id), rolledBack: false };
+    folds.set(id, mark);
+    return {
+      commit: () => { mark.previous = undefined; },
+      restore: () => {
+        mark.rolledBack = true;
+        if (folds.get(id) !== mark) return false;
+        let previous = mark.previous;
+        while (previous?.rolledBack) previous = previous.previous;
+        if (previous) folds.set(id, previous); else folds.delete(id);
+        for (const set of shownBy) set.add(id);
+        return true;
+      },
+    };
   }
   hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
   paintMessageFold(id, focus, hideReply = null) {
@@ -2034,29 +2119,61 @@ export class StackFeed {
   // one it folded.
   foldThrough(stack, item) {
     const run = [stack.head, ...stack.replies], upTo = run.findIndex(each => each.id === item.id);
-    const shown = run.slice(0, upTo + 1).map(each => this.messages().get(each.id) ?? each)
-      .filter(each => { const acts = this.actsOf(each.id, each); return !acts.folded && !acts.starred; });
-    const replies = new Map();
-    for (const each of shown) {
-      this.state.peeked.delete(each.id);
-      const close = this.captureEmptyReply?.(each.id);
-      if (close) replies.set(each.id, close);
+    const shown = [], retained = new Map(), replies = new Map();
+    for (const member of run.slice(0, upTo + 1)) {
+      const each = this.messages().get(member.id) ?? member, id = each.id;
+      const acts = this.actsOf(id, each);
+      if (acts.starred) continue;
+      const close = this.captureEmptyReply?.(id);
+      if (canRetainFold(this, id, Boolean(close))) {
+        retained.set(id, this.retainExplicitFold(id));
+        this.releaseFoldPeek(id);
+      }
+      if (!acts.folded) {
+        shown.push([id, { folded: true }]);
+        this.state.peeked.delete(id);
+      }
+      if (close && (!acts.folded || retained.has(id))) replies.set(id, { close, saved: acts.folded });
     }
+    const restore = () => {
+      let changed = false;
+      for (const fold of retained.values()) changed = fold.restore() || changed;
+      if (changed) this.arrange();
+    };
+    let finish, refuse, undo;
+    const settled = new Promise((resolve, reject) => { finish = resolve; refuse = reject; });
     const committed = result => {
+      const folded = new Set(result.folds.map(entry => entry.message_id));
       let closed = false;
-      for (const { message_id } of result.folds) {
-        const close = replies.get(message_id);
-        if (close && this.actsOf(message_id).folded && close()) closed = true;
+      for (const [id, { close, saved }] of replies) {
+        if ((saved || folded.has(id)) && this.actsOf(id).folded && close()) closed = true;
       }
       if (closed) this.arrange();
+      finish(result);
     };
-    const folded = this.act('message.fold_through', item, {}, shown.map(each => [each.id, { folded: true }]), { committed })
+    this.act('message.fold_through', item, {}, shown, { committed, refused: error => {
+      if (undo) this.discardUndo(undo);
+      restore();
+      refuse(error);
+    } });
+    const folded = settled
       .then(result => result.folds.map(({ message_id }) => this.messages().get(message_id) ?? this.standIns.get(message_id)));
     folded.then(each => {
       for (const one of each) this.settled(one.id);
-      this.say(!each.length ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ? 'Folds saved; messages with your private notes stay whole' : each.length === 1 ? 'Folded to one line, for you only' : `${each.length} messages folded to one line, for you only`);
+      const count = new Set([...each.map(one => one.id), ...retained.keys()]).size;
+      this.say(!count ? 'Nothing to fold' : each.some(one => one.yours?.note === true) ?
+        'Folds saved; messages with your private notes stay whole' : count === 1 ?
+          'Folded to one line, for you only' : `${count} messages folded to one line, for you only`);
     }, () => {});
-    this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
+    if (retained.size) {
+      this.remember(() => folded.then(each => {
+        for (const one of each) this.setFold(one, false, { focus: false, undoable: false });
+        restore();
+      }, () => {}));
+    } else {
+      this.remember(() => folded.then(each => { for (const one of each) this.setFold(one, false, { focus: false, undoable: false }); }, () => {}));
+    }
+    undo = this.undos.at(-1);
     this.cardAct(item.id, () => {
       stopFoldTranslation(this.entryFor(item.id));
       this.arrange();
@@ -3193,7 +3310,7 @@ export class StackFeed {
     const acts = this.actsOf(item.id, item), found = stackOf(this.list, entry);
     if (found?.head && found.stack.replies.length && found.section?.dataset.headOpen === 'false') return;
     event.preventDefault();
-    this.setFold(item, !acts.folded || (!acts.starred && this.hasOpenCardReply(item.id)));
+    this.setFold(item, !acts.folded || (!acts.starred && (this.hasOpenCardReply(item.id) || canRetainFold(this, item.id))));
   }
   // What ⋯ offers for the stack a message is in, with the keys that do the
   // same and each item's glyph (glyphs.mjs, items 602 and 601); on a phone,
@@ -3208,7 +3325,8 @@ export class StackFeed {
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
     const dossierStarred = !reader && found?.head && position?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
-    const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
+    const retained = !reader && !messageOnly && canRetainFold(this, item.id);
+    const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id) && !retained);
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean((found?.head || reader) && position && !position.trashed),
       keepDossier: (reader && centerDossier) || (this.keepArchivedStarred && this.canKeepDossier(stack)),

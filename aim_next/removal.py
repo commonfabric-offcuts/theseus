@@ -213,7 +213,12 @@ class Removal:
         self._refresh_files_on_messages(db, [message['id']])
         if session and session["released_ms"] is None and kind == "retracted":
             self._announce_message_files(db, [message["id"]])
-        db.execute('UPDATE message_marks SET revision=revision+1 WHERE message_id=? AND revision%2=1', (message['id'],))
+        # Removal clears just the outstanding private marks. Tell each owner
+        # through the same key as a manual clear, without waking everyone else.
+        for reader, revision in db.execute(
+                'UPDATE message_marks SET revision=revision+1 WHERE message_id=? AND revision%2=1 '
+                'RETURNING actor_id,revision', (message['id'],)).fetchall():
+            self._change(db, 'actor', reader, 'mark', message['id'], revision)
         notices = 0
         if kind == 'retracted':
             historic = db.execute('SELECT seq<=(SELECT seq FROM message_removal_horizon) FROM messages WHERE id=?', (message['id'],)).fetchone()[0]

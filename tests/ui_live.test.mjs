@@ -494,3 +494,51 @@ test('cancelling a deferred opening view rejects it before the hold releases', a
   await done;
   hold.finish(true);
 });
+
+test('For you keeps its own version across unrelated activity but never trusts a lost or malformed signal', () => {
+  const { live, sockets, events, times } = fixture({ initialSeq: 5 });
+  live.start();
+  const frame = (seq, for_you, reading = 0) => {
+    sockets.at(-1).send({ seq, browser_versions: { content: seq, reading, for_you } });
+    return events.at(-1);
+  };
+  frame(5, 5);
+  const ticket = live.forYouVersion;
+  assert.ok(ticket);
+  const unrelated = frame(6, 5);
+  assert.equal(refreshesContent(unrelated), true);
+  assert.equal(unrelated.forYouChanged, false);
+  assert.equal(live.forYouVersion, ticket);
+  assert.equal(frame(9, 8).forYouChanged, true, 'a coalesced change survives a later unrelated commit');
+  assert.notEqual(live.forYouVersion, ticket);
+  for (const [i, value] of [undefined, null, '8', -1, 99].entries()) {
+    assert.notEqual(frame(10 + i, value).forYouChanged, false);
+    assert.equal(live.forYouVersion, null);
+  }
+  assert.notEqual(frame(15, 8).forYouChanged, false);
+  const prior = live.forYouVersion;
+  assert.equal(refreshesReading(frame(16, 8, 16)), true);
+  assert.notEqual(live.forYouVersion, prior);
+  const beforeReconnect = live.forYouVersion;
+  sockets[0].drop();
+  assert.equal(live.forYouVersion, null);
+  times.run();
+  frame(17, 8, 16);
+  assert.notEqual(live.forYouVersion, beforeReconnect);
+  assert.equal(refreshesContent(events.at(-2)), true);
+});
+
+test('1744 live preserves reader counters and Health observations across a same-sequence reconnect', () => {
+  const { live, sockets, events } = fixture({ initialSeq: 21 });
+  const message = { seq: 21, attention: { unread: 1, addressed: 1, after: 21, waiting_on_me: 0, waiting_outcomes: 0, addressed_marker: 'sent', waiting_marker: 'a' },
+    health: { seq: 21, red: [], release: null }, browser_versions: { content: 21, reading: 0 } };
+  live.start(); sockets[0].send(message);
+  assert.deepEqual(events.at(-1).attention, message.attention);
+  live.reopen(); sockets[1].send(message);
+  assert.equal(events.at(-1).state, 'live');
+  assert.equal(events.at(-1).initial, false);
+  assert.deepEqual(events.at(-1).attention, message.attention);
+  assert.deepEqual(events.at(-1).health, message.health);
+  assert.equal(events.filter(e => e.kind === 'commit').length, 1);
+  live.stop();
+});

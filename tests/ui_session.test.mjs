@@ -8,7 +8,7 @@ import { EditorSession, RuntimeAuthority, PRIOR_PUBLICATION_NOTICE } from '../we
 import { RecoveryJournal } from '../web/journal.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { TopicNavigation } from '../web/topic-navigation.mjs';
-import { AttemptError } from '../web/api.mjs';
+import { Api, AttemptError } from '../web/api.mjs';
 import { heightStorage, openManualHeightBar } from './fixtures/reply_height_975.mjs';
 
 const copy = value => structuredClone(value);
@@ -188,6 +188,54 @@ for (const outcome of ['ready', 'cancelled', 'denied', 'unsent during keeping', 
   }
   if (outcome !== 'ready') assert.deepEqual(shown, []);
   assert.equal(discarded, available ? 1 : 0);
+});
+
+test('1814 only an opted-in editor send asks for placement and an older server can omit it', async () => {
+  const requests = [];
+  const receipt = { status: 'committed', recorded: true };
+  const api = new Api('fixture', async (url, request) => {
+    requests.push({ url, header: request.headers['X-AIM-Send-Placement'], envelope: JSON.parse(request.body) });
+    return { ok: true, json: async () => receipt };
+  });
+  const send = { kind: 'message.send', operation_id: 'one' };
+  const options = { journaledSend: true, placeSent: true };
+  assert.deepEqual(await api.command(send, options), receipt);
+  await api.command(send, { journaledSend: true }); // Earlier editor, updated transport.
+  await api.command(send);
+  await api.command({ ...send, kind: 'draft.save' }, options);
+  await api.command({ ...send, for_actor: 'delegated' }, options);
+  assert.deepEqual(requests.map(r => r.header), ['1', undefined, undefined, undefined, undefined]);
+  assert.deepEqual(requests[0].envelope, send);
+  assert.equal(requests[0].url, '/api/command');
+});
+
+test('1814 placement only reaches the live publisher, never the receipt, successor draft or recovery journal', async t => {
+  const f = await fixture(t), gate = deferred(), entered = deferred();
+  const placed = { items:[{ body:'Private transient projection' }] };
+  const published = [];
+  f.session.published = (_editor, item, _timing, page) => published.push({item, page});
+  let sendOptions;
+  f.transport.command = async (envelope, options) => {
+    if (envelope.kind === 'message.send') sendOptions = options;
+    const receipt = await f.api.command(envelope);
+    if (envelope.kind !== 'message.send') return receipt;
+    entered.resolve();
+    await gate.promise;
+    return {...receipt, placed};
+  };
+  f.editor.edit({body:'A'});
+  const sending = f.session.send();
+  await entered.promise;
+  f.editor.edit({body:'Independent B'});
+  gate.resolve();
+  await sending;
+  assert.equal(sendOptions.placeSent, true);
+  assert.equal(published.length,1);
+  assert.deepEqual(published[0].page,placed);
+  assert.equal(Object.hasOwn(published[0].item.receipt,'placed'),false);
+  assert.equal(f.editor.draft.body,'Independent B');
+  assert.doesNotMatch(JSON.stringify(f.session.attempts),/Private transient projection/);
+  assert.doesNotMatch(JSON.stringify((await f.storage.own(f.editor.key)).snapshot),/Private transient projection/);
 });
 
 test('send drains the in-flight A save, prepares exact A and lets B save while public send waits', async t => {
@@ -1408,21 +1456,33 @@ test('malformed late historical confirmation stays unconfirmed without altering 
 for (const stage of ['bootstrap', 'editor_state']) {
   test(`a stalled recovery ${stage} ends visibly and a late answer cannot replace a newer review`, async t => {
     const f = await fixture(t), release = deferred();
+    const { bootstrap, view } = f.transport;
+    const readTimeoutMs = f.runtime.readTimeoutMs;
+    const capabilities = await f.advance({ epoch: 'epoch-two' });
+    const oldAnswer = stage === 'bootstrap' ? capabilities : await f.state();
+    let stalled = false;
+    const stall = () => { stalled = true; return release.promise; };
+    if (stage === 'bootstrap') f.transport.bootstrap = stall;
+    else {
+      // A slow bootstrap must not supply the timeout meant for editor_state.
+      f.transport.bootstrap = async () => capabilities;
+      f.transport.view = (name, args) => name === 'editor_state' ? stall() : view(name, args);
+    }
     f.runtime.readTimeoutMs = 20;
-    await f.advance({ epoch: 'epoch-two' });
-    const oldAnswer = stage === 'bootstrap' ? await f.api.view('capabilities', {}) : await f.state();
-    let held = true;
-    if (stage === 'bootstrap') f.transport.bootstrap = async () => held ? release.promise : f.api.view('capabilities', {});
-    else f.transport.view = async (name, args) => name === 'editor_state' && held ? release.promise : f.api.view(name, args);
     f.editor.edit({ body: 'Kept through stalled recovery' });
     const saving = f.session.save();
     try {
       await Promise.race([saving, new Promise(resolve => setTimeout(resolve, 150))]);
       assert.equal(f.session.recovery.phase, 'error');
       assert.equal(f.session.recovery.error, 'RECOVERY_READ_TIMEOUT');
-      await f.advance({ epoch: 'epoch-three' }); held = false;
+      assert.equal(stalled, true, `Expected to stall ${stage}`);
+      await f.advance({ epoch: 'epoch-three' });
+      Object.assign(f.transport, { bootstrap, view });
+      f.runtime.readTimeoutMs = readTimeoutMs;
       await f.session.retryAuthority();
       const latest = copy(f.session.recovery);
+      assert.equal(latest.phase, 'ready', latest.error);
+      assert.equal(latest.error, undefined);
       release.resolve(oldAnswer); await saving; await Promise.resolve();
       assert.deepEqual(f.session.recovery, latest); assert.equal(latest.authority.authority_epoch, 'epoch-three');
       assert.equal(f.editor.draft.body, 'Kept through stalled recovery');

@@ -131,8 +131,14 @@ shows is one pure function of what it has (`standing` in
   other write the act made, the notices it posts included, and kept with the
   number of the commit it is true at, so it is what the views answer at that
   commit. The live feed sends it with that number:
-  `{"seq": N, "health": {"red": [...], "seq": N}}`. On a current server the
-  link follows the feed alone and reads nothing.
+  `{"seq": N, "health": {"red": [...], "seq": N, "release": null}}`.
+  A notifier can put a public release observation in the kept light.
+  The stream carries the phase, release number, commit, start time,
+  applicable failure or live time and optional build and dossier.
+  An explicit null means no notice. The link and release observer use
+  this frame without a second read. An older stream carrying only red
+  keys updates the link. The opening and visibility reads still check
+  for release notices on those servers.
 - A commit the feed sends without it (an older server, or a commit that did
   not settle what is red, such as a migration) is read through the
   `health_light` view, whose answer names the commit it was read at
@@ -449,7 +455,8 @@ never on a timer of its own, and never again while nothing changes.
 ## The views
 
 `health_light` (no arguments) returns `red`, the sorted keys of what is red,
-and `commit_seq`, the commit the answer was read at. The link reads it when
+and `commit_seq`, the commit the answer was read at. A current public
+release observation, when present, travels as `release`. The link reads it when
 the page opens, when it comes back into view, and for a commit the live feed
 sent without what is red.
 
@@ -530,12 +537,16 @@ above its core count (never when either could not be read). With nothing
 wrong it says so in one line.
 
 CLI and board Health warn when an enabled external seat's oldest visible
-pending delivery is more than 15 minutes old and the seat posted publicly
-in the last 24 hours. A correction starts waiting when its revision was
-saved. Seats with a wake route, hosted execution, a hosted
-seat record, or an existing wake failure or no-answer status are excluded.
-Health adds `external_delivery_overdue: true` to the seat's row until the
-condition clears. The warning reflects how long a delivery has waited.
+pending delivery and its last public pickup are both more than 15 minutes
+old. The pickup must be less than seven days old. Only the seat's first
+deliberate acknowledgment of a delivery visible to the reader counts.
+Posts, whispers, repeat acknowledgments and automatic settlements do not
+count. A fresh pickup clears the warning even if older work still waits.
+A correction starts waiting when its revision was saved.
+
+Seats with a wake route, hosted execution, a hosted seat record, or an
+existing wake failure or no-answer status are excluded. Health adds
+`external_delivery_overdue: true` to the seat's row until the condition clears.
 
 Below, one line each, opening in place: the agent runner, the server, every
 agent, the Mac, and the latest release. The latest release says its release
@@ -601,9 +612,26 @@ grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. Each view or command dispatch can carry one fixed call name,
+without URL, parameters or payload. Other milestones use the same request ID.
+Older samples can omit the name. Health shows the slowest named call with both
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
+
+When the browser cannot confirm a thumb or send preparation, Health shows
+“unconfirmed” for a failed observation with code `unknown`. An incomplete
+observation with that code reads “incomplete (unconfirmed)”. Other codes
+appear beside the outcome, including `refused` for a refusal and `transport`
+for a lost connection. These labels leave recorded counts, receipt checks
+and retries unchanged.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.

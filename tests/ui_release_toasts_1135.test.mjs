@@ -320,3 +320,31 @@ test('1131 callers joining a renewal share its original proof fence', async () =
   assert.equal(await renewal.renew(), 'current');
   assert.equal(f.owner.gap, null);
 });
+
+test('1744 live release start, failure and recovery use the committed light alone', async () => {
+  const f = fixture();
+  let reads = 0;
+  const seen = [];
+  const health = new HealthLight({ link: f.doc.createElement('a'), instanceId: 'fixture', feed: () => 'live',
+    observe: result => { seen.push(result.commit_seq); f.owner.observe(result); }, read: async () => { reads++; } });
+  const frame = (seq, release, red = []) => ({ kind: 'commit', seq, health: { seq, release, red } });
+  await health.heard(frame(10, null));
+  await health.heard(frame(11, starting()));
+  f.owner.start(true, true); f.advance(3000);
+  assert.equal(f.owner.panel.view.title, 'Theseus is updating');
+  await health.heard(frame(12, starting({ phase: 'failed', failed_ms: 2000 }), ['runner']));
+  assert.equal(f.owner.release.phase, 'failed');
+  assert.deepEqual(health.best.red, ['runner']);
+  await health.heard(frame(13, starting({ started_ms: 3000 })));
+  f.owner.offerReload(() => {});
+  const latest = frame(14, live({ started_ms: 3000, live_ms: 4000, build, dossier }));
+  await health.heard({ ...latest, kind: 'state', state: 'live' });
+  await health.heard(latest);
+  await health.heard(frame(12, starting()));
+  f.owner.recovered();
+  assert.equal(f.owner.release.phase, 'live');
+  assert.equal(f.owner.release.build, build);
+  assert.equal(f.info().children[0].textContent, 'Theseus updated');
+  assert.deepEqual(seen, [10, 11, 12, 13, 14]);
+  assert.equal(reads, 0);
+});

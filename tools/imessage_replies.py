@@ -13,6 +13,7 @@ if __name__ == "__main__":
 
 from aim_next.contract import Refusal, StoreError, _json
 from aim_next.imessage_intake import Intake, require
+from aim_next import imessage_reply
 from aim_next.profile import ProfileError, read_binding
 from tools.imessage_reply_spool import Spool
 
@@ -50,19 +51,38 @@ def watch(profile):
             time.sleep(60)
 
 
+def _reply(consumer, guid, options):
+    from tools.imessage_send_mcp import check_receipt, send_imessage
+    if options == ["--status"]:
+        result = imessage_reply.status(consumer, guid, check_receipt)
+    else:
+        require(len(options) <= 6 and len(options) % 2 == 0 and all(x == "--attach" for x in options[::2]))
+        # Permit the trailing newline from a text pipe. The sender applies
+        # its UTF-8 byte limit to the actual message.
+        text = sys.stdin.read(65538)
+        if text.endswith("\n"):
+            text = text[:-1]
+        result = imessage_reply.reply(consumer, guid, text, options[1::2], send_imessage)
+    print(_json(result))
+    return int(any(message["status"] != "sent" for message in result["messages"]))
+
+
 def main(argv):
     try:
-        require(len(argv) in (3, 4) and argv[0] == "--profile")
+        require(3 <= len(argv) <= 10 and argv[0] == "--profile")
         profile = read_binding(argv[1])
         if argv[2:] == ["watch"]:
             watch(profile)
+        elif argv[2] == "reply" and len(argv) >= 4:
+            return _reply(Intake(profile, Spool.hosted()), argv[3], argv[4:])
         else:
             require(len(argv) == 4 and argv[2] == "read")
-            event = Intake(profile, Spool.hosted()).fetch(argv[3])
+            event = Intake(profile, Spool.hosted()).read(argv[3])
             print(_json(event))
         return 0
     except UNAVAILABLE as error:
-        print("OPERATION_PAYLOAD_MISMATCH" if getattr(error, "code", None) == "OPERATION_PAYLOAD_MISMATCH"
+        code = getattr(error, "code", None)
+        print(code if code in ("OPERATION_PAYLOAD_MISMATCH", "REPLY_ALREADY_RECORDED")
               else "Private reply unavailable", file=sys.stderr)
         return 1
 

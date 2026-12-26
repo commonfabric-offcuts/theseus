@@ -172,7 +172,7 @@ class NeedsYouCase(ReaderCase):
         root, _ = self.preview("Inside", "This preview", topic=topic)
         messages = []
         for index in range(24):
-            messages.append(self.post("Comment %d" % index, topic=topic, reply_to=root))
+            messages.append(self.post("Comment %d" % index, topic=topic, reply_to=root, exchange="Comments"))
             if interleave:
                 self.post("Separate opening %d" % index, topic=topic, actor="owner")
 
@@ -234,6 +234,12 @@ class NeedsYouCase(ReaderCase):
                 with patch("aim_next.covers._TOPIC_PAYLOAD_LIMIT", limit):
                     rows = self.store._pending_payload_covers(db, "owner", None, ["t1"])
                     self.assertEqual([row["message_id"] for row in rows], [reply])
+            # Both the rail and For You must reach the split reply by its join
+            # history when the shared lookup exceeds the global payload limit.
+            with patch("aim_next.covers._TOPIC_PAYLOAD_LIMIT", 0), patch("aim_next.covers._GLOBAL_PAYLOAD_LIMIT", 1):
+                for workspace in ("w1", None):
+                    rows = self.store._pending_payload_covers(db, "owner", workspace, None)
+                    self.assertCountEqual([row["message_id"] for row in rows], [outside, reply])
 
     def test_topic_scoped_counts_skip_old_act_revisions(self):
         topic = self.conversation("second")

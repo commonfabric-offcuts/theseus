@@ -12,9 +12,12 @@ from .operation_records import committed_result, operation_fingerprint, record_o
 from .outside_agents import record_for as outside_record
 
 BINDING = "imessage-intake:v1"
+REPLIES = "imessage-direct:v1"
+GROUP_REPLIES = "imessage-group:v1"
 PIN = "imessage-reply:"
 WAKE = "imessage.wake"
 PROCESS = "imessage.process"
+ALIAS = re.compile(r"[a-z][a-z0-9-]{0,47}")
 GUID = re.compile(r"[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}")
 
 
@@ -29,6 +32,10 @@ def mismatch():
 
 def check_guid(guid):
     require(isinstance(guid, str) and GUID.fullmatch(guid))
+
+
+def valid_alias(alias):
+    return isinstance(alias, str) and ALIAS.fullmatch(alias) is not None
 
 
 def operation_id(actor, guid):
@@ -88,6 +95,10 @@ def mark_wake(db, message, guid):
         wake = committed_result(db, author, operation_id(author, guid), WAKE)
         if wake.get("message_id") == message["id"]:
             message["imessage_wake"] = True
+            if wake.get("group"):
+                message["imessage_mixed"] = True
+            elif wake.get("direct"):
+                message["imessage_sender"] = _metadata(db, REPLIES)["display"]
 
 
 def check_notice(store, db, actor, operation, topic_id, snapshot):
@@ -143,24 +154,40 @@ class Intake:
             return read(db, binding)
         return self.store._passkey_read(query, noun="private reply intake")
 
-    def _checked(self, role, guid, *, publish=False, digest=None):
-        """Compare to the first observation. Commit quarantine even on refusal."""
+    def _checked(self, role, guid, *, publish=False, digest=None, event=None):
+        """Return the stamp and, for an event read, its bound route and readiness."""
+        from .imessage_reply import event_route
+
         check_guid(guid)
-        wake, pin = self._read(role, lambda db, binding: (_wake(db, binding, guid), _metadata(db, PIN + guid)))
-        require(wake or publish)
-        if pin and pin["quarantined"]:
-            mismatch()
-        stamp = self.spool.stamp(guid)
-        if wake:
+
+        def inspect(db, binding):
+            wake = _wake(db, binding, guid)
+            pin = _metadata(db, PIN + guid)
+            require(wake or publish)
+            if pin and pin["quarantined"]:
+                mismatch()
+            stamp = self.spool.stamp(guid)
+            if not wake:
+                return stamp, wake, False, None
             if stamp["identity"] == wake["stamp"]["identity"]:
                 require(stamp["generation"] == wake["stamp"]["generation"])
-            if stamp == wake["stamp"] and (not digest or pin and digest == pin["digest"]):
-                return stamp
+            current = stamp == wake["stamp"] and (not digest or pin and digest == pin["digest"])
+            return stamp, wake, current, read_info(db, binding, wake, pin) if current else None
+
+        def read_info(db, binding, wake, pin):
+            if event is None:
+                return None
+            route = event_route(self.store, db, binding, wake, event)
+            return route, bool(pin and pin.get("reply_ready")), bool(wake.get("group"))
+
+        stamp, wake, current, read = self._read(role, inspect)
+        if current:
+            return stamp, read
         prior_receipt = self.spool.receipt_identity(guid) if not wake else None
         conflict = False
 
         def write(db):
-            nonlocal conflict
+            nonlocal conflict, read
             binding, topic = _route(self.store, db, self.actor, role)
             previous = _wake(db, binding, guid)
             if not previous:
@@ -170,16 +197,29 @@ class Intake:
                     db, self.actor, operation_id(self.actor, guid), topic["id"], _notice(binding["assistant"], guid),
                     topic=topic, record_only=True, private_agent_notice=True)
                 require(result["whisper"] and result["delivery"]["queued"] == 1)
-                _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid),
-                        {"stamp": stamp, "prior_receipt": prior_receipt, "message_id": result["message_id"]}, affected)
+                notice = {"stamp": stamp, "prior_receipt": prior_receipt, "message_id": result["message_id"]}
+                # Enrollment and wake commits share the same write lock. Never
+                # upgrade an old wake, even when both commits share a millisecond.
+                if _metadata(db, REPLIES):
+                    notice["direct"] = True
+                    if _metadata(db, GROUP_REPLIES):
+                        notice["group"] = True
+                _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid), notice, affected)
                 return True
             pin = _metadata(db, PIN + guid)
             if pin and pin["quarantined"]:
                 mismatch()
             conflict = previous["stamp"] != stamp or bool(pin and digest and pin["digest"] != digest)
-            if not conflict and (pin or not digest):
-                return False
+            if not conflict:
+                read = read_info(db, binding, previous, pin)
+                if pin or not digest:
+                    return False
             value = {"digest": pin["digest"] if pin else digest, "quarantined": conflict}
+            if previous.get("direct") and not conflict:
+                value.update(alias=event["alias"], sent_ms=event["sent_ms"])
+                if event["v"] == 2:
+                    value["v"] = 2
+                    value["from"] = event["from"]
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (PIN + guid, _json(value)))
             return True
@@ -187,24 +227,62 @@ class Intake:
         self.store._operator_write(write, "recorded", "private reply")
         if conflict:
             mismatch()
-        return stamp
+        return stamp, read
+
+    def _confirm_read(self, guid, stamp, digest, route):
+        """A digest pins content even on a refused read. Only a completed read permits replies."""
+        from .imessage_reply import event_route
+
+        def confirm(db):
+            binding, _ = _route(self.store, db, self.actor, "assistant")
+            wake = _wake(db, binding, guid)
+            pin = _metadata(db, PIN + guid)
+            require(wake and wake.get("direct") and wake["stamp"] == stamp)
+            require(pin and not pin["quarantined"] and pin["digest"] == digest)
+            require(event_route(self.store, db, binding, wake, pin) == route)
+            # Waiting for this lock can itself outlast the lease.
+            require(self.spool.stamp(guid) == stamp)
+            if pin.get("reply_ready"):
+                return False
+            pin["reply_ready"] = True
+            db.execute("UPDATE metadata SET value=? WHERE key=?", (_json(pin), PIN + guid))
+            return True
+
+        self.store._operator_write(confirm, "confirmed", "private reply read")
 
     def check_relay(self):
         self._read("relay", lambda db, binding: None)
 
     def receive(self, guid):
         """No payload access. A restart also repairs a lost external receipt."""
-        stamp = self._checked("relay", guid, publish=True)
+        stamp, _ = self._checked("relay", guid, publish=True)
         self._ack("relay", guid, stamp)
 
     def fetch(self, guid):
-        stamp = self._checked("assistant", guid)
+        return self._fetch(guid, include_context=False)
+
+    def read(self, guid):
+        return self._fetch(guid, include_context=True)
+
+    def _fetch(self, guid, *, include_context):
+        from .imessage_reply import read_context
+
+        stamp, _ = self._checked("assistant", guid)
         event, digest = self.spool.payload(guid, stamp)
-        require(self._checked("assistant", guid, digest=digest) == stamp)
+        checked, (route, ready, mixed) = self._checked("assistant", guid, digest=digest, event=event)
+        require(checked == stamp)
         # The first digest write can wait past revocation or lease expiry.
         # Reopen the lease and check the same file after that transaction.
         require(self.spool.stamp(guid) == stamp)
-        return event
+        if mixed and include_context:
+            payload = {"event": event, "reply_context": read_context(guid, route)}
+        else:
+            payload = event
+        # Trusted consumers can decide to skip group traffic. Only the assistant
+        # read that supplies attribution and audience enables a group reply.
+        if route and not ready and ("group" not in route or include_context):
+            self._confirm_read(guid, stamp, digest, route)
+        return payload
 
     def process(self, guid, *, destination=None, propose=None):
         """Trusted consumer only. The proposal writer must use the supplied transaction.
@@ -247,7 +325,7 @@ class Intake:
         _, result = self._read("assistant", inspect)
         require(result)
         try:
-            stamp = self._checked("assistant", guid)
+            stamp, _ = self._checked("assistant", guid)
         except FileNotFoundError:
             return result
         self._ack("assistant", guid, stamp)

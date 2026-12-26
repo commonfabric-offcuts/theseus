@@ -138,6 +138,37 @@ class WebBuildTests(unittest.TestCase):
         self.assertIsNone(changed.asset(stamped + "app.mjs"))
         self.assertEqual(changed.asset("/b/%s/app.mjs" % changed.stamp), raw.files["app.mjs"])
 
+    def test_startup_limit_counts_expanded_bytes_and_preserves_source_fallback(self):
+        raw = web_build.load(self.web)
+        digest = hashlib.sha256()
+        modules = {name: data for name, data in raw.files.items() if name.endswith(".mjs")}
+        web_build._hash_files(digest, modules)
+        files = {name: data.decode() for name, data in modules.items()}
+        files["startup-app.mjs"] = "export const bundled = true;"
+        packed = json.dumps({"version": 1, "source": digest.hexdigest(), "files": files}).encode()
+        # Trailing JSON whitespace makes both payloads valid and highly compressible.
+        limit = 16 * 1024 * 1024
+        archive = self.web / web_build.STARTUP_ARCHIVE
+        for size in (limit, limit + 1):
+            with self.subTest(size=size):
+                archive.write_bytes(gzip.compress(packed.ljust(size), compresslevel=1))
+                build = web_build.load(self.web)
+                path = "/b/%s/" % build.stamp
+                if size == limit:
+                    self.assertEqual(build.asset(path + "startup-app.mjs"), files["startup-app.mjs"].encode())
+                else:
+                    self.assertFalse(build.startup_modules)
+                    self.assertEqual(build.stamp, raw.stamp)
+                    self.assertEqual(build.asset(path + "app.mjs"), raw.files["app.mjs"])
+
+    def test_startup_decompression_reads_at_most_one_byte_past_the_limit(self):
+        (self.web / web_build.STARTUP_ARCHIVE).touch()
+        with mock.patch.object(web_build.gzip, "open") as opened:
+            stream = opened.return_value.__enter__.return_value
+            stream.read.return_value = b"invalid"
+            self.assertFalse(web_build.load(self.web).startup_modules)
+            stream.read.assert_called_once_with(web_build.STARTUP_ARCHIVE_LIMIT + 1)
+
     def test_the_page_names_its_entry_under_its_build_after_its_boot_and_an_import_map_whose_hashes_the_policy_allows(self):
         build = web_build.load(self.web)
         index = build.index.decode()
@@ -209,7 +240,8 @@ class WebBuildTests(unittest.TestCase):
     def test_repository_startup_bundle_matches_its_sources(self):
         build = web_build.load(REPO_WEB)
         self.assertIn("startup-app.mjs", build.startup_modules,
-                      "Run npm ci and npm run build in tools/web-bundle after changing a module.")
+                      "The server rejected the repository bundle. Check the expanded size and source digest.")
+        self.assertTrue(build.asset("/b/%s/startup-app.mjs" % build.stamp))
         preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
         self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
         self.assertLess(len(preloads), 8)

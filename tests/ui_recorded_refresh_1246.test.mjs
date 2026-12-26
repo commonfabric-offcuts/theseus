@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { recordedActionRefresh, RecordedActionChanges, recordedReads } from '../web/recorded-refresh.mjs';
 import { OutcomeScope } from '../web/outcome-scope.mjs';
 import { refreshesContent, refreshesReading, reloader } from '../web/live.mjs';
-import { checkedView } from '../web/freshness.mjs';
+import { checkedView, Freshness } from '../web/freshness.mjs';
 import { Marks } from '../web/marks.mjs';
 import { RecoveryCleanup } from '../web/cleanup.mjs';
 
@@ -32,6 +32,7 @@ function fixture(bootstrap = offered, openingMessageLink = false) {
   let head = 0, changes = [], reject = null, held = null, failed = null;
   const loads = [], calls = [], listeners = [], pending = [], events = {}, state = { folded: true, serverCount: 3, shownCount: null };
   const load = name => async () => { loads.push(name); if (name === 'topics') state.shownCount = state.serverCount;
+    if (name === 'marks' && state.markPage) return marks.load('t', state.markPage);
     if (held?.name === name) { const hold = held; held = null; await hold.promise; }
     return failed !== name; };
   const scope = Object.assign(Object.create(OutcomeScope.prototype), { sections: ['pipeline', 'topics'].map(name => ({ name, load: load(name) })) });
@@ -102,20 +103,58 @@ test('1246 actual local recorded path and socket path leave private writing proj
   assert.equal(f.calls.length, 6);
 });
 
+test('1826 a dossier save skips secondary reads but accompanying acts still refresh the open topic', async () => {
+  const f = fixture();
+  await ready(f);
+  f.set([key('actor', 'draft', 1), key('actor', 'dossier_draft', 2)], 2);
+  await f.reload();
+  assert.deepEqual(f.loads, []);
+  f.set([key('actor', 'dossier_draft', 3)], 3);
+  f.emit(); await f.flush();
+  assert.deepEqual(f.loads, []);
+  f.set([key('actor', 'acts', 4), key('actor', 'dossier_draft', 5)], 5);
+  f.emit(); await f.flush();
+  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'topics', 'unread']);
+  f.loads.length = 0;
+  f.set([key('actor', 'dossier_draft', 6), key('actor', 'unknown-future-resource', 7)], 7);
+  await f.reload();
+  assert.deepEqual(sorted(f.loads), all.filter(name => name !== 'marks'));
+});
+
+test('1826 the editor still receives the current topic’s dossier draft version', async () => {
+  const scope = { kind: 'actor', id: offered.actor };
+  const fresh = new Freshness({ bootstrap: offered, topicId: 't',
+    checkpoint: page({ kind: 'topic', id: 't' }, null, 3).checkpoint,
+    actorCheckpoint: page(scope, null, 0).checkpoint });
+  await fresh.readWhispers(async (name, args) => {
+    assert.equal(name, 'changes');
+    assert.deepEqual(args.scope, scope);
+    return page(scope, args.cursor, 3, [
+      { ...key('actor', 'dossier_draft', 1), version: 5 },
+      { ...key('actor', 'dossier_draft', 2, 'other'), version: 9 },
+      key('actor', 'draft', 3, 'd'),
+    ]);
+  }, () => true);
+  assert.deepEqual([...fresh.dirty.keys()], ['dossier_draft']);
+  assert.equal(fresh.dirty.get('dossier_draft').version, 5);
+  assert.equal(fresh.actorCheckpoint.after_seq, 3);
+});
+
 test('1246 reaction-only does not reread marks but recorded mark/delivery consequences still refresh New and Conversation', async () => {
   const f = fixture(); await ready(f);
   f.set([key('actor', 'reaction', 1, 'm')], 1); await f.reload(); assert.deepEqual(f.loads, []);
   f.set([key('actor', 'mark', 2, 'm')], 2); await f.reload();
   assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
   f.loads.length = 0; f.state.serverCount = 0; f.set([key('actor', 'delivery', 3)], 3); f.emit(); await f.flush();
-  assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
+  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'tagRows', 'topics', 'unread', 'wakes']); assert.equal(f.state.shownCount, 0);
 });
 
 test('1246 topic access and unknown changes retain full/required owners, while memory read selects page state', async () => {
   const f = fixture(); await ready(f);
   f.set([key('actor', 'memory_read', 1, 'n')], 1); await f.reload(); assert.deepEqual(f.loads, ['read', 'shown']);
-  f.loads.length = 0; f.set([key('actor', 'participation', 2)], 2); await f.reload(); assert.deepEqual(sorted(f.loads), all);
-  f.loads.length = 0; f.set([key('workspace', 'unknown-future-resource', 3)], 3); await f.reload(); assert.deepEqual(sorted(f.loads), all);
+  const sections = all.filter(name => name !== 'marks');
+  f.loads.length = 0; f.set([key('actor', 'participation', 2)], 2); await f.reload(); assert.deepEqual(sorted(f.loads), sections);
+  f.loads.length = 0; f.set([key('workspace', 'unknown-future-resource', 3)], 3); await f.reload(); assert.deepEqual(sorted(f.loads), sections);
 });
 
 test('1246 a shown Notebook outside the captured scopes keeps its current-revision read', async () => {
@@ -238,4 +277,56 @@ test('1246 a failed captured continuation retries the same complete window befor
   assert.ok(changes.cursors.every(cursor => cursor.after_seq === 0)); broken = false;
   const batch = await changes.next(); assert.deepEqual(sorted(batch.dirty), ['read', 'shown']); batch.accept();
   assert.ok(changes.cursors.every(cursor => cursor.after_seq === 2));
+});
+
+test('1744 only a private mark in this open topic calls the marks reader', async () => {
+  const f = fixture(); await ready(f);
+  const mark = (seq, topic_id) => ({ ...key('actor', 'mark', seq, 'older-message'), topic_id });
+  f.set([key('actor', 'acts', 1), key('actor', 'delivery', 2), key('actor', 'waiting', 3),
+    mark(4, 'elsewhere'), mark(5, null), key('actor', 'removal', 6)], 6);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'));
+  assert.ok(f.loads.includes('unread'));
+  f.loads.length = 0;
+  f.set([key('actor', 'acts', 7), mark(8, 't'), mark(9, 't')], 9);
+  f.emit(); await f.flush();
+  assert.equal(f.loads.filter(n => n === 'marks').length, 1);
+  f.loads.length = 0;
+  f.set([key('actor', 'dossier_move', 10, 't'), key('actor', 'moved_marks', 11, 'elsewhere')], 11);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'));
+  f.set([key('actor', 'moved_marks', 12, 't')], 12);
+  f.emit(); await f.flush();
+  assert.equal(f.loads.filter(n => n === 'marks').length, 1);
+});
+
+test('1744 a clear followed by a move in one window removes the original topic mark', async () => {
+  const f = fixture(); await ready(f);
+  f.marks.learn('moved', 1, { topicId: 't', seq: 12 });
+  f.state.markPage = async ({ topic_id }) => ({ instance_id: offered.instance_id, topic_id, items: [], next_cursor: null });
+  // The clear is already at its destination when the actor window is read.
+  // A cleared mark has no moved_marks key of its own.
+  f.set([{ ...key('actor', 'mark', 1, 'moved'), version: 2, topic_id: 'destination' },
+    key('actor', 'dossier_move', 2, 't'), key('actor', 'dossier_move', 3, 'destination')], 3);
+  f.emit(); await f.flush();
+  assert.deepEqual(f.marks.state('moved'), { marked: false, mark_revision: 2 });
+  assert.deepEqual(f.marks.marked('t'), []);
+  assert.equal(f.loads.filter(name => name === 'marks').length, 1);
+  f.loads.length = 0;
+  f.set([{ ...key('actor', 'mark', 4, 'moved'), version: 3, topic_id: 'destination' }], 4);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'), 'once cleared here, changes in the destination stay there');
+});
+
+test('1744 hidden destinations clear only marks still held in the open topic', async () => {
+  const f = fixture(); await ready(f);
+  f.marks.learn('here', 1, { topicId: 't', seq: 12 });
+  f.marks.learn('other', 1, { topicId: 'elsewhere', seq: 13 });
+  const hidden = (seq, id) => ({ ...key('actor', 'mark', seq, id), version: 2, topic_id: null });
+  f.set([hidden(1, 'other')], 1);
+  f.emit(); await f.flush();
+  assert.ok(!f.loads.includes('marks'));
+  f.set([hidden(2, 'here'), key('actor', 'dossier_move', 3, 't')], 3);
+  f.emit(); await f.flush();
+  assert.equal(f.loads.filter(name => name === 'marks').length, 1);
 });

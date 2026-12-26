@@ -46,8 +46,8 @@ export function standing({ best, known, floor, failed, feed }) {
 
 export class HealthLight {
   // read: the health_light view; feed: the live feed's state ('live', 'down', or null).
-  constructor({ link, settings, read, feed = () => null, observe = null, held = null }) {
-    Object.assign(this, { link, settings, read, feed, observe, held });
+  constructor({ link, settings, instanceId, read, feed = () => null, observe = null, held = null }) {
+    Object.assign(this, { link, settings, instanceId, read, feed, observe, held });
     this.favicon = boardFavicon(link.ownerDocument);
     this.best = null; this.known = -1; this.floor = -1; this.failed = false;
     this.running = null; this.again = false; this.asking = -1;
@@ -78,6 +78,14 @@ export class HealthLight {
     // Behind the latest commit with nothing from the feed to say it: read it,
     // unless the read running began at that commit already.
     const behind = !this.best || this.best.seq < this.known;
+    // Current feeds include the release observation, even when it is null.
+    // A red-only frame updates the link without implying a notice or polling.
+    const complete = answer && Object.hasOwn(event.health, 'release');
+    if (complete && this.observe && this.feed() === 'live' && answer.seq >= Math.max(this.known, this.floor)
+        && this.observed !== answer.seq) {
+      this.observed = answer.seq;
+      this.observe({ instance_id: this.instanceId, commit_seq: answer.seq, red: answer.red, release: event.health.release });
+    }
     if (this.feed() === 'live' && behind && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }

@@ -966,3 +966,85 @@ for (const level of [false, true]) test(`Done ignores saved ${level ? 'level' : 
   assert.equal(await f.rail.load(), true);
   assert.deepEqual(shown(f.host), ids);
 });
+
+async function folderRails(t, read) {
+  const { OutlineRail } = await import('../web/outline-rail.mjs');
+  const { page } = fixture(t);
+  const outcome = { id: 'w1', folders: { rows: new Map(), atLevel: () => [], aliasOf: () => null } };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    bootstrap: { actor: 'tony' }, handles: {}, run: 1, scheduleSnapshot() {}, tree: { soon() {} }, read,
+  });
+  const folder = id => {
+    const pages = new TopicPages('i1', outcome.id, null, 'active', true, undefined, id);
+    const host = document.createElement('div'), more = document.createElement('button');
+    const retry = document.createElement('button'), message = document.createElement('span');
+    const rail = outline.makeRail(outcome, { pages, host, more, retry, message }, host);
+    t.after(() => rail.disposeProjection());
+    return rail;
+  };
+  return { folder, page };
+}
+
+test('1819 a folder reopen keeps foreground priority through a coalesced sync in either order', async t => {
+  const calls = [];
+  let held;
+  const { folder, page } = await folderRails(t, async (name, args, readClass, current, trigger) => {
+    calls.push([name, args.folder_id, readClass, trigger]);
+    await held.promise;
+    return page(['new']);
+  });
+  const rail = folder('folder');
+  for (const order of [['initial', 'folder-sync'], ['folder-sync', 'initial']]) {
+    held = Promise.withResolvers();
+    const pending = rail.load(false, false, 'folder-sync');
+    const queued = rail.load(false, true, order[0]);
+    assert.equal(rail.load(false, false, order[1]), queued);
+    held.resolve();
+    await Promise.all([pending, queued]);
+    assert.deepEqual(calls.splice(0), [
+      ['workspace_topics', 'folder', 'background', undefined],
+      ['workspace_topics', 'folder', 'foreground', 'initial'],
+    ]);
+    assert.deepEqual(rail.host.children.map(row => row.dataset.topicId), ['new']);
+    assert.equal(rail.queuedTrigger, null);
+  }
+  await Promise.all([rail.load(), rail.load(false, false, 'folder-sync')]);
+  assert.equal(calls.at(-1)[2], 'background', 'a later sync does not inherit click priority');
+});
+
+test('1819 a late sync cannot paint retired rows after another folder opens', async t => {
+  const { Shell } = await import('../web/in-place-navigation.mjs');
+  const shell = new Shell(), held = Promise.withResolvers();
+  shell.handles = {};
+  const { folder, page } = await folderRails(t, shell.view.bind(shell));
+  shell.read = async (name, args) => args.folder_id === 'old' ? held.promise : page(['fresh']);
+  const old = folder('old'), next = folder('next');
+  const sync = old.load(false, false, 'folder-sync');
+  await new Promise(setImmediate);
+  const open = next.load();
+  await new Promise(setImmediate);
+  assert.deepEqual([...next.links.keys()], ['fresh']);
+  old.invalidate();
+  held.resolve(page(['stale']));
+  await Promise.all([sync, open]);
+  assert.equal(old.host.children.length, 0);
+  assert.deepEqual([...next.links.keys()], ['fresh']);
+});
+
+test('1824 first folder shows a cue until the rows arrive, never on a warm refresh', async t => {
+  const {rail, queue, page} = fixture(t);
+  rail.pages.current = null;
+  const cue = rail.loadingRow = {hidden:true};
+  const first = Promise.withResolvers(), next = Promise.withResolvers();
+  queue.push(() => first.promise, () => next.promise);
+  const reading = rail.load(false, true);
+  assert.equal(cue.hidden, false);
+  first.resolve(page(['a']));
+  assert.equal(await reading, true);
+  assert.equal(cue.hidden, true);
+  const refreshing = rail.load();
+  assert.equal(cue.hidden, true);
+  next.resolve(page(['b']));
+  assert.equal(await refreshing, true);
+  assert.equal(cue.hidden, true);
+});

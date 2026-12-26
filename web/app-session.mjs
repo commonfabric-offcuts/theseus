@@ -55,7 +55,7 @@ export class EditorRegistry {
     this.cards = new Map(); this.cardOpenings = new Map();
     this.current = null; this.inline = null; this.generation = 0; this.disposed = false; this.leaving = null; this.closing = null;
     this.neighborGeneration = 0;
-    this.cleanup = new RecoveryCleanup({ api, bootstrap: this.bootstrap, journal, runtime: this.runtime,
+    this.cleanup = new RecoveryCleanup({ api, bootstrap: this.bootstrap, journal, runtime: this.runtime, timers,
       changed: editor => this.changed(editor), stopped: () => this.disposed,
       paused: () => [...this.sessions.values()].some(session => session.recovery) });
   }
@@ -487,7 +487,7 @@ export class EditorRegistry {
         scheduleRetry();
         this.scheduleRecovery(session); this.changed(current);
       },
-      published: (current, item, timing) => this.published(current, item, timing),
+      published: (current, item, timing, placed) => this.published(current, item, timing, placed),
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };
@@ -1025,7 +1025,6 @@ export class EditorRegistry {
     if (editor.retryNotice && !editor.sendConflict) return sign('attention', "Didn't send. Send again.");
     if (editor.conflict) return editor.sendConflict ? sign('attention', 'Could not save — writing kept on this device')
       : sign('device', 'Saved on this device');
-    if (editor.cleanupError && !editor.dirty) return sign('', editor.cleanupError);
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
     return this.scheduled.has(editor.key) || this.serverSaves.has(editor.key)
       ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', 'Saved on this device — not yet saved to Theseus');
@@ -1296,6 +1295,7 @@ export class EditorRegistry {
   }
   dispose() {
     this.disposed = true; ++this.generation;
+    this.cleanup.dispose();
     for (const timer of this.recoveryTimers.values()) this.timers.clearTimeout(timer);
     this.recoveryTimers.clear();
     for (const { editor, timingFor } of this.sessions.values()) {

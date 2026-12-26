@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import time
 from . import audit_copies, work_copies
+from .contract import StoreError
 from .design_approval import compare_design, design_receipt
 from .judgment import source_diff, source_test_bodies
 from .team_calendar import HISTORY_ZONE
@@ -56,6 +57,9 @@ def register(verb):
     report.add_argument("report_outcome", metavar="OUTCOME")
     report.add_argument("--day", required=True)
     report.add_argument("--window", metavar="HH:MM-HH:MM")
+    similar = verb("similar")
+    similar.add_argument("outcome")
+    similar.add_argument("query")
     item = verb("item")
     item.add_argument("outcome")
     item.add_argument("number", type=int)
@@ -528,6 +532,27 @@ class PipelineVerbs:
             sources.append({"note": options.note})
         return sources
 
+    @staticmethod
+    def _similar_line(item):
+        return "%d  %s [%s · %d/100]" % (item["number"], item["title"], item["section"], item["score"])
+
+    def do_similar(self):
+        matches = self.view("pipeline_similar", {"workspace_id": self.options.outcome, "text": self.options.query})
+        if not matches["items"]:
+            self.out.plain("No close matches.")
+        for item in matches["items"]:
+            self.out.plain(self._similar_line(item))
+
+    def _warn_duplicates(self, outcome, title):
+        # A failed advisory read must not end the verb or emit a second JSON
+        # result. The command below still does its own access and input checks.
+        try:
+            answer = self.store.view(self.actor, "pipeline_similar", {"workspace_id": outcome, "text": title})
+        except (StoreError, OSError):
+            return
+        for item in answer.get("items", []):
+            self.out.warning("Possible duplicate • " + self._similar_line(item))
+
     def do_add(self):
         options = self.options
         args = {"title": options.title, "description": self.text(), "section": options.section, "sources": self._sources()}
@@ -543,6 +568,7 @@ class PipelineVerbs:
             args["raised_by"] = options.raised_by
         if options.part:
             args["part"] = True
+        self._warn_duplicates(options.outcome, options.title)
         result = self.command("pipeline.item_add", {"workspace_id": options.outcome}, args)
         self.out.plain("added %d to %s" % (result["number"], options.outcome))
 
