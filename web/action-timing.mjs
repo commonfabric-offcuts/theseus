@@ -63,6 +63,11 @@ function compactRequestOperations(row) {
   return { ...row, phases };
 }
 
+// Use the same notTaken kind as the card, without reporting its error text.
+export function timingFailure(kind) {
+  return kind === 'unconfirmed' ? 'unknown' : kind === 'unreached' ? 'transport' : 'refused';
+}
+
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
 }

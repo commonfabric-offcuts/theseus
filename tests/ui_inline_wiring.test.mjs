@@ -101,6 +101,10 @@ function loadPageScope(context, root) {
     for(const[name,alias] of entries)if(!overrides.has(alias))context[alias]=name==='*'?context.__pageModules[from]:context.__pageModules[from][name];
   }
 }
+function readReceipt({ instance_id, operation_id, kind, args, target }, acknowledged) {
+  return { instance_id, operation_id, kind, recorded: true, status: 'committed',
+    result: { ...args, topic_id: target.topic_id, acknowledged } };
+}
 // overrides: names the app imports, replaced in its scope for one test.
 function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const elements = new Map(), events = [], calls = [], paints = [], observers = [], days = [];
@@ -293,8 +297,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     return { instance_id: 'fixture', items: [], next_cursor: null };
   }, command: async envelope => {
     calls.push({ kind: envelope.kind, envelope });
-    if (envelope.kind === 'topic.read_through') return { recorded: true, status: 'committed',
-      result: { ...envelope.args, topic_id: envelope.target.topic_id, acknowledged: 0 } };
+    if (envelope.kind === 'topic.read_through') return readReceipt(envelope, 0);
     return { recorded: true };
   } };
   const editor = { key: 'inline', dirty: true, submissions: [], draft: { body: 'kept', addressees: [], attachments: [], caret: { start: 0, end: 0 } }, context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'topic', id: 't1' } } };
@@ -2125,7 +2128,7 @@ test('an act on what the New line marks releases every card read on screen befor
     f.api.command = envelope => {
       assert.equal(envelope.kind, 'topic.read_through');
       const answer = defer();
-      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n, seen_revisions: envelope.args.seen_revisions } }) });
+      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve(readReceipt(envelope, n)) });
       return answer.promise;
     };
     // #20..#26 loaded; #22 is the oldest unread, so the line is under it.

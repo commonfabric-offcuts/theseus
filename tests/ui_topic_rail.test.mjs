@@ -1030,3 +1030,21 @@ test('1819 a late sync cannot paint retired rows after another folder opens', as
   assert.equal(old.host.children.length, 0);
   assert.deepEqual([...next.links.keys()], ['fresh']);
 });
+
+test('1824 first folder shows a cue until the rows arrive, never on a warm refresh', async t => {
+  const {rail, queue, page} = fixture(t);
+  rail.pages.current = null;
+  const cue = rail.loadingRow = {hidden:true};
+  const first = Promise.withResolvers(), next = Promise.withResolvers();
+  queue.push(() => first.promise, () => next.promise);
+  const reading = rail.load(false, true);
+  assert.equal(cue.hidden, false);
+  first.resolve(page(['a']));
+  assert.equal(await reading, true);
+  assert.equal(cue.hidden, true);
+  const refreshing = rail.load();
+  assert.equal(cue.hidden, true);
+  next.resolve(page(['b']));
+  assert.equal(await refreshing, true);
+  assert.equal(cue.hidden, true);
+});
