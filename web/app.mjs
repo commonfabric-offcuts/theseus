@@ -2953,10 +2953,12 @@ function topicHeaderInView() {
   const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? innerHeight);
   const bar = desktopTopicBar?.bar;
-  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'),
-    bar?.hasAttribute('data-pinned') ? null : bar];
+  const headerParts = [$('main').querySelector(':scope > .topic-header'), $('topic-target'), bar];
   return headerParts.some(node => {
     if (!node || node.hidden) return false;
+    // A landing moves the sticky tabs before the pin observer runs. Use
+    // its live threshold so a panel painted in that gap holds the feed.
+    if (node === bar && desktopTopicBar.pinEdge.getBoundingClientRect().top < 0) return false;
     const box = node.getBoundingClientRect();
     return box.height > 0 && box.bottom > top && box.top < bottom;
   });
