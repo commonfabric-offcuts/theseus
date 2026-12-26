@@ -348,6 +348,111 @@ class ChatCase(IntakeFixture):
             self.committed(self.change(row, "decline"))
             self.assertEqual(self.helper("pending"), [])
 
+    def test_missing_during_setup_cannot_retry_before_another_scan(self):
+        for code in chats.RETRY:
+            with self.subTest(error=code):
+                args = dict(chat="any;+;" + code)
+                offered = self.offer(**args)
+                row = self.approve(offered)
+                (self.directory / (row["digest"] + ".json")).unlink()
+                self.scan()
+                self.assertEqual(self.helper("pending")[0]["alias"], row["alias"])
+                self.helper("settle", row["alias"], row["seq"], "failed:" + code)
+                failed, = self.chats(ask_id=offered["ask_id"])
+                self.assertEqual(failed["lookalike"], "absent")
+                for greet in (True, False):
+                    self.rejected(self.change(failed, "approve", greet), "REVISION_CONFLICT")
+                self.assertEqual(self.helper("pending"), [])
+                back = self.offer(**args)
+                self.assertIsNone(back["lookalike"])
+                self.assertEqual(back["state"], "failed")
+
+    def test_absent_policy_retains_stop_and_blocks_twins_until_settlement(self):
+        item = self.offer()
+        self.apply(self.approve(item))
+        (self.directory / (item["digest"] + ".json")).unlink()
+        self.scan()
+        twin = self.offer(chat="any;+;twin", other="+15556660012")
+        self.assertEqual(twin["lookalike"], "reading")
+        active, = self.chats(ask_id=item["ask_id"])
+        self.committed(self.change(active, "stop"))
+        stop, = self.helper("pending")
+        self.helper("settle", stop["alias"], stop["seq"], "stopped")
+        stopped, = self.chats(ask_id=item["ask_id"])
+        self.assertEqual(stopped["lookalike"], "absent")
+        self.assertIsNone(self.chats(ask_id=twin["ask_id"])[0]["lookalike"])
+        self.rejected(self.change(stopped, "approve", True), "REVISION_CONFLICT")
+        self.assertEqual(self.helper("pending"), [])
+        self.assertEqual(self.offer()["lookalike"], "candidate")
+
+    def test_empty_scan_during_stop_or_replacement_cannot_restore_consent(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                item = self.offer(chat="any;+;old" + str(replace))
+                self.apply(self.approve(item))
+                if replace:
+                    self.approve(self.offer(chat="any;+;oldTrue", other="+15555550043"))
+                else:
+                    active, = self.chats(ask_id=item["ask_id"])
+                    self.committed(self.change(active, "stop"))
+                for path in self.directory.iterdir():
+                    path.unlink()
+                self.scan()
+                work, = self.helper("pending")
+                if replace:
+                    self.apply(work)
+                else:
+                    self.helper("settle", work["alias"], work["seq"], "stopped")
+                stopped, = self.chats(ask_id=item["ask_id"])
+                self.assertEqual(stopped["state"], "stopped")
+                self.assertEqual(stopped["lookalike"], "absent")
+                self.rejected(self.change(stopped, "approve", True), "REVISION_CONFLICT")
+                self.assertEqual(self.helper("pending"), [])
+
+    def test_return_during_setup_and_stop_restores_only_the_option_to_read(self):
+        row = self.approve(self.offer())
+        for outcome in ("failed:write_failed", "stopped"):
+            with self.subTest(outcome=outcome):
+                (self.directory / (row["digest"] + ".json")).unlink()
+                self.scan()
+                self.scan(candidate())
+                self.assertEqual(self.helper("pending"), [row])
+                self.helper("settle", row["alias"], row["seq"], outcome)
+                back, = self.chats()
+                self.assertIsNone(back["lookalike"])
+                self.assertEqual(self.helper("pending"), [])
+                if outcome != "stopped":
+                    self.apply(self.approve(back))
+                    self.committed(self.change(self.chats()[0], "stop"))
+                    row, = self.helper("pending")
+
+    def test_unstable_scan_rolls_back_both_addition_and_removal(self):
+        old = self.offer()
+        new = candidate(chat="any;+;new", other="+15555550045")
+        chats.receive(self.receiver, new, lambda: None)
+        added, = [row for row in self.chats() if row["digest"] == new["digest"]]
+        self.assertEqual(added["lookalike"], "absent")
+        with self.assertRaises(Refusal):
+            chats.finish_scan(self.receiver, {added["alias"]}, lambda: chats.require(False))
+        self.assertEqual(self.chats(ask_id=old["ask_id"]), [old])
+        self.assertEqual(self.chats(ask_id=added["ask_id"]), [added])
+        self.rejected(self.change(added, "approve"), "REVISION_CONFLICT")
+
+    def test_incomplete_scan_cannot_enable_a_returning_candidate(self):
+        row = self.offer()
+        (self.directory / (row["digest"] + ".json")).unlink()
+        self.scan()
+        bad = self.directory / "bad.json"
+        self.put(bad, b"{}")
+        with redirect_stderr(io.StringIO()):
+            self.scan(candidate())
+        self.assertEqual(self.chats()[0]["lookalike"], "absent")
+        self.rejected(self.change(row, "approve"), "REVISION_CONFLICT")
+        bad.unlink()
+        self.scan()
+        self.assertIsNone(self.chats()[0]["lookalike"])
+        self.assertEqual(self.helper("pending"), [])
+
     def test_equal_masks_guard_retry_keep_stop_and_ignore_different_titles_and_same_people(self):
         first = self.offer(display="Family")
         self.helper("settle", self.approve(first)["alias"], 2, "failed:reader_not_ready")
@@ -636,7 +741,8 @@ class ChatCase(IntakeFixture):
         self.scan()
         self.rejected(self.change(stale, "approve"), "REVISION_CONFLICT")
         self.assertEqual(self.helper("pending"), [])
-        self.assertEqual(returned, dict(stale, seq=stale["seq"] + 2))
+        self.assertEqual(stale["lookalike"], "absent")
+        self.assertEqual(returned, dict(stale, seq=stale["seq"] + 2, lookalike=None))
         self.apply(self.approve(returned))
 
     def test_decline_invalidates_a_sibling_settlement_without_reissuing_consent(self):

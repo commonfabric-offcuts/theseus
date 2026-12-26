@@ -58,7 +58,7 @@ def scan(intake, directory):
                 require(intake.spool.generation() == generation)
 
             if complete:
-                imessage_chats.forget_absent(intake, seen, unchanged)
+                imessage_chats.finish_scan(intake, seen, unchanged)
     except FileNotFoundError:
         pass  # The dedicated reader may not offer groups yet.
 

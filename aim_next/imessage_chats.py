@@ -22,6 +22,7 @@ EPOCH = "imessage-chat-epoch"
 THREAD = "imessage-chat-thread:"
 MEMBERSHIP = "imessage-chat-membership:"
 BUSY = "imessage-chat-busy:"
+CANDIDATE = "imessage-chat-candidate:"
 PAIR = "imessage-chat-pair:"
 CONSENT = "imessage-chat-consent:"
 RETRY = ("reader_not_ready", "write_failed")
@@ -119,13 +120,14 @@ def _consent_keys(chat):
         yield kind, prefix, prefix + guest + ":"
 
 
-def _present(db, chat, present=True):
-    """The reply and consent indexes share the same verified presence boundary."""
+def _index_chat(db, chat):
+    """Pending work and active policies can block a twin even after the file disappears."""
     alias = chat["alias"]
-    _put(db, _pair(chat) + alias, True if present else None)
+    blocks_twin = chat["state"] in ("approved", "applied", "stopping") or _metadata(db, CANDIDATE + alias) is not None
+    _put(db, _pair(chat) + alias, True if blocks_twin else None)
     current = "reading" if chat["state"] == "applied" else "candidate"
     for kind, _, own in _consent_keys(chat):
-        _put(db, own + alias, True if present and kind == current else None)
+        _put(db, own + alias, True if blocks_twin and kind == current else None)
 
 
 def _can_start(chat):
@@ -135,7 +137,7 @@ def _can_start(chat):
 
 def _lookalike(db, chat):
     # A saved row outlives its candidate. An empty index must not grant consent.
-    if not _metadata(db, _pair(chat) + chat["alias"]):
+    if not _metadata(db, CANDIDATE + chat["alias"]):
         return "absent" if _can_start(chat) else None
     # Seek on either side of this guest. Even many chats with the same
     # people do not require scanning the group or the rest of the page.
@@ -177,15 +179,13 @@ def _save(db, chat):
     alias = chat["alias"]
     _put(db, CHAT + alias, chat)
     _put(db, _memberships(chat["guid"]) + alias, alias)
+    _index_chat(db, chat)
     if chat["state"] == "applied":
         epoch = (_metadata(db, EPOCH) or 0) + 1
         _put(db, EPOCH, epoch)
         _put(db, ACTIVE + alias, epoch)
-        _present(db, chat)
         _put(db, THREAD + chat["guid"], alias)
     else:
-        if _metadata(db, ACTIVE + alias):
-            _present(db, chat)
         _put(db, ACTIVE + alias, None)
         if _metadata(db, THREAD + chat["guid"]) == alias:
             _put(db, THREAD + chat["guid"], None)
@@ -243,7 +243,7 @@ def receive(consumer, candidate, check):
             return False
         require(old["digest"] == digest)
         _owner(old, _direct(store, db, binding))
-        return _metadata(db, _pair(old) + alias) and not needs_update(db, old)
+        return _metadata(db, CANDIDATE + alias) is not None and not needs_update(db, old)
 
     def needs_update(db, old):
         if old["state"] in ("approved", "applied", "stopping"):
@@ -260,6 +260,11 @@ def receive(consumer, candidate, check):
         person = direct["person"]
         require(direct["recipient"] in candidate["members"])
         old = _metadata(db, CHAT + alias)
+        # A newly observed file immediately blocks a matching guest. Only a
+        # complete scan can confirm the file for approval or retry.
+        observed = _metadata(db, CANDIDATE + alias) is not None
+        if not observed:
+            _put(db, CANDIDATE + alias, False)
         if old:
             require(old["digest"] == digest)
             _owner(old, direct)
@@ -273,9 +278,9 @@ def receive(consumer, candidate, check):
                 else:
                     _put(db, CHAT + alias, old)
                     store._change(db, "actor", person, "imessage_chat", alias, old["seq"])
-            elif _metadata(db, _pair(old) + alias):
+            elif observed:
                 return False
-            _present(db, old)
+            _index_chat(db, old)
             check()
             return True
         members = {}
@@ -292,7 +297,6 @@ def receive(consumer, candidate, check):
         _owner(chat, direct)
         check()
         _transition(store, db, person, chat)
-        _present(db, chat)
         _offer(store, db, binding, topic, chat, person)
         check()
         return True
@@ -300,23 +304,24 @@ def receive(consumer, candidate, check):
     return store._operator_write(write, "offered", "private group chat")
 
 
-def forget_absent(consumer, seen, check):
-    """Only a complete scan can clear a vanished twin. Active policies outlive their files."""
-    def missing(db):
-        for key, in db.execute("SELECT key FROM metadata WHERE key>=? AND key<?", (PAIR, PAIR + "~")):
-            alias = key.rsplit(":", 1)[1]
-            if alias not in seen and not _metadata(db, ACTIVE + alias):
-                chat = _chat(db, alias)
-                if chat["state"] not in ("approved", "stopping"):
-                    yield chat
+def finish_scan(consumer, seen, check):
+    """Commit the candidate snapshot without inferring file presence from policy."""
+    def changes(db):
+        rows = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<?", (CANDIDATE, CANDIDATE + "~"))
+        for key, value in rows:
+            alias = key[len(CANDIDATE):]
+            if alias not in seen or not json.loads(value):
+                yield alias
 
-    if not consumer._read("relay", lambda db, binding: any(missing(db))):
+    if not consumer._read("relay", lambda db, binding: any(changes(db))):
         return
 
     def write(db):
         intake._route(consumer.store, db, consumer.actor, "relay")
-        for chat in list(missing(db)):
-            _present(db, chat, False)
+        for alias in list(changes(db)):
+            _put(db, CANDIDATE + alias, True if alias in seen else None)
+            if alias not in seen:
+                _index_chat(db, _chat(db, alias))
         check()
         return True
 
