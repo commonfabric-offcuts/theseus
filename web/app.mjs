@@ -11889,7 +11889,11 @@ async function initialize() {
     if (stale()) throw new DOMException('The session ended.', 'AbortError');
     return checkedView(answer, instance).items;
   }, proseIdOffsets, bootstrap.limits?.id_links);
-  if (preparedOpening?.authored(bootstrap) && !notebookReturning()) openingBackground = holdOpeningReads(api);
+  // A plain rail switch, a star and a message link all carry an admitted
+  // snapshot. Keep the original fallback if that snapshot cannot be used.
+  if (preparedOpening && !notebookReturning() &&
+      (preparedOpening.authored(bootstrap) || (!arrivalRoute.page && !arrivalRoute.act)))
+    openingBackground = holdOpeningReads(api);
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
     unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
@@ -13537,7 +13541,9 @@ async function initialize() {
   if (messageAnswer.items?.length) openTiming?.cardsShown();
   if (openingBackground) {
     const release = openingBackground.release;
-    if (openTiming?.firstCard) void openTiming.firstCard.then(release);
+    // Yield the paint callback before starting the deferred work. Otherwise
+    // all of the queued view setup runs inside the animation frame.
+    if (openTiming?.firstCard) void openTiming.firstCard.then(() => setTimeout(release, 0));
     else release();
   }
   // What is drawn above the messages after they paint, in their column: the
@@ -13909,6 +13915,9 @@ async function initialize() {
             }
             if (!current()) return;
           }
+          // The combined read supplies a position, never authority to show
+          // the text. Keep the Reader's separate authorization after paint.
+          if (openingBackground && (!await openingBackground.waiting || !still())) return;
           const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
@@ -14015,7 +14024,7 @@ function composeFromTopic(target, opener) {
 }
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, personPage, beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, personPage, holdSourceReads: () => holdOpeningReads(api), beginTiming, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     followingChanged: () => { attention?.refresh(); forYouWindow?.refresh(0); },
     forYouOutcomes: items => forYouWindow?.setOutcomes(items),
     forYouDismissals, openRailForYou: bootstrap.actor_kind === 'human' ? opener => run(() => openRailForYou(opener)) : null,
