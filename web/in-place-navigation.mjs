@@ -424,14 +424,15 @@ export class Shell {
     // the shared turn so a busy folder sync cannot block the other rail.
     const read = () => this.read(name, args, readClass, undefined, openingTrigger);
     if (name === 'workspace_topics' && readClass === 'foreground' && args.folder_id) {
-      const wanted = () => this.handles === handles && current();
+      // The outline owns cancellation across page changes. Queued attempts
+      // use the page's current reader when they reach their turn.
       const attempt = () => this.folderTurn(async () => {
-        if (!wanted()) throw new Superseded();
+        if (!current()) throw new Superseded();
         const answer = await read();
-        if (!wanted()) throw new Superseded();
+        if (!current()) throw new Superseded();
         return answer;
       });
-      return repeatBusyRead(attempt, wanted, () => new Superseded());
+      return repeatBusyRead(attempt, current, () => new Superseded());
     }
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.

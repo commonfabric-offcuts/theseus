@@ -350,7 +350,26 @@ test('1819 a busy folder click yields to the next folder and retries through the
   const first = view('a'), second = view('b');
   await turn();
   assert.deepEqual(order, ['a', 'b']);
+  shell.handles = {}; // The outline still owns the read while the page changes during backoff.
   t.mock.timers.tick(500);
   await Promise.all([first, second]);
   assert.deepEqual(order, ['a', 'b', 'a']);
+});
+
+test('1819 current folder reads survive a page change and queued clicks use the new page', async () => {
+  const shell = Object.assign(new Shell(), { page: {}, route: () => null });
+  const held = Promise.withResolvers(), sent = [];
+  const ready = (page, result) => shell.ready({ view: async (name, args) => {
+    sent.push([page, args.folder_id]);
+    return result;
+  } }, { deferNavigation: true });
+  ready('first', held.promise);
+  const open = folder_id => shell.view('workspace_topics', { workspace_id: 'w', folder_id }, 'foreground', () => true);
+  const reading = open('a'), queued = open('b');
+  await turn();
+  assert.deepEqual(sent, [['first', 'a']]);
+  ready('second', 'new rows');
+  held.resolve('first rows');
+  assert.deepEqual(await Promise.all([reading, queued]), ['first rows', 'new rows']);
+  assert.deepEqual(sent, [['first', 'a'], ['second', 'b']]);
 });
