@@ -555,7 +555,11 @@ export class Api {
       catch (error) {
         // The reply journal reconciles its own operations. Reconnecting
         // must not redeliver an interrupted publication behind its back.
-        const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && unreached(error) && this.connectionGate?.();
+        // A first topic read must hand a refused session back to the page,
+        // even when that refusal just started a connection check.
+        const refusedOpening = options?.retryBusy === 'opening' && sessionRefused(error);
+        const back = replay && !options?.journaledSend && !refusedOpening && connectionManaged &&
+          !signal?.aborted && unreached(error) && this.connectionGate?.();
         if (!back) throw error;
         // A reconnect can replay the saved command inside request(), before
         // its owner sees the interrupted attempt. Show that wait as well.
@@ -569,7 +573,7 @@ export class Api {
     // A background projection with its own retry timer owns busy replies too.
     const retryBusyRead = !foreground && options?.retryBusy === false ? send
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
-        read: true, current: options?.whileBusy,
+        read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening',
       });
     const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name, options?.openingTrigger);
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
@@ -704,10 +708,12 @@ export class Api {
     const { signal, timing, whileBusy, readClass, openingTrigger, batch } = options ?? {};
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
-    // Keep busy ownership, Deadline's contact tracking and other individual timings.
-    const read = (timing && !observingTeam) || whileBusy || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const opening = options?.retryBusy === 'opening';
+    if (opening && whileBusy && !whileBusy()) return Promise.reject(readReason(signal));
+    // Only opening reads can share a bounded retry across distinct owners.
+    const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger, timing);
+      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
       this.commandChecks.observe(args.operation_id, answer, args);
       return answer;
@@ -715,15 +721,18 @@ export class Api {
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger, timing) {
-    const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
+  shareView(data, readClass, signal, openingTrigger, timing, owner) {
+    const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data, Boolean(owner)], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
       const controller = new AbortController();
       const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
       const observation = data.name === 'workspace_team' ? new SharedReadTiming() : null;
-      const next = { controller, forget, readers: 0, settled: false, observation };
+      // Register the first reader before request checks ownership synchronously.
+      const owners = owner ? new Set([owner]) : null;
+      const next = { controller, forget, readers: 0, settled: false, observation, owners };
       next.answer = this.request('/api/view', data, {
+        ...(owners && { retryBusy: 'opening', whileBusy: () => [...owners].some(o => !o.current || o.current()) }),
         readClass, openingTrigger, signal: controller.signal, timing: observation,
       }).finally(() => {
         next.settled = true;
@@ -732,6 +741,7 @@ export class Api {
       this.viewsInFlight.set(key, next);
       flight = next;
     }
+    flight.owners?.add(owner);
     flight.readers++;
     return new Promise((resolve, reject) => {
       let waiting = true;
@@ -739,6 +749,7 @@ export class Api {
         if (!waiting) return false;
         waiting = false;
         signal?.removeEventListener('abort', abort);
+        flight.owners?.delete(owner);
         if (--flight.readers === 0 && !flight.settled) {
           flight.forget();
           flight.controller.abort(cancelledRead());
@@ -757,6 +768,7 @@ export class Api {
       flight.answer.then(answer => {
         if (!finish()) return;
         if (timing) timingCall(flight.observation, 'apply', timing);
+        if (owner?.current && !owner.current()) return reject(readReason(signal));
         resolve(flight.readers ? structuredClone(answer) : answer);
       }, error => {
         if (!finish()) return;
@@ -779,7 +791,7 @@ export class Api {
     return result.finally(() => this.invalidateViews());
   }
 
-  async retryBusy(send, signal, timing, { current, read = false } = {}) {
+  async retryBusy(send, signal, timing, { current, read = false, bounded = false } = {}) {
     const pause = async ms => {
       timingCall(timing, 'count', 'retries');
       const done = timingCall(timing, 'span', 'api_busy_wait');
@@ -793,7 +805,7 @@ export class Api {
         if (read) throw readReason(signal);
         throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
       }
-      const delay = BUSY_BACKOFF_MS[retry] ?? (current ? 3000 + Math.random() * 1000 : null);
+      const delay = BUSY_BACKOFF_MS[retry] ?? (current && !bounded ? 3000 + Math.random() * 1000 : null);
       let receipt;
       try { receipt = await send(); }
       catch (error) {

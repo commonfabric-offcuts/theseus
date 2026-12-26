@@ -24,6 +24,8 @@ export class TopicPreview {
     this.observer?.disconnect();
     this.observer = null;
     if (!this.panel) return;
+    for (const row of this.arriving ?? []) row.removeAttribute('data-topic-opening');
+    this.arriving = null;
     this.panel.remove();
     this.panel = null;
     this.doc.documentElement.removeAttribute('data-topic-preview');
@@ -71,6 +73,15 @@ export class TopicPreview {
   // Keep the same paint until that run is ready, without keeping its source.
   transfer() {
     this.observer?.disconnect();
-    if (this.panel) this.doc.body.append(this.panel);
+    if (!this.panel) return;
+    this.doc.body.append(this.panel);
+    // The URL now belongs to the destination. Keep its highlight until the
+    // new outline is ready, including during a separate first read.
+    const outline = this.doc.getElementById('outline');
+    this.arriving = [...outline.querySelectorAll('a[data-topic-id]')]
+      .filter(row => row.dataset.topicId === this.panel.dataset.previewTopic);
+    for (const row of outline.querySelectorAll('a[data-topic-id][aria-current="page"]')) row.removeAttribute('aria-current');
+    for (const row of this.arriving) row.setAttribute('data-topic-opening', '');
+    this.arriving.find(row => !row.hasAttribute('data-folder-alias'))?.setAttribute('aria-current', 'page');
   }
 }

@@ -1617,6 +1617,12 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   pen.onclick = rename;
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
+  // The rail can be hidden on phones, and answered Asks have no rail row.
+  // Revealing a link moves the stack above More without reopening it.
+  const centered = original && state.singleDossierRoot === stack.dossier;
+  const placement = centered && archivedStarred(state, stack) && positionOf(stack);
+  const closed = placement?.below && !placement.aside_until_ms
+    ? piece('closed', () => element(doc, 'span', 'stack-closed', 'closed')) : null;
   detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
@@ -1722,7 +1728,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
-    ...[minted, newHead, star, meta, tagLine, removal, update].filter(Boolean),
+    ...[minted, newHead, star, closed, meta, tagLine, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
   row.dataset.renaming = String(state.renaming === stack.id);
