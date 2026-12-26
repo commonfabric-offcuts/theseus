@@ -1639,13 +1639,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
 
         rows = [("Time", "Browser", "Kind", "Messages", "Card after reads", "Ready after card",
-                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped")]
+                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped",
+                 "Burst", "First card", "Ready", "Last read end", "Missing ends")]
         for item in answer["items"]:
             at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["started_ms"] / 1000.0))
             rows.append((at, item["browser"], item["opening"], str(item["messages"]),
                          duration(item["card_after_reads_ms"]), duration(item["ready_after_card_ms"]),
                          *(duration(item["waits_ms"][key]) for key in topic_open_timing.WAIT_LABELS),
-                         str(item["reads"]), str(item["dropped_reads"])))
+                         str(item["reads"]), str(item["dropped_reads"]),
+                         duration(item["burst_ms"]), duration(item["first_card_ms"]), duration(item["ready_ms"]),
+                         duration(item["last_read_end_ms"]), str(item["missing_read_ends"])))
         self.out.plain("Opening times in ms. — means unavailable.")
         widths = [max(map(len, column)) for column in zip(*rows)]
         for row in rows:
