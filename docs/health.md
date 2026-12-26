@@ -696,6 +696,22 @@ change, a return to visibility, or an explicit refresh after a local action.
 It contains no request arguments. Older reports have no trigger. A message
 link can record its first card from the Reader while draft discovery continues.
 
+New API reads include a bounded transport observation. `tries` counts fetch
+dispatches inside the shared request. A display retry starts a new read row and
+records the elapsed wait in that row. A busy retry stays inside the same row
+and adds an observed pause. An unretried busy answer adds no pause. Busy codes,
+refused and failed dispatches, and prepared-opening fallbacks have separate
+counts. The two optional Server-Timing durations sum observed samples across
+dispatches. Their sample counts show coverage and preserve the difference
+between an observed zero and a missing header. Store time includes work and lock
+wait. The build check keeps its own interval.
+
+An authenticated opening that ends in failure or refusal can publish a private
+terminal observation. It has no destination or ready milestone, does not feed
+the Speed line, and is kept in a separate window of up to 20 attempts. Only the
+reader can see those terminal attempts. They are absent from delegated and
+outcome-scoped views.
+
 The `topic_open_timings` view returns up to 20 opens, newest first. It defaults
 to the signed-in reader. `reader` selects a reader by actor ID. To select another
 reader, the caller must have a current delegation grant and team membership in
@@ -727,6 +743,9 @@ opening time, browser, kind, message count, first card after reads, ready after
 the first card, four waits, and recorded and dropped foreground reads. The separate
 Speed star count can include background requests and requests after ready. In JSON,
 unavailable measurements are null and times and durations are in milliseconds.
+New entries include a `transport` summary, and terminal observations appear in
+`attempts`. Older entries can omit the transport summary. The table includes
+burst, first-card and ready offsets alongside its transport measurements.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
 

@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Api } from '../web/api.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { displayView, ReadNotices } from '../web/read-notices.mjs';
+import { readTopicOpening, reportFailedOpening } from '../web/topic-opening.mjs';
+
+const topic = 't-' + 'a'.repeat(32);
+const args = { topic_id: topic };
+const bootstrap = { instance_id: 'fixture', actor: 'reader', build: 'fixture-build',
+  authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+  transport: { read_admission: { version: 1, header: 'X-AIM-Read-Class',
+    foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+    background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } } } };
+
+function fixture(respond, pause = async () => {}) {
+  const calls = [], scheduled = [];
+  const recorder = new TopicOpeningTiming('switch', { Observer: null, later: job => scheduled.push(job) });
+  const api = new Api('test-token', async (url, options) => {
+    calls.push({ url, options });
+    return respond(calls.length, url, options);
+  }, pause);
+  api.openingTiming = recorder;
+  api.readNotices = new ReadNotices({}, () => true);
+  return { api, calls, recorder, scheduled };
+}
+
+function answer(status = 200, code = null, header = '', recorded) {
+  const body = code ? { recorded, error: { code, message: 'private diagnostic text' } } : { instance_id: 'fixture' };
+  return Response.json(body, { status, headers: { 'Server-Timing': header } });
+}
+
+test('one shared opening read produces one dispatch and keeps measured zero', async () => {
+  const { api, calls, recorder } = fixture(() => answer(200, null, 'other;dur=13, aim_admission;dur=0,aim_store;dur=5.25'));
+  await Promise.all([api.view('topic_opening', args), api.view('topic_opening', args)]);
+  assert.deepEqual(calls.map(call => call.url), ['/api/view']);
+  const [read] = recorder.reads;
+  assert.equal(recorder.reads.length, 1);
+  assert.ok(read.end_ms >= read.start_ms);
+  assert.deepEqual(read.transport, { tries: 1, aim_admission_ms: 0, admission_samples: 1,
+    aim_store_ms: 5.25, store_samples: 1, busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0 });
+  assert.doesNotMatch(JSON.stringify(read), new RegExp(topic + '|private diagnostic|other'));
+});
+
+test('display retry has a distinct row and observed wait', async () => {
+  const { api, calls, recorder } = fixture(count => count === 1 ? answer(500, 'REQUEST_UNCONFIRMED') : answer());
+  await displayView(api, 'topic', args);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(recorder.reads.map(read => read.transport.tries), [1, 1]);
+  assert.deepEqual(recorder.reads.map(read => read.transport.failed), [1, 0]);
+  assert.equal(recorder.reads[0].transport.display_retry_ms, undefined);
+  assert.ok(recorder.reads[1].transport.display_retry_ms >= 700);
+  assert.equal(recorder.reads[1].transport.busy_waits, 0);
+  assert.equal(recorder.reads[1].transport.aim_admission_ms, null);
+  assert.equal(recorder.reads[1].transport.aim_store_ms, null);
+});
+
+test('busy waits stay inside the shared row and only observed headers contribute', async () => {
+  const pauses = [];
+  const { api, calls, recorder } = fixture(count => count === 1
+    ? answer(503, 'SERVER_BUSY', 'aim_admission;dur=3.5, aim_store;dur=11', false)
+    : answer(200, null, 'aim_store;dur=7'), async delay => { pauses.push(delay); clock += 237; });
+  let clock = recorder.start;
+  recorder.clock = () => clock;
+  const options = { retryBusy: 'opening', whileBusy: () => true };
+  await Promise.all([api.view('topic', args, options), api.view('topic', args, options)]);
+  assert.equal(calls.length, 2);
+  assert.equal(recorder.reads.length, 1);
+  assert.deepEqual(pauses, [250]);
+  assert.deepEqual(recorder.reads[0].transport, {
+    tries: 2, aim_admission_ms: 3.5, admission_samples: 1, aim_store_ms: 18, store_samples: 2,
+    busy: { SERVER_BUSY: 1 }, busy_waits: 1, busy_wait_ms: 237, refused: 0, failed: 0,
+  });
+});
+
+test('HTTP 200 database fallback records the busy code and no retry pause', async () => {
+  const { api, calls, recorder } = fixture(() => answer(200, 'DATABASE_BUSY', 'aim_admission;dur=bad, aim_store;dur=-1'));
+  assert.equal(await readTopicOpening(api, bootstrap, topic), null);
+  assert.equal(calls.length, 1);
+  assert.equal(recorder.busyFallbacks, 1);
+  assert.deepEqual(recorder.reads[0].transport, {
+    tries: 1, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
+    busy: { DATABASE_BUSY: 1 }, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
+  });
+});
+
+test('a forbidden opening produces one private terminal observation with no ready milestone', async () => {
+  const sent = [];
+  const { api, calls, recorder, scheduled } = fixture((_, url, options) => {
+    if (url === '/api/view') return answer(403, 'FORBIDDEN');
+    assert.equal(url, '/api/command');
+    const command = JSON.parse(options.body);
+    sent.push(command.args.records[0]);
+    return Response.json({ kind: 'performance.record', status: 'committed', recorded: true,
+      instance_id: 'fixture', operation_id: command.operation_id });
+  });
+  const promise = readTopicOpening(api, bootstrap, topic);
+  await assert.rejects(promise, { status: 403 });
+  const error = await promise.catch(value => value);
+  reportFailedOpening(recorder, api, bootstrap, error, () => true);
+  reportFailedOpening(recorder, api, bootstrap, error, () => true);
+  assert.equal(scheduled.length, 1);
+  await scheduled[0]();
+  assert.deepEqual(calls.map(call => call.url), ['/api/view', '/api/command']);
+  assert.equal(sent.length, 1);
+  const [row] = sent;
+  assert.equal(row.outcome, 'refused');
+  assert.equal(row.topic_id, null);
+  assert.equal(row.first_card_ms, null);
+  assert.equal(row.ready_ms, null);
+  assert.equal(row.reads[0].transport.refused, 1);
+  assert.doesNotMatch(JSON.stringify(row), new RegExp(topic + '|private diagnostic text'));
+});
