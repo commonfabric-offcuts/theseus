@@ -830,8 +830,11 @@ export class StackFeed {
         const saved = committed, failed = refused;
         committed = result => { finish(); saved?.(result); };
         refused = error => {
-          finish(error instanceof ActFailure ? notSaved(args.starred ? 'starring this message' : 'removing the star', notTaken(error)) : error.message);
+          const shown = finish(error instanceof ActFailure
+            ? notSaved(args.starred ? 'starring this message' : 'removing the star', notTaken(error))
+            : error.message);
           failed?.(error);
+          return shown;
         };
       }
     }
@@ -886,8 +889,10 @@ export class StackFeed {
   // A failure after Core recorded the act (reading positions) says itself.
   failed(act, error, first) {
     if (!(error instanceof ActFailure)) {
-      if (act.kind === 'message.star') act.refused?.(error);
-      this.paintNotice(); this.status(error); this.reread(); return;
+      const inRail = act.kind === 'message.star' && act.refused?.(error);
+      this.paintNotice();
+      if (!inRail) this.status(error);
+      this.reread(); return;
     }
     const op = error.envelope.operation_id, what = doing(act.kind, act.item, act.args, act.kind.startsWith('stack.') ? this.dossierName(act.item.id) : null), why = waiting(error);
     this.notices.delete(op);
@@ -896,10 +901,14 @@ export class StackFeed {
       if (!QUIET.has(act.kind) && !error.error?.checking) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
-      // The Open dossiers placement shows the refusal in its own toast.
-      if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
+      // The rail and Open dossiers can report their own refusal. Do not
+      // duplicate it in a toast. Keep the normal page notice on a phone
+      // whose drawer is closed.
+      const inRail = act.kind === 'message.star' && act.refused?.(error);
+      if (inRail) this.paintNotice();
+      else if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
         this.answered(op, error.foldNotice ?? notSaved(what, notTaken(error)), 'acts');
-      act.refused?.(error);
+      if (act.kind !== 'message.star') act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
   }
@@ -1214,9 +1223,8 @@ export class StackFeed {
       if (!this.gone) this.say('Starred, for you only');
     } catch (error) {
       if (!this.gone && !(error instanceof ActFailure)) {
-        cancelPreview?.(error.message);
+        if (!cancelPreview?.(error.message)) this.status(error);
         cancelPreview = null;
-        this.status(error);
       }
     } finally {
       cancelPreview?.(null);

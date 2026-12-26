@@ -504,3 +504,22 @@ test('1824 a phone can star, then remove the last star before the drawer opens',
   assert.equal(state.links.size, 0);
   assert.equal(state.box.children.length, 0);
 });
+
+test('1824 losing access clears a pending title before its write settles', () => {
+  const {subject, state, calls} = changingStars();
+  const done = subject.previewStar('t', 'r', 'Only while readable');
+  subject.outline.handles.readable = () => false;
+  subject.clearPreviews();
+  assert.equal(state.box.children.length, 0);
+  done();
+  assert.equal(calls.length, 0);
+});
+
+test('1824 the page reports a refusal if the drawer cannot show it', () => {
+  const {subject, state} = changingStars();
+  subject.outline.message.getClientRects = () => [];
+  const done = subject.previewStar('t', 'r', 'Hidden drawer');
+  assert.equal(Boolean(done('Changed on another tab')), false);
+  assert.equal(subject.outline.message.hidden, true);
+  assert.equal(state.box.children.length, 0);
+});

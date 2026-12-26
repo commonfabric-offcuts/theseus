@@ -371,6 +371,12 @@ export class OutlineDossiers {
         ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
+  clearPreviews() {
+    for (const state of this.states.values()) if (state.previews?.size) {
+      state.previews.clear();
+      this.paint(state);
+    }
+  }
   // Never add an unconfirmed row to stars, the snapshot, or the link map.
   // Several replies can refer to one root while their writes are serialized.
   previewStar(topic, root, title) {
@@ -404,9 +410,13 @@ export class OutlineDossiers {
         return;
       }
       if (state.previews?.delete(preview)) this.paint(state);
-      if (reason) {
+      if (reason && !outline.failed && !outline.host?.closest?.('[inert]')) {
         outline.message.textContent = outline.starFailure = reason;
         outline.message.hidden = false;
+        // A closed drawer cannot report a refusal. Leave it to the page.
+        if (outline.message.getClientRects?.().length !== 0) return true;
+        outline.starFailure = null;
+        outline.message.hidden = true;
       }
     };
   }
@@ -523,12 +533,13 @@ export class OutlineDossiers {
         // Only a first page waiting for contact goes into Connection.
         state.error.lostContact = !more && state.error.kind === 'retry' && unreached(error);
         const previousStars = state.stars;
-        if (['forbidden', 'reconnect', 'authority'].includes(state.error.kind)) {
-          this.outline.handles.invalidatePreview?.();
+        if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
+        if (state.error.kind === 'authority') state.stars = [];
+        if (state.stars !== previousStars) {
+          state.prefixCleared = true;
           state.previews?.clear();
-          state.stars = [];
+          this.outline.handles.invalidatePreview?.();
         }
-        if (state.stars !== previousStars) state.prefixCleared = true;
         this.paint(state);
         if (!more && state.error.kind === 'retry' && !unreached(error)) {
           // An error response is itself contact. Only the shared clock can

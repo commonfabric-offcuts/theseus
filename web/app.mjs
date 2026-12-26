@@ -10997,7 +10997,8 @@ async function checkAvailability(read, current, topicDenied = true) {
     wikiFiling?.close();
     dossierLift?.close();
     desktopTopicBar?.setAvailable(false);
-    shell?.topicPreview?.clear();
+    shell.topicPreview?.clear();
+    shell.outline?.dossiers?.clearPreviews();
     topicUnavailable = true; ++listAccessEpoch;
     topicPins?.dispose(); topicPins = null;
     singleDossier?.wheelhouse?.clear();
@@ -13487,7 +13488,12 @@ async function initialize() {
     compose: composeFromTopic, topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
-    invalidatePreview: () => shell.topicPreview.clear(),
+    invalidatePreview: () => {
+      if (!retired) {
+        shell.topicPreview.clear();
+        shell.outline?.dossiers?.clearPreviews();
+      }
+    },
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topicWithWaitCounts(topic), askRevision, askDossier,
