@@ -208,7 +208,7 @@ const readSubjects = {
   topic: 'this topic', topic_opening: 'this topic', topic_messages: 'the feed', topic_dossiers: 'the feed',
   topic_unread: 'the feed', message_acts: 'the feed', stack_positions: 'the feed', dossier_moves: 'the feed',
   workspace_topics: 'the sidebar', workspaces: 'the sidebar', workspace_counts: 'the sidebar',
-  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome',
+  unfollowed_outcomes: 'the sidebar', outcome_light: 'the sidebar', workspace: 'this outcome', workspace_opening: 'this outcome',
   topic_images: 'the images', topic_files: 'the files', topic_files_by_tag: 'the files',
   topic_links: 'the links', workspace_links: 'the links', topic_links_by_tag: 'the links',
   topic_pages_by_tag: 'the Notebook', dossier_tag_names: 'the tags',

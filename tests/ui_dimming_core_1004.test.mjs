@@ -50,7 +50,8 @@ function server(binding=bootstrap) {
 let serial=0;
 function device(core,actor='reader',kept=storage(),api=core.api(actor),options={}) {
   const choices=new DimChoices(kept),sync=new DimmingSync({choices,storage:kept,journalFactory:opts=>openDimJournal({...opts,locks:locksFor(kept)}),id:()=>`device-op-${++serial}`,...options});
-  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor),newPersonMarker:options.newPersonMarker});
+  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor),newPersonMarker:options.newPersonMarker,
+    outcomeChanges:options.outcomeChanges,outlineActorCheckpoint:options.outlineActorCheckpoint});
   return {choices,sync,kept,ready};
 }
 
@@ -457,4 +458,19 @@ test('15008 a known own Dim revision causes no preference reread or repaint; a n
   assert.deepEqual(core.calls.map(x=>x.name),['changes']);assert.equal(paints,painted);
   const other=freshDimming();other.selected=1;await core.other('reader',other);core.calls.length=0;await a.sync.retry();
   assert.deepEqual(core.calls.map(x=>x.name),['changes','rail_dimming']);assert.equal(a.choices.selected,1);
+});
+
+test('1843 outcome Dim uses the opening actor checkpoint once and replays later choices', async () => {
+  const core = server(), api = core.api('reader');
+  const { checkpoint } = await api.view('changes', {});
+  core.calls.length = 0;
+  const a = device(core, 'reader', storage(), api, { outcomeChanges: {}, outlineActorCheckpoint: checkpoint });
+  await a.ready;
+  assert.deepEqual(core.calls.map(call => call.name), ['rail_dimming']);
+  checkpoint.after_seq = 100;
+  await core.other('reader', { ...freshDimming(), selected: 2 });
+  await a.sync.wake();
+  assert.equal(core.calls.find(call => call.name === 'changes').args.cursor.after_seq, 0);
+  assert.equal(a.choices.selected, 2);
+  assert.equal(a.sync.cursor.after_seq, 1);
 });

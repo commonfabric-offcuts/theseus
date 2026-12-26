@@ -942,6 +942,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
         media_removal.project(db, answer)
+        if handler == self._view_workspace_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+            raise Refusal("VIEW_TOO_LARGE", "The outcome opening cannot fit in the bounded response")
         opening = handler == self._view_topic_opening
         if opening or handler == self._view_topic_dossiers:
             counts = (answer["feed"] if opening else answer)["counts"]
@@ -1091,6 +1093,19 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         return {"workspace": {"id": workspace_id, "owner_id": actor, "title": title, "version": 1},
                 "conversation_id": conversation_id}, [
             {"kind": "workspace", "id": workspace_id, "version": 1}]
+
+    def _view_workspace_opening(self, db, actor, args):
+        """One authorized opening, including both replay positions (docs/topic-list.md)."""
+        workspace_id = _identifier(args.get("workspace_id"), "workspace_id")
+        # Both baselines see the same changes head in this read transaction.
+        # Keep the ordinary scope checks, including membership, before projecting rows.
+        actor_changes = self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}})
+        workspace_changes = self._view_changes(db, actor, {"scope": {"kind": "workspace", "id": workspace_id}})
+        header = self._view_workspace(db, actor, args)
+        topics = self._view_workspace_topics(db, actor, {"workspace_id": workspace_id, "build": False,
+                                                         "scope": "root", "order_scope": "level", "limit": 20})
+        return {"instance_id": self.instance_id, "workspace_id": workspace_id, "header": header, "topics": topics,
+                "actor_changes": actor_changes, "workspace_changes": workspace_changes}
 
     def _view_workspace(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
