@@ -22,10 +22,12 @@ class SendPlacement(ReaderCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def request(self, envelope):
+    def request(self, envelope, placement="1"):
+        headers = {"Authorization": "Bearer fixture", "Origin": self.server.origin, "Content-Type": "application/json"}
+        if placement is not None:
+            headers["X-AIM-Send-Placement"] = placement
         with closing(http.client.HTTPConnection(*self.server.server_address, timeout=4)) as connection:
-            connection.request("POST", "/api/command", json.dumps(envelope), {
-                "Authorization": "Bearer fixture", "Origin": self.server.origin, "Content-Type": "application/json"})
+            connection.request("POST", "/api/command", json.dumps(envelope), headers)
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
             return json.load(response)
@@ -34,6 +36,22 @@ class SendPlacement(ReaderCase):
         self.committed(self.save_draft(key, self.opening, "t1", "Synthetic reply"))
         self.committed(self.prepare(key, "t1", submission=key, send_op=key + "-send"))
         return self.envelope("message.send", {"topic_id": "t1"}, {"submission_id": key}, op=key + "-send")
+
+    def assert_bare_receipt(self, placement):
+        send = self.prepared()
+        with patch.object(self.store, "_view_topic_messages") as render:
+            first = self.request(send, placement=placement)
+            self.committed(first)
+            render.assert_not_called()
+        self.assertNotIn("placed", first)
+        self.assertEqual(self.request(send), first)
+        self.assertEqual(self.store.view("owner", "operation", {"operation_id": "sent-send"}), first)
+
+    def test_legacy_client_only_receives_the_durable_receipt(self):
+        self.assert_bare_receipt(None)
+
+    def test_unknown_placement_version_does_not_opt_in(self):
+        self.assert_bare_receipt("2")
 
     def test_one_canonical_item_after_commit_no_wait_no_receipt_change(self):
         send = self.prepared()

@@ -8,7 +8,7 @@ import { EditorSession, RuntimeAuthority, PRIOR_PUBLICATION_NOTICE } from '../we
 import { RecoveryJournal } from '../web/journal.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { TopicNavigation } from '../web/topic-navigation.mjs';
-import { AttemptError } from '../web/api.mjs';
+import { Api, AttemptError } from '../web/api.mjs';
 import { heightStorage, openManualHeightBar } from './fixtures/reply_height_975.mjs';
 
 const copy = value => structuredClone(value);
@@ -190,12 +190,33 @@ for (const outcome of ['ready', 'cancelled', 'denied', 'unsent during keeping', 
   assert.equal(discarded, available ? 1 : 0);
 });
 
+test('1814 only an opted-in editor send asks for placement and an older server can omit it', async () => {
+  const requests = [];
+  const receipt = { status: 'committed', recorded: true };
+  const api = new Api('fixture', async (url, request) => {
+    requests.push({ url, header: request.headers['X-AIM-Send-Placement'], envelope: JSON.parse(request.body) });
+    return { ok: true, json: async () => receipt };
+  });
+  const send = { kind: 'message.send', operation_id: 'one' };
+  const options = { journaledSend: true, placeSent: true };
+  assert.deepEqual(await api.command(send, options), receipt);
+  await api.command(send, { journaledSend: true }); // Earlier editor, updated transport.
+  await api.command(send);
+  await api.command({ ...send, kind: 'draft.save' }, options);
+  await api.command({ ...send, for_actor: 'delegated' }, options);
+  assert.deepEqual(requests.map(r => r.header), ['1', undefined, undefined, undefined, undefined]);
+  assert.deepEqual(requests[0].envelope, send);
+  assert.equal(requests[0].url, '/api/command');
+});
+
 test('1814 placement only reaches the live publisher, never the receipt, successor draft or recovery journal', async t => {
   const f = await fixture(t), gate = deferred(), entered = deferred();
   const placed = { items:[{ body:'Private transient projection' }] };
   const published = [];
   f.session.published = (_editor, item, _timing, page) => published.push({item, page});
-  f.transport.command = async envelope => {
+  let sendOptions;
+  f.transport.command = async (envelope, options) => {
+    if (envelope.kind === 'message.send') sendOptions = options;
     const receipt = await f.api.command(envelope);
     if (envelope.kind !== 'message.send') return receipt;
     entered.resolve();
@@ -208,6 +229,7 @@ test('1814 placement only reaches the live publisher, never the receipt, success
   f.editor.edit({body:'Independent B'});
   gate.resolve();
   await sending;
+  assert.equal(sendOptions.placeSent, true);
   assert.equal(published.length,1);
   assert.deepEqual(published[0].page,placed);
   assert.equal(Object.hasOwn(published[0].item.receipt,'placed'),false);

@@ -12,7 +12,11 @@ the editor has not changed during the read.
 
 ## Placing a confirmed reply
 
-A fresh HTTP `message.send` can include `placed` alongside its receipt.
+The editor requests a temporary `placed` page with the HTTP header
+`X-AIM-Send-Placement: 1` on a fresh `message.send`. The header stays outside
+the operation envelope. Older tabs receive the original receipt alone and
+can still match it against the saved operation during recovery. Older
+servers ignore the header, so updated tabs use normal paging with them.
 After closing the writer, Core reads one `topic_messages` item as the sender
 with no SQLite lock wait. The page includes the previous visible message’s
 ID and sequence in `previous` when there is one. If this needs an exposure

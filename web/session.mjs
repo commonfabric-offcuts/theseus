@@ -546,8 +546,11 @@ export class EditorSession {
       return null;
     }
     let receipt;
-    try { receipt = await this.api.command(copy(entry.envelope), { timing, journaledSend: !entry.ticket }); }
-    catch (error) {
+    try {
+      receipt = await this.api.command(copy(entry.envelope), {
+        timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+      });
+    } catch (error) {
       entry.error = attemptError(error);
       if (sessionRefused(error)) {
         // A refused session is refused before Core reads the request, so the
