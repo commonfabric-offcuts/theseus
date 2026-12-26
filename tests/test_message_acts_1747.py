@@ -1,4 +1,5 @@
 """Bounded refresh of the messages already loaded by a topic reader."""
+from contextlib import closing
 from unittest.mock import patch
 
 from aim_next import stacks
@@ -116,6 +117,41 @@ class TopicSwitchReads(fixtures.StackCase):
                 self.assertEqual(fields["cover_read_seq"][0], latest)
                 self.assertEqual(answer.get("version", fields.get("at", {}).get("acts")), latest)
                 self.assertLess(steps, 30000, "work should not grow with obsolete revisions")
+
+    def test_default_message_fields_seek_latest_edits_and_keep_private_stars(self):
+        from aim_next import store
+
+        off_page = self.opening["id"]
+        hot, adjacent = self.post("Visible edited message"), self.post("Visible plain message")
+        self.history(off_page, 6000)
+        self.history(hot, 4000)
+        self.committed(self.star(hot, actor="owner"))
+        self.committed(self.star(adjacent, actor="agent-a"))
+
+        with closing(store._connect(self.path)[0]) as db:
+            ids = [adjacent, hot]
+            expected = stacks.current_acts(db, "owner", ids, page_lookup=True)
+            ticks = []
+            db.set_progress_handler(lambda: ticks.append(1), 100)
+            try:
+                rows = stacks._current_rows(db, "owner", ids, page_lookup=False, summary=False)
+            finally:
+                db.set_progress_handler(None, 0)
+            self.assertEqual({(row["message_id"], row["kind"], row["revision"]) for row in rows},
+                             {(hot, "name", 4000), (hot, "star", 1), (hot, "cover", 1), (adjacent, "cover", 1)})
+            self.assertLess(len(ticks) * 100, 5000, "the default read should skip obsolete on-page and off-page acts")
+            self.assertEqual(stacks.current_acts(db, "owner", ids), expected)
+
+        args = {"topic_id": "t1", "audience": "all", "direction": "before", "limit": 2}
+        for actor, starred in (("owner", hot), ("agent-a", adjacent)):
+            with self.subTest(actor=actor):
+                answer = self.store.view(actor, "topic_messages", args)
+                self.assertNotIn("error", answer, answer)
+                self.assertEqual([row["id"] for row in answer["items"]], [hot, adjacent])
+                by_id = {row["id"]: row["acts"] for row in answer["items"]}
+                self.assertEqual(by_id[hot]["name"]["text"], "Edit 4000")
+                self.assertEqual(by_id[hot]["name_revision"], 4000)
+                self.assertEqual({mid for mid, acts in by_id.items() if acts["starred"]}, {starred})
 
     def test_visible_clock_survives_a_long_invisible_suffix(self):
         root = self.opening["id"]

@@ -1478,6 +1478,18 @@ class Conversation:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
         counts["waiting_roots"] = waiting_roots
+        # Reuse the standalone projections in this snapshot. A participant can
+        # read the topic without being a member of the pipeline's workspace.
+        # The final response budget in Store gives both fields last priority.
+        for name, view, scope in (
+            ("marks", self._view_marks, {"topic_id": topic_id, "limit": 50}),
+            ("pipeline_row", self._view_pipeline_row, {"workspace_id": header["topic"]["workspace_id"]}),
+        ):
+            try:
+                answer[name] = view(db, actor, scope)
+            except Refusal as exc:
+                if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
+                    raise
         return answer
 
     def _view_topic_dossier_counts(self, db, actor, args):
