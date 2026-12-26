@@ -88,22 +88,51 @@ def revision(db, root):
     return db.execute("SELECT coalesce(max(revision),0) FROM dossier_moves WHERE root_id=?", (root,)).fetchone()[0]
 
 
-def move_fields(db, actor, root):
-    row = db.execute("SELECT t.id,t.archived,t.kind,t.replaced_by,w.owner_id,w.id AS workspace_id FROM messages m "
-                     "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (root,)).fetchone()
-    allowed = False
-    closed = row and (db.execute("SELECT 1 FROM outcome_reached WHERE workspace_id=?", (row["workspace_id"],)).fetchone()
-                      or db.execute("SELECT state FROM outcome_ends WHERE workspace_id=? ORDER BY seq DESC LIMIT 1", (row["workspace_id"],)).fetchone())
-    ended = closed is not None and (len(closed) == 1 and closed[0] != "open")
-    if row and not ended and not row["archived"] and row["kind"] != "conversation" and row["replaced_by"] is None:
-        if row["owner_id"] == actor:
-            allowed = True
-        elif db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "agent":
-            found = members(db, root)
+def _move_scope(db, actor, row):
+    """A topic-wide permission, or None when the first agent in each dossier decides."""
+    closed = (db.execute("SELECT 1 FROM outcome_reached WHERE workspace_id=?", (row["workspace_id"],)).fetchone()
+              or db.execute("SELECT state FROM outcome_ends WHERE workspace_id=? ORDER BY seq DESC LIMIT 1", (row["workspace_id"],)).fetchone())
+    if (closed and closed[0] != "open") or row["archived"] or row["kind"] == "conversation" or row["replaced_by"] is not None:
+        return False
+    if row["owner_id"] == actor:
+        return True
+    if db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "agent":
+        return None
+    return False
+
+
+def moves_by_root(db, actor, roots):
+    """Batch move fences and reuse the outcome checks only within each topic."""
+    scopes, moves, agents = {}, {}, {}
+    rows = db.execute(
+        "SELECT m.id AS root,t.id,t.archived,t.kind,t.replaced_by,w.owner_id,w.id AS workspace_id,"
+        "coalesce((SELECT max(revision) FROM dossier_moves WHERE root_id=m.id),0) AS revision "
+        "FROM json_each(?) r CROSS JOIN messages m ON m.id=r.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id", (json.dumps(roots),))
+    for row in rows:
+        if row["id"] not in scopes:
+            scopes[row["id"]] = _move_scope(db, actor, row)
+        allowed = scopes[row["id"]]
+        if allowed is None:
+            found = members(db, row["root"])
+            allowed = False
             if len(found) <= MAX_MEMBERS:
-                agents = {r["author_id"] for r in found if db.execute("SELECT kind FROM actors WHERE id=?", (r["author_id"],)).fetchone()[0] == "agent"}
-                allowed = next((r["author_id"] for r in found if r["author_id"] in agents), None) == actor
-    return {"can_move": allowed, "move_revision": revision(db, root)}
+                for member in found:
+                    author = member["author_id"]
+                    if author not in agents:
+                        agents[author] = db.execute("SELECT kind FROM actors WHERE id=?", (author,)).fetchone()[0] == "agent"
+                    if agents[author]:
+                        allowed = author == actor
+                        break
+        moves[row["root"]] = {"can_move": allowed, "move_revision": row["revision"]}
+    return moves
+
+
+def move_fields(db, actor, root):
+    result = moves_by_root(db, actor, [root])
+    if root in result:
+        return result[root]
+    return {"can_move": False, "move_revision": revision(db, root)}
 
 
 def membership_revision(db, topic, actor):
