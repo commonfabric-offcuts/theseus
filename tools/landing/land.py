@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, signal, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -204,6 +204,9 @@ try:
     assert hashlib.sha256(Path(guard['tool']).read_bytes()).hexdigest()==guard['tool_sha256']
     for relative,digest in guard['verified_file_sha256'].items():
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
+    # Rehearsal runs from the kit, which can have a different physical
+    # parent from both the installed deploy guard and the carry worktree.
+    run([sys.executable, '-IB', str(KIT / 'rehearsal_checks.py'), str(WT), guard['checkout']])
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
     if GROUP_ORDINARY:
