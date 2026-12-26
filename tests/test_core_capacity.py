@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +87,13 @@ class CoreCapacityCase(PipelineCase):
             for actor in ("owner", "agent-a"):
                 self.assertEqual(reading(actor), (2, "capacity"))
             self.assertEqual(reading("agent-b"), (1, "ok"))
+            self.committed(self.command("message.edit", {"body": "Private note, corrected"},
+                                        {"message_id": whisper}, {"message_revision": 1}, actor="owner"))
+            withdrawn = self.post("Unseen private note", actor="owner", whisper=True, addressees=["agent-a"])
+            self.committed(self.command("message.unsend", target={"message_id": withdrawn}, actor="owner"))
+            for actor in ("owner", "agent-a"):
+                self.assertEqual(reading(actor), (2, "capacity"))
+            self.assertEqual(reading("agent-b"), (1, "ok"))
             self.post("Private reply", actor="agent-a", whisper=True, addressees=["owner"], reply_to=whisper,
                       reply_without_quote="This answers the whole note.")
             for actor in ("owner", "agent-a"):
@@ -95,6 +104,55 @@ class CoreCapacityCase(PipelineCase):
             self.assertEqual(reading("agent-b"), (1, "ok"))
             self.post("A public reply above the budget", actor="owner", reply_to=self.opening["id"])
             self.assertEqual(reading("agent-b"), (None, "unavailable"))
+
+    def test_unrelated_whispers_do_not_add_work_to_the_archived_root_count(self):
+        root = self.opening["id"]
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": root},
+                                    {"aside_revision": 0}, actor="agent-b"))
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+
+            def measure():
+                steps = 0
+
+                def step():
+                    nonlocal steps
+                    steps += 1
+                    return 0
+
+                db.set_progress_handler(step, 1)
+                try:
+                    count = dossier_feed.front_page_root_count(db, "agent-b", {"id": "t1"})
+                finally:
+                    db.set_progress_handler(None, 0)
+                return count, steps
+
+            before = measure()
+            self.assertEqual(before[0], 0)
+            # The probe uses message metadata and recipient indexes.
+            with db:
+                db.executemany(
+                    "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,"
+                    "operation_id,sent_ms,private_to) VALUES (?,'t1','owner','Private fixture','[]','[]',?,?,?,1,'agent-a')",
+                    ((f"fixture-whisper-{n}", '["agent-a"]', root, f"fixture-op-{n}") for n in range(8193)),
+                )
+                db.execute("INSERT INTO message_addressees SELECT topic_id,private_to,seq "
+                           "FROM messages WHERE private_to='agent-a'")
+            self.assertEqual(measure(), before)
+            self.post("An ordinary reply returns this dossier", actor="owner", reply_to=root)
+            self.assertEqual(measure()[0], 1)
+
+    def test_front_page_follows_a_moved_whispers_current_topic(self):
+        self.build_topic("destination")
+        self.committed(self.command("participation.set", {"actor_id": "agent-a", "present": True},
+                                    target={"topic_id": "destination"}))
+        whisper = self.post("Move this private dossier", actor="owner", whisper=True, addressees=["agent-a"])
+        self.committed(self.command("stack.move", {"topic_id": "destination"}, {"message_id": whisper},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        for actor in ("owner", "agent-a"):
+            self.assertEqual(self.by_name(self.health(actor=actor), "_FRONT_PAGE_ROOT_LIMIT")["count"], 1)
+            self.assertEqual(self.by_name(self.health("destination", actor), "_FRONT_PAGE_ROOT_LIMIT")["count"], 2)
 
     def test_workspace_counts_and_forecasts_are_scoped_and_preserve_exact_usage(self):
         self.committed(self.on(ships_in_releases=True))

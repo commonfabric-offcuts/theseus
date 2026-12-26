@@ -483,18 +483,19 @@ at capacity at 100%. Counts above the limit are reported as a lower bound
 when the indexed probe stops at limit + 1. The instance rows are aggregate
 operational counts and include no record IDs, names or message content.
 The stage and target counts include only records with an Ask in the readable
-outcome, using the release outcome by default. The front-page limit applies to the reader's
-open dossier roots in one topic. Its history budget counts only messages the
-reader can see, including their own whisper conversations. Use `health --topic TOPIC` for a different
-readable topic. By default, the report uses the active topic with the most
-public messages in the readable release outcome, using its saved summary.
+outcome, using the release outcome by default. The front-page limit applies to
+the reader's open dossier roots in one topic. Its history budget counts messages
+the reader can see, including their own whisper conversations. Use
+`health --topic TOPIC` for a different readable topic. By default, the report
+uses the active topic with the most public messages in the readable release
+outcome, using its saved summary.
 Above 1,024 active topics or without a readable default, the report asks for
 a topic explicitly.
 The outcome probes bound the history they can inspect before counting the
 matching rows. If an outcome history or the chosen topic's message history
-exceeds its read budget, that count is unavailable. Routine CLI and page Health reads, normal topic
-reads, the rail and the committed Health light do not run the probes or
-cache the report.
+exceeds its read budget, that count is unavailable. Routine CLI and page Health
+reads, normal topic reads, the rail and the committed Health light do not run
+the probes or cache the report.
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
