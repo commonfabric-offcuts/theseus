@@ -11,8 +11,10 @@ const sameBinding = (a, b) => Object.keys(a).every(k => a[k] === b[k]);
 
 export function supportsAdmission(bootstrap) {
   const a = bootstrap?.transport?.read_admission;
-  return a?.version === 1 && a.header === 'X-AIM-Read-Class' &&
-    a.foreground?.slots === 1 && a.foreground.max_waiters === 8 && a.foreground.queue_timeout_ms === 5000 &&
+  const supported = (a?.version === 1 && a.foreground?.slots === 1) ||
+    (a?.version === 2 && a.foreground?.slots === 2);
+  return supported && a.header === 'X-AIM-Read-Class' &&
+    a.foreground.max_waiters === 8 && a.foreground.queue_timeout_ms === 5000 &&
     a.background?.slots === 1 && a.background.max_waiters === 2 && a.background.queue_timeout_ms === 500;
 }
 

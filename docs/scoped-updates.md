@@ -268,13 +268,25 @@ The default server reserves one Store-read slot for foreground acts and one for
 background work, with bounded queues and no borrowing. A source open and its
 neighbor queries share the foreground slot. The split protects foreground reads
 from background occupancy, at the cost of serializing their own paired queries.
+
+The optional `--parallel-reads` server flag adds one foreground slot. The
+launcher requires a bound profile reporting WAL on a supported SQLite build.
+It refuses the flag before binding a listener if that check fails. A journal
+change requires a stopped server and each Store connection checks the mode.
+Without the flag, the original partition applies even on WAL. Bootstrap
+advertises read admission version 1 for one foreground slot and version 2 for
+two. Both keep eight foreground waiters, one background slot, two background
+waiters and the same timeouts. The local and people listeners share capacity.
+Clients that only understand version 1 need a reload to use automatic updates
+with version 2. Restart without the flag to restore one foreground slot.
+
 An active Store callback owns its slot through close, even after its browser
-request is cancelled. The server reads for one person, so pages that ask for the
-same view, with the same arguments and read class, while a read of it still
-waits for its lane share that read: a commit announced to many open pages takes
-one waiting place per view, not one per page. A read that has begun is never
-joined, since it may not show the commit the later request follows, and a shared
-read is withdrawn only once every page in it has gone. Each page keeps its own
+request is cancelled. Pages on the same listener with the same actor and session
+can share a queued read when the view, arguments and read class all match.
+A commit announced to many such pages takes one waiting place per view.
+A later request cannot join a running read because that read might predate
+the commit the request follows. A shared read is withdrawn only once every
+page in it has gone. Each page keeps its own
 queue window, counted from when it asked, so it joins only a read asked for no
 later than itself; if the lane refuses a shared read before it begins, because
 the first page's window ran out or every page in it had gone, the read passes to

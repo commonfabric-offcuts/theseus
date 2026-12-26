@@ -5,7 +5,7 @@ import hashlib
 import http.client
 import json
 import socket
-from threading import Event, Lock, current_thread
+from threading import Barrier, Event, Lock, current_thread
 from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
@@ -217,12 +217,25 @@ class PeopleIdentityCase(unittest.TestCase):
                         slots.release()
 
     def test_concurrent_views_do_not_share_another_persons_result(self):
+        self.check_scoped_reads(1)
+
+    def test_parallel_views_remain_scoped_through_queue_and_simultaneous_callbacks(self):
+        from aim_next import journal
+        from aim_next.server import ReadAdmission
+        if journal.preferred() != 'wal':
+            self.skipTest('Two real Store reads require WAL')
+        self.assertEqual(self.sql('PRAGMA journal_mode'), [('wal',)])
+        self.local.read_admission = self.people.read_admission = ReadAdmission(foreground_slots=2)
+        self.check_scoped_reads(2)
+
+    def check_scoped_reads(self, slots):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
         self.assertEqual(self.command('workspace.create', {'id': 'alice-room', 'title': 'Alice only'}, actor='alice')['status'], 'committed')
         admission = self.people.read_admission
         waiting = [Event(), Event()]
         queued = []
         core_view = Store.view
+        concurrent = Barrier(slots, timeout=2)
 
         def observe(event):
             if event['event'] == 'queued':
@@ -232,10 +245,11 @@ class PeopleIdentityCase(unittest.TestCase):
         def scoped_view(store, actor, name, args):
             if name == 'workspace':
                 self.assertEqual(store.person_actor, actor)
+                concurrent.wait()
             return core_view(store, actor, name, args)
 
         admission.observer = observe
-        ticket = admission.acquire('foreground', admission.clock() + 3)
+        tickets = [admission.acquire('foreground', admission.clock() + 3) for _ in range(slots)]
         with patch.object(Store, 'view', scoped_view), ThreadPoolExecutor(max_workers=2) as pool:
             try:
                 request = {'workspace_id': 'alice-room'}
@@ -244,7 +258,8 @@ class PeopleIdentityCase(unittest.TestCase):
                 second = pool.submit(self.view, 'workspace', request, **bob)
                 self.assertTrue(waiting[1].wait(1), 'The second person was joined to the first person’s queued read')
             finally:
-                admission.release(ticket)
+                for ticket in tickets:
+                    admission.release(ticket)
             self.assertEqual(first.result(timeout=3)['workspace']['title'], 'Alice only')
             self.assertEqual(second.result(timeout=3)['error']['code'], 'FORBIDDEN')
 

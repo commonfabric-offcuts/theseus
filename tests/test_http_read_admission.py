@@ -148,6 +148,56 @@ class HTTPReadAdmissionTests(unittest.TestCase):
         self.assertEqual(body.get("transport", {}).get("read_admission"), expected)
         self.assertEqual(self.admission().capability(), expected)
 
+    def test_two_foreground_reads_keep_fifo_and_their_own_permits_through_close(self):
+        self.server.read_admission = http_server.ReadAdmission(foreground_slots=2)
+        status, body = self.request(path="/api/bootstrap")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["transport"]["read_admission"], self.admission().capability())
+        self.assertEqual(body["transport"]["read_admission"]["version"], 2)
+        for _ in range(2):
+            first, finish_first = self.probe.hold("first")
+            closing, finish_close = self.probe.hold("second", "close")
+            third, finish_third = self.probe.hold("third")
+            one = self.pool.submit(self.request, "first")
+            self.assertTrue(first.wait(2))
+            two = self.pool.submit(self.request, "second")
+            self.assertTrue(closing.wait(2))
+            three = self.pool.submit(self.request, "third")
+            self.queued("foreground", 1)
+            four = self.pool.submit(self.request, "fourth")
+            self.queued("foreground", 2)
+            self.assertEqual(self.admission().snapshot()["foreground"], {"active": 2, "waiting": 2})
+            self.assertEqual(self.request("background", "background")[0], 200)
+            self.assertEqual(self.request(path="/api/command")[0], 200)
+            finish_first.set()
+            self.assertTrue(third.wait(2))
+            self.assertEqual(self.admission().snapshot()["foreground"], {"active": 2, "waiting": 1})
+            finish_close.set()
+            self.assertEqual(four.result(2)[0], 200)
+            finish_third.set()
+            self.assertEqual([job.result(2)[0] for job in (one, two, three)], [200] * 3)
+            self.assertEqual(self.admission().snapshot()["foreground"], {"active": 0, "waiting": 0})
+
+    def test_error_responses_while_the_other_permit_is_held(self):
+        from unittest.mock import patch
+        self.server.read_admission = http_server.ReadAdmission(foreground_slots=2)
+        entered, release = self.probe.hold("occupied")
+        occupied = self.pool.submit(self.request, "occupied")
+        self.assertTrue(entered.wait(2))
+        errors = [(http_server.Refusal("FORBIDDEN", "Denied"), 403, "FORBIDDEN", False),
+                  (http_server.AuthorityError("AUTHORITY_BUSY", "Busy", True), 503, "AUTHORITY_BUSY", True),
+                  (http_server.AuthorityError("AUTHORITY_CHANGED", "Changed"), 409, "AUTHORITY_CHANGED", False),
+                  (http_server.StoreError("private path"), 500, "REQUEST_UNCONFIRMED", False)]
+        for error, status, code, retryable in errors:
+            with self.subTest(code=code), patch.object(self.server, "store_factory", side_effect=error):
+                actual, answer = self.request("error")
+                self.assertEqual((actual, answer["error"]["code"], answer["error"]["retryable"]),
+                                 (status, code, retryable))
+                self.assertNotIn("private path", str(answer))
+                self.assertEqual(self.admission().snapshot()["foreground"], {"active": 1, "waiting": 0})
+        release.set()
+        self.assertEqual(occupied.result(2)[0], 200)
+
     def test_nondefault_read_limits_keep_legacy_admission_without_capability(self):
         for limit in (1, 3):
             server = http_server.create_server(self.probe.factory, "admission-test", "fixture-actor",
@@ -548,6 +598,32 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
     def queued(self, count):
         eventually(lambda: self.admission.snapshot()["background"]["waiting"] == count)
 
+    def test_two_slots_skip_disconnected_and_expired_waiters_without_losing_ownership(self):
+        for invalid in (0, 3, True, 2.0):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                http_server.ReadAdmission(foreground_slots=invalid)
+        self.admission = http_server.ReadAdmission(clock=lambda: self.now, foreground_slots=2)
+        one, two = self.acquire("foreground"), self.acquire("foreground")
+        disconnected = threading.Event()
+        gone = self.pool.submit(self.acquire, "foreground", disconnected=disconnected.is_set)
+        expired = self.pool.submit(self.acquire, "foreground", deadline=10.1)
+        next_read = self.pool.submit(self.acquire, "foreground")
+        eventually(lambda: self.admission.snapshot()["foreground"]["waiting"] == 3)
+        disconnected.set()
+        self.now = 10.2
+        self.admission.release(two)
+        with self.assertRaises(ConnectionResetError):
+            gone.result(timeout=1)
+        with self.assertRaises(http_server.RequestError):
+            expired.result(timeout=1)
+        granted = next_read.result(timeout=1)
+        with self.assertRaises(RuntimeError):
+            self.admission.release(two)
+        self.assertEqual(self.admission.snapshot()["foreground"], {"active": 2, "waiting": 0})
+        self.admission.release(granted)
+        self.admission.release(one)
+        self.assertEqual(self.admission.snapshot()["foreground"], {"active": 0, "waiting": 0})
+
     def test_release_at_head_expiry_grants_next_and_leaks_no_permit(self):
         first = self.acquire()
         expired = self.pool.submit(self.acquire, deadline=10.2)
@@ -637,7 +713,7 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         # Test the same admission path with real waiter threads; no fake counts.
         self.pool.shutdown()
         self.pool = ThreadPoolExecutor(max_workers=count + 1)
-        first = self.acquire(read_class)
+        active = [self.acquire(read_class) for _ in range(self.admission.capability()[read_class]["slots"])]
         waiting = [self.pool.submit(self.acquire, read_class) for _ in range(count)]
         eventually(lambda: self.admission.snapshot()[read_class]["waiting"] == count)
         overflow_id = self.admission.number + 1
@@ -647,13 +723,19 @@ class DeterministicReadAdmissionTests(unittest.TestCase):
         with self.assertRaises(http_server.RequestError):
             overflow.result(timeout=0.2)
         self.now += 6
-        self.admission.release(first)
+        for ticket in active:
+            self.admission.release(ticket)
         for future in waiting:
             with self.assertRaises(http_server.RequestError):
                 future.result(timeout=0.2)
         self.assertEqual(self.admission.snapshot()[read_class], {"active": 0, "waiting": 0})
 
     def test_foreground_queue_limit_is_eight_waiters(self):
+        self.assert_queue_bound("foreground", 8)
+
+    def test_second_slot_does_not_expand_the_foreground_queue(self):
+        self.admission = http_server.ReadAdmission(clock=lambda: self.now, foreground_slots=2)
+        self.admission.observer = self.transitions.append
         self.assert_queue_bound("foreground", 8)
 
     def test_background_queue_limit_is_two_waiters(self):

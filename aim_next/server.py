@@ -67,7 +67,9 @@ class ReadTicket:
 
 class ReadAdmission:
     """Two fixed lanes; a grant belongs to its ticket until callback AND close finish."""
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, foreground_slots=1):
+        if type(foreground_slots) is not int or foreground_slots not in (1, 2):
+            raise ValueError("Expected one or two foreground read slots")
         self.clock = clock
         self.event_factory = threading.Event
         self.lock = threading.Lock()
@@ -75,18 +77,21 @@ class ReadAdmission:
         self.observer = None  # Private fixture observation only; no retained request log.
         self.waits = ReadWaits()
         self.lanes = {
-            "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
-            "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
+            "foreground": {"slots": foreground_slots, "max_waiters": 8, "queue_timeout_ms": 5000,
+                           "active": set(), "queue": []},
+            "background": {"slots": 1, "max_waiters": 2, "queue_timeout_ms": 500,
+                           "active": set(), "queue": []},
         }
 
     def capability(self):
-        return dict({"version": 1, "header": "X-AIM-Read-Class"}, **{
-            name: {"slots": 1, "max_waiters": lane["max_waiters"],
+        version = 2 if self.lanes["foreground"]["slots"] == 2 else 1
+        return dict({"version": version, "header": "X-AIM-Read-Class"}, **{
+            name: {"slots": lane["slots"], "max_waiters": lane["max_waiters"],
                    "queue_timeout_ms": lane["queue_timeout_ms"]}
             for name, lane in self.lanes.items()})
 
     def _snapshot(self):
-        return {name: {"active": int(lane["active"] is not None), "waiting": len(lane["queue"])}
+        return {name: {"active": len(lane["active"]), "waiting": len(lane["queue"])}
                 for name, lane in self.lanes.items()}
 
     def snapshot(self):
@@ -115,7 +120,7 @@ class ReadAdmission:
         ticket.event.set()
 
     def _grant(self, lane, ticket):
-        lane["active"] = ticket
+        lane["active"].add(ticket)
         self._settle(ticket, "granted")
 
     def _refuse(self, ticket):
@@ -132,7 +137,7 @@ class ReadAdmission:
             if state:
                 lane["queue"].remove(ticket)
                 self._settle(ticket, state)
-        if lane["active"] is None and lane["queue"]:
+        while len(lane["active"]) < lane["slots"] and lane["queue"]:
             self._grant(lane, lane["queue"].pop(0))
 
     def acquire(self, read_class, request_deadline, disconnected=lambda: False, arrived=None):
@@ -151,7 +156,7 @@ class ReadAdmission:
                 self._settle(ticket, "withdrawn")
             elif self.clock() >= ticket.deadline:
                 self._settle(ticket, "expired")
-            elif lane["active"] is None:
+            elif len(lane["active"]) < lane["slots"]:
                 self._grant(lane, ticket)
             elif len(lane["queue"]) >= lane["max_waiters"]:
                 self._settle(ticket, "full")
@@ -179,9 +184,9 @@ class ReadAdmission:
     def release(self, ticket):
         with self.lock:
             lane = self.lanes[ticket.read_class]
-            if lane["active"] is not ticket or ticket.state != "granted":
+            if ticket not in lane["active"] or ticket.state != "granted":
                 raise RuntimeError("Read permit is not owned by this ticket")
-            lane["active"] = None
+            lane["active"].remove(ticket)
             self._settle(ticket, "released")
             self._advance(lane)
 
