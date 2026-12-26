@@ -57,9 +57,10 @@ class ActionTimingCase(fixtures.StoreCase):
     def test_completion_samples_keep_server_and_paint_phases_without_waking_live_views(self):
         self.create_topic()
         before = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
-        samples = {"agents_open": "agents_grid_dom", "wiki_open": "wiki_content_dom", "fold": "fold_dom"}
+        samples = {"agents_open": "agents_grid_dom", "wiki_open": "wiki_content_dom", "fold": "fold_dom",
+                   "star": "star_confirmed_dom", "choose": "choose_confirmed_dom"}
         for kind, endpoint in samples.items():
-            row = reading(kind, kind=kind, phases=[
+            row = reading(kind, kind=kind, operations=[], submission=None, phases=[
                 dict(name="server_admission", at_ms=0, duration_ms=1.25, request="request", operation=None, clock="server"),
                 dict(name="server_store", at_ms=0, duration_ms=5, request="request", operation=None, clock="server"),
                 dict(name="module_load", at_ms=1, duration_ms=2, request=None, operation=None, clock="browser"),
@@ -79,6 +80,17 @@ class ActionTimingCase(fixtures.StoreCase):
             self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
         self.assertEqual(self.performance()["by_kind"], dict.fromkeys(samples, 1) |
                          {"idle": 1, "reply_open": 0, "send": 0, "thumb": 0})
+
+    def test_star_and_choice_never_accept_command_or_submission_identifiers(self):
+        for kind in ("star", "choose"):
+            row = reading(kind, kind=kind, operations=[], submission=None, phases=[])
+            for leak in ({"operations": ["private-operation"]}, {"submission": "private-submission"},
+                         {"phases": [dict(name="fetch_dispatch", at_ms=2, duration_ms=None,
+                                          request="request", operation="private-operation", clock="browser")]},
+                         {"message_id": "private-message"}, {"option": "private words"}):
+                with self.subTest(kind=kind, fields=leak.keys()):
+                    receipt = self.command("performance.record", {"records": [dict(row, **leak)]})
+                    self.assertEqual(receipt.get("error", {}).get("code"), "INVALID_ARGUMENT", receipt)
 
     def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
         self.create_topic()

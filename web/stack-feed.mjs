@@ -1,4 +1,5 @@
-import { finishPaint, timingCall } from './action-timing.mjs';
+import { samePin } from './upload-state.mjs';
+import { finishPaint, timingCall, timingFailure } from './action-timing.mjs';
 import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
@@ -63,6 +64,16 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, plac
   return { v: 1, instance_id: instanceId, operation_id: operationId, kind, target: { message_id: item.id },
     expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0,
       ...(placeRevision !== undefined && { place_revision: placeRevision }), authority: { authority_id, authority_epoch } }, args };
+}
+// Timing is observational. It cannot authorize a write or replace an act's
+// existing refusal and reconciliation paths.
+export function savedStar(request, receipt) {
+  const result = receipt?.result;
+  return receipt?.recorded === true && receipt.status === 'committed' && receipt.kind === 'message.star' &&
+    receipt.instance_id === request.instance_id && receipt.operation_id === request.operation_id &&
+    result?.message_id === request.target.message_id && result.starred === request.args.starred &&
+    typeof result.changed === 'boolean' && Number.isSafeInteger(result.star_revision) &&
+    result.star_revision === request.expected.star_revision + Number(result.changed);
 }
 const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
 
@@ -777,10 +788,12 @@ export class StackFeed {
     try { return await action(); }
     finally { this.keptActs.delete(root); }
   }
-  confirmedAct(kind, item, args, recorded = () => {}, projected = false, placeRevision) {
+  confirmedAct(kind, item, args, recorded = () => {}, projected = false, placeRevision, starGroup) {
     const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind, item, args, placeRevision });
     return new Promise((committed, refused) => {
-      this.act(kind, item, args, [], { quiet: true, committed, refused, envelope, recorded, projected }).catch(error => {
+      // Restoring removed stars (including a rollback) is not another press.
+      const starTiming = kind === 'message.star' && args.starred ? null : undefined;
+      this.act(kind, item, args, [], { quiet: true, committed, refused, envelope, recorded, projected, starTiming, starGroup }).catch(error => {
         if (!(error instanceof ActFailure)) refused(error);
       });
     });
@@ -812,10 +825,13 @@ export class StackFeed {
   // Answered, refused or not settled, it is no longer drawn over what Core
   // holds: one not settled shows once Core says it is recorded. also: what
   // else it shows at once, as [message id, acts] (Option's fold, on several).
-  act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null, recorded = null, projected = false } = {}) {
+  act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null, recorded = null, projected = false, starTiming, starAnchor, starGroup } = {}) {
     const folding = kind === 'message.fold' && args.folded || kind === 'message.fold_through' ||
       kind === 'stack.level' && (args.level === 'folded' || args.level === 'head');
-    const timing = folding ? timingCall(this, 'beginTiming', 'fold') : null;
+    const starring = kind === 'message.star' && starTiming !== null;
+    const timing = starring ? (starGroup ? starGroup.timing : starTiming ?? timingCall(this, 'beginTiming', 'star'))
+      : folding ? timingCall(this, 'beginTiming', 'fold') : null;
+    const star = starring && timing ? { timing, anchor: starAnchor ?? item.id } : null;
     const queued = timingCall(timing, 'span', 'session_queue');
     if (kind === 'stack.place') this.state.replyPlaces.delete(item.stack_position?.root_id ?? item.id);
     const shown = shownAct(kind, args, this.viewer, this.clock());
@@ -825,23 +841,30 @@ export class StackFeed {
     this.made.set(shown, ++this.makes);
     const sent = this.chain.then(() => {
       timingCall(queued, 'call');
-      return this.send(kind, item, args, envelope, recorded, projected, timing);
+      return this.send(kind, item, args, envelope, recorded, projected, timing, star);
     }).finally(() => {
       for (const [id, mark] of shows) {
         const left = (this.pending.get(id) ?? []).filter(each => each !== mark);
         if (left.length) this.pending.set(id, left); else this.pending.delete(id);
       }
       for (const [id] of also) this.settled(id);
-      this.settled(item.id);
+      if (starGroup && star?.result) starGroup.saved.set(item.id, star.result.star_revision);
+      this.settled(item.id, !starGroup && star?.result ? () => timingCall(this, 'observeStarDraw', star) : null);
     });
     this.chain = sent.catch(() => {});
     sent.then(result => {
       committed?.(result);
       if (this.gone) timingCall(timing, 'finish', 'incomplete', 'retired');
-      else finishPaint(timing, 'fold_dom');
+      else if (folding) finishPaint(timing, 'fold_dom');
+      else if (star && !star.result) timingCall(timing, 'finish', 'failed', 'unknown');
     }, error => {
-      const unconfirmed = timing && error instanceof ActFailure && waiting(error);
-      timingCall(timing, 'finish', unconfirmed ? 'incomplete' : 'failed', unconfirmed ? 'transport' : 'unknown');
+      if (star) {
+        const why = error instanceof ActFailure ? notTaken(error).kind : 'unconfirmed';
+        timingCall(timing, 'finish', 'failed', timingFailure(why));
+      } else {
+        const unconfirmed = timing && error instanceof ActFailure && waiting(error);
+        timingCall(timing, 'finish', unconfirmed ? 'incomplete' : 'failed', unconfirmed ? 'transport' : 'unknown');
+      }
       this.failed({ kind, item, args, committed, refused, recorded, projected }, error, true);
     });
     return sent;
@@ -975,14 +998,37 @@ export class StackFeed {
   // press held down waits for it to end, so nothing moves under the pointer.
   // One the page has not loaded (the Reader's, opened alone) is shown too by
   // what else shows its acts.
-  settled(id) {
-    if (this.singleDossierWorkflow?.defer('settled:' + id, () => this.settled(id))) return;
+  observeStarDraw({ result, timing, authority, anchor }) {
+    const id = result.message_id, actual = this.messages().get(id) ?? this.standIns.get(id);
+    const entry = this.cardEntryFor(anchor);
+    if (!this.gone && this.list.isConnected && entry?.isConnected && entry.dataset.id === anchor && samePin(authority, this.authority()) &&
+        !this.pending.get(id)?.some(mark => 'starred' in mark) &&
+        actual?.acts?.star_revision === result.star_revision && actual.acts.starred === result.starred) {
+      const card = anchor === id && cardIn(entry);
+      const section = entry.closest?.('.reply-stack');
+      const root = actual.stack_position?.root_id ?? id;
+      const members = this.state.starredMembers?.get(root)?.ids ?? [];
+      const header = section?.querySelector('.stack-star');
+      if (card?.isConnected && card.dataset.starred === String(result.starred) ||
+          (section?.dataset.stack === root && header?.isConnected && header.dataset.starred === String(members.length > 0) &&
+            members.includes(id) === result.starred)) {
+        finishPaint(timing, 'star_confirmed_dom');
+        return;
+      }
+    }
+    timingCall(timing, 'finish', 'incomplete', 'retired');
+  }
+  settled(id, afterDraw = null) {
+    if (this.singleDossierWorkflow?.defer('settled:' + id, () => this.settled(id, afterDraw))) return;
     if (!this.messages().has(id)) this.redrawn();
     const changed = this.messages().has(id) ? this.drawn.get(id) !== JSON.stringify(this.actsOf(id)) : this.standIns.has(id);
     if (changed) this.press.after('stacks', () => this.arrange());
+    // The stack repaint coalesces while a pointer is down. Each settled
+    // command still needs its own observation after the shared repaint.
+    if (afterDraw) this.press.after(afterDraw, afterDraw);
   }
   // Sends an act, or sends again the exact request of one not settled (made).
-  async send(kind, item, args, made = null, recorded = null, projected = false, timing = null) {
+  async send(kind, item, args, made = null, recorded = null, projected = false, timing = null, star = null) {
     const current = this.messages().get(item.id) ?? item;
     // Trash uses the revision of the choice, including the receipt an Undo
     // reverses. An intervening remote change must reach Core as a conflict.
@@ -1011,6 +1057,10 @@ export class StackFeed {
       if (kind === 'message.fold' && notTaken(failure).kind === 'conflict')
         return this.checkSavedFold(item, current, failure);
       throw failure;
+    }
+    if (star && savedStar(envelope, receipt)) {
+      star.authority = envelope.expected.authority;
+      star.result = receipt.result;
     }
     if (kind === 'stack.tag') return receipt.result;
     if (clearing) {
@@ -1159,6 +1209,7 @@ export class StackFeed {
     const root = dossierOf(stack), anchor = stack.head.id;
     if (this.gone || this.headerStars.has(root) || this.archivingNotice?.action.root === root) return;
     const starred = this.state.starredMembers?.get(root);
+    let timing;
     if (!starred) this.headerStars.add(root);
     try {
       if (starred) { await this.jumpToDossierStar(stack, starred); return; }
@@ -1166,6 +1217,7 @@ export class StackFeed {
       if (this.pending.get(root)?.some(mark => 'starred' in mark)) return;
       // Read one named message, without inserting it into the loaded page or
       // navigating there. Its identity and revision must both come from Core.
+      timing = timingCall(this, 'beginTiming', 'star');
       const page = await this.readNamed('topic_messages', { topic_id: stack.head.topic_id, message_ids: [root] });
       if (this.gone || this.archivingNotice?.action.root === root) return;
       const current = stackOf(this.list, this.entryFor(anchor))?.stack, item = page.items?.[0];
@@ -1183,12 +1235,16 @@ export class StackFeed {
       // Keep this header's New mark, folding and focus. Existing message.star
       // owns the command, revision fence, uncertain-result recovery and More.
       await this.cardAct(anchor, () => {
-        const sent = this.toggleStar(known, true, current, { quiet: true });
+        const sent = this.toggleStar(known, true, current, { quiet: true, starTiming: timing ?? null, starAnchor: anchor });
+        timing = null; // The write owns the observation from here.
         this.arrange(); return sent;
       });
       if (!this.gone) this.say('Starred, for you only');
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
-    finally { if (!starred) this.headerStars.delete(root); }
+    finally {
+      timingCall(timing, 'finish', 'incomplete', this.gone ? 'retired' : 'cancelled');
+      if (!starred) this.headerStars.delete(root);
+    }
   }
   toggleStar(item, starred, stack, options = {}) {
     const position = stack && positionOf(stack);
@@ -1240,33 +1296,65 @@ export class StackFeed {
       this.arrange(); this.say('Star taken off');
     });
   }
+  // One Unstar may remove several member stars. Include the named reads and
+  // every write in one sample. An early member cannot confirm the gesture.
+  async timeDossierUnstar(root, anchor, current, remove) {
+    const timing = timingCall(this, 'beginTiming', 'star');
+    if (!timing) return remove(null);
+    const group = { timing, saved: new Map() }, authority = this.authority();
+    let result;
+    try { result = await remove(group); }
+    catch (error) {
+      timingCall(timing, 'finish', 'failed', error instanceof ActFailure ? timingFailure(notTaken(error).kind) : 'unknown');
+      throw error;
+    }
+    const observe = () => {
+      const entry = this.cardEntryFor(anchor), section = entry?.closest?.('.reply-stack');
+      const header = section?.querySelector('.stack-star');
+      const settled = [...group.saved].every(([id, revision]) => {
+        const member = this.messages().get(id) ?? this.standIns.get(id);
+        return !this.pending.get(id)?.some(mark => 'starred' in mark) &&
+          (!member || member.acts.star_revision === revision && member.acts.starred === false);
+      });
+      if (group.saved.size && settled && current() && !this.gone && samePin(authority, this.authority()) &&
+          entry?.dataset.id === anchor && section?.dataset.stack === root && header?.isConnected &&
+          header.dataset.starred === 'false' && !this.state.starredMembers?.get(root)?.ids.length)
+        finishPaint(timing, 'star_confirmed_dom');
+      else timingCall(timing, 'finish', 'incomplete', 'retired');
+    };
+    this.press.after(observe, () => timingCall(observe, 'call'));
+    return result;
+  }
   async unstarDossier(item, stack) {
     try {
       const position = positionOf(stack), source = { ...item, id: position.root_id, stack_position: position };
+      const current = () => !this.gone;
       if (this.keepArchivedStarred && position.below) {
-        const restore = await this.removeDossierStars(source, () => !this.gone);
+        const restore = await this.timeDossierUnstar(source.id, stack.head.id, current,
+          group => this.removeDossierStars(source, current, group));
         if (restore && !this.gone && this.rootOf(stack)?.position.below &&
             !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
           this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', position.root_id, restore);
         }
       } else {
-        await unstarDossier(source, { instanceId: this.instanceId,
-          read: this.readNamed, send: member => this.act('message.star', member, { starred: false }), current: () => !this.gone });
+        await this.timeDossierUnstar(source.id, stack.head.id, current, starGroup =>
+          unstarDossier(source, { instanceId: this.instanceId, read: this.readNamed, current,
+            send: member => this.act('message.star', member, { starred: false }, [], { starGroup }) }));
       }
       if (!this.gone) { this.reread(); this.say('Stars taken off this dossier'); }
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
   }
   async unstarKeptDossier(item, current) {
-    const restore = await this.removeDossierStars(item, current);
+    const restore = await this.timeDossierUnstar(item.id, item.id, current, group => this.removeDossierStars(item, current, group));
     return restore && this.remember(restore, { kind: 'kept-dossier' });
   }
-  async removeDossierStars(item, current) {
+  async removeDossierStars(item, current, starGroup) {
     const removed = [];
     const restar = () => Promise.all(removed.map(member => this.confirmedAct('message.star', member, { starred: true })));
     try {
       await unstarDossier(item, { instanceId: this.instanceId, read: this.readNamed, current,
         send: async member => {
-          const result = await this.confirmedAct('message.star', member, { starred: false });
+          const result = await this.confirmedAct('message.star', member, { starred: false }, undefined, false, undefined, starGroup);
           if (result.changed && result.starred === false && Number.isSafeInteger(result.star_revision)) {
             removed.push({ ...member, acts: { ...member.acts, starred: false, star_revision: result.star_revision } });
           }
