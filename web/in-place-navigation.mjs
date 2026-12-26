@@ -353,6 +353,17 @@ export class Shell {
     if (owed?.pop) this.leave();
     else if (owed) { this.leave(routeHref(owed.go ?? owed.open)); owed.resolve?.(false); }
   }
+  // A busy prepared read can leave the access decision to a later header
+  // or dossier read. The source was already retired. Traverse back to its
+  // actual entry and start a fresh, authorized run there before reporting why.
+  returnFromRefusedTopic(page, error) {
+    if (page !== this.page || this.handles || this.owed || this.leaving || this.peopleFenced ||
+        !this.inPlaceRun || !this.arrivalWasPushed || !this.topicPreview?.panel ||
+        this.restoringHistory || this.places.index !== this.placeOfRun) return false;
+    this.returningRefusal = { page, error };
+    this.places.restore(this.placeOfRun - 1);
+    return true;
+  }
   // A newer rail choice reached the shell after admission but before the
   // topic run became ready. No new writing can exist on the skipped run.
   skipSupersededTopic(page, route) {
@@ -638,7 +649,8 @@ export class Shell {
       this.win.location.reload();
     }
   }
-  pausePeopleMoves() {
+  pausePeopleMoves(reason) {
+    this.page?.openingRead?.abort(reason);
     this.accountDisplay = null;
     this.topicPreview?.clear();
     this.cancelTopicCreationPaint();
@@ -700,7 +712,7 @@ export class Shell {
       clearTimeout(slow);
       writing?.removeEventListener?.('click', resume, true);
       if (this.page === source || this.leaving || this.peopleFenced) this.topicPreview?.close();
-      for (const row of rows) row.removeAttribute('data-topic-opening');
+      if (!this.topicPreview?.arriving) for (const row of rows) row.removeAttribute('data-topic-opening');
       if (line) {
         line.hidden = true;
         line.textContent = '';
@@ -763,6 +775,9 @@ export class Shell {
     return true;
   }
   async checkMove(way) {
+    // A starred dossier's name can be private even in a readable topic.
+    // Neither a slow opening nor a paused Send may display it before admission.
+    if (way.target?.message) way.title = null;
     const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
     const confirm = way.noteOpening?.confirm;
@@ -920,7 +935,7 @@ export class Shell {
     // A pending ordinary move needs the actual failure to distinguish a
     // refused session from an unavailable combined view.
     void bootstrap.catch(() => {});
-    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals);
+    const snapshot = readTopicOpening(api, previous, topicId, options, this.forYouDismissals, way.target.message);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
       noteOpening: way.noteOpening,
@@ -963,7 +978,7 @@ export class Shell {
   reconnectingTo(way) {
     const target = way.target ?? way.open ?? way.go;
     const title = typeof way.title === 'string' ? way.title.trim() : '';
-    const named = target && !way.popped && title && title !== target.id && title !== target.kind;
+    const named = target && !target.message && !way.popped && title && title !== target.id && title !== target.kind;
     this.reconnecting(true, named ? title : 'The selected page');
   }
   reconnecting(waiting, title) {
@@ -1037,12 +1052,12 @@ export class Shell {
   }
   mayLeave(way) {
     if (!way.still()) return false;
-    this.checkWriting();
+    this.checkWriting(way.still);
     return true;
   }
-  checkWriting() {
+  checkWriting(still) {
     // Cover Asks and Notebook writing can be held outside the editor registry.
-    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    if (this.guards.some(holds => holds(still))) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
   }
   // The move in place, on this document's own build.
   proceed(way, cached) {
@@ -1215,6 +1230,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    if (ask.open || ask.go || ask.pop) this.page?.openingRead?.abort();
     this.topicPreview?.close();
     this.cancelTopicCreationPaint();
     this.dropOpening();
@@ -1258,7 +1274,24 @@ export class Shell {
   async popstate(event) {
     this.cameBack();
     const said = this.places.popped(event.state), to = this.route();
-    if (said.ignore) { this.settleOwed(); return; }
+    if (said.ignore) {
+      const refusal = this.returningRefusal;
+      this.returningRefusal = null;
+      if (!refusal || refusal.page !== this.page || this.peopleFenced || this.leaving) {
+        this.settleOwed();
+        return;
+      }
+      this.topicPreview.close();
+      this.dropOpening();
+      this.arrivalWasPushed = this.writing = false;
+      this.landing = null;
+      const run = this.runs + 1;
+      await this.move(this.cachedRun);
+      const source = this.page;
+      if (this.runs === run && await source?.started && this.page === source &&
+          !this.peopleFenced && !this.leaving && !this.owed) source.refused?.(refusal.error);
+      return;
+    }
     if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
     const sheet = this.railSheet;
     if (sheet && said.to === sheet.back && said.from === sheet.back + 1) {

@@ -36,6 +36,15 @@ again with Core. An unavailable server leaves the reply pending. The page
 backs off between checks. A confirmed send appears once, and any newer
 writing stays in the box.
 
+When you switch topics, the tab keeps the writer ID for the original
+instance, account and topic in session storage. The ID stays in the tab
+across visits, even if you leave again without opening a pending card reply.
+The text and image bytes stay in the device journal. On each return, even
+after reloading another topic, the tab must acquire the original writer lock
+before that editor can check its operation. A late answer cannot update
+the new editor. If local storage fails, the page keeps the writing visible
+and tells you how to retry.
+
 On a reload the tab can resume its own interrupted send. It checks the
 instance, author, editor and operation IDs and takes the previous writer's
 lock before moving the active recovery record. A different open tab keeps

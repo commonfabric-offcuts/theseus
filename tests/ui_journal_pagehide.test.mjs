@@ -466,3 +466,56 @@ test('219 fresh open cannot revive older closed tabs after the latest offline sa
   assert.equal((await open.own(key)).snapshot.draft.body, 'Still editing');
   assert.deepEqual(rows.get(box).pending.map(row => row.writerId), [open.writerId]);
 });
+
+test('1753 a return after intervening topics reopens only the original account, topic and free writer', async t => {
+  journalEnvironment(t);
+  const { openJournal } = await import('../web/journal.mjs');
+  const hints = new Map();
+  const tab = async (topicId, actor = 'person', instanceId = 'i1') => {
+    const win = { ...fakeWindow(), sessionStorage: {
+      getItem: key => hints.get(key), setItem: (key, value) => hints.set(key, value), removeItem: key => hints.delete(key),
+    } };
+    const journal = await openJournal({ instanceId, actor, topicId, win });
+    t.after(() => journal.close());
+    return journal;
+  };
+  const a = await tab('original');
+  const { editorKey } = await import('../web/editor.mjs');
+  const context = { instanceId: 'i1', actor: 'person', topicId: 'original', kind: 'reply', sourceRef: { kind: 'message', id: 'source' } };
+  const key = editorKey(context), metadata = { name: 'image.png', type: 'image/png', size: 3, last_modified: 0 };
+  const selection = { selection_id: 'photo', file: metadata, bytes_state: 'capturing' };
+  const bytes = { id: JSON.stringify([key, 'upload-bytes', 'photo']), kind: 'upload-bytes-v1', scope: JSON.stringify(['i1', 'person']),
+    editorKey: key, selection_id: 'photo', created_by_writer: a.writerId, metadata, blob: new Blob(['abc'], { type: metadata.type }) };
+  await a.capture(key, () => ({ format: 2, key, context, draft: { body: 'Keep these words', attachments: [{ id: 'photo' }] },
+    uploadState: { entries: [selection] } }), bytes, selection, () => true);
+  a.keepForTopicSwitch();
+  assert.ok([...hints.values()].every(value => value === a.writerId), 'session storage contains only the writer ID');
+  const writer = a.writerId;
+  const clone = await tab('original');
+  assert.notEqual(clone.writerId, writer, 'an active tab keeps its lock');
+  clone.close();
+  a.close();
+  await new Promise(resolve => setImmediate(resolve));
+  for (const args of [['other'], ['original', 'peer'], ['original', 'person', 'i2']]) {
+    const other = await tab(...args);
+    assert.notEqual(other.writerId, writer);
+    other.close();
+  }
+  // A brief visit never mounts the reply, so there is no new handoff on departure.
+  const brief = await tab('original');
+  assert.equal(brief.writerId, writer);
+  brief.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const next = await tab('other');
+  next.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const back = await tab('original');
+  assert.equal(back.writerId, writer, 'a later visit can still open the untouched reply');
+  const copy = (await back.own(key)).snapshot;
+  assert.deepEqual(copy.context, context);
+  assert.deepEqual(copy.draft, { body: 'Keep these words', attachments: [{ id: 'photo' }] });
+  assert.equal(await (await back.readBytes(key, copy.uploadState.entries[0].bytes_ref)).blob.text(), 'abc');
+  back.close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await tab('original')).writerId, writer, 'the same tab can return again');
+});

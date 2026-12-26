@@ -1,3 +1,4 @@
+import { finishPaint, timingCall, timingFailure } from './action-timing.mjs';
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { swipeLanding } from './after-paint.mjs';
 import { clock, spokenNode, timeNode } from './times.mjs';
@@ -55,9 +56,9 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, human = true, current = () => true, removed = () => false, refresh = () => {},
+  constructor({ api, instanceId, authority, beginTiming, human = true, current = () => true, removed = () => false, refresh = () => {},
     other = () => {}, prepareArchive = () => null, doneFiling, choiceFollowUp }) {
-    Object.assign(this, { api, instanceId, authority, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
+    Object.assign(this, { api, instanceId, authority, beginTiming, human, current, removed, refresh, other, prepareArchive, doneFiling, choiceFollowUp });
     this.states = new Map();
     this.staleStates = new Map();
     this.reviewActs = new Map();
@@ -135,12 +136,14 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async readChoiceReceipt(request) {
+  async readChoiceReceipt(request, timing) {
+    // A tagged view would bypass sharing with the existing operation check.
+    const end = timingCall(timing, 'span', 'followup_read');
     try {
       return await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
     } catch {
       return null;
-    }
+    } finally { timingCall(end, 'call'); }
   }
   recordedFact(doc, receipt, request, current) {
     const batch = receipt.result.wiki_record;
@@ -177,7 +180,7 @@ export class AskChoices {
     const previous = this.state(row) ?? shared?.recovery;
     if (row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
-    const redraw = () => { if (this.current()) changed(); };
+    const redraw = () => { if (this.current()) return changed(); };
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
     let request = retry ?? uncertain;
     if (!request && previous?.retry?.args.ordinal === ordinal && previous.revision === row.revision &&
@@ -212,8 +215,9 @@ export class AskChoices {
 
     // Dispatch before any redraw, archive preparation, Reader close or read.
     // The command belongs to the authority that saw the Ask, not the surface.
+    const timing = timingCall(this, 'beginTiming', 'choose');
     let sent, receipt, failure;
-    try { sent = this.api.command(request); }
+    try { sent = this.api.command(request, timing ? { timing } : undefined); }
     catch (error) { failure = error; }
     const archive = pending.archive = closing
       ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
@@ -235,10 +239,11 @@ export class AskChoices {
     const definite = rejected(receipt) && receipt.recorded || !uncertain && missed &&
       ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind) && (!failure || !unconfirmed(failure));
     if (current() && !definite && !savedChoice(receipt, request, row)) {
-      const saved = await this.readChoiceReceipt(request);
+      const saved = await this.readChoiceReceipt(request, timing);
       if (savedChoice(saved, request, row) || rejected(saved) && saved.recorded) receipt = saved;
     }
     if (!current() || rejected(receipt) && ['AUTHORITY_CHANGED', 'AUTHORITY_MISMATCH'].includes(receipt.error?.code)) {
+      timingCall(timing, 'finish', 'incomplete', 'retired');
       toast?.cancel();
       if (this.state(row) === pending) this.states.delete(key);
       finishAnswerFeedback(feedback, 'clear');
@@ -257,9 +262,16 @@ export class AskChoices {
         if (saved.result.wiki_record) this.recordedFact(doc, saved, request, current);
       }
       if (note) await note.committed();
-      if (!current() || this.removed(reply)) return;
+      if (!current() || this.removed(reply)) {
+        timingCall(timing, 'finish', 'incomplete', 'retired');
+        return;
+      }
       if (this.current()) committed?.(saved);
-      redraw();
+      const drawnReply = redraw();
+      // The sending state already highlights the choice. Only the saved
+      // reply painted by a live copy can end this press's observation.
+      if (drawnReply === reply && current() && this.current()) finishPaint(timing, 'choose_confirmed_dom');
+      else timingCall(timing, 'finish', 'incomplete', 'retired');
       this.refresh(row.ask_id);
       const follow = await followUp?.(saved);
       if (!current() || this.removed(reply)) return;
@@ -280,6 +292,9 @@ export class AskChoices {
       return confirm(receipt, reply);
     }
     const refused = definite || rejected(receipt) && receipt.recorded;
+    if (!this.current() || reply || pending.edited) timingCall(timing, 'finish', 'incomplete', 'retired');
+    else timingCall(timing, 'finish', 'failed', refused ? 'refused' : timingFailure(
+      missed?.kind === 'unreached' ? 'unreached' : 'unconfirmed'));
     if (!pending.confirmedReply || refused || reply) {
       toast?.cancel();
       if (!toast?.pressed) toast = null;
@@ -576,7 +591,12 @@ function showUpdate(doc, key) {
   const preferred = copies.find(group => paintRow.get(group).anchor() === group);
   const active = preferred ?? copies.find(group => group.contains(focus)) ??
     copies.find(group => surface?.contains(group)) ?? copies[0];
-  for (const group of groups) paintRow.get(group).paint(group === active);
+  let drawnReply;
+  for (const group of groups) {
+    const reply = paintRow.get(group).paint(group === active);
+    if (reply && (!reader || reader.contains(group)) && !group.closest('[hidden], [inert]')) drawnReply = reply;
+  }
+  return drawnReply;
 }
 
 export function repaintChoiceNotices(doc) {
@@ -1017,6 +1037,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       group.toggleAttribute('data-choice-answered', Boolean(inCover));
       paintAnswerStatus(status, inCover ? 'chosen' : phase, notice);
       layout();
+      if (actionable && saved && !busy && group.isConnected && current() &&
+          buttons[selected]?.chip.dataset.result === 'chosen') return local?.replyId ?? state?.reply;
     };
     group.dataset.choiceKey = key;
     group.dataset.waitingChoice = String(!answer && row.actor_id === viewer && (actionable || canClose));

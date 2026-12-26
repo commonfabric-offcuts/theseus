@@ -475,6 +475,28 @@ returns:
 | `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
 | `owner_posts` | up to five readable public Asks written by the release pipeline's owner by hand, still open for the addressed agent after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's answer clears their own row using the same Ask state as the topic. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An inbox acknowledgment alone leaves it open. |
 
+`aim-next health --capacity` explicitly asks for the Core capacity report. The Health
+view accepts `capacity: true` and an optional `topic_id` for this read. It
+returns `core_capacity` rows with a limit name, a description, a scope,
+`count`, `limit`, `percent` and `status`. Usage warns at 80% and is marked
+at capacity at 100%. Counts above the limit are reported as a lower bound
+when the indexed probe stops at limit + 1. The instance rows are aggregate
+operational counts and include no record IDs, names or message content.
+The stage and target counts include only records with an Ask in the readable
+outcome, using the release outcome by default. The front-page limit applies to
+the reader's open dossier roots in one topic. Its history budget counts messages
+the reader can see, including their own whisper conversations. Use
+`health --topic TOPIC` for a different readable topic. By default, the report
+uses the active topic with the most public messages in the readable release
+outcome, using its saved summary.
+Above 1,024 active topics or without a readable default, the report asks for
+a topic explicitly.
+The outcome probes bound the history they can inspect before counting the
+matching rows. If an outcome history or the chosen topic's message history
+exceeds its read budget, that count is unavailable. Routine CLI and page Health
+reads, normal topic reads, the rail and the committed Health light do not run
+the probes or cache the report.
+
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
 Both supply a red key to the committed Health light while an overdue wait
@@ -606,7 +628,7 @@ CPU/style relief is measured separately with the same fixed input after ship.
 
 ## Action phase observations
 
-The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+The browser reports `agents_open`, `wiki_open`, `fold`, `star` and `choose` through its existing
 private `performance.record` batch. Agents includes the first Topic or Outcome
 grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
@@ -620,6 +642,16 @@ Agents reads assign a separate opaque ID per transport attempt without
 tagging the URL. A tab joining the read sees the whole transport duration,
 even when the request started before that tab's action. The 4 KiB and
 32-phase bounds still apply.
+
+Star covers adding or removing a message or dossier star. Choose covers
+pressing an Ask option. A pending highlight cannot complete either sample.
+The tab checks the committed operation and its result before timing the
+updated card, dossier header, rail row or saved answer. If the surface
+has gone away, the observation stays incomplete. An unknown write outcome
+appears as unconfirmed in Health. These samples omit command and submission
+IDs, message IDs, answer text and options. Opaque request IDs join timing
+phases inside an observation. The command uses the normal retry path and
+receipt lookups can still share a read.
 
 Health shows the five slowest non-idle actions and then the latest completed
 send per loaded build by action start time. Both lists use the same capped

@@ -2215,3 +2215,74 @@ for (const autosave of [false, true]) test('219 Send joins a competing first sav
   assert.notEqual(f.editor.draft.generation, 'peer-g');
   assert.equal((await f.api.view('topic_messages', { topic_id: 't1' })).items.at(-1).body, 'Mine');
 });
+
+for (const lost of [false, true]) test(`1753 a retired sender cannot replace the returning editor on a late ${lost ? 'error' : 'receipt'}`, async t => {
+  const f = await fixture(t), committed = deferred(), release = deferred();
+  let registered = true, published = 0;
+  f.session.registered = () => registered;
+  f.session.published = () => published++;
+  f.transport.command = async envelope => {
+    f.calls.push(copy(envelope));
+    const receipt = await f.api.command(envelope);
+    if (envelope.kind === 'message.send') {
+      committed.resolve(receipt);
+      await release.promise;
+      if (lost) throw Error('Lost after commit');
+    }
+    return receipt;
+  };
+  f.editor.edit({ body: 'Original send' });
+  const sending = f.session.send();
+  const receipt = await committed.promise;
+  const pending = (await f.storage.own(f.editor.key)).snapshot;
+  assert.equal(pending.submissions[0].sendOperationId, receipt.operation_id);
+  registered = false;
+  const editor = restoreEditor(f.context, (await f.state()).draft, pending);
+  const returning = new EditorSession(editor, { api: f.transport, journal: f.storage, authority: f.authority,
+    runtime: f.runtime, snapshot: pending });
+  editor.edit({ body: 'After coming back' });
+  await returning.persist();
+  const current = await f.storage.own(editor.key);
+  release.resolve();
+  await sending;
+  assert.equal(published, 0);
+  assert.deepEqual(await f.storage.own(editor.key), current);
+  const answer = await f.api.view('operation', { operation_id: receipt.operation_id });
+  assert.ok(await returning.apply(returning.attempts.find(entry => entry.envelope.operation_id === receipt.operation_id), answer));
+  assert.equal(editor.draft.body, 'After coming back');
+  assert.equal(editor.submissions[0].status, 'confirmed');
+  assert.equal(f.calls.filter(act => act.kind === 'message.send').length, 1);
+});
+
+test('1753 switching before debounce journals an idle save before the departure keep and preserves queue order', async t => {
+  const f = await fixture(t), release = deferred();
+  f.transport.command = async envelope => {
+    f.calls.push(copy(envelope));
+    await release.promise;
+    return f.api.command(envelope);
+  };
+  // A later read waits behind every queued write and can hide an early
+  // snapshot that was missing its ticket. Inspect the first durable row.
+  const put = f.storage.backend.put;
+  let snapshot;
+  f.storage.backend.put = async row => {
+    await put(row);
+    snapshot ??= copy(row.snapshot);
+  };
+  f.editor.edit({ body: 'Before debounce' });
+  const first = f.session.save({ switching: true });
+  try {
+    await f.session.persist();
+    assert.equal(snapshot.attempts.length, 1);
+    assert.equal(snapshot.attempts[0].ticket.draft.body, 'Before debounce');
+    assert.equal(snapshot.attempts[0].envelope.operation_id, f.calls[0].operation_id);
+    f.editor.edit({ body: 'Newer draft' });
+    const second = f.session.save({ switching: true });
+    await f.session.persist();
+    assert.equal(f.calls.length, 1, 'a queued save cannot overtake the original write');
+    release.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(f.calls.map(call => call.args.body), ['Before debounce', 'Newer draft']);
+    assert.equal((await f.state()).draft.body, 'Newer draft');
+  } finally { release.resolve(); }
+});

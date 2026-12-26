@@ -98,7 +98,7 @@ export class EditorSession {
     // An older tab could journal a private history copy after a peer sent.
     // Drop only those copies. Never replay them or let them block a real send.
     this.attempts = copy(snapshot?.attempts ?? []).filter(entry => entry?.envelope?.kind !== 'submission.keep_discarded_reply');
-    this.queue = Promise.resolve();
+    this.queue = null;
     this.sends = new Map();
     this.preparingSends = new Set();
   }
@@ -241,8 +241,10 @@ export class EditorSession {
   enqueue(task, timing) {
     timingCall(timing, 'mark', 'session_queue');
     const admitted = timingCall(timing, 'span', 'session_queue');
-    const next = this.queue.catch(() => {}).then(() => { admitted?.(); return task(); });
+    const next = (this.queue ?? Promise.resolve()).catch(() => {}).then(() => { admitted?.(); return task(); });
     this.queue = next;
+    const done = () => { if (this.queue === next) this.queue = null; };
+    next.then(done, done);
     return next;
   }
 
@@ -519,7 +521,7 @@ export class EditorSession {
     if (timing) actionContexts.set(entry, timing);
     timingCall(timing, 'link', entry.envelope.operation_id, entry.submissionId);
     if (entry.receipt) return entry.receipt;
-    if (entry.detached) return null;
+    if (entry.detached || this.registered?.() === false) return null;
     const privateWrite = ['draft.save', 'note.save'].includes(entry.envelope.kind) ||
       (resumePreparation && entry.envelope.kind === 'submission.prepare');
     if (entry.dispatched) {
@@ -550,11 +552,13 @@ export class EditorSession {
       return null;
     }
     let receipt;
+    if (this.registered?.() === false) return null;
     try {
       receipt = await this.api.command(copy(entry.envelope), {
         timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
       });
     } catch (error) {
+      if (this.registered?.() === false) return null;
       entry.error = attemptError(error);
       if (sessionRefused(error)) {
         // A refused session is refused before Core reads the request, so the
@@ -573,6 +577,9 @@ export class EditorSession {
       await this.authorityChanged(entry);
       return retries > 0 ? this.dispatch(entry, { retries: retries - 1, resumePreparation, timing }) : null;
     }
+    // A retired editor no longer owns its journal or its page. The next
+    // owner will check this exact operation before using its result.
+    if (this.registered?.() === false) return null;
     if (await this.apply(entry, receipt, timing)) return entry.receipt;
     entry.error = copy(receipt?.error ?? { code: 'RECEIPT_MISMATCH', message: 'No matching recorded outcome was returned.', retryable: false });
     const busy = entry.envelope.kind === 'message.send' && receipt?.recorded === false && isBusy(receipt);
@@ -587,9 +594,10 @@ export class EditorSession {
     return this.attempts.find(item => item.ticket && !item.receipt && !item.detached);
   }
 
-  save() {
-    return this.enqueue(async () => {
-      await this.persist();
+  save({ switching = false } = {}) {
+    const save = async () => {
+      if (this.registered?.() === false) return null;
+      if (!switching) await this.persist();
       if (this.recovery || this.editor.dossierSendPending) return null;
       const prior = this.unsettledSave();
       if (prior) await this.dispatch(prior);
@@ -597,7 +605,15 @@ export class EditorSession {
       const ticket = this.editor.saveTicket(this.id());
       if (!ticket) return null;
       return this.dispatch(this.attempt(this.saveEnvelope(ticket), { ticket }));
-    });
+    };
+    // On an idle editor, put the exact save ticket in the journal before
+    // the switch queues its own local keep. Other saves, preparations and
+    // receipt checks retain their place, without holding up navigation.
+    if (switching && !this.queue) {
+      const saving = save();
+      return this.enqueue(() => saving);
+    }
+    return this.enqueue(save);
   }
 
   send(options = {}) {
@@ -656,6 +672,7 @@ export class EditorSession {
         timingCall(timing, 'finish', failure === 'unknown' || failure === 'transport' ? 'failed' : 'incomplete', failure);
         return item;
       }
+      if (this.registered?.() === false) { timingCall(timing, 'finish', 'incomplete', 'refused'); return item; }
       // prepare() persisted the successor and A before this navigation hook.
       this.prepared(this.editor, item, options);
       await this.sendPrepared(item);
@@ -682,6 +699,7 @@ export class EditorSession {
   }
 
   async block(item, entry, conflict = null) {
+    if (this.registered?.() === false) return false;
     const error = conflict?.error ?? entry?.error;
     item.blocked = { phase: entry?.envelope.kind ?? 'draft.save', operationId: entry?.envelope.operation_id,
       code: error?.code, retryable: error?.retryable !== false,

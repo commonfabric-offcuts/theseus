@@ -141,6 +141,12 @@ export class PeopleRail {
     this.wide.hidden = this.column.hidden = true;
     this.column.replaceChildren();
   }
+  // A Person or DM page belongs to the new run even when the rail is quiet.
+  // An interrupted directory or private count still needs a current owner.
+  resume(handles) {
+    if (handles.personPage || !this.job?.directoryReady || this.job.privateNeeded && !this.privateRead?.complete)
+      this.refresh(handles);
+  }
   refresh(handles) {
     if (handles.bootstrap.actor_kind !== 'human' || this.job?.handles === handles && this.cancel) return;
     this.cancel?.();
@@ -159,9 +165,10 @@ export class PeopleRail {
         // People badges also include shared questions, already counted by
         // outcomes. Ask once for the private total, even if the directory
         // reached its 50-person cap and the author might be off the page.
-        if (answer.next_cursor != null || this.items.length >= 50 ||
-            this.items.some(person => person.dm_topic_id && person.asks_waiting))
-          this.refreshPrivateWaiting(handles, current);
+        job.directoryReady = true;
+        job.privateNeeded = answer.next_cursor != null || this.items.length >= 50 ||
+          this.items.some(person => person.dm_topic_id && person.asks_waiting);
+        if (job.privateNeeded) this.refreshPrivateWaiting(handles, current);
         else {
           this.dmWaiting = 0;
           this.privateRead = null;
@@ -211,6 +218,7 @@ export class PeopleRail {
       return;
     }
     const crossedZero = Boolean(this.dmWaiting) !== Boolean(answer.count);
+    read.complete = true;
     this.dmWaiting = answer.count;
     // With no listed outcomes the last private question also controls the
     // empty message. Reconcile it even if the filter was already pressed.
