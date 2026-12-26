@@ -107,7 +107,11 @@ class _RecordAskRead:
 
 @contextmanager
 def record_asks_read(db):
-    """Share outcome receipt lookups inside one Team read transaction."""
+    """Share receipt and held Ask lookups only within this read phase."""
+    selected = _record_asks_read.get()
+    if selected is not None and selected.db is db:
+        yield
+        return
     token = _record_asks_read.set(_RecordAskRead(db))
     try:
         yield
