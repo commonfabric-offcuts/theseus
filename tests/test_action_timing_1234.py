@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_store as fixtures
-from aim_next import cli
+from aim_next import cli, topic_open_timing
 from aim_next.profile import write_profile
 
 
@@ -180,9 +180,41 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertIn("your last open", their_speed["text"])
         self.assertNotIn("346", their_speed["text"])
 
+    def test_open_read_offsets_are_independent_of_card_and_ready_deltas(self):
+        for ends, last, missing, dropped in (
+            ([14], 14, 0, 0),
+            ([19, 12, 17], 19, 0, 0),
+            ([34.25, None, 11, None], 34.25, 2, 3),
+            ([None, None], None, 2, 0),
+            ([], None, 0, 4),
+            ([0], 0, 0, 0),
+        ):
+            with self.subTest(ends=ends):
+                reads = [dict(view="topic_messages", start_ms=n, end_ms=end) for n, end in enumerate(ends)]
+                entry = opening(1, opening="switch", document_ms=None, reads=reads, dropped_reads=dropped)
+                row = topic_open_timing.display_rows({"items": [entry]})["items"][0]
+                self.assertEqual((row["burst_ms"], row["first_card_ms"], row["ready_ms"]), (14, 16, 20))
+                self.assertEqual((row["card_after_reads_ms"], row["ready_after_card_ms"]), (2, 4))
+                self.assertEqual((row["last_read_end_ms"], row["missing_read_ends"]), (last, missing))
+                self.assertEqual((row["reads"], row["dropped_reads"]), (len(ends), dropped))
+
+    def test_open_projection_never_includes_resource_identifiers(self):
+        entry = opening(1, id="private-observation", topic_id="private-topic", workspace_id="private-workspace",
+                        reads=[dict(view="topic_messages", start_ms=1, end_ms=9, message_id="private-message")])
+        answer = {"items": [entry], "limit": 20, "resource_id": "private-resource"}
+        before = copy.deepcopy(answer)
+        result = topic_open_timing.display_rows(answer)
+        self.assertNotIn("private-", json.dumps(result))
+        self.assertEqual(result["limit"], 20)
+        self.assertEqual(answer, before)
+
     def test_opens_cli_projects_only_timings_and_health_reuses_the_speed_line(self):
         self.create_topic()
-        self.record([opening(1), opening(2, first_card_ms=None, dropped_reads=4, waits_ms={"journal_database": 0})])
+        self.record([opening(1, reads=[dict(view="topic_opening", start_ms=1, end_ms=30.25),
+                                      dict(view="topic_messages", start_ms=2, end_ms=None),
+                                      dict(view="bootstrap", start_ms=3, end_ms=11)]),
+                     opening(2, first_card_ms=None, dropped_reads=4, waits_ms={"journal_database": 0},
+                             reads=[dict(view="topic_opening", start_ms=1, end_ms=None)])])
 
         def run(actor, *args, status=0):
             profile = Path(self.temp.name).resolve() / f"{actor}.json"
@@ -196,15 +228,25 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertIn("Card after reads", text)
         self.assertIn("Recovery discovery", text)
         self.assertEqual(len(text.splitlines()), 4)
+        self.assertEqual(text.splitlines()[1].split()[-9:],
+                         ["Burst", "First", "card", "Ready", "Last", "read", "end", "Missing", "ends"])
+        self.assertEqual(text.splitlines()[2].split()[-7:], ["1", "4", "14", "—", "20", "—", "1"])
+        self.assertEqual(text.splitlines()[3].split()[-7:], ["3", "0", "14", "16", "20", "30.25", "1"])
         answer = json.loads(run("owner", "--json", "opens", "--reader", "owner")[0])
         self.assertEqual(answer["items"][0], dict(started_ms=2, browser="webkit", opening="cold", messages=30,
+                                                 burst_ms=14, first_card_ms=None, ready_ms=20,
+                                                 last_read_end_ms=None, missing_read_ends=1,
                                                  card_after_reads_ms=None, ready_after_card_ms=None,
                                                  waits_ms=dict(journal_lock=None, journal_database=0,
                                                                initial_editor=None, recovery_discovery=None),
                                                  reads=1, dropped_reads=4))
         self.assertEqual(answer["items"][1]["card_after_reads_ms"], 2)
         self.assertEqual(answer["items"][1]["ready_after_card_ms"], 4)
-        self.assertNotIn("Opening message", json.dumps(answer))
+        self.assertEqual(answer["items"][1]["last_read_end_ms"], 30.25)
+        self.assertEqual(answer["items"][1]["missing_read_ends"], 1)
+        for hidden in ("Opening message", "open-1", "open-2", "t1", "w1", "topic_opening", "topic_messages"):
+            self.assertNotIn(hidden, text)
+            self.assertNotIn(hidden, json.dumps(answer))
         self.assertEqual(run("agent-a", "opens")[0], "No openings recorded.\n")
         self.assertIn("FORBIDDEN", run("agent-b", "opens", "--reader", "owner", status=2)[1])
         speed = self.store.view("owner", "health", {})["speed"]
