@@ -1,0 +1,282 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OutlineRail } from '../web/outline-rail.mjs';
+import { OutlineDossiers } from '../web/outline-dossiers.mjs';
+
+const bootstrap = {instance_id:'fixture', actor:'reader', authority:{authority_id:'a',authority_epoch:'e'},
+  transport:{read_admission:{version:1, header:'X-AIM-Read-Class',
+    foreground:{slots:1,max_waiters:8,queue_timeout_ms:5000},background:{slots:1,max_waiters:2,queue_timeout_ms:500}}}};
+const flush = () => new Promise(setImmediate);
+const checkpoint = (scope, after_seq, b = bootstrap) => ({v:1, kind:'checkpoint', instance_id:b.instance_id,
+  ...b.authority, actor_id:b.actor, scope, after_seq});
+const resync = () => Object.assign(Error('out of date'), {code:'RESYNC_REQUIRED'});
+const targets = loads => loads.map(dirty => dirty?.topicWorkspaces ? [...dirty.topicWorkspaces].sort() : 'full');
+
+function fixture() {
+  const subject = Object.create(OutlineRail.prototype);
+  const calls = [], loads = [], listeners = new Set(), events = [];
+  const opened = new Set(['a','b']);
+  const stars = {states:new Map(), begin(){}};
+  const outcomes = new Map(['a','b','c'].map(id => [id, {id, li:{hidden:false},
+    folders:{rows:new Map(),paint(){},invalidate(){}},
+    rail:{pages:{workspaceId:id,started:id !== 'c',loaded:new Map([['t'+id,{}]])},
+      invalidate(){},updateCurrent(topic){this.selected = topic;}}}]));
+  Object.defineProperty(subject,'phone',{value:false});
+  let nextRead, nextLoad;
+  Object.assign(subject,{run:0, doc:{visibilityState:'visible',getElementById:()=>null,querySelector:()=>null},
+    outcomes, host:{}, menus:{reset(){}}, dimming:{bind(){}}, opened:{read(){}}, folderOpened:{read(){}},
+    dossiers:stars, imageStars:stars, notebookStars:stars, isOpen:id=>opened.has(id), clearCardRail(){},
+    paintHeader(){}, paint(){}, updateCurrentRows(){}, refreshCreatedLists(){}, syncForYou(){},
+    ownRail:outcome=>outcome.rail, outcome:item=>outcomes.get(item.id),
+    initialize(b) {
+      this.started = true;
+      this.identity = JSON.stringify([b.instance_id,b.actor,b.authority.authority_id,b.authority.authority_epoch,this.snapshotKey]);
+    },
+    changeContext:()=>({scopes:[...outcomes.keys()].map(id=>({kind:'workspace',id})),
+      topics:new Map([['ta','a'],['tb','b']]), starredTopics:new Set(),pages:new Map()}),
+    async reload(dirty) {
+      loads.push(dirty);
+      const result = nextLoad;
+      nextLoad = null;
+      return result ?? true;
+    }});
+  const begin = (workspaceId='a', b=bootstrap) => {
+    const route = {kind:'topic',id:'t'+workspaceId};
+    subject.begin(true,route);
+    const topic = {id:route.id,workspace_id:workspaceId};
+    const topicRail = subject.topicsFor(b,topic,50);
+    return {route,workspaceId,topic,topicRail,bootstrap:b,api:{},
+      live:{seq:events.length,state:'live',outcomes:'stable',
+        listen(fn) {listeners.add(fn);return ()=>listeners.delete(fn);}},
+      async view(name,{scope,cursor}) {
+        calls.push({name,scope,cursor});
+        const gate = nextRead;
+        nextRead = null;
+        const head = events.length;
+        const items = cursor ? events.filter(item=>item.seq>cursor.after_seq && item.workspace===scope.id)
+          .map(({workspace, ...item})=>item) : [];
+        if (gate) await gate;
+        return {scope,instance_id:b.instance_id,baseline:!cursor,has_more:false,items,continuation:null,
+          checkpoint:checkpoint(scope,head,b),covered_versions:scope.kind==='actor'?{}:{workspace:1,notebook:0}};
+      }};
+  };
+  return {subject, begin, calls, loads, opened, outcomes, listeners,
+    bind(...args) {subject.ready(begin(...args)); return subject.sidebarChanges;},
+    change(workspace='b') {events.push({workspace,seq:events.length+1,resource_kind:'topic',resource_id:'t'+workspace,version:1});},
+    signal(event={kind:'commit',seq:events.length}) {for(const fn of listeners) fn(event);},
+    holdRead() {const gate=Promise.withResolvers(); nextRead=gate.promise;return gate;},
+    holdLoad() {const gate=Promise.withResolvers(); nextLoad=gate.promise;return gate;},
+    clear() {calls.length = loads.length = 0;}};
+}
+
+async function openedFixture() {
+  const f = fixture();
+  f.bind();
+  await flush();
+  assert.deepEqual(f.loads,[null]);
+  assert.equal(f.subject.sidebarChanges.cursors.size,4);
+  f.clear();
+  return f;
+}
+
+test('quiet switches follow the accepted window with a fresh owner and listener each time', async () => {
+  const f = await openedFixture();
+  for (const id of ['b','a','a']) {
+    const old = f.subject.sidebarChanges, [oldListener] = f.listeners;
+    const handles = f.begin(id);
+    handles.outlineActorCheckpoint = checkpoint({kind:'actor',id:'reader'},70);
+    handles.outlineWorkspaceCheckpoint = checkpoint({kind:'workspace',id},80);
+    assert.equal(f.subject.resumeTopicList(handles.topicRail,bootstrap),true);
+    f.subject.ready(handles);
+    const current = f.subject.sidebarChanges;
+    assert.notEqual(current,old);
+    assert.notEqual(current.cursors,old.cursors);
+    assert.deepEqual(current.cursors,old.cursors);
+    assert.equal(old.current(),false);
+    oldListener({kind:'state',state:'live',outcomes:'retired'});
+    f.signal({kind:'state',state:'live',initial:true,seq:0});
+    await flush();
+    assert.equal(f.listeners.size,1);
+    assert.equal(current.readOutcomesKey,'stable');
+    assert.deepEqual(f.loads,[]);
+    assert.deepEqual(f.calls.map(c=>c.cursor?.after_seq),[0,0,0,0]);
+    f.clear();
+  }
+});
+
+for (const when of ['before','during']) test('a commit ' + when + ' the switch refreshes only its own outcome once', async () => {
+  const f = await openedFixture();
+  const handles = f.begin();
+  if (when === 'before') f.change();
+  const gate = f.holdRead();
+  f.subject.ready(handles);
+  await flush();
+  if (when === 'during') f.change();
+  f.signal(); f.signal();
+  gate.resolve();
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
+  assert.equal([...f.subject.sidebarChanges.cursors.values()].every(c=>c.after_seq===1),true);
+});
+
+for (const late of ['success','resync','projection']) test('late ' + late + ' from the retired owner cannot change its replacement', async () => {
+  const f = await openedFixture();
+  const old = f.subject.sidebarChanges;
+  const gate = late==='projection' ? f.holdLoad() : f.holdRead();
+  f.change(); f.signal();
+  await flush();
+  f.clear();
+  const current = f.bind();
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
+  f.clear();
+  if (late==='resync') gate.reject(resync()); else gate.resolve(true);
+  await flush();
+  assert.deepEqual(f.loads,[]);
+  assert.equal(old.current(),false);
+  assert.deepEqual([...current.cursors.values()].map(c=>c.after_seq),[1,1,1,1]);
+  f.change(); f.signal();
+  await flush();
+  assert.deepEqual(f.calls.map(c=>c.cursor?.after_seq),[1,1,1,1]);
+  assert.deepEqual(targets(f.loads),[['b']]);
+});
+
+test('opening an unloaded workspace merges with actual changes and leaves other lists alone', async () => {
+  const f = await openedFixture();
+  const h = f.begin('c');
+  f.opened.add('c');
+  f.change();
+  assert.equal(f.subject.resumeTopicList(h.topicRail,bootstrap),false);
+  f.subject.ready(h);
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b','c']]);
+});
+
+test('home cards load even with the outcome folded, without broadening the first page notification', async () => {
+  const f = await openedFixture();
+  f.opened.delete('b');
+  const h = f.begin('b');
+  let notify;
+  h.route = {kind:'workspace',id:'b'};
+  h.outcomeChanges = {listen(fn){notify=fn;}};
+  f.subject.ready(h);
+  await notify(new Set(['workspace','topics','counts','outcomes','stars']));
+  assert.deepEqual(targets(f.loads),[[]]);
+  assert.deepEqual([...f.loads[0]],['cards']);
+});
+
+test('a quiet hidden return stays quiet after switching and a hidden edit stays scoped', async () => {
+  const f = await openedFixture();
+  f.bind();
+  await flush();
+  f.clear();
+  const visibility = value => { f.subject.doc.visibilityState=value; f.subject.shown(); };
+  visibility('hidden'); visibility('visible');
+  await flush();
+  assert.deepEqual(f.calls,[]);
+  visibility('hidden'); f.change(); f.signal(); visibility('visible');
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
+  visibility('hidden'); f.signal({kind:'state',state:'down'}); visibility('visible');
+  await flush();
+  assert.equal(f.loads.at(-1),null);
+});
+
+for (const key of ['instance_id','actor','authority_epoch','authority_id','snapshotKey']) test('a change to ' + key + ' before ready requires a full projection', async () => {
+  const f = await openedFixture();
+  const b = structuredClone(bootstrap);
+  if (key==='snapshotKey') f.subject.snapshotKey = 'new';
+  else (key in b ? b : b.authority)[key] += '-new';
+  f.bind('a',b);
+  await flush();
+  assert.deepEqual(f.loads,[null]);
+  assert.ok(f.calls.every(c=>!c.cursor));
+});
+
+test('active RESYNC triggers a full read and discards invalid cursors', async () => {
+  const f = await openedFixture();
+  const gate = f.holdRead();
+  const current = f.bind();
+  await flush();
+  gate.reject(resync());
+  await flush();
+  assert.deepEqual(f.loads,[undefined]);
+  assert.equal(current.cursors.size,0);
+});
+
+test('unaccepted projection checkpoints never transfer', async () => {
+  const f = fixture();
+  const gate = f.holdLoad();
+  f.bind();
+  await flush();
+  f.clear();
+  f.bind();
+  await flush();
+  gate.resolve(true);
+  await flush();
+  assert.deepEqual(f.loads,[null]);
+  assert.ok(f.calls.every(c=>!c.cursor));
+});
+
+test('settled star rows persist while interrupted reads and changes during writing recovery stay due', async () => {
+  const stars = Object.create(OutlineDossiers.prototype);
+  const states = ['a','b','c'].map(id=>({id,box:{setAttribute(){}},stale:false}));
+  states[1].busy = Promise.resolve();
+  Object.assign(stars,{outline:{starsPaused:true},states:new Map(states.map(state=>[state.id,state]))});
+  stars.begin(true);
+  assert.deepEqual(states.map(s=>s.stale),[false,true,false]);
+  await stars.refresh(null,new Set(['c']));
+  assert.deepEqual(states.map(s=>s.stale),[false,true,true]);
+});
+
+test('a changed outcome token refreshes the index and a stable token does not', async () => {
+  const f = await openedFixture();
+  const h = f.begin();
+  h.live.outcomes = 'new';
+  f.subject.ready(h);
+  await flush();
+  f.signal();
+  await flush();
+  assert.deepEqual(f.loads.map(dirty=>[...dirty]),[['outcomes']]);
+});
+
+test('only an already projected selection can defer its initial read to the sidebar', async () => {
+  const f = await openedFixture();
+  const {topicRail} = f.begin('b');
+  const list = () => f.subject.resumeTopicList(topicRail,bootstrap);
+  assert.equal(f.subject.resumeTopicList(topicRail,{}),false);
+  topicRail.pages.loaded.clear();
+  assert.equal(list(),false);
+  const row = {body:{hidden:true},rail:{pages:{loaded:new Map([['tb',{}]])}}};
+  f.outcomes.get('b').folders.rows.set('folder',row);
+  assert.equal(list(),false);
+  row.body.hidden = false;
+  assert.equal(list(),true);
+  let reads = 0;
+  topicRail.load = async () => {reads++;return true;};
+  f.subject.handles = {topicRail};
+  await f.subject.loadTopics(f.outcomes.get('b'));
+  assert.equal(reads,1);
+});
+
+test('a failed scoped projection leaves its change available for the next owner', async () => {
+  const f = await openedFixture();
+  const gate = f.holdLoad();
+  f.change(); f.signal();
+  await flush();
+  gate.resolve(false);
+  await flush();
+  f.clear();
+  f.bind();
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
+});
+
+test('a superseded opening does not lose the last mounted projection', async () => {
+  const f = await openedFixture();
+  f.begin('b');
+  f.bind('a');
+  await flush();
+  assert.deepEqual(f.loads,[]);
+  assert.equal(f.calls.length,4);
+});

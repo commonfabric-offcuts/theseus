@@ -50,7 +50,7 @@ import { readTopicList, revealTopicGroup, bindPencilLink, isPencilClick, pencilT
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
-import { readFailure } from './freshness.mjs';
+import { readFailure, supportsAdmission } from './freshness.mjs';
 import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { keyAction } from './pane-keys.mjs';
@@ -373,9 +373,16 @@ export class OutlineRail {
     this.monogramChoice = null;
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
-    this.dossiers.begin();
-    this.notebookStars.begin();
-    this.imageStars.begin();
+    // topicsFor can initialize a different identity before ready. Associate
+    // the checkpoints with the projection they actually describe, here.
+    if (!feed || this.sidebarChanges) {
+      const snapshot = feed && this.sidebarChanges?.snapshot();
+      this.retainedSidebar = snapshot ? { snapshot, identity: this.identity, open: this.openLists() } : null;
+    }
+    this.replayTopic = null;
+    this.dossiers.begin(Boolean(this.retainedSidebar));
+    this.notebookStars.begin(Boolean(this.retainedSidebar));
+    this.imageStars.begin(Boolean(this.retainedSidebar));
     this.run += 1; this.handles = null;
     this.sidebarChanges = null;
     this.resumeOutline = null;
@@ -395,6 +402,28 @@ export class OutlineRail {
       header.after(line);
     }
     this.paintHeader();
+  }
+  openLists() {
+    const open = new Set();
+    for (const [id, outcome] of this.outcomes) {
+      const rail = outcome.rail;
+      if (this.isOpen(id) && !outcome.li.hidden && rail?.pages.started && !rail.denied &&
+          !rail.loading && rail.retry?.hidden !== false) open.add(id);
+    }
+    return open;
+  }
+  // The topic's OutcomeScope normally reads its own list before ready().
+  // Where that row is already known, let the retained window cover the gap
+  // between the old list and the new page's first recorded-action checkpoint.
+  resumeTopicList(rail, bootstrap) {
+    const kept = this.retainedSidebar, id = rail.pages.workspaceId;
+    if (!kept || kept.identity !== this.identity || !supportsAdmission(bootstrap) || !kept.open.has(id)) return false;
+    const outcome = this.outcomes.get(id), topic = rail.selected?.id;
+    if (outcome?.rail !== rail || !topic) return false;
+    const known = list => list?.pages.loaded.has(topic) && !list.denied;
+    if (!known(rail) && ![...outcome.folders.rows.values()].some(row => !row.body.hidden && known(row.rail))) return false;
+    this.replayTopic = rail;
+    return true;
   }
   // The run is up: from now on the outline reads through it and follows its
   // live feed. handles: { view(name, args), live, api, bootstrap, workspaceId,
@@ -435,9 +464,13 @@ export class OutlineRail {
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
       outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint,
       workspaceCheckpoint: handles.outlineWorkspaceCheckpoint, onMemoryStars: handles.onMemoryStars });
+    const kept = this.retainedSidebar;
+    this.retainedSidebar = null;
+    const resumed = kept && kept.identity === this.identity && this.sidebarChanges.resume(kept.snapshot);
+    if (resumed) this.readOutcomesKey = kept.snapshot.readOutcomesKey;
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
-    let full = true;
+    let full = !resumed;
     let accepted = false, pending = new Set(), returnRead;
     const changed = reloader(async () => {
       if (!current()) return true;
@@ -450,9 +483,11 @@ export class OutlineRail {
         const dirty = force ? null : batch.dirty;
         if (dirty && requested.size) mergeSidebarDirty(dirty, requested);
         const okay = dirty && !dirty.size ? true : await this.reload(dirty);
+        if (!current()) return true;
         accepted = okay !== false;
         if (accepted) {
           batch.accept();
+          this.replayTopic = null;
           if (returns) returns.read = seq;
           // Initial projection reads can reveal more authorized scopes. Warm
           // those at opening, before a first unrelated send has to do it.
@@ -494,13 +529,19 @@ export class OutlineRail {
         if (current() && this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
       }, 0));
     } : null;
+    let openingHome = resumed && handles.route.kind === 'workspace';
     const unlistenOutcome = handles.outcomeChanges?.listen(async (dirty, outlineReturn) => {
+      if (!current()) return true;
       if (!returns) return this.reload(dirty);
-      if (!outlineReturn) mergeSidebarDirty(pending, dirty);
+      // The home's first notification requests every page section. Its
+      // cards are new, but the mounted outline has its own change window.
+      if (!outlineReturn && !openingHome) mergeSidebarDirty(pending, dirty);
+      openingHome = false;
       await changed();
       return accepted;
     });
     const unlistenLive = (returns || !handles.outcomeChanges) ? handles.live?.listen(event => {
+      if (!current()) return;
       const refreshed = returns?.observe(event);
       if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
       this.sidebarChanges.observe(event);
@@ -536,6 +577,19 @@ export class OutlineRail {
     this.updateCurrentRows();
     this.doc.getElementById('rail')?.setAttribute('aria-label', 'Outcomes');
     this.paint();
+    if (resumed) {
+      const targets = new Set();
+      for (const [id, outcome] of this.outcomes) {
+        if (this.isOpen(id) && !outcome.li.hidden && !kept.open.has(id)) targets.add(id);
+      }
+      if (openingHome || targets.size) {
+        const routeReads = new Set();
+        if (openingHome) routeReads.add('cards');
+        if (targets.size) routeReads.add('topics');
+        mergeSidebarDirty(pending, Object.assign(routeReads, { sidebar: true, topicWorkspaces: targets,
+          starTopics: new Set(), pageTopics: new Set(), pictureTopics: new Set() }));
+      }
+    }
     if (!handles.outcomeChanges) {
       const projection = this.sidebarChanges.enabled ? changed() : this.reload();
       // The first lists can reveal the topic rows that supply the star loads.
@@ -654,6 +708,7 @@ export class OutlineRail {
     const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
       bootstrap.authority?.authority_epoch, this.snapshotKey]);
     if (this.started && this.identity === identity) return;
+    this.retainedSidebar = null;
     if (this.started) this.clearRows();
     this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
     this.following = bootstrap.actor_kind === 'human' ? new OutcomeFollowing() : null;
@@ -862,8 +917,8 @@ export class OutlineRail {
     const wants = key => !dirty || dirty.has(key);
     const previewVersion = this.forYou?.version;
     // Keep the card list on the outcome home even when the rail is folded.
-    const wantsHere = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
-      handles.route?.kind === 'workspace';
+    const wantsHere = handles.route?.kind === 'workspace' &&
+      (wants('cards') || wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)));
     const first = wantsHere ? this.outcomes.get(here) : null;
     const firstRead = first ? await (handles.outcomeTopics ? this.cardsFor(first).load() : this.loadTopics(first)) : true;
     if (!mine()) return true;
@@ -945,8 +1000,8 @@ export class OutlineRail {
     // A changed count already requested a fresh preview during paint.
     if (this.forYou && this.forYou.version === previewVersion &&
         (wants('counts') || wants('outcomes') || wants('topics'))) this.forYou.refresh();
-    // A new run starts with a full read. Its baseline can already include
-    // a read-through or archive that the retained folder rows haven't seen.
+    // A full baseline can already include a read-through or archive
+    // that the retained folder rows haven't seen.
     for (const outcome of this.outcomes.values()) {
       const changed = (wants('topics') || wants('counts')) &&
         (!dirty?.topicWorkspaces?.size || dirty.topicWorkspaces.has(outcome.id));
@@ -2128,7 +2183,7 @@ export class OutlineRail {
   }
   loadTopics(outcome) {
     const rail = this.ownRail(outcome);
-    return this.handles?.topicRail === rail ? Promise.resolve(true) : rail.load();
+    return this.handles?.topicRail === rail && this.replayTopic !== rail ? Promise.resolve(true) : rail.load();
   }
   // The outcomes in the outline: those listed, and the outcome being read
   // even before the list is read, or when it is not one the list holds (a

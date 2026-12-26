@@ -13293,7 +13293,8 @@ async function initialize() {
       } },
   });
   $('review-versions').onclick = () => run(() => showVersions(reader.editor, $('review-versions'), reader.presentation));
-  outcomeScope.load();
+  const retainedList = !partner && shell.outline?.resumeTopicList?.(topicRail, bootstrap);
+  outcomeScope.load(retainedList ? new Set(['pipeline']) : null);
   run(loadConversation);
   $('updates-retry').onclick = () => run(async () => {
     if (updateState?.kind === 'reconnect') {

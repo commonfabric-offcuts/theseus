@@ -76,6 +76,20 @@ export class SidebarChanges {
     Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
+  // Only accept() publishes checkpoints. Never carry an in-flight window,
+  // callbacks, or a page's (possibly newer) opening checkpoint across runs.
+  snapshot() {
+    if (!this.enabled || !this.cursors.size) return null;
+    return { cursors: new Map(this.cursors), readOutcomesKey: this.readOutcomesKey, initialized: this.initialized };
+  }
+  resume(snapshot) {
+    if (!this.enabled || !snapshot) return false;
+    this.cursors = snapshot.cursors;
+    this.readOutcomesKey = snapshot.readOutcomesKey;
+    this.initialized = snapshot.initialized;
+    this.actorCheckpoint = this.workspaceCheckpoint = null;
+    return true;
+  }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
   async next() {
