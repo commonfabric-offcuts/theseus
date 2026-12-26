@@ -94,37 +94,50 @@ test('1864 a held connection silences the rail error and retry control without l
   assert.equal(rail.status.moreWords, 'Try again');
 });
 
-test('1864 Open draft carries the message editor through one accepted move only for the same destination', () => {
-  for (const kind of ['note', 'reply']) {
+test('1864 Open draft carries the exact Reader editor through one accepted move for the same actor', () => {
+  const message = { kind: 'message', id: 'rose' };
+  const page = { kind: 'memory', id: 'plants', revision: 2 };
+  for (const [kind, source, topicId] of [
+    ['note', message, 'garden'], ['reply', message, 'discussion'], ['note', page, 'garden'],
+  ]) {
     const f = fixture();
-    f.editor.context.kind = kind;
+    f.editor.context = { kind, topicId, sourceRef: source === page ? { ...page, revision: 3 } : message };
+    f.editor.sourceRef = source;
     const owner = new DraftWarnings(f.doc, f.binding, f.options);
-    owner.update(f.session, () => 'Garden plans');
+    owner.update(f.session, () => 'Garden plans', 'garden');
     f.lines()[0].children[1].onclick();
     const [draft] = f.actions;
     owner.dispose();
     const next = new DraftWarnings(f.doc, f.binding, f.options);
-    const target = { kind: 'topic', id: draft.topicId, message: draft.source.id };
+    const anchor = source === message ? message.id : null;
+    const target = { kind: 'topic', id: draft.hostTopicId, ...(anchor ? { message: anchor } : {}) };
     const urls = [];
     const shell = Object.assign(Object.create(Shell.prototype), {
       page: {}, places: { push: url => urls.push(url) }, listeners: [],
       move() { this.ready({ initialRoute: target }, { deferNavigation: true }); },
     });
-    const way = { target, noteOpening: { draftKey: draft.key } };
+    const way = { target, noteOpening: { draftOpening: draft } };
     shell.proceed(way, true);
-    const key = shell.handles.draftKey;
-    assert.equal(next.messageMode(key, 'garden', 'rose'), kind);
-    assert.equal(next.messageMode(key, 'garden', 'bud'), null);
-    assert.equal(next.messageMode(key, 'library', 'rose'), null);
+    const arrival = shell.handles.draftOpening;
+    assert.equal(arrival, draft);
+    f.editor.dirty = false;
+    next.update(f.session, () => 'Garden plans', 'garden');
+    assert.equal(next.drafts.size, 0);
+    assert.equal(next.readerDraft({ ...arrival }, 'garden', anchor), null);
+    assert.deepEqual(next.readerDraft(arrival, 'garden', anchor),
+      { key: f.editor.key, hostTopicId: 'garden', topicId, kind, source, title: 'Garden plans' });
+    assert.equal(next.readerDraft(arrival, 'garden', anchor ? null : 'rose'), null);
+    assert.equal(next.readerDraft(arrival, 'garden', 'bud'), null);
+    assert.equal(next.readerDraft(arrival, 'library', anchor), null);
     assert.equal(urls.length, 1);
-    assert.doesNotMatch(urls[0], /draftKey|note|reply/);
+    assert.doesNotMatch(urls[0], /draftOpening|note|reply|discussion|plants|revision/);
     shell.move();
-    assert.equal(next.messageMode(shell.handles.draftKey, 'garden', 'rose'), null);
+    assert.equal(next.readerDraft(shell.handles.draftOpening, 'garden', anchor), null);
     shell.proceed({ ...way, popped: true }, true);
-    assert.equal(next.messageMode(shell.handles.draftKey, 'garden', 'rose'), null);
+    assert.equal(next.readerDraft(shell.handles.draftOpening, 'garden', anchor), null);
     next.dispose();
     const other = new DraftWarnings(f.doc, { ...f.binding, actor_id: 'visitor' }, f.options);
-    assert.equal(other.messageMode(key, 'garden', 'rose'), null);
+    assert.equal(other.readerDraft(arrival, 'garden', anchor), null);
     other.dispose();
   }
 });

@@ -1212,12 +1212,13 @@ function draftField({ key, source }) {
   return card?.editor?.key === key ? card.field : null;
 }
 async function openDraft(draft, opener) {
-  const { topicId, source, kind, title } = draft;
-  if (topicId !== topic?.id) {
-    return openDestination({ kind: 'topic', id: topicId, ...(source.kind === 'message' ? { message: source.id } : {}) },
-      title, opener, false, { draftKey: draft.key });
+  const { hostTopicId, topicId, source, kind, title } = draft;
+  if (hostTopicId !== topic?.id) {
+    // Keep the editor destination on this move, out of the URL and history.
+    return openDestination({ kind: 'topic', id: hostTopicId, ...(source.kind === 'message' ? { message: source.id } : {}) },
+      title, opener, false, { draftOpening: draft });
   }
-  if (source.kind !== 'topic') return openSource(source, opener, null, kind);
+  if (source.kind !== 'topic') return openSource(source, opener, null, kind, null, { replyTopicId: topicId });
   if (reader?.dialog.open) await reader.close();
   if (retired || reader?.dialog.open) return;
   if (topicKnowledgeHost || topicNavigation?.current?.view === 'agents') await openFeedTab();
@@ -1237,7 +1238,7 @@ function changed(editor) {
     const ref = editor.context.sourceRef;
     return (ref.kind === 'message' && (stackFeed?.dossierName(ref.id) || presentationFor(editor)?.dossierName)) ||
       knownTopicName(editor.context.topicId);
-  });
+  }, topic?.id);
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);
@@ -13931,6 +13932,7 @@ async function initialize() {
         return landOnMessage(id, { serial: arrivalNavigation, current });
       }).finally(finishDossierArrival));
     }
+    const draft = shell.handles?.draftOpening && draftWarnings.readerDraft(shell.handles.draftOpening, topic.id, anchored);
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
@@ -13956,11 +13958,10 @@ async function initialize() {
         else if (notebookReturning()) notebookSheetOf().resume();
       });
     } else if (anchored) {
-      const draftMode = draftWarnings.messageMode(shell.handles?.draftKey, topic.id, anchored);
       const entry = messageEntries.get(anchored), card = entry && cardIn(entry);
       run(async () => {
         try {
-          if (!draftMode && messageWindows?.canLand(anchored, anchoredSource?.dossier?.root_id)) {
+          if (!draft && messageWindows?.canLand(anchored, anchoredSource?.dossier?.root_id)) {
             const gesture = readingGesture;
             const current = () => still() && gesture === readingGesture;
             await linkedWriting?.();
@@ -13973,7 +13974,8 @@ async function initialize() {
             }
             if (!current()) return;
           }
-          const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, draftMode ?? 'reply', null, { land: true,
+          const shown = await openSource(draft?.source ?? { kind: 'message', id: anchored }, card || $('main'), null,
+            draft?.kind ?? 'reply', null, { land: true, replyTopicId: draft?.topicId,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
               if (!arrivingMessage) return;
@@ -13985,6 +13987,8 @@ async function initialize() {
           if (!retired && notebookReturning()) notebookSheetOf().resume();
         } finally { void linkedWriting?.(); finishLinkedOpening(); }
       });
+    } else if (draft && !pageAnchor && !atWaiting && !atUnread && !atLatest && !menuArrival) {
+      run(() => openSource(draft.source, $('main'), null, draft.kind, null, { replyTopicId: draft.topicId, still }));
     } else if (atWaiting) {
       run(() => firstReading.then(() => still() && landOnTopicWait(null, arrivalNavigation)).finally(finishDossierArrival));
     } else if (!pageAnchor && notebookReturning()) {
@@ -14584,7 +14588,7 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftKey = null } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftOpening = null } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
@@ -14731,7 +14735,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const notice=$('topic-navigation-status');showLine(notice,'');
   // Rail recovery belongs to this attempt, never to the cloned route. A
   // monogram may open a Conversation or the legacy outcome home.
-  const opening = draftKey ? { draftKey } : outcomeChoice ? { outcomeChoice } : railMove ? { railMove } :
+  const opening = draftOpening ? { draftOpening } : outcomeChoice ? { outcomeChoice } : railMove ? { railMove } :
     target.kind === 'topic' ? noteOpening : null;
   const pending = topicNavigation.openTarget(target, title, opening);
   const serial = topicNavigation.serial;

@@ -51,25 +51,35 @@ export class DraftWarnings {
     Object.assign(this, { doc, field, open, blocked });
     const scope = JSON.stringify(binding);
     const previous = warnings.get(doc);
-    this.drafts = previous?.scope === scope ? previous.drafts : new Map();
-    warnings.set(doc, { scope, drafts: this.drafts });
+    const state = previous?.scope === scope ? previous : { scope, drafts: new Map(), destinations: new WeakSet() };
+    this.drafts = state.drafts;
+    this.destinations = state.destinations;
+    warnings.set(doc, state);
   }
 
-  update(session, title) {
+  update(session, title, hostTopicId) {
     if (this.disposed) return;
     const { editor } = session, { key, context } = editor;
     if (editor.dirty && !editor.journalError && !editor.unavailable && !editor.authorityRecovery && !editor.conflict &&
         context.topicId && unconfirmedSave(session.unsettledSave?.())) {
-      this.drafts.set(key, { key, topicId: context.topicId, source: context.sourceRef,
-        kind: context.kind, title: title() || this.drafts.get(key)?.title || 'Draft' });
+      // A Reader can be hosted in one topic and send to its Conversation.
+      // A Notebook editor can still be pinned to an older revision.
+      const source = editor.sourceRef ?? context.sourceRef;
+      const draft = { key, topicId: context.topicId, source,
+        hostTopicId: source.kind === 'topic' ? context.topicId : hostTopicId ?? context.topicId,
+        kind: context.kind, title: title() || this.drafts.get(key)?.title || 'Draft' };
+      this.drafts.set(key, draft);
+      this.destinations.add(draft);
     } else if (!this.drafts.delete(key)) return;
     this.paint();
   }
 
-  messageMode(key, topicId, messageId) {
-    const draft = this.drafts.get(key);
-    return draft?.topicId === topicId && draft.source.kind === 'message' && draft.source.id === messageId
-      ? draft.kind : null;
+  // A save may settle while the move is pending. Honor the clicked
+  // destination even after its warning clears, only within this binding.
+  readerDraft(draft, hostTopicId, messageId) {
+    if (!this.destinations.has(draft) || draft.hostTopicId !== hostTopicId) return null;
+    if (messageId) return draft.source.kind === 'message' && draft.source.id === messageId ? draft : null;
+    return draft.source.kind === 'memory' ? draft : null;
   }
 
   paint() {

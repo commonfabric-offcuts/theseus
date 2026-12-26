@@ -20,24 +20,34 @@ const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME,
     args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] } : {});
   report.version = browser.version();
   for (const mode of modes.length ? modes : ['direct', 'intervening']) {
-    // Pass note for the desktop Reader case, which never sends a message.
-    const intervening = mode === 'intervening', note = mode === 'note', blocked = note ? 1 : 17;
-    const a = 'garden-' + mode, b = 'library-' + mode;
-    const topics = [{ id: a, title: 'Garden plans' }, { id: b, title: 'Library hours' }];
+    // The desktop Reader cases (note, memory, conversation) never send.
+    const intervening = mode === 'intervening', memory = mode === 'memory', conversation = mode === 'conversation';
+    const note = memory || mode === 'note', reader = note || conversation, blocked = reader ? 1 : 17;
+    const a = 'garden-' + mode, b = 'library-' + mode, item = 'garden-journal';
+    const destination = conversation ? (await control({ method: 'coordinator',
+      operation_id: 'garden-coordinator', coordinator: agent })).topic_id : a;
+    const topics = [{ id: a, title: 'Garden plans', participants: memory ? [agent] : [] }, { id: b, title: 'Library hours' }];
     for (const result of await control({ method: 'navigation_topics', topics })) assert.equal(result.status, 'committed');
+    if (memory) {
+      const page = { item_id: item, topic_id: a, title: 'Garden journal' };
+      assert.equal((await control({ ...page, method: 'agent_page', operation_id: 'plant',
+        body: 'Rosemary by the gate' })).status, 'committed');
+      assert.equal((await control({ ...page, method: 'memory_revise', operation_id: 'replant',
+        body: 'Lavender in the yard', expected_revision: 1 })).status, 'committed');
+    }
     const page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone,
       reducedMotion: 'reduce', colorScheme: phone ? 'dark' : 'light' });
     page.setDefaultTimeout(10000);
     const row = { mode, checks: [], attempts: [], sends: [], errors: [], samples: [] };
     report.cases.push(row);
     page.on('pageerror', error => row.errors.push(error.message));
-    const field = page.locator('#inline-writing-body'), editor = note ? page.locator('#reader[open] #writing-body') : field;
-    const sign = page.locator(note ? '#save-state' : '#inline-save-state');
+    const field = page.locator('#inline-writing-body'), editor = reader ? page.locator('#reader[open] #writing-body') : field;
+    const sign = page.locator(reader ? '#save-state' : '#inline-save-state');
     const corner = page.locator('.draft-save-warning'), gap = page.locator('.reconnect-status');
     const press = element => phone ? element.tap() : element.click();
     const ready = async id => {
@@ -73,13 +83,15 @@ try {
       if (!original || restoring) socket.connectToServer();
     });
     try {
-      await page.goto(origin + '/?topic=' + a);
+      await page.goto(origin + '/?topic=' + a + (memory ? '&page=' + item + '&revision=1' : ''));
       await ready(a);
       report.build ??= await verifyPencilBuild(page, build);
       const intercept = async route => {
         const data = route.request().postDataJSON();
         if (data.kind === 'message.send') row.sends.push(data.operation_id);
-        if (!restoring && (note ? data.kind === 'note.save' : data.kind === 'draft.save' && data.args.topic_id === a)) {
+        if (reader && restoring && data.name === 'editor_state' && data.args.source_ref?.id === original.args.source_ref.id)
+          row.returnRead = { source: data.args.source_ref, topicId: data.args.topic_id };
+        if (!restoring && (note ? data.kind === 'note.save' : data.kind === 'draft.save' && data.args.topic_id === destination)) {
           original ??= data;
           assert.deepEqual(data, original);
           row.attempts.push(data.operation_id);
@@ -99,10 +111,23 @@ try {
         row.errors.push(error.stack);
         return route.abort().catch(() => {});
       }));
-      if (note) {
+      const chosen = page.locator('#reply-destination button[aria-pressed=true]');
+      if (reader && !memory) {
         await page.locator('#messages .message-card:visible').first().click({ button: 'right', position: { x: 6, y: 6 } });
         await press(page.getByText('Reader', { exact: true }).filter({ visible: true }).first());
-        await editor.waitFor();
+      }
+      if (reader) await editor.waitFor();
+      if (memory) assert.match(await page.locator('#source-body').innerText(), /Rosemary by the gate/);
+      if (conversation) {
+        assert.notEqual(destination, a);
+        await press(editor);
+        await press(page.locator('#who-chip'));
+        await press(page.locator('#reply-destination button').nth(1));
+        await page.locator('#reply-destination button:nth-child(2)[aria-pressed=true]').waitFor({ state: 'attached' });
+        if (await page.locator('#who-panel').isVisible()) await press(page.locator('#who-done'));
+        assert.equal(await chosen.getAttribute('data-destination'), destination);
+      }
+      if (note) {
         await press(page.locator('#plus-button'));
         await press(page.locator('#toggle-note'));
         await page.locator('#note-chip').waitFor();
@@ -142,14 +167,20 @@ try {
       assert.equal(row.attempts.length, blocked + 1);
       assert.equal(new Set(row.attempts).size, 1);
       assert.equal(row.checks.filter(check => check.failed).length, intervening ? 17 : 0);
-      if (note) {
+      if (reader) {
+        row.expected = { source: original.args.source_ref, topicId: destination };
+        if (memory) assert.deepEqual(row.expected.source, { kind: 'memory', id: item, revision: 1 });
+        if (conversation) {
+          assert.equal(row.expected.source.kind, 'message');
+          assert.equal(original.args.topic_id, destination);
+        }
         await press(page.locator('#reader-close'));
         await corner.waitFor();
       }
       await visit(b);
       assert.equal(await field.inputValue(), '');
       await corner.waitFor();
-      assert.match(await corner.innerText(), note ? /Fixture conversation|Garden plans/ : /Garden plans/);
+      assert.match(await corner.innerText(), conversation ? /^Conversation · Saved on this device/ : note ? /Fixture conversation|Garden plans/ : /Garden plans/);
       assert.equal((await snapshot()).total, 1);
       if (phone) {
         // The summary arrives after the composer in this short topic.
@@ -173,9 +204,12 @@ try {
       await last.fulfill({ response: accepted });
       await press(corner.getByRole('button', { name: 'Open draft' }));
       await ready(a);
-      if (note) {
+      if (reader) {
         await editor.waitFor();
-        await page.locator('#note-chip').waitFor();
+        if (note) await page.locator('#note-chip').waitFor();
+        if (memory) assert.match(await page.locator('#source-body').innerText(), /Rosemary by the gate/);
+        if (conversation) assert.equal(await chosen.getAttribute('data-destination'), destination);
+        assert.deepEqual(row.returnRead, row.expected);
         assert.equal(await editor.inputValue(), words);
         assert.equal(await field.inputValue(), '');
         assert.equal(row.sends.length, 0);

@@ -258,19 +258,53 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
 });
 
-test('1864 initial Reader opens a private Note only for the matching Open draft key', async () => {
+test('1864 initial Reader opens a private Note only for the matching Open draft destination', async () => {
   for (const [key, expected] of [['saved-note', 'note'], ['other', 'reply'], [undefined, 'reply']]) {
     const f = app();
     const editor = { key: 'saved-note', dirty: true, context: {
       topicId: 't', kind: 'note', sourceRef: { kind: 'message', id: 'root' },
     } };
     f.scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) }, () => 'Lamps');
-    if (key) f.scope.shell.handles = { draftKey: key };
+    if (key) f.scope.shell.handles = { draftOpening: f.scope.draftWarnings.drafts.get(key) ?? { key } };
     await f.initial({ kind: 'topic', id: 't', message: 'root' });
     assert.deepEqual(f.calls.filter(([name]) => name === 'openSource'),
       [['openSource', { kind: 'message', id: 'root' }, expected]]);
   }
 });
+
+for (const [label, sourceRef, kind, topicId] of [
+  ['pinned Notebook Note', { kind: 'memory', id: 'page', revision: 1 }, 'note', 't'],
+  ['Conversation reply', { kind: 'message', id: 'root' }, 'reply', 'discussion'],
+]) {
+  test('1864 Open draft returns to the ' + label + ' after switching topics', async () => {
+    const f = app(), { scope } = f;
+    vm.runInContext(between('async function openDraft(', 'function changed(editor)'), scope);
+    const editor = { key: 'kept', dirty: true, sourceRef, context: { kind, topicId,
+      sourceRef: sourceRef.kind === 'memory' ? { ...sourceRef, revision: 2 } : sourceRef } };
+    scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) },
+      () => 'Lamps', 't');
+    const draft = scope.draftWarnings.drafts.get(editor.key), opened = [];
+    scope.openSource = (ref, opener, act, mode, card, options) => {
+      opened.push([copy(ref), mode, options?.replyTopicId]);
+    };
+    let move;
+    scope.topic = { id: 'away' };
+    scope.openDestination = (route, title, opener, query, options) => { move = { route: copy(route), options }; };
+    await scope.openDraft(draft, f.card);
+    assert.deepEqual(opened, []);
+    scope.topic = { id: 't', workspace_id: 'w1' };
+    scope.shell.handles = move.options;
+    await f.initial(move.route, { beforeRecovery: supersede => supersede() });
+    assert.deepEqual(opened, []);
+    await f.initial(move.route);
+    assert.deepEqual(opened, [[sourceRef, kind, topicId]]);
+    assert.deepEqual(move.route, { kind: 'topic', id: 't',
+      ...(sourceRef.kind === 'message' ? { message: 'root' } : {}) });
+    assert.equal(move.options.draftOpening, draft);
+    await scope.openDraft(draft, f.card);
+    assert.deepEqual(opened, [[sourceRef, kind, topicId], [sourceRef, kind, topicId]]);
+  });
+}
 
 test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {
   const f = app();
