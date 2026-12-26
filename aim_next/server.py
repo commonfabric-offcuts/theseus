@@ -820,6 +820,11 @@ class Handler(BaseHTTPRequestHandler):
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            # Older tabs persist the entire response as a receipt. Only the
+            # editor that separates the transient page can request one.
+            if (value["kind"] == "message.send" and "for_actor" not in value
+                    and self.headers.get_all("X-AIM-Send-Placement") == ["1"]):
+                act = lambda store: store.command(self.request_actor, value, place_sent=True)
             if value["kind"] in ("stack.aside", "message.choose"):
                 feed = getattr(self.server, "live_feed", None)
                 if feed is not None and feed.ended is None and feed.health_due is not None:
