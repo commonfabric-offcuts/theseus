@@ -558,3 +558,83 @@ for (const mode of ['recover', 'refuse', 'cancel', 'unknown', 'confirmed elsewhe
     if (mode === 'unknown') assert.match(f.host.children[0].textContent, /Check again/);
   });
 }
+
+for (const intervening of [false, true]) {
+  test('1864 a reconnect hides the check until the original receipt arrives, intervening read = ' + intervening, async () => {
+    const change = request('draft.save'), back = Promise.withResolvers(), dropped = Promise.withResolvers();
+    const f = fixture(async data => {
+      if (data.kind) { await dropped.promise; throw TypeError('lost save'); }
+      if (data.name !== 'operation') return response({ instance_id: 'home' });
+      if (intervening && !held && !returned) throw TypeError('lost check');
+      return response(receipt(change));
+    });
+    let held = false, returned = false;
+    f.api.connectionMissed = () => { held = true; };
+    f.api.connectionGate = () => held && back.promise;
+    const save = f.api.command(change, { retryPrivateSave: true });
+    await new Promise(resolve => setImmediate(resolve));
+    if (intervening) await f.api.view('topic', { topic_id: 'garden' });
+    dropped.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(held);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 1);
+    held = false; returned = true; back.resolve(true);
+    assert.deepEqual(await save, receipt(change));
+    assert.deepEqual(f.calls.map(d => d.kind || d.name), intervening ?
+      ['draft.save', 'topic', 'operation', 'operation'] : ['draft.save', 'operation']);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  });
+}
+
+test('1864 the gap can begin during the short wait, before a second receipt check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const change = request('draft.save'), gate = Promise.withResolvers();
+  let held = false;
+  const f = fixture((data, n) => n <= 2 ? missing() : response(receipt(change)));
+  f.api.connectionGate = () => held && gate.promise;
+  const save = f.api.command(change);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.host.children.length, 1);
+  held = true;
+  t.mock.timers.tick(1200);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.host.children.length, 0);
+  assert.equal(f.calls.length, 2);
+  held = false; gate.resolve(true);
+  assert.deepEqual(await save, receipt(change));
+  assert.equal(f.calls.length, 3);
+});
+
+test('1864 repeated editor attempts, cancelled checks and refusal leave no orphaned line', async () => {
+  const change = request('draft.save');
+  let gate, mode;
+  const f = fixture(data => {
+    if (data.kind) throw TypeError('offline');
+    if (mode === '401') return response({ error: { code: 'SESSION_REQUIRED' } }, 401);
+    if (mode === 'conflict') return response({ ...receipt(change), status: 'rejected', error: { code: 'REVISION_CONFLICT' } });
+    return response(unknown(change));
+  });
+  f.api.connectionMissed = () => { gate = Promise.withResolvers(); };
+  f.api.connectionGate = () => gate?.promise;
+  for (const outcome of [...Array(17).fill('unknown'), 'closed', '401', 'conflict']) {
+    mode = outcome;
+    const row = f.api.commandChecks.waiting(change);
+    assert.equal(f.api.commandChecks.waiting(change).line, row.line);
+    assert.equal(f.host.children.length, 1);
+    const save = f.api.command(change, { retryPrivateSave: f.calls.length % 4 === 0 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.host.children.length, 0);
+    gate.resolve(mode !== 'closed'); gate = null;
+    if (mode === 'conflict') {
+      assert.equal((await save).status, 'rejected');
+      assert.equal(f.host.children.length, 1);
+      assert.match(row.line.textContent, /changed on another tab/);
+    } else {
+      await assert.rejects(save, error => mode !== 'unknown' || error.checkedUnknown);
+      assert.equal(f.host.children.length, 0, mode);
+    }
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  }
+});

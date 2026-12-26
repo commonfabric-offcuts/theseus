@@ -1,4 +1,5 @@
 import { isBusy, repeatBusyRead, sessionRefused, unconfirmed } from './api.mjs';
+import { activeToastScope, mountToast } from './toast-tray.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
@@ -37,6 +38,75 @@ const pairedReads = async reads => {
   if (failed) throw failed.reason;
   return settled.map(result => result.value);
 };
+
+const unconfirmedSave = entry => ['CONNECTION_UNKNOWN', 'REQUEST_UNCONFIRMED'].includes(entry?.error?.code);
+const deviceOnly = 'Saved on this device — not yet saved to Theseus';
+
+// In-place topic switches retire the registry and the DOM. Carry only
+// destinations and their labels across runs of this same bound document.
+// The journal remains the sole owner of writing, receipts and retries.
+const warnings = new WeakMap();
+export class DraftWarnings {
+  constructor(doc, binding, { field, open, blocked }) {
+    Object.assign(this, { doc, field, open, blocked });
+    const scope = JSON.stringify(binding);
+    const previous = warnings.get(doc);
+    this.drafts = previous?.scope === scope ? previous.drafts : new Map();
+    warnings.set(doc, { scope, drafts: this.drafts });
+  }
+
+  update(session, title) {
+    if (this.disposed) return;
+    const { editor } = session, { key, context } = editor;
+    if (editor.dirty && !editor.journalError && !editor.unavailable && !editor.authorityRecovery && !editor.conflict &&
+        context.topicId && unconfirmedSave(session.unsettledSave())) {
+      this.drafts.set(key, { key, topicId: context.topicId, source: context.sourceRef,
+        kind: context.kind, title: title() || this.drafts.get(key)?.title || 'Draft' });
+    } else if (!this.drafts.delete(key)) return;
+    this.paint();
+  }
+
+  paint() {
+    if (this.disposed || !this.drafts.size && !this.toast && !this.fields?.size) return;
+    let away;
+    const fields = new Set();
+    if (!this.blocked()) for (const draft of this.drafts.values()) {
+      const field = this.field(draft);
+      if (field) fields.add(field);
+      const rect = field?.getBoundingClientRect();
+      if (!rect?.width || !rect.height || rect.bottom <= 0 || rect.top >= this.doc.defaultView.innerHeight) away ??= draft;
+    }
+    if (fields.size && !this.observer) this.observer = new this.doc.defaultView.IntersectionObserver(() => this.paint());
+    for (const before of this.fields ?? []) if (!fields.has(before)) this.observer.unobserve(before);
+    for (const field of fields) if (!this.fields?.has(field)) this.observer.observe(field);
+    this.fields = fields;
+    if (!away) {
+      this.toast?.dismiss();
+      this.toast = null;
+      return;
+    }
+    if (!this.toast) {
+      const line = this.doc.createElement('div'), action = this.doc.createElement('button');
+      line.className = 'release-toast page-toast draft-save-warning';
+      line.setAttribute('role', 'status');
+      this.text = this.doc.createElement('span');
+      action.type = 'button';
+      action.textContent = 'Open draft';
+      action.onclick = () => this.open(this.away, action);
+      line.append(this.text, action);
+      this.toast = mountToast(this.doc, line, { tone: 'trouble', persistent: true });
+    } else this.toast.move(activeToastScope(this.doc));
+    this.away = away;
+    const words = away.title + ' · ' + deviceOnly;
+    if (this.text.textContent !== words) this.text.textContent = words;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.observer?.disconnect();
+    this.toast?.dismiss();
+  }
+}
 
 // Composition owns presentations and scheduling; EditorSession remains the only
 // owner of save/prepare/send envelopes and authority recovery.
@@ -988,7 +1058,7 @@ export class EditorRegistry {
       const { error } = entry;
       if (!error) return entry.dispatched && !entry.receipt;
       if (isBusy(error)) return true;
-      return error.retryable !== false && (error.code === 'CONNECTION_UNKNOWN' || error.code === 'REQUEST_UNCONFIRMED');
+      return error.retryable !== false && unconfirmedSave(entry);
     };
     if (!reply() && !saving()) return;
     const timer = this.timers.setTimeout(async () => {
@@ -1040,8 +1110,9 @@ export class EditorRegistry {
     if (editor.conflict) return editor.sendConflict ? sign('attention', 'Could not save — writing kept on this device')
       : sign('device', 'Saved on this device');
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
+    if (unconfirmedSave(this.sessions.get(editor.key)?.unsettledSave())) return sign('device', deviceOnly);
     return this.scheduled.has(editor.key) || this.serverSaves.has(editor.key)
-      ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', 'Saved on this device — not yet saved to Theseus');
+      ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', deviceOnly);
   }
 
   async neighbors(presentation, { read } = {}) {

@@ -2109,7 +2109,14 @@ export class OpenDossiers {
     if (list.lastElementChild !== item) list.append(item);
   }
 
+  setReconnecting(held) {
+    if (this.reconnecting === held) return;
+    this.reconnecting = held;
+    if (this.unfiltered.error || this.railPage.error) this.paint();
+  }
+
   listStatus(page, { busy = page.busy, error = page.error } = {}) {
+    if (error && this.reconnecting) return { words: '', hideMore: true };
     const count = page.tag ? page.listCount : this.count;
     const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !error;
