@@ -349,7 +349,7 @@ class Apply(unittest.TestCase):
         save(self.registry, registry)
         self.assertEqual(self.apply(dict(self.rows[alias], replaces=None)), 'failed:digest_mismatch')
         altered = dict(self.rows[keep], digest=self.rows[keep]['digest'][:12] + '0' * 52)
-        self.assertEqual(self.apply(altered), 'failed:digest_mismatch')
+        self.assertRaises(Refused, self.apply, altered)
         self.assertEqual(self.groups(), groups)
         self.assertEqual(json.loads(self.registry.read_text()), registry)
 
@@ -443,12 +443,79 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.groups(), original)
         self.assertEqual(self.settled, [(alias, 'applied')])
 
+    def interrupt_before_settle(self):
+        fake = self.fake
+
+        def interrupted(account, gid, args, data=b''):
+            if account is self.host and args[4] == 'settle':
+                raise Interrupted()
+            return fake(account, gid, args, data)
+
+        with patch.object(self, 'fake', side_effect=interrupted), self.assertRaises(Interrupted):
+            self.run_helper()
+        self.assertFalse((self.state / sender.CHANGE).exists())
+
+    def test_host_interruption_after_swap_does_not_fail_a_committed_approval(self):
+        old = self.propose('swap')
+        self.run_helper()
+        new = self.propose('swap', '+15550100006', replaces=old)
+        self.interrupt_before_settle()
+        self.path(new).unlink()
+        committed = self.groups()
+        registry = self.registry.read_bytes()
+        self.assertEqual(set(json.loads(registry)), {new})
+        self.assertEqual(set(committed), {new})
+        row = self.rows[new]
+        # Even when the target alias changed, a failure cannot restore the
+        # predecessor that the policy already dropped.
+        self.assertRaises(Refused, self.apply, dict(row, alias='g-000000000000'))
+        for fields in ({'by': 'other'}, {'members': {}}, {'guid': 'iMessage;+;wrong'},
+                       {'digest': row['digest'][:12] + '0' * 52}):
+            self.rows[new] = dict(row, **fields)
+            self.assertRaises(Refused, self.run_helper)
+            self.assertEqual(self.settled, [(old, 'applied')])
+            self.assertEqual((self.rows[old]['state'], self.rows[new]['state']), ('applied', 'approved'))
+            self.assertEqual(self.groups(), committed)
+            self.assertEqual(self.registry.read_bytes(), registry)
+        self.rows[new] = row
+        self.run_helper()
+        self.run_helper()
+        self.assertEqual(self.settled, [(old, 'applied'), (new, 'applied')])
+        self.assertEqual(self.rows[old]['state'], 'stopped')
+        self.assertEqual(self.rows[new]['applied_ms'], committed[new]['since_ms'])
+
+    def test_unreadable_policy_after_worker_return_keeps_core_pending(self):
+        alias = self.propose('ready')
+        self.interrupt_before_settle()
+        policy = self.policy.read_bytes()
+        save(self.policy, self.consent)
+        self.assertRaises(Refused, self.run_helper)
+        self.assertFalse(self.settled)
+        self.policy.write_bytes(policy)
+        self.run_helper()
+        self.assertEqual(self.settled, [(alias, 'applied')])
+
+    def test_host_interruption_after_stop_does_not_fail_a_committed_removal(self):
+        alias = self.propose('stop')
+        self.run_helper()
+        self.rows[alias].update(state='stopping', seq=3)
+        self.interrupt_before_settle()
+        self.rows[alias]['by'] = 'other'
+        self.assertRaises(Refused, self.run_helper)
+        self.assertEqual(self.settled, [(alias, 'applied')])
+        self.assertEqual(self.groups(), {})
+        self.assertEqual(json.loads(self.registry.read_text()), {})
+        self.rows[alias]['by'] = 'owner'
+        self.run_helper()
+        self.run_helper()
+        self.assertEqual(self.settled, [(alias, 'applied'), (alias, 'stopped')])
+
     def test_reconcile_committed_files_without_a_marker_and_recheck_person(self):
         alias = self.propose('reconcile')
         self.apply(self.rows[alias])
         self.path(alias).unlink()
         self.registry.unlink()
-        self.assertEqual(self.apply(dict(self.rows[alias], by='other')), 'failed:not_enrolled')
+        self.assertRaises(Refused, self.apply, dict(self.rows[alias], by='other'))
         self.assertFalse(self.registry.exists())
         self.run_helper()
         self.assertEqual(sender.approved_group(self.state, alias), ['+15550100001', DIRECT])

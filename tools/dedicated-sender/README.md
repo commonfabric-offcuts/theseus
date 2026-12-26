@@ -105,7 +105,10 @@ and Core stays pending. Each new or replaced entry gets its own
 `since_ms` start time, independent of the digest and retained on replay.
 The policy rename commits the change. A retry
 reconciles the registry from that policy before looking for a candidate,
-which the reader may already have removed. Direct grants stay independent.
+which the reader may already have removed. If the host exits after the
+worker removes the marker, a conflicting retry still leaves Core pending.
+The worker reports a failure only when the affected aliases still show
+the state before the write. Direct grants stay independent.
 The launcher calls `chats settle ALIAS SEQ RESULT` as HOST with `applied SINCE_MS`,
 `stopped` or `failed:CODE`. Core settles a replacement and its predecessor
 together. A false `settled` result means to read pending records again.

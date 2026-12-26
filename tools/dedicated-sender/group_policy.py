@@ -236,6 +236,19 @@ def plan(policy, groups, registry, record, candidates, group):
     return changes
 
 
+def precommit_failure(record, present, code):
+    # The host may have died after the worker removed its marker but before
+    # Core settled. A failure would leave Core on the previous policy forever.
+    # Only report one when the affected aliases still show the pre-write state.
+    alias = record['alias']
+    if record['state'] == 'approved':
+        require(alias not in present)
+        require(record['replaces'] is None or record['replaces'] in present)
+    else:
+        require(record['state'] == 'stopping' and alias in present)
+    return code
+
+
 def apply(home, candidates, host, group, record):
     """Return a settle result. An uncertain write raises, leaving Core pending."""
     state = home / '.theseus-messages'
@@ -243,14 +256,15 @@ def apply(home, candidates, host, group, record):
         fcntl.flock(fd, fcntl.LOCK_EX)
         check_file(lock, 0o700, None)
         marker, checks = pending_change(state)
+        registry = group_pairs(state)
         try:
             policy = load(fd, 'policy.json')
             groups = index(policy, host)
         except INVALID + (FileNotFoundError,):
             if marker:
                 raise
-            return 'failed:reader_not_ready'
-        registry = group_pairs(state)
+            # The registry can still show a previous completed file change.
+            return precommit_failure(record, registry, 'failed:reader_not_ready')
         if marker:
             # Never clear a dispatch hold or settle a failure for an unrelated
             # request, a different approver, or an unexpected policy state.
@@ -261,11 +275,12 @@ def apply(home, candidates, host, group, record):
         after = groups.copy()
         try:
             changes = plan(policy, after, registry, record, candidates, group)
-            if isinstance(changes, str):
-                return changes
-            require(all(registry.get(k, v) == v for k, v in changes.items()))
+            if not isinstance(changes, str):
+                require(all(registry.get(k, v) == v for k, v in changes.items()))
         except INVALID:
-            return 'failed:digest_mismatch'
+            changes = 'failed:digest_mismatch'
+        if isinstance(changes, str):
+            return precommit_failure(record, groups, changes)
         result = 'stopped'
         if record['state'] == 'approved':
             since = after[record['alias']]['since_ms']
@@ -277,7 +292,7 @@ def apply(home, candidates, host, group, record):
         data = encode(dict(policy, groups=[after[k] for k in sorted(after)]))
         staged = {**registry, **{k: v for k, v in changes.items() if k in after}}
         if len(data) > LIMIT or len(encode(staged)) > GROUP_LIMIT:
-            return 'failed:write_failed'
+            return precommit_failure(record, groups, 'failed:write_failed')
         checks = [recovery_check(policy, record, changes, snapshot) for snapshot in (groups, after)]
         try:
             publish(state / CHANGE, dict(pairs=changes, checks=checks), private=True)
@@ -291,6 +306,6 @@ def apply(home, candidates, host, group, record):
                 raise
             if pending_change(state)[0]:
                 finish(state, lock, group_pairs(state), changes, groups)
-            return 'failed:write_failed'
+            return precommit_failure(record, groups, 'failed:write_failed')
         finish(state, lock, staged, changes, after)
         return result
