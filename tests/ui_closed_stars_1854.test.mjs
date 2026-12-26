@@ -56,12 +56,12 @@ function fixture({ previous = 'first', closed = true, ask = false, keep = false,
       if (view.canCenter(explicit)) view.select(explicit);
     },
     loadAnchoredMessagePage: (...args) => reads.address(...args),
-    openSource(ref, opener, act, mode, card, { still, inspectArchive }) {
-      calls.push(['reader', ref, act, mode, inspectArchive]);
-      return reads.reader(still);
+    openSource(ref, opener, act, mode, card, { still, admitArchive }) {
+      calls.push(['reader', ref, act, mode, Boolean(admitArchive)]);
+      return reads.reader(still, admitArchive);
     },
     loadDossierMembers: (...args) => reads.members(...args),
-    bootstrap: { actor: 'person' }, ownWithdrawnQuestion: () => false,
+    bootstrap: { actor: 'person', instance_id: 'i' }, ownWithdrawnQuestion: () => false,
     coveredLanding: () => null, feedAddresses: new WeakMap(), lightWaitingCard() {},
     landOn: (id, { windowOnly }) => windowOnly ? null : cards.get(id),
   };
@@ -420,5 +420,37 @@ test('unstarred kept and snoozed roots remain explicit center choices', async ()
     assert.equal(f.view.root, 'middle');
     assert.equal(f.view.inspectingKept, true);
     assert.equal(f.calls.some(([kind]) => kind === 'reader'), false);
+  }
+});
+
+test('a newer source Trash refuses preview and a newer local Undo overrides an earlier source', async () => {
+  const f = fixture();
+  f.position.starred = [];
+  const source = { instance_id: 'i', source_ref: { kind: 'message', id: 'middle' },
+    acts: { trashed: true, trash_revision: 2 } };
+  f.reads.reader = async (_, admit) => admit(source);
+  assert.equal(await f.open(), false);
+  assert.equal(f.view.addressRefused, true);
+  assert.equal(f.view.root, null);
+  f.messages.get('middle').acts = { trashed: false, trash_revision: 3 };
+  assert.equal(await f.open(), true);
+  assert.equal(f.view.addressRefused, false);
+});
+
+test('Trash between preview and presentation refuses the Reader but cannot replace a later choice', async () => {
+  for (const superseded of [false, true]) {
+    const f = fixture();
+    f.position.starred = [];
+    const source = { instance_id: 'i', source_ref: { kind: 'message', id: 'middle' },
+      acts: { trashed: false, trash_revision: 1 } };
+    f.reads.reader = async (_, admit) => {
+      assert.equal(admit(source), true);
+      f.messages.get('middle').acts = { trashed: true, trash_revision: 2 };
+      if (superseded) assert.ok(await f.open('last'));
+      return admit(source);
+    };
+    assert.equal(await f.open(), false);
+    assert.equal(f.view.root, superseded ? 'last' : null);
+    assert.equal(f.view.addressRefused, !superseded);
   }
 });

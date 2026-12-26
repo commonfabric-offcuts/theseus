@@ -2281,7 +2281,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, inspectArchive = false } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, admitArchive = null } = {}) {
   if (!still()) return null;
   if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
@@ -2290,12 +2290,12 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
   const from = registry.interactive, currentTopic = topic, currentViews = views, accessEpoch = listAccessEpoch;
   const samePage = source => still() && request === opening && !retired && !shell.peopleFenced && !api.signedOut &&
     topic?.id === currentTopic.id && views === currentViews && accessEpoch === listAccessEpoch &&
-    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent');
+    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent') &&
+    (!admitArchive || admitArchive(source));
   views.retain(views.currentItem, ref.kind === 'memory' ? ref.id : null);
   status('');
   try {
     const preview = reader.showAdmittedSource ? {
-      currentSource: samePage,
       previewSource: (source, token) => {
         if (topicUnavailable || authorityReviewPending()) return null;
         const release = reader.showAdmittedSource(source, { opener, topics: [currentTopic], token });
@@ -2303,7 +2303,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive: Boolean(admitArchive), currentSource: samePage, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -5971,10 +5971,10 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
   const stillLanding = () => sameNavigation() && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = ({ withdrawn = false, inspectArchive = false } = {}) => {
+  const openExact = ({ withdrawn = false, admitArchive = null } = {}) => {
     if (foldCover || windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
-    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding, inspectArchive });
+    return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding, admitArchive });
   };
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
@@ -6049,7 +6049,17 @@ async function landMessageTarget(id, { serial = ++landingSerial, current = () =>
         // The addressed page already confirmed this archived root. A second
         // member read cannot make it a queue choice. Open its original instead.
         if (readClosed && dossier && !starRoot && id === root && addressed?.placement(root) === 'closed') {
-          const shown = await openExact({ inspectArchive: true });
+          // EditorRegistry checks the source before both provisional and
+          // final display. Only the current address may replace the center.
+          const admitArchive = source => {
+            if (!stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
+            if (!source || source.instance_id !== bootstrap.instance_id ||
+                source.source_ref?.kind !== 'message' || source.source_ref.id !== root) return true;
+            if (!addressed.trashed(root, source.acts)) return true;
+            if (!addressed.addressRefused) addressed.refuseAddress();
+            return false;
+          };
+          const shown = await openExact({ admitArchive });
           if (!shown || !stillLanding() || addressed !== singleDossier || !addressed.enabled) return false;
           addressed.clear();
           return true;

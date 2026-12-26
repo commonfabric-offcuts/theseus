@@ -245,12 +245,18 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
   const body = app.match(/function paintReaderAside\(\) \{([\s\S]*?)\n\}/)[1];
   for (const [below, count] of [[false, 1], [false, 3], [true, 2]]) {
     const f = page(below), button = f.doc.createElement('button'), number = f.doc.createElement('span'); number.className = 'aside-count'; button.append(number);
-    const paint = new Function('$', 'readerAside', body);
-    paint(() => button, () => ({ below, count }));
+    const label = f.doc.createElement('small'), get = id => id === 'reader-closed' ? label : button;
+    const item = () => ({ stack_position: { root_id: 'root' } });
+    const view = { enabled: true, placement: root => root === 'root' && below ? 'closed' : 'open' };
+    const paint = new Function('$', 'readerAside', 'readerFeedItem', 'singleDossier', body);
+    paint(get, () => ({ below, count }), item, view);
+    assert.equal(label.hidden, !below);
     const expected = `${below ? 'Bring back' : 'Archive'}: ${count} ${count === 1 ? 'message' : 'messages'}`;
     assert.equal(button.getAttribute('aria-label'), expected); assert.equal(button.getAttribute('aria-label'), expected);
     assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
-    paint(() => button, () => null); assert.equal(button.hidden, true);
+    paint(get, () => null, () => null, view);
+    assert.equal(button.hidden, true);
+    assert.equal(label.hidden, true);
   }
 });
 

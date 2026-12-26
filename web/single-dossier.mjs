@@ -86,11 +86,15 @@ export class SingleDossierView {
     return rows;
   }
 
-  trashed(root, record = this.dossierRecord(root)) {
+  trashed(root, sourceActs = null, record = this.dossierRecord(root)) {
     const { stack_position: position, acts } = record ?? {};
-    if (position?.root_id !== root) return false;
-    const latest = (acts?.trash_revision ?? -1) > (position.trash_revision ?? -1) ? acts : position;
-    return Boolean(latest.trashed);
+    // A Reader source may learn of Trash after the member page, or
+    // have started before a more recent local Undo.
+    let latest = position?.root_id === root ? position : null;
+    for (const receipt of [acts, sourceActs]) {
+      if ((receipt?.trash_revision ?? -1) > (latest?.trash_revision ?? -1)) latest = receipt;
+    }
+    return Boolean(latest?.trashed);
   }
 
   // A saved place or cached page can predate a dismissal. Check the root
@@ -98,7 +102,7 @@ export class SingleDossierView {
   placement(root) {
     const record = this.dossierRecord(root);
     const { stack_position: position, acts } = record ?? {};
-    if (!root || position?.root_id !== root || this.trashed(root, record)) return null;
+    if (!root || position?.root_id !== root || this.trashed(root, null, record)) return null;
     const newer = (acts?.aside_revision ?? -1) > (position.aside_revision ?? -1);
     const archived = newer ? acts.aside != null && acts.aside >= position.at.messages : position.below;
     if (!archived) return 'open';

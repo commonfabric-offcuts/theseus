@@ -121,7 +121,7 @@ try {
     const address = origin + '/?topic=' + topic_id;
     const link = id => address + '&message=' + id + '&land=dossier';
     const reader = () => page.locator('#reader[open]');
-    for (const entry of ['Search', 'Shared']) {
+    async function destination(entry) {
       row.phase = entry;
       await visit(link(neighbor.id));
       await center(neighbor).waitFor();
@@ -149,6 +149,10 @@ try {
         option = page.locator('.person-dossiers .person-shared-row').filter({ hasText: 'Garden ' + scenario });
       }
       await option.waitFor();
+      return option;
+    }
+    for (const entry of ['Search', 'Shared']) {
+      const option = await destination(entry);
       const item = { entry, pages: 0 };
       row.visits.push(item);
       inspecting = item;
@@ -198,7 +202,35 @@ try {
       await act('message.star', middle.id, { starred: false });
       for (const code of ['FORBIDDEN', 'NOT_FOUND', 'trash']) {
         row.phase = code;
-        if (code === 'trash') await act('stack.trash', middle.id, { trashed: true });
+        if (code === 'trash') {
+          // Change actual Core state after admission but before Reader gets its source.
+          const option = await destination('Search');
+          await page.evaluate(() => {
+            window.readerOpened = false;
+            new MutationObserver(() => { window.readerOpened = true; })
+              .observe(document.querySelector('#reader'), { attributeFilter: ['open'] });
+          });
+          let moved = false;
+          await page.route('**/api/view', async route => {
+            const { name, args } = route.request().postDataJSON();
+            if (moved || name !== 'source' || args.id !== middle.id) return route.continue();
+            moved = true;
+            await act('stack.trash', middle.id, { trashed: true });
+            const response = await route.fetch();
+            const source = await response.json();
+            row.trashAtSource = source.acts?.trashed;
+            await route.fulfill({ response });
+          });
+          inspecting = { entry: 'Trash during Search', pages: 0 };
+          await press(option);
+          await unavailable().waitFor();
+          await settled();
+          assert.equal(row.trashAtSource, true);
+          assert.equal(await page.evaluate(() => window.readerOpened), false);
+          assert.equal(await reader().count() + await center(neighbor).count(), 0);
+          inspecting = null;
+          row.checks.push('Trash during Search');
+        }
         await visit(link(middle.id), neighbor.id, code === 'trash' ? null : code);
         await unavailable().waitFor();
         assert.equal(await reader().count() + await page.locator('#messages [data-center-dossier]:visible').count(), 0);
