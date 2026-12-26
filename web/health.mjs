@@ -462,10 +462,15 @@ export function healthLines(answer, { now, feed } = {}) {
   }
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
+  const outcome = row => {
+    if (row.outcome === 'failed' && row.failure === 'unknown') return 'unconfirmed';
+    const failure = row.failure === 'unknown' ? 'unconfirmed' : row.failure;
+    return failure ? `${row.outcome} (${failure})` : row.outcome;
+  };
   const timingLine = row => {
     const call = slowestCall(row.phases);
     const callDetail = call ? ` · slowest call ${call.name} ${ms(call.elapsed)}` : '';
-    return `${row.kind}: ${ms(row.elapsed_ms)} · ${row.outcome}${callDetail} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`;
+    return `${row.kind}: ${ms(row.elapsed_ms)} · ${outcome(row)}${callDetail} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`;
   };
   const latestSends = timing?.latest_sends ?? [];
   const details = timing ? [
@@ -474,7 +479,7 @@ export function healthLines(answer, { now, feed } = {}) {
     `${timing.cap_dropped} cap drops; ${timing.expired} expired; at least ${timing.local_lost} local drops and ${timing.report_failures} report failures observed. A tab lost before upload is unknown.`,
     ...timing.slowest.map(timingLine),
     ...(latestSends.length ? ['Latest completed send per loaded build:', ...latestSends.map(timingLine)] : []),
-    ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${row.outcome}${row.failure ? ' (' + row.failure + ')' : ''}; last observed ${ms(row.elapsed_ms)}.`),
+    ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${outcome(row)}; last observed ${ms(row.elapsed_ms)}.`),
     'Browser and server durations use separate clocks. Frame callbacks do not prove pixels; long tasks and idle gaps do not measure renderer CPU.'
   ] : ['No timing observations are available.'];
   lines.push({ group: 'Theseus', key: 'action-timing', label: healthTitles['action-timing'], summary: timing ? `${timing.retained} recorded observations` : 'Unavailable', details, bad: false });

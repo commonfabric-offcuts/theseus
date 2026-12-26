@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
-from aim_next import store as storage
+from aim_next import outcome_asks, store as storage
 
 import test_build_topics as build_fixture
 import test_pipeline_steering as pipeline_fixture
@@ -75,7 +76,7 @@ class TeamHoldsCase(unittest.TestCase):
         self.assertEqual(self.member()["holds"]["asks"]["count"], 1)
         self.assertEqual([row["message_id"] for row in self.links("asks")["items"]], [two])
 
-    def test_team_batches_record_asks_per_read_and_falls_back_at_the_bound(self):
+    def test_team_batches_record_asks_per_read_and_ignores_entries_without_asks(self):
         self.create_topic()
         for text in ("Check the date", "Check the title", "Check the link"):
             self.post(text, intent="ask", addressees=["agent-a"])
@@ -106,7 +107,7 @@ class TeamHoldsCase(unittest.TestCase):
             member = next(row for row in first["items"] if row["actor_id"] == "agent-a")
             self.assertEqual(member["holds"]["asks"]["count"], 3)
 
-            # Even a NULL stage answer counts toward the bounded working set.
+            # An entry without an Ask takes no space even with a zero receipt limit.
             self.committed(self.on())
             self.stages({"stage_id": "build", "name": "Build"})
             self.topic("builder-topic")
@@ -116,9 +117,47 @@ class TeamHoldsCase(unittest.TestCase):
                 {"workspace_id": "w1"}, actor="agent-a"))
             expected = read()[0]
             with patch("aim_next.outcome_asks._RECORD_STAGE_LIMIT", 0):
-                fallback, batches, lookups = read()
-                self.assertEqual((batches, lookups), (2, 3))
-                self.assertEqual(fallback, expected)
+                self.assertEqual(read(), (expected, 2, 0))
+
+    def test_only_ask_rows_count_toward_each_limit_and_overflow_keeps_exact_answers(self):
+        self.create_topic()
+        self.committed(self.on())
+        asks = [self.post(text, intent="ask", addressees=["agent-a"]) for text in
+                ("Open stage", "Past stage", "Proposed target", "Past target", "Ordinary question")]
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO pipeline_pieces VALUES ('p','w1','piece','t1',NULL,NULL,1)")
+            # One open Ask and one at the far end of the settled history range.
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<8194) "
+                "INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,entered_ms,entered_by,"
+                "ask_message_id,left_ms,left_outcome) "
+                "SELECT 'p','w1','build',n,n,'owner',CASE n WHEN 8194 THEN ? WHEN 1 THEN ? END,"
+                "CASE WHEN n<8194 THEN n+1 END,CASE WHEN n<8194 THEN 'passed' END FROM h", asks[:2])
+            db.execute("INSERT OR IGNORE INTO outcome_targets(workspace_id,version) VALUES ('w1',1)")
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<1026) "
+                "INSERT INTO outcome_target_revisions(workspace_id,revision,text,proposed_by,proposed_ms,"
+                "ask_message_id,outcome) SELECT 'w1',n,'Target','owner',n,"
+                "CASE n WHEN 1026 THEN ? WHEN 1025 THEN ? END,CASE WHEN n<1026 THEN 'accepted' END FROM h",
+                asks[2:4])
+
+            def answers():
+                return [outcome_asks.record_ask(db, mid, "w1", "t1") for mid in asks]
+
+            expected = answers()  # Unbatched, one exact lookup per Ask.
+            self.assertEqual(expected, [True, True, True, True, False])
+            for stages, targets, lookups in ((8192, 1024, 0), (2, 2, 0), (1, 2, 5), (2, 1, 5)):
+                with self.subTest(stages=stages, targets=targets), patch.multiple(
+                        outcome_asks, _RECORD_STAGE_LIMIT=stages, _RECORD_TARGET_LIMIT=targets):
+                    statements = []
+                    db.set_trace_callback(statements.append)
+                    with outcome_asks.record_asks_read(db):
+                        self.assertEqual(answers(), expected)
+                    db.set_trace_callback(None)
+                    self.assertEqual(sum(sql.startswith("SELECT ask_message_id FROM ") for sql in statements), 2)
+                    self.assertEqual(sum(sql.startswith("SELECT 1 FROM outcome_target_revisions ")
+                                         for sql in statements), lookups)
 
     def clear_inbox(self):
         self.create_topic()

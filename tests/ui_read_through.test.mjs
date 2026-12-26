@@ -108,6 +108,59 @@ test('exact revisions coalesce without lending the old sighting to the new words
   assert.equal(await sight(4, 2), null);
 });
 
+test('1829 a late view of older words cannot consume the next retry of a failed edit at the same sequence', async () => {
+  const calls = [];
+  const reads = new ReadThrough({ send: async (topic, from, seq, versions) => {
+    const revision = versions.get(seq).revision;
+    calls.push(revision);
+    if (calls.length === 1) throw Error('lost');
+    return { recorded: true, status: 'committed', result: { seen_revisions: { m: revision } } };
+  } });
+  const see = revision => reads.seenMessage('t', { id: 'm', seq: 4, revision });
+  await see(2);
+  await see(1);
+  await see(2);
+  assert.equal(calls.at(-1), 2);
+  assert.equal(calls.filter(n => n === 2).length, 2);
+  assert.equal(await see(2), null);
+});
+
+for (const queued of [false, true]) {
+  test(`1829 a failed edit can retry while an older sighting is ${queued ? 'queued' : 'in flight'}`, async () => {
+    const calls = [], finish = [];
+    const reads = new ReadThrough({ send: (topic, from, through, versions) => {
+      const seen_revisions = Object.fromEntries([...versions.values()].map(({ id, revision }) => [id, revision]));
+      calls.push(seen_revisions);
+      return new Promise(resolve => finish.push((lost = false) => resolve(lost ? UNKNOWN : {
+        recorded: true, status: 'committed', result: { seen_revisions },
+      })));
+    } });
+    const see = (revision, seq = 4) => reads.seenMessage('t', { id: 'm' + seq, seq, revision });
+    const failed = see(2);
+    await settle();
+    finish[0](true);
+    assert.equal(await failed, UNKNOWN);
+    const waiting = [];
+    if (queued) waiting.push(see(1, 9));
+    waiting.push(see(1));
+    await settle();
+    const retry = see(2);
+    const duplicate = see(2);
+    if (queued) waiting.push(see(1, 5));
+    await settle();
+    assert.deepEqual(calls, [{ m4: 2 }, queued ? { m9: 1 } : { m4: 1 }]);
+    finish[1]();
+    await settle();
+    assert.deepEqual(calls[2], queued ? { m4: 2, m5: 1 } : { m4: 2 });
+    finish[2]();
+    assert.equal((await retry).result.seen_revisions.m4, 2);
+    await Promise.all(waiting);
+    assert.equal(await duplicate, null);
+    assert.equal(await see(2), null);
+    assert.equal(calls.length, 3);
+  });
+}
+
 // Each call answers with the receipt of the report that carries its range, so
 // the page can tell what its own sighting settled (TopicViews.sighted): null
 // only when the call reported nothing new, and UNKNOWN when the report failed,

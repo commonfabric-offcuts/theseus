@@ -1,6 +1,7 @@
 // Read-only invalidation for the outcome page. Existing page/outline owners do
 // the repaint; these cursors confer no authority and persist nowhere.
-import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
+import { displayView } from './read-notices.mjs';
+import { checkedView, scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors', 'knowledge']);
 export function outcomeInvalidation(workspace, actor) {
@@ -55,6 +56,37 @@ export class OutcomeChanges {
   }
   async read(scope, input = null) {
     return scopedChangesPage(await this.api.view('changes', { scope, limit: 50, ...(input ? { cursor: input } : {}) }, { readClass: 'foreground' }), this.bootstrap, scope, input);
+  }
+  // Read both replay positions and the exact first card page in one transaction.
+  // A retry or resync must always take a fresh ordinary baseline.
+  async opening() {
+    if (!this.enabled) return null;
+    const [workspace, actor] = this.scopes, instance = this.bootstrap.instance_id;
+    try {
+      const answer = checkedView(await displayView(this.api, 'workspace_opening', { workspace_id: workspace.id },
+        { readClass: 'foreground', whileBusy: this.current }), instance);
+      if (!this.current()) return null;
+      const header = checkedView(answer.header, instance), topics = checkedView(answer.topics, instance);
+      const local = scopedChangesPage(answer.workspace_changes, this.bootstrap, workspace);
+      const personal = scopedChangesPage(answer.actor_changes, this.bootstrap, actor);
+      const version = local.covered_versions.workspace;
+      if (answer.workspace_id === workspace.id && header.workspace?.id === workspace.id &&
+          typeof header.workspace.title === 'string' && header.workspace.version === version &&
+          topics.relevant_versions?.workspace === version && Array.isArray(topics.items) && topics.items.length <= 20 &&
+          topics.items.every(item => item?.workspace_id === workspace.id) &&
+          local.checkpoint.after_seq === personal.checkpoint.after_seq) {
+        this.cursors = structuredClone([local.checkpoint, personal.checkpoint]);
+        this.initialized = true;
+        return { workspace: header.workspace, topics,
+          workspaceCheckpoint: this.cursors[0], actorCheckpoint: this.cursors[1] };
+      }
+    } catch (error) {
+      // In particular, a refusal belongs to the page's normal access handler.
+      if (!['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(readFailure(error).code)) throw error;
+    }
+    // Older Core, an oversized page or an invalid snapshot: don't reuse any part.
+    if (this.current()) await this.baseline().catch(() => false);
+    return null;
   }
   async baseline() {
     if (!this.enabled) return false;

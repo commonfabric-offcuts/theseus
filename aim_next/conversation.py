@@ -20,6 +20,7 @@ from itertools import islice
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, manages_topic, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
+from .outcome_asks import record_asks_read
 from .responsibility import responsibility_note
 from .work import OTHER_MESSAGE, work_by_topic
 from . import whispers, root_posts, owner_signal
@@ -636,25 +637,38 @@ class Conversation:
         return result, affected
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
-        """The actor's pending addressed deliveries for one topic's messages in [start, through].
+        """Find pending first deliveries in the active direct group for this message range.
 
-        Two walks each give the whole answer: the direct group's pending rows,
-        kept when their message is in this topic and range, and the messages
-        addressed to the actor in this topic and range, kept when their
-        delivery is still pending. They step one row in turn and the first to
-        finish answers, so the work is at most twice the smaller of the actor's
-        pending addressed deliveries and this range's addressed messages."""
+        Step through this topic's pending direct rows and the range's messages
+        together. Either walk gives the entire answer, so we can stop at the
+        shorter one. Retirement copies need not have an address and may be
+        corrections. Thumb answers can share a message with a direct delivery.
+        """
         group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='direct' AND topic_id='' AND participant_epoch=0 "
                            "AND active=1 AND pending_count>0", (actor,)).fetchone()
         if group is None:
             return []
-        pending = db.execute("SELECT d.*,m.topic_id AS message_topic_id,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_deliveries "
-                             "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=? AND d.state='pending' ORDER BY d.seq", (group["id"],))
-        addressed = db.execute("SELECT d.* FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
-                               "LEFT JOIN deliveries d ON d.message_id=m.id AND d.recipient_id=a.actor_id AND d.revision=1 "
-                               "WHERE a.topic_id=? AND a.actor_id=? AND a.seq>=? AND a.seq<=? ORDER BY a.seq", (topic_id, actor, start, through))
-        walks = ((pending, lambda row: row["message_topic_id"] == topic_id and start <= row["message_seq"] <= through, []),
-                 (addressed, lambda row: row["state"] == "pending", []))
+        # Test the message sequence, not the delivery sequence. A handoff
+        # can enqueue a new delivery for an older message.
+        pending = db.execute("SELECT d.*,m.seq AS message_seq FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+                             "CROSS JOIN messages m ON m.id=d.message_id AND m.topic_id=d.topic_id "
+                             "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' AND d.recipient_id=? ORDER BY d.seq",
+                             (group["id"], topic_id, actor))
+        # Keep one step per message, including misses, so a sparse range
+        # cannot make a single fetch scan the whole topic.
+        messages = db.execute("SELECT d.* FROM (SELECT id,topic_id,seq,? AS actor_id FROM messages INDEXED BY topic_messages "
+                              "WHERE topic_id=? AND seq BETWEEN ? AND ?) a "
+                              "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
+                              "ON d.message_id=a.id AND d.recipient_id=a.actor_id AND d.revision=1 "
+                              "AND d.answer_id IS NULL AND d.group_id=? AND d.topic_id=a.topic_id ORDER BY a.seq",
+                              (actor, topic_id, start, through, group["id"]))
+
+        def in_range(row):
+            # Check each row here so a backlog of corrections also yields
+            # control after each step of the pending walk.
+            return row["revision"] == 1 and row["answer_id"] is None and start <= row["message_seq"] <= through
+
+        walks = ((pending, in_range, []), (messages, lambda row: row["state"] == "pending", []))
         try:
             while True:
                 for cursor, keep, kept in walks:
@@ -665,7 +679,7 @@ class Conversation:
                         kept.append(row)
         finally:
             pending.close()
-            addressed.close()
+            messages.close()
 
     def _open_topic(self, db, actor, topic_id, workspace_id, title, participants, untitled):
         """Create a topic with its author and chosen participants, ready for its first message."""
@@ -1420,6 +1434,20 @@ class Conversation:
                           for identity in sorted(authors)]}
 
     def _view_topic_opening(self, db, actor, args):
+        with record_asks_read(db):
+            return self._topic_opening(db, actor, args)
+
+    def _topic_opening(self, db, actor, args):
+        landing = None
+        if "message_id" in args:
+            # A message can be readable by address alone. Require its own
+            # visibility (including whispers and unsends) AND topic access below.
+            message = self._message_access(db, actor, args["message_id"])
+            if message["topic_id"] != args.get("topic_id"):
+                # Let the ordinary source lookup follow a moved message.
+                raise Refusal("INVALID_ARGUMENT", "The message does not belong to this topic")
+            args = {key: value for key, value in args.items() if key != "message_id"}
+            landing = message["id"]
         header = self._view_topic(db, actor, args)
         topic_id = header["topic"]["id"]
         answer = {
@@ -1432,6 +1460,15 @@ class Conversation:
             "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
             "editor": None,
         }
+        if landing is not None:
+            # Reserve only the position used by the existing landing code.
+            # The Reader still obtains its own authorized words when needed.
+            answer["landing"] = {
+                "instance_id": self.instance_id, "topic_id": topic_id,
+                "source_ref": {"kind": "message", "id": landing},
+                "seq": db.execute("SELECT seq FROM messages WHERE id=?", (landing,)).fetchone()[0],
+                "dossier": {"root_id": StackRoots(db, actor).root(landing)},
+            }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
         attention_bytes = {}
         feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)
@@ -1465,6 +1502,18 @@ class Conversation:
                         break
                 feed["items"] = [item for item in feed["items"] if item["id"] not in drop]
         counts["waiting_roots"] = waiting_roots
+        # Reuse the standalone projections in this snapshot. A participant can
+        # read the topic without being a member of the pipeline's workspace.
+        # The final response budget in Store gives both fields last priority.
+        for name, view, scope in (
+            ("marks", self._view_marks, {"topic_id": topic_id, "limit": 50}),
+            ("pipeline_row", self._view_pipeline_row, {"workspace_id": header["topic"]["workspace_id"]}),
+        ):
+            try:
+                answer[name] = view(db, actor, scope)
+            except Refusal as exc:
+                if exc.code not in ("FORBIDDEN", "VIEW_TOO_LARGE"):
+                    raise
         return answer
 
     def _view_topic_dossier_counts(self, db, actor, args):
@@ -1484,6 +1533,11 @@ class Conversation:
         return result
 
     def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None, opening_attention=None):
+        with record_asks_read(db):
+            return self._topic_dossiers(db, actor, args, opening_budget=opening_budget,
+                                        opening_attention=opening_attention)
+
+    def _topic_dossiers(self, db, actor, args, *, opening_budget, opening_attention):
         from .dossier_feed import (
             ATTENTION_PREVIEW_BYTES, OPENING_CARDS, PAGE_SIZE, REPLIES, attention_preview_ids, collect_unread_preview,
             cursor_key, key, page_roots, recent_members,
@@ -1618,7 +1672,7 @@ class Conversation:
         return result
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
-                             dossier_layouts=None, opening_budget=None):
+                             dossier_layouts=None, opening_budget=None, sent_placement=False):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -1864,6 +1918,10 @@ class Conversation:
         from .dossier_move import membership_revision
         answer = {"membership_revision": membership_revision(db, topic["id"], actor), "instance_id": self.instance_id, "items": items, "next_cursor": last if len(rows) > len(items) else None,
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
+        if sent_placement and len(rows) > 1:
+            # The normal limit+1 lookahead already found the previous visible
+            # message. Global sequence numbers alone cannot prove continuity.
+            answer["previous"] = {"id": rows[1]["id"], "seq": rows[1]["seq"]}
         if args.get("window_snapshot"):
             from .stacks import _seen_seq
             answer.update(topic_id=topic["id"], topic_title=_topic_display_title(db, actor, topic),

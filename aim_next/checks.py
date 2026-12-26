@@ -150,6 +150,25 @@ def step_group(name):
     return "measures"
 
 
+# The chart, closed topic header and outcome light use this window. Reruns and
+# trials occupy slots in it even though they do not count as current readings.
+_RUN_WINDOW = (" FROM check_runs INDEXED BY runs_by_time WHERE workspace_id=? AND source<>'skill-check' "
+               "ORDER BY started_ms DESC LIMIT ?")
+_RUN_LIMIT = 400
+
+
+def _settled_rounds(items, ships):
+    settled = [item for item in items if not item["candidate"]]
+    if not ships:
+        return settled
+    seen, per_release = set(), []
+    for item in settled:
+        if item["release"] is not None and item["release"] not in seen:
+            seen.add(item["release"])
+            per_release.append(item)
+    return per_release
+
+
 class Checks:
     """Store mixin: target and check commands (4.2), problems (4.4), and the `outcome_checks` and `check_readings` views (5.2, 5.4)."""
 
@@ -212,10 +231,9 @@ class Checks:
         note = run["note"] or "live code"
         return live_then, False, note[:1].upper() + note[1:]
 
-    def _runs(self, db, workspace_id, limit=400):
+    def _runs(self, db, workspace_id, limit=_RUN_LIMIT):
         return [dict(row, tools=_loads(row["tools"], {}), steps=_loads(row["steps"], []), without=_loads(row["without"], None))
-                for row in db.execute("SELECT * FROM check_runs INDEXED BY runs_by_time WHERE workspace_id=? AND source<>'skill-check' "
-                                      "ORDER BY started_ms DESC LIMIT ?", (workspace_id, limit))]
+                for row in db.execute("SELECT *" + _RUN_WINDOW, (workspace_id, limit))]
 
     def _readings_of(self, db, run_ids):
         readings = {}
@@ -271,16 +289,7 @@ class Checks:
         statuses, rounds = [], {}
         for check in checks:
             items = by_check[check["check_id"]]
-            settled = [item for item in items if not item["candidate"]]
-            if ships:
-                seen, per_release = set(), []
-                for item in settled:
-                    if item["release"] is not None and item["release"] not in seen:
-                        seen.add(item["release"])
-                        per_release.append(item)
-                rounds[check["check_id"]] = per_release
-            else:
-                rounds[check["check_id"]] = settled
+            rounds[check["check_id"]] = _settled_rounds(items, ships)
             statuses.append(outcome_rules.check_status(check, rounds[check["check_id"]], items[0] if items else None,
                                                        check["check_id"] in asks))
         # The word at the previous round: the same checks, without the candidates' readings (D17).
@@ -332,11 +341,21 @@ class Checks:
         end = end_view(self._end(db, workspace_id))
         if end is not None:
             return {"reached": None, "kind": facts["kind"], "target_word": None, "checks": None, "end": end}
-        context = self._checks_context(db, workspace["owner_id"], workspace)
-        word, _ = self._target_word(db, workspace["owner_id"], workspace, context, facts)
-        runs = [run for run in context["runs"] if run["base_for_commit"] is None and run["trial_of"] is None]
-        checks = {"count": len(context["checks"]), "last_run_ms": runs[0]["finished_ms"] if runs else None} if context["checks"] else None
-        return {"reached": None, "kind": facts["kind"], "target_word": word, "checks": checks, "end": None}
+        checks = self._current_checks(db, workspace_id)
+        target = self._current_target(db, workspace_id)
+        statuses = self._target_line_statuses(db, workspace["owner_id"], workspace, checks)
+        word = outcome_rules.target_word(facts["kind"], facts["reached"], target is not None or bool(checks), statuses)
+        summary = None
+        if checks:
+            # Trial and base runs still take up slots before choosing the newest main run.
+            # Rowid preserves the run index's order when two runs started together.
+            latest = db.execute(
+                "SELECT finished_ms FROM (SELECT rowid,started_ms,finished_ms,base_for_commit,trial_of" + _RUN_WINDOW +
+                ") WHERE base_for_commit IS NULL AND trial_of IS NULL ORDER BY started_ms DESC,rowid LIMIT 1",
+                (workspace_id, _RUN_LIMIT),
+            ).fetchone()
+            summary = {"count": len(checks), "last_run_ms": latest["finished_ms"] if latest else None}
+        return {"reached": None, "kind": facts["kind"], "target_word": word, "checks": summary, "end": None}
 
     def _created(self, db, workspace):
         """D22: who started the outcome and when, from its start record; before release 21, the owner with no time."""
@@ -1099,17 +1118,70 @@ class Checks:
                 answer["disk-freed"] = disk
         return answer
 
+    def _target_line_statuses(self, db, actor, workspace, checks):
+        """Read only the latest result and the settled rounds needed by check_status."""
+        if not checks:
+            return []
+        workspace_id = workspace["id"]
+        ships = self._ships_in_releases(db, workspace_id)
+        asks = self._check_asks(db, workspace)
+        items = {check["check_id"]: [] for check in checks}
+        if any(check["source"] == "found-problems" for check in checks):
+            releases = db.execute("SELECT number,commit_sha,deployed_ms FROM releases ORDER BY number DESC LIMIT ?",
+                                  (outcome_rules.CHART_RELEASES,)).fetchall()
+            problems = self._problems_facts(db, actor, workspace_id, checks, releases[::-1])
+            for check in checks:
+                if check["source"] == "found-problems":
+                    items[check["check_id"]] = problems["readings"]
+
+        pending = {check["check_id"] for check in checks
+                   if check["source"] != "found-problems" and check["check_id"] not in asks}
+        # As in _place_run, a named commit is a candidate until released.
+        # Only a shipping outcome needs the live release of a commitless run.
+        runs = db.execute(
+            "SELECT id,base_for_commit,trial_of,commit_sha,CASE WHEN commit_sha IS NOT NULL THEN "
+            "(SELECT number FROM releases WHERE commit_sha=check_runs.commit_sha) WHEN ? THEN "
+            "(SELECT number FROM releases WHERE deployed_ms<=check_runs.started_ms ORDER BY number DESC LIMIT 1) "
+            "END AS release" + _RUN_WINDOW, (ships, workspace_id, _RUN_LIMIT))
+        # A few recent runs usually settle the line. Amortize the remaining
+        # seeks when a check is sparse or a string of candidates is pending.
+        batch_size = 4
+        while pending and (batch := runs.fetchmany(batch_size)):
+            batch_size = 32
+            main = [run for run in batch if run["base_for_commit"] is None and run["trial_of"] is None]
+            if not main:
+                continue
+            # Keep the run order, including ties, and seek only missing checks
+            # on later batches. No tool, step or reading detail is decoded.
+            readings = db.execute(
+                "SELECT r.key,c.check_id,c.result,c.value FROM json_each(?) r "
+                "CROSS JOIN check_readings c ON c.run_id=r.value "
+                "WHERE c.check_id IN (SELECT value FROM json_each(?)) ORDER BY r.key",
+                (_json([run["id"] for run in main]), _json(sorted(pending))))
+            for index, check_id, result, value in readings:
+                run = main[index]
+                candidate = run["commit_sha"] is not None and run["release"] is None
+                items[check_id].append({"result": result, "value": value, "release": run["release"], "candidate": candidate})
+            pending = {key for key in pending if len(_settled_rounds(items[key], ships)) < outcome_rules.HOLDING_RELEASES}
+        statuses = []
+        for check in checks:
+            rows = items[check["check_id"]]
+            statuses.append(outcome_rules.check_status(check, _settled_rounds(rows, ships), rows[0] if rows else None,
+                                                       check["check_id"] in asks))
+        return statuses
+
     def _outcome_target_line(self, db, actor, workspace_id):
         """D10: the topic view's closed target line, or None when the outcome has no target and no checks (to keep)."""
         workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         facts = self._kind_facts(db, workspace)
-        context = self._checks_context(db, actor, workspace)
+        checks = self._current_checks(db, workspace_id)
         target = self._current_target(db, workspace_id)
-        if facts["kind"] == "keep" and target is None and not context["checks"]:
+        if facts["kind"] == "keep" and target is None and not checks:
             return None
-        word, _ = self._target_word(db, actor, workspace, context, facts)
-        counts = {name: context["statuses"].count(name) for name in outcome_rules.STATUSES}
-        counts["total"] = len(context["statuses"])
+        statuses = self._target_line_statuses(db, actor, workspace, checks)
+        word = outcome_rules.target_word(facts["kind"], facts["reached"], target is not None or bool(checks), statuses)
+        counts = {name: statuses.count(name) for name in outcome_rules.STATUSES}
+        counts["total"] = len(statuses)
         return {"kind": facts["kind"], "word": word, "counts": counts, "text": target["text"] if target else None,
                 "workspace_id": workspace_id, "workspace_title": workspace["title"]}
 

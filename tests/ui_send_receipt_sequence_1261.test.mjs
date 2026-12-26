@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { TopicViews } from '../web/topic-views.mjs';
 import { OneDossierQueue, OneDossierWorkflow } from '../web/one-dossier-workflow.mjs';
 import { timingCall } from '../web/action-timing.mjs';
 import { checkedView } from '../web/freshness.mjs';
@@ -10,7 +11,7 @@ import { foregroundRead } from '../web/cleanup.mjs';
 // Execute the actual app owner with explicit API/DOM ports. This
 // proves calls, receipt compatibility and current-page fences, not native UI.
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
-const start = app.indexOf('function placeSubmittedWriting(editor, item) {');
+const start = app.indexOf('function placeSubmittedWriting(');
 const end = app.indexOf('\nconst checkedReplacedReplies', start);
 assert.ok(start > 0 && end > start);
 const owner = app.slice(start, end);
@@ -189,4 +190,75 @@ test('1314 a prior swipe can finish advancing while Send waits, but a new Dock c
     assert.equal(await post('new'), !manual);
     assert.equal(view.root, manual ? 'other' : 'new');
   }
+});
+
+function sentWindow() {
+  const f = fixture(42), { context } = f;
+  const views = new TopicViews({ instanceId:'i', topicId:'t', reader:'me', window:() => ({ budget:10 }) });
+  const message = (id, seq) => ({ id, seq, author_id:'me', topic_id:'t', body:'Canonical '+id });
+  const page = items => ({ instance_id:'i', items, membership_revision:0, commit_seq:20, relevant_versions:{topic:2}, next_cursor:items[0].seq });
+  const before = message('before', 27), sent = message('m', 42);
+  views.messagesPage(page([before]), {initial:true, draw:false});
+  const placed = { ...page([sent]), previous:{id:'before', seq:27} };
+  const events = [];
+  context.registry.sessionFor = () => ({ timingFor:() => ({ endpoint:name=>events.push(name) }) });
+  context.views = views;
+  context.drawnSubmitted = id => views.messages.has(id) && context.messageEntries.get(id)?.isConnected;
+  views.paintMessages = () => {
+    events.push('paint');
+    if (views.messages.has('m')) context.messageEntries.set('m',{isConnected:true});
+  };
+  context.api.view = async (name, args) => {
+    f.calls.push({name,args});
+    return page([before, message('m',42)]);
+  };
+  return {...f, placed, events, views, page, message, place:answer=>context.place({}, f.item, answer)};
+}
+
+test('1814 the visible predecessor joins the canonical card across unrelated global sequences without a read', async () => {
+  const f = sentWindow();
+  assert.equal(await f.place(f.placed),true);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.released(),0);
+  assert.deepEqual(f.events,['paint','send_canonical_dom']);
+  assert.equal(f.views.messages.get('m').body,'Canonical m');
+  assert.equal(f.views.newest,42);
+  assert.equal(f.views.olderCursor,27);
+  assert.equal(f.views.runs.get('m'),f.views.runs.get('before'));
+  assert.deepEqual(f.views.windowGaps,[]);
+  // A live read in flight from the old frontier cannot overwrite the card.
+  assert.equal(f.views.messagesPage(f.page([f.message('m',42)]), { live:true, cursor:27 }),false);
+  assert.equal(f.views.messages.size,2);
+});
+
+for (const [why, mutate] of [
+  ['busy or replay', f => { f.placed = undefined; }],
+  ['gap', f => { f.placed.previous = {id:'missing', seq:41}; }],
+  ['wrong predecessor', f => { f.placed.previous.seq = 26; }],
+  ['missing predecessor', f => { delete f.placed.previous; }],
+  ['other instance', f => { f.placed.instance_id='elsewhere'; }],
+  ['other topic', f => { f.placed.items[0].topic_id='other'; }],
+  ['other message', f => { f.placed.items[0].id='different'; }],
+  ['other writer', f => { f.placed.items[0].author_id='different'; }],
+  ['newer window', f => { f.placed.commit_seq--; }],
+  ['membership move', f => { f.placed.membership_revision++; }],
+  ['unusable page', f => { delete f.placed.relevant_versions; }],
+  ['older frontier', f => { f.views.newest=41; }],
+]) test('1814 '+why+' uses the original bounded read before canonical drawing', async () => {
+  const f = sentWindow();
+  mutate(f);
+  assert.equal(await f.place(f.placed),true);
+  assert.deepEqual(f.calls.map(c=>[c.name,c.args.cursor,c.args.limit]),[['topic_messages',43,30]]);
+  assert.deepEqual(f.events,['paint','send_canonical_dom']);
+  assert.equal(f.views.messages.size,2);
+});
+
+test('1814 feed winning placement retains its newer revision and draws once', async () => {
+  const f = sentWindow();
+  const revised = {...f.message('m',42), body:'Edited after send', revision:2};
+  f.views.messagesPage(f.page([revised]), { live:true, cursor:27 });
+  assert.equal(await f.place(f.placed),true);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.events,['paint','send_canonical_dom']);
+  assert.equal(f.views.messages.get('m').body,'Edited after send');
 });

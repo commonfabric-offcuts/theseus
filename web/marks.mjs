@@ -22,12 +22,25 @@ const PAGE = 50;
 const pairOf = authority => ({ authority_id: authority?.authority_id, authority_epoch: authority?.authority_epoch });
 const revision = value => Number.isSafeInteger(value) && value >= 0;
 
+function validPage(page, instance, topicId, cursor) {
+  if (!page || page.error || page.instance_id !== instance || page.topic_id !== topicId || !Array.isArray(page.items) ||
+      !(page.next_cursor === null || Number.isSafeInteger(page.next_cursor))) return false;
+  let previous = cursor ?? 0;
+  for (const item of page.items) {
+    if (typeof item?.message_id !== 'string' || !item.message_id || !Number.isSafeInteger(item.seq) || item.seq <= previous ||
+        !revision(item.mark_revision) || item.mark_revision % 2 !== 1) return false;
+    previous = item.seq;
+  }
+  return page.next_cursor === null || (page.items.length > 0 && page.next_cursor === previous);
+}
+
 export class Marks {
   constructor({ api, instanceId, authority, doc = globalThis.document, win = globalThis, cancelOpen = () => false,
-    recorded = () => {}, id = () => crypto.randomUUID() }) {
+    recorded = () => {}, id = () => crypto.randomUUID(), openingPage = null }) {
     if (!instanceId || typeof authority !== 'function') throw Error('Marks need a confirmed instance and its authority.');
     Object.assign(this, { api, instanceId, authority, doc, win, cancelOpen, recorded, id });
     this.known = new Map(); this.envelopes = new Map(); this.sending = new Map(); this.loads = new Map();
+    this.openingPage = openingPage;
     this.listeners = new Set(); this.epoch = 0; this.deferred = null; this.authorityKey = null;
     const resume = () => this.resume();
     doc?.addEventListener?.('visibilitychange', resume); win?.addEventListener?.('focus', resume);
@@ -66,32 +79,39 @@ export class Marks {
   // so it is at least one revision on; one learned while the read ran is left
   // as it is. A load asked for while one runs runs once more after it.
   // Settles true when the marks were read, false when they were not.
-  load(topicId, read) {
+  load(topicId, read, initial = false) {
+    // Even a refresh that beats the first draw retires the snapshot. An
+    // older empty page must never clear a mark already learned here.
+    const opening = this.openingPage;
+    this.openingPage = null;
     const running = this.loads.get(topicId);
     if (running) { running.again = true; return running.done; }
     const load = { again: false };
     load.done = (async () => {
       let read_ = false;
-      do { load.again = false; read_ = await this.readAll(topicId, read).then(() => true, () => false); } while (load.again);
+      let first = initial && !this.known.size ? opening?.() : null;
+      do {
+        load.again = false;
+        read_ = await this.readAll(topicId, read, first).then(() => true, () => false);
+        first = null;
+      } while (load.again);
       return read_;
     })().finally(() => this.loads.delete(topicId));
     this.loads.set(topicId, load);
     return load.done;
   }
-  async readAll(topicId, read) {
+  async readAll(topicId, read, first) {
     const start = ++this.epoch, listed = new Map();
     let cursor = null;
     do {
-      const page = await read({ topic_id: topicId, limit: PAGE, ...(cursor === null ? {} : { cursor }) });
-      let previous = cursor ?? 0;
-      if (page?.instance_id !== this.instanceId || page.topic_id !== topicId || !Array.isArray(page.items) ||
-          !(page.next_cursor === null || Number.isSafeInteger(page.next_cursor))) throw Error('The marks page could not be confirmed.');
-      for (const item of page.items) {
-        if (typeof item?.message_id !== 'string' || !item.message_id || !Number.isSafeInteger(item.seq) || item.seq <= previous ||
-            !revision(item.mark_revision) || item.mark_revision % 2 !== 1) throw Error('The marks page could not be confirmed.');
-        previous = item.seq; listed.set(item.message_id, item);
+      // Match the ordinary read's asynchronous delivery. The dossier must
+      // take its landing position before the marks strip changes the layout.
+      let page = cursor === null && first ? await first : null;
+      if (!validPage(page, this.instanceId, topicId, cursor) || page.items.length > PAGE) {
+        page = await read({ topic_id: topicId, limit: PAGE, ...(cursor === null ? {} : { cursor }) });
+        if (!validPage(page, this.instanceId, topicId, cursor)) throw Error('The marks page could not be confirmed.');
       }
-      if (page.next_cursor !== null && (!page.items.length || page.next_cursor !== previous)) throw Error('The marks page could not be confirmed.');
+      for (const item of page.items) listed.set(item.message_id, item);
       cursor = page.next_cursor;
     } while (cursor !== null);
     let changed = false;

@@ -5,7 +5,7 @@ import { swipeLanding } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
 import { observePictureStar } from './image-stars.mjs';
 import { attachmentTitle, dossierPreview } from './message-preview.mjs';
-import { routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
+import { arrange, routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -141,7 +141,7 @@ export class OutlineDossiers {
     const rail = outline.host.closest('.rail');
     if (rail) this.observer.observe(rail, {attributes:true, attributeFilter:['class']});
   }
-  begin() {
+  begin(retained = false) {
     // The next owner must never join a view the retired run already sent.
     this.outline.handles?.api?.invalidateViews?.();
     this.clearRecoveries();
@@ -149,9 +149,10 @@ export class OutlineDossiers {
     // Retire reads, retaining drawn stars and their links through a move.
     // The next run refreshes them; a late old reply cannot publish or clear it.
     for (const state of this.states.values()) {
-      // The new run can accept sidebar changes while its star reads wait
-      // for writing recovery. Refresh any retained pages when visible again.
-      state.stale = true;
+      // A retained change window covers settled rows. Interrupted reads
+      // are still owed even if the next window contains no changes.
+      if (!retained || state.busy || state.error) state.stale = true;
+      if (state.previews?.size) { state.previews.clear(); this.paint(state); }
       state.pendingMore = null;
       state.busy = null; state.again = false; state.box.setAttribute('aria-busy','false');
     }
@@ -244,6 +245,25 @@ export class OutlineDossiers {
       (this.saved?.has(starTopicId(el)) && !el.closest('[hidden], details:not([open])')));
     return [...new Map(parents.map(parent => [starTopicId(parent), parent])).values()];
   }
+  // A phone can start a write with the drawer closed, before its topic
+  // has ever been drawn. Use the same detached box when the row returns.
+  stateFor(id) {
+    let state = this.states.get(id);
+    const saved = this.saved?.get(id);
+    if (!state) {
+      const box = this.outline.doc.createElement('div');
+      box.className = 'ol-dossiers' + (this.pictureStars ? ' ol-pictures' : this.pageStars ? ' ol-pages' : ''); box.dataset.parentTopicId = id;
+      state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
+      this.states.set(id, state);
+      if (saved) {
+        this.saved.delete(id);
+        Object.assign(state, { stars: saved.stars, next: saved.next, extent: saved.stars.at(-1)?.star ?? null,
+          loaded: true, stale: true });
+        this.paint(state);
+      }
+    }
+    return state;
+  }
   sync() {
     if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
     if (this.pictureStars && !this.outline.handles.bootstrap.read_formats?.image_stars?.includes('image-stars-v1')) return;
@@ -266,33 +286,20 @@ export class OutlineDossiers {
     }
     for (const parent of parents) {
       const id = starTopicId(parent);
-      let state = this.states.get(id);
-      const saved = this.saved?.get(id);
-      if (!state) {
-        const box = this.outline.doc.createElement('div');
-        box.className = 'ol-dossiers' + (this.pictureStars ? ' ol-pictures' : this.pageStars ? ' ol-pages' : ''); box.dataset.parentTopicId = id;
-        state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
-        this.states.set(id, state);
-        if (saved) {
-          this.saved.delete(id);
-          Object.assign(state, { stars: saved.stars, next: saved.next, extent: saved.stars.at(-1)?.star ?? null,
-            loaded: true, stale: true });
-        }
-      }
+      const state = this.stateFor(id);
       if (!state.visible || state.parent !== parent) {
         const returned = state.visible === false;
         if (state.visible) this.viewport?.unobserve(state.parent);
         state.visible = true; state.parent = parent;
         state.stale ||= returned;
-        if (returned && state.error?.lostContact) this.paint(state);
+        if (state.previews?.size || returned && state.error?.lostContact) this.paint(state);
         state.parentVisible = state.boxVisible = false;
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
       }
-      if (saved) this.paint(state);
       if (state.inViewport || state.pendingMore) this.reveal(state);
-      else if (state.loaded || state.error) this.place(state);
-      if (saved && this.outline.starsPaused) this.place(state);
+      else if (state.loaded || state.error || state.previews?.size) this.place(state);
+      if (state.loaded && this.outline.starsPaused) this.place(state);
     }
     return parents;
   }
@@ -345,6 +352,10 @@ export class OutlineDossiers {
     if (!handles || current()) state.pendingMore = { cursor, current };
   }
   refresh(alreadyReading = null, topicIds = null) {
+    // Changes can be accepted while the new topic waits for writing recovery.
+    if (this.outline.starsPaused) {
+      for (const state of this.states.values()) if (!topicIds || topicIds.has(state.id)) state.stale = true;
+    }
     const parents = this.sync() ?? [];
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(starTopicId(parent))).map(parent => {
       const state = this.states.get(starTopicId(parent));
@@ -364,6 +375,67 @@ export class OutlineDossiers {
         ? state.busy : this.load(state, false, null, { scoped: Boolean(topicIds) });
     }));
   }
+  clearPreviews() {
+    for (const state of this.states.values()) if (state.previews?.size) {
+      state.previews.clear();
+      this.paint(state);
+    }
+  }
+  // Never add an unconfirmed row to stars, the snapshot, or the link map.
+  // Several replies can refer to one root while their writes are serialized.
+  previewStar(topic, root, title) {
+    const { outline, epoch } = this, handles = outline.handles;
+    if (!handles || handles.topic?.id !== topic) return;
+    const state = this.stateFor(topic);
+    const binding = JSON.stringify(bindingOf(handles?.bootstrap)), token = handles?.api?.token;
+    const current = () => handles?.topic?.id === topic && handles === outline.handles &&
+      epoch === this.epoch && this.states.get(topic) === state &&
+      binding === JSON.stringify(bindingOf(handles.bootstrap)) && token === handles.api?.token &&
+      handles.current?.() !== false && handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
+    if (!current()) return;
+    const preview = { root, title, current };
+    if (outline.starFailure) {
+      outline.starFailure = null;
+      if (!outline.failed) outline.message.hidden = true;
+    }
+    if (title) {
+      (state.previews ??= new Set()).add(preview);
+      if (state.visible) this.place(state);
+      this.paint(state);
+    }
+    return reason => {
+      if (!current()) {
+        if (state.previews?.delete(preview)) this.paint(state);
+        return;
+      }
+      if (reason === undefined) {
+        preview.saved = true;
+        this.refreshCurrent(topic);
+        return;
+      }
+      if (state.previews?.delete(preview)) this.paint(state);
+      if (reason && !outline.failed && !outline.host?.closest?.('[inert]')) {
+        outline.message.textContent = outline.starFailure = reason;
+        outline.message.hidden = false;
+        // A closed drawer cannot report a refusal. Leave it to the page.
+        if (outline.message.getClientRects?.().length !== 0) return true;
+        outline.starFailure = null;
+        outline.message.hidden = true;
+      }
+    };
+  }
+  refreshCurrent(id) {
+    const state = this.states.get(id), handles = this.outline.handles;
+    if (handles?.topic?.id !== id || !state || handles.current?.() === false ||
+        handles.readable?.() === false || handles.topicReadAllowed?.() === false) return;
+    // A batch, continuation or older commit can still be in flight. Its
+    // finally block must only release its own read and cannot publish here.
+    state.changeVersion = (state.changeVersion ?? 0) + 1;
+    state.busy = null;
+    state.again = false;
+    state.stale = true;
+    return this.load(state, false, null, { scoped: true, foreground: true });
+  }
   async load(state, more = false, recovering = null, { scoped = false, foreground = false, retry = null } = {}) {
     const handles = this.outline.handles;
     if (!state) return true;
@@ -380,10 +452,14 @@ export class OutlineDossiers {
     state.stale = false;
     const epoch = this.epoch, firstCursor = more ? state.next : null;
     const binding = JSON.stringify(bindingOf(handles.bootstrap)), token = handles.api?.token;
+    const version = state.changeVersion;
     const owned = () => epoch === this.epoch && handles === this.outline.handles &&
+      version === state.changeVersion &&
       binding === JSON.stringify(bindingOf(handles.bootstrap));
-    const mine = () => owned() && (!recovering || recovering());
-    const current = () => mine() && (!more || state.next === firstCursor) &&
+    const mine = () => owned() && (!recovering || recovering()) &&
+      (!(foreground && scoped) || handles.topicReadAllowed?.() !== false &&
+        handles.readable?.() !== false && handles.current?.() !== false);
+    const current = () => mine() && token === handles.api?.token && (!more || state.next === firstCursor) &&
       (!retry || this.recoveries.get(state) === retry && retry.current());
     const recoveryCurrent = () => mine() && this.states?.get(state.id) === state && state.visible !== false &&
       state.box.isConnected !== false && state.parent?.isConnected !== false &&
@@ -445,6 +521,7 @@ export class OutlineDossiers {
         } while (!more && cursor !== null && state.extent !== null && cursor > state.extent);
         if (!current()) return true;
         if (retry) this.cancelRecovery(state);
+        if (!more) for (const preview of state.previews ?? []) if (preview.saved) state.previews.delete(preview);
         state.stars = stars; state.next = cursor;
         state.prefixCleared = false;
         state.extent = stars.at(-1)?.star ?? null;
@@ -461,7 +538,12 @@ export class OutlineDossiers {
         state.error.lostContact = !more && state.error.kind === 'retry' && unreached(error);
         const previousStars = state.stars;
         if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
-        if (state.stars !== previousStars) state.prefixCleared = true;
+        if (state.error.kind === 'authority') state.stars = [];
+        if (state.stars !== previousStars) {
+          state.prefixCleared = true;
+          state.previews?.clear();
+          this.outline.handles.invalidatePreview?.();
+        }
         this.paint(state);
         if (!more && state.error.kind === 'retry' && !unreached(error)) {
           // An error response is itself contact. Only the shared clock can
@@ -661,6 +743,17 @@ export class OutlineDossiers {
       railLink(link, routeHref(target), true);
       alive.add(id); nodes.push(link);
     }
+    const shown = new Set(alive);
+    for (const { root, title, current } of state.previews ?? []) {
+      if (!current() || shown.has(root)) continue;
+      shown.add(root);
+      const pending = doc.createElement('span');
+      pending.className = 'ol-dossier muted';
+      pending.dataset.starPending = root;
+      pending.setAttribute('role', 'status');
+      pending.textContent = '★ ' + title;
+      nodes.unshift(pending);
+    }
     for (const [id, link] of state.links) if (!alive.has(id)) {
       if (link === doc.activeElement) state.parent.focus();
       state.links.delete(id);
@@ -705,10 +798,11 @@ export class OutlineDossiers {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);
     }
-    // Keep each title's element (and its native focus) while its words change.
-    if (focusedRetry && !nodes.some(node => node.contains(doc.activeElement))) state.parent?.focus();
-    for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
-    for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
+    // Moving the focused row to replace a pending star would blur it.
+    const active = doc.activeElement;
+    const focusedRow = nodes.find(node => node.contains(active));
+    if (focusedRetry && !focusedRow) state.parent?.focus();
+    arrange(state.box, nodes, focusedRow);
     state.box.dataset.loaded = String(state.loaded);
     this.outline.scheduleSnapshot?.();
   }

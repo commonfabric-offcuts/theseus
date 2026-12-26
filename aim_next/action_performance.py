@@ -13,13 +13,14 @@ MAX_RECORDS = 256
 MAX_PHASES = 32
 MAX_BYTES = 4096
 PREFIX = "tab_performance:"
-COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold"}
+COMPLETION_SAMPLE_KINDS = {"agents_open", "wiki_open", "fold", "star", "choose"}
 KINDS = {"thumb", "send", "reply_open", "idle"} | COMPLETION_SAMPLE_KINDS
 OUTCOMES = {"running", "complete", "failed", "incomplete"}
 FAILURES = {None, "transport", "storage", "refused", "retired", "timeout", "unsupported", "cancelled", "unknown"}
 PHASES = {"input", "session_queue", "journal_queue", "journal_put", "journal_transaction", "api_queue",
           "fetch_dispatch", "response_headers", "response_decoded", "api_busy_wait", "journal_backend", "server_admission", "server_store",
-          "thumb_pending_dom", "thumb_confirmed_dom", "send_pending_dom", "send_canonical_dom", "composer_settled",
+          "thumb_pending_dom", "thumb_confirmed_dom", "star_confirmed_dom", "choose_confirmed_dom",
+          "send_pending_dom", "send_canonical_dom", "composer_settled",
           "reply_focused", "frame1", "frame2", "followup_read", "action_end", "idle_gap", "resource_stall",
           "module_load", "agents_grid_dom", "wiki_content_dom", "fold_dom"}
 REQUEST_PHASES = {"followup_read", "fetch_dispatch", "response_headers", "server_admission",
@@ -57,6 +58,11 @@ def validate(row):
     require(type(row["failure"]) in (str, type(None)) and row["failure"] in FAILURES)
     require(type(row["operations"]) is list and len(row["operations"]) <= 8 and all(identity(v) for v in row["operations"]))
     require(len(set(row["operations"])) == len(row["operations"]) and identity(row["submission"], optional=True))
+    # These actions correlate requests within the observation, never with a
+    # saved operation, submission, message or choice.
+    private_action = row["kind"] in ("star", "choose")
+    if private_action:
+        require(not row["operations"] and row["submission"] is None)
     burden = row["burden"]
     require(type(burden) is dict and set(burden) == {"loaded_messages", "retained_messages", "rendered_cards", "window_limit"})
     require(all(type(v) is int and 0 <= v <= 10000000 for v in burden.values()))
@@ -75,6 +81,8 @@ def validate(row):
         require(type(phase["name"]) is str and phase["name"] in PHASES and phase["clock"] in ("browser", "server"))
         require(number(phase["at_ms"]) and number(phase["duration_ms"], optional=True))
         require(identity(phase["request"], optional=True) and identity(phase["operation"], optional=True))
+        if private_action:
+            require(phase["operation"] is None)
         if "call" in phase:
             require(phase["name"] in REQUEST_PHASES and phase["request"] is not None and
                     type(phase["call"]) is str and CALL.fullmatch(phase["call"]) is not None)

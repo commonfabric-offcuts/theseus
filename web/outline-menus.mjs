@@ -591,6 +591,42 @@ export class OutlineMenus {
     await this.commands.end(handles, workspace, key);
     if (this.outline.handles === handles) { this.notice('Outcome updated.'); this.outline.reload(); }
   }
+  // Refresh already owns the read. Observe its actual row, without making
+  // the menu or Undo wait for that read, or timing compensating writes.
+  async railStar(handles, item, starred, save) {
+    const timing = timingCall(handles, 'beginTiming', 'star');
+    const observation = timing && { timing, sent: false, confirmed: true };
+    const current = () => this.outline.handles === handles && handles.current?.() !== false && handles.readable?.() !== false;
+    let restore;
+    try { restore = await save(observation); }
+    catch (error) {
+      // A linked Unfold can fail after Star committed, before any rail refresh.
+      if (starred && observation?.sent && observation.confirmed) timingCall(timing, 'finish', 'incomplete', 'retired');
+      else timingCall(timing, 'finish', 'failed', error.receipt ? 'refused' : 'unknown');
+      throw error;
+    }
+    if (this.outline.handles !== handles || !starred && handles.readable?.() === false) {
+      timingCall(timing, 'finish', 'incomplete', 'retired');
+      return;
+    }
+    if (starred) this.notice('Saved.');
+    handles.menuChanged?.();
+    const rail = this.outline.dossiers, state = rail.states?.get(item.topic_id), before = state?.stars;
+    const refreshed = rail.refresh();
+    if (timing) {
+      const retire = () => timingCall(timing, 'finish', 'incomplete', 'retired');
+      Promise.resolve(refreshed).then(() => {
+        if (!observation.sent || !observation.confirmed || !current() || rail !== this.outline.dossiers ||
+            !state || state !== rail.states.get(item.topic_id) || state.error || state.stale || !state.box.isConnected ||
+            state.stars === before || state.busy) return retire();
+        const id = item.stack_position?.root_id ?? item.id;
+        const listed = state.stars.some(star => star.dossier.id === id);
+        if (listed !== starred || Boolean(state.links.get(id)?.isConnected) !== starred) return retire();
+        finishPaint(timing, 'star_confirmed_dom');
+      }).catch(retire);
+    }
+    return restore;
+  }
   async dossierAction(item, key, label, row, handles) {
     if (key === 'Copy Link') {
       const link = new URL(routeHref({ kind: 'topic', id: item.topic_id, message: item.id }), this.outline.doc.defaultView.location.href).href;
@@ -600,10 +636,8 @@ export class OutlineMenus {
     if (key === 'star' && label === 'Unstar') {
       const current = () => this.outline.handles === handles && handles.readable?.() !== false;
       const refresh = () => { handles.menuChanged?.(); this.outline.dossiers.refresh(); };
-      const restore = await this.commands.unstar(handles, item);
-      if (!current()) return;
-      refresh();
-      if (!restore) return;
+      const restore = await this.railStar(handles, item, false, observation => this.commands.unstar(handles, item, observation));
+      if (!current() || !restore) return;
       this.dismissUndo?.();
       const reverse = () => {
         this.dismissUndo?.();
@@ -617,8 +651,10 @@ export class OutlineMenus {
     }
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&
         await handles.dossierMenuChoice(item.id, key, label, row) !== false) return;
-    if (['star', 'fold'].includes(key)) {
-      const timing = key === 'fold' && label !== 'Unfold' ? timingCall(handles, 'beginTiming', 'fold') : null;
+    if (key === 'star') return this.railStar(handles, item, true,
+      observation => this.commands.message(handles, item, key, label, observation?.timing, observation));
+    if (key === 'fold') {
+      const timing = label !== 'Unfold' ? timingCall(handles, 'beginTiming', 'fold') : null;
       try {
         await this.commands.message(handles, item, key, label, timing);
         if (this.outline.handles === handles) {

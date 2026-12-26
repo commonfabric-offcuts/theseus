@@ -136,11 +136,12 @@ activity first, done topics apart ([topic-list.md](topic-list.md)).
 - Acknowledges this actor's pending deliveries in that topic with message
   sequence from `from_seq` through `seq`, as `delivery.ack` does, each with
   its own `delivery` change. Its work is bounded by the pending deliveries
-  of this topic's subscription plus, for addressed deliveries, the smaller of
-  the actor's pending addressed deliveries in every topic and the messages
-  addressed to the actor in this topic's range: it walks both together and
-  stops when either ends, so neither settled history nor work waiting in
-  other topics grows it. It never touches another actor's deliveries,
+  of this topic's subscription plus, for direct deliveries, the smaller of
+  this topic's pending direct deliveries and the messages in the requested
+  range. It walks both together and stops when either ends. This includes
+  first deliveries inherited from a retired agent, even when the successor
+  was not originally addressed. Corrections and thumb answers still need
+  explicit acknowledgement. The read never touches another actor's deliveries,
   other topics, messages outside the range, or deliveries whose subscription
   was already cancelled.
 - The result is `{topic_id, seq, acknowledged}`, the count it settled, with

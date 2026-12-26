@@ -21,7 +21,7 @@ export class DimmingSync {
     Object.assign(this, { choices, storage, journalFactory, visible, timers, changed, id }); this.epoch = 0; this.key = null; this.retryTimer=null; this.failures=0;
   }
   get pending() { return this.prepared?.[0] ?? null; }
-  connect({ api, bootstrap, live = null, railReadOrder = null, newPersonMarker = null }) {
+  connect({ api, bootstrap, live = null, railReadOrder = null, newPersonMarker = null, outlineActorCheckpoint = null, outcomeChanges = null }) {
     const { instance_id, actor, authority } = bootstrap;
     const key = JSON.stringify([instance_id, actor, authority?.authority_id, authority?.authority_epoch]);
     this.api = api; this.railReadOrder = railReadOrder; this.liveOff?.();
@@ -34,7 +34,11 @@ export class DimmingSync {
       this.cacheKey = dimCacheKey(instance_id, actor, authority);
       this.legacyCacheKey = dimCacheKey(instance_id, actor, authority, 1);
       this.confirmed = null; this.intents = []; this.prepared = [];
-      this.legacyKey = dimmingKey(instance_id, actor); this.legacy = null; this.cursor = null; this.initialized = false; this.error = null; this.cacheKept = true; this.presented = null;
+      this.legacyKey = dimmingKey(instance_id, actor); this.legacy = null; this.cursor = null;
+      // Only a new outcome binding can start here. Its checked actor cursor
+      // predates this first Dim read. A retained owner keeps its own window.
+      this.openingCursor = outcomeChanges && outlineActorCheckpoint ? copy(outlineActorCheckpoint) : null;
+      this.initialized = false; this.error = null; this.cacheKept = true; this.presented = null;
       try { const raw = this.storage?.getItem(this.legacyKey); if (raw) this.legacy = decodeDimming(raw); } catch { /* No valid legacy import. */ }
       this.newPersonMarker = newPersonMarker;
       this.restore(); this.task = null; this.queuedWake = null;
@@ -242,7 +246,10 @@ export class DimmingSync {
     while (this.again && epoch === this.epoch) {
       this.again = false;
       if (!this.initialized) {
-        const baseline = await this.changes(null,epoch); if (epoch !== this.epoch) return;
+        const start = this.openingCursor;
+        this.openingCursor = null;
+        const baseline = start ? { checkpoint: start } : await this.changes(null,epoch);
+        if (epoch !== this.epoch) return;
         this.cursor = copy(baseline.checkpoint);
         const candidate = this.pending ? null : this.intents.find(x=>x.action.kind==='import')?.action.value ?? this.legacy;
         const answer = await this.readCurrent(epoch,{candidate,notify:false}); if (epoch !== this.epoch) return;

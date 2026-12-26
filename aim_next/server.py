@@ -23,6 +23,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
+from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
@@ -446,6 +447,20 @@ class AIMHTTPServer(ThreadingHTTPServer):
         super().server_close()
 
 
+class ProfileStores:
+    """Production factory. Injected store factories keep their own view dispatch."""
+
+    def __init__(self, profile):
+        self.profile = profile
+
+    def __call__(self):
+        return self.profile.store()
+
+    def capabilities(self, actor, person):
+        session = (person.cookie, person.person_id) if person is not None else None
+        return Store.read_capabilities(self.profile, actor, session=session)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     default_request_version = "HTTP/1.0"
@@ -712,7 +727,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -744,7 +759,10 @@ class Handler(BaseHTTPRequestHandler):
         begun()
         store = None
         try:
-            store = self.server.store_factory()
+            factory = self.server.store_factory
+            if capabilities and isinstance(factory, ProfileStores):
+                return self._session_answer(factory.capabilities(self.request_actor, self.person_request))
+            store = factory()
             if command:
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
@@ -821,19 +839,28 @@ class Handler(BaseHTTPRequestHandler):
             operator_fields = COMMAND_FIELDS | {"for_actor", "for_workspace"}
             if set(value) != COMMAND_FIELDS and (set(value) != operator_fields or self.request_actor != OPERATOR_WRITER):
                 raise RequestError(400, "INVALID_ENVELOPE", "Use the shared command envelope without an actor override.")
-            # A read-through report is background work with a lane of its own,
-            # so it never takes a command slot that a send or a save needs.
-            lane = self.server.read_through_slots if value["kind"] == "topic.read_through" else None
+            # Read-through and diagnostic uploads each have their own command lane.
+            lane = slot_wait = None
+            if value["kind"] == "topic.read_through":
+                lane = self.server.read_through_slots
+            elif value["kind"] == "performance.record":
+                lane = self.server.timing_upload_slots
+                slot_wait = 2.0
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            # Older tabs persist the entire response as a receipt. Only the
+            # editor that separates the transient page can request one.
+            if (value["kind"] == "message.send" and "for_actor" not in value
+                    and self.headers.get_all("X-AIM-Send-Placement") == ["1"]):
+                act = lambda store: store.command(self.request_actor, value, place_sent=True)
             if value["kind"] in ("stack.aside", "message.choose"):
                 feed = getattr(self.server, "live_feed", None)
                 if feed is not None and feed.ended is None and feed.health_due is not None:
                     act = lambda store: store.command(self.request_actor, value, defer_wiki_notice=True)
             if isinstance(value["kind"], str) and value["kind"] in PEOPLE_COMMANDS:
                 act = lambda store: self._people_admin_store(store).command(self.request_actor, value)
-            result = self._store_call(act, command=True, lane=lane)
+            result = self._store_call(act, command=True, lane=lane, slot_wait=slot_wait)
         else:
             if set(value) != {"name", "args"} or not isinstance(value["name"], str) or not isinstance(value["args"], dict):
                 raise RequestError(400, "INVALID_VIEW", "A view name and argument object are required.")
@@ -855,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                 return store.view(self.request_actor, value["name"], value["args"])
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view,
+                view, capabilities=value["name"] == "capabilities" and not value["args"],
                 begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
                 self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
@@ -1058,7 +1085,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}))
+            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
@@ -1445,6 +1473,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.shared_reads = SharedReads()
     server.command_slots = threading.BoundedSemaphore(2)
     server.read_through_slots = threading.BoundedSemaphore(1)
+    server.timing_upload_slots = threading.BoundedSemaphore(1)
     server.upload_slots = threading.BoundedSemaphore(2)
     server.media_read_slots = threading.BoundedSemaphore(2)
     server.connection_slots = threading.BoundedSemaphore(64)
@@ -1625,7 +1654,8 @@ def create_people_listener(local, people_port, origin):
     people.session_read_slots = threading.BoundedSemaphore(4)
     people.shared_reads = SharedReads()
     for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
-                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots", "upload_slots",
+                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots",
+                 "timing_upload_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))
     people.sign_in_folder = local.sign_in_folder

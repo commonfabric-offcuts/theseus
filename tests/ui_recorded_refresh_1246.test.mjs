@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { recordedActionRefresh, RecordedActionChanges, recordedReads } from '../web/recorded-refresh.mjs';
 import { OutcomeScope } from '../web/outcome-scope.mjs';
 import { refreshesContent, refreshesReading, reloader } from '../web/live.mjs';
-import { checkedView } from '../web/freshness.mjs';
+import { checkedView, Freshness } from '../web/freshness.mjs';
 import { Marks } from '../web/marks.mjs';
 import { RecoveryCleanup } from '../web/cleanup.mjs';
 
@@ -101,6 +101,43 @@ test('1246 actual local recorded path and socket path leave private writing proj
   assert.deepEqual(f.loads, []);
   f.set([key('actor', 'note', 3)], 3); f.emit(); await f.flush(); assert.deepEqual(f.loads, []);
   assert.equal(f.calls.length, 6);
+});
+
+test('1826 a dossier save skips secondary reads but accompanying acts still refresh the open topic', async () => {
+  const f = fixture();
+  await ready(f);
+  f.set([key('actor', 'draft', 1), key('actor', 'dossier_draft', 2)], 2);
+  await f.reload();
+  assert.deepEqual(f.loads, []);
+  f.set([key('actor', 'dossier_draft', 3)], 3);
+  f.emit(); await f.flush();
+  assert.deepEqual(f.loads, []);
+  f.set([key('actor', 'acts', 4), key('actor', 'dossier_draft', 5)], 5);
+  f.emit(); await f.flush();
+  assert.deepEqual(sorted(f.loads), ['conversation', 'read', 'topics', 'unread']);
+  f.loads.length = 0;
+  f.set([key('actor', 'dossier_draft', 6), key('actor', 'unknown-future-resource', 7)], 7);
+  await f.reload();
+  assert.deepEqual(sorted(f.loads), all.filter(name => name !== 'marks'));
+});
+
+test('1826 the editor still receives the current topic’s dossier draft version', async () => {
+  const scope = { kind: 'actor', id: offered.actor };
+  const fresh = new Freshness({ bootstrap: offered, topicId: 't',
+    checkpoint: page({ kind: 'topic', id: 't' }, null, 3).checkpoint,
+    actorCheckpoint: page(scope, null, 0).checkpoint });
+  await fresh.readWhispers(async (name, args) => {
+    assert.equal(name, 'changes');
+    assert.deepEqual(args.scope, scope);
+    return page(scope, args.cursor, 3, [
+      { ...key('actor', 'dossier_draft', 1), version: 5 },
+      { ...key('actor', 'dossier_draft', 2, 'other'), version: 9 },
+      key('actor', 'draft', 3, 'd'),
+    ]);
+  }, () => true);
+  assert.deepEqual([...fresh.dirty.keys()], ['dossier_draft']);
+  assert.equal(fresh.dirty.get('dossier_draft').version, 5);
+  assert.equal(fresh.actorCheckpoint.after_seq, 3);
 });
 
 test('1246 reaction-only does not reread marks but recorded mark/delivery consequences still refresh New and Conversation', async () => {

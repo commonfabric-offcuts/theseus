@@ -96,6 +96,11 @@ struct GroupPolicy: Codable {
     }
 }
 
+enum Lapse: String, Codable {
+    case catchUp = "catch-up"
+    case skip
+}
+
 struct Policy: Codable {
     let enabled: Bool
     let generation: Int64
@@ -105,13 +110,14 @@ struct Policy: Codable {
     let handle: String
     let host_uid: uid_t
     let group: GroupPolicy?
+    let lapse: Lapse?
 
     static func load(_ dir: Directory, _ host: uid_t) throws -> (Policy, Data) {
         guard var data = try dir.read("policy.json", limit: 4096) else { throw Fault.invalidPolicy }
         if data.last == 10 { data.removeLast() }
         guard let p = try? JSONDecoder().decode(Policy.self, from: data),
               p.generation > 0, p.generation <= 9_007_199_254_740_991, p.host_uid == host,
-              validAlias(p.alias), p.group?.valid(direct: p) ?? true,
+              !p.enabled || p.lapse != nil, validAlias(p.alias), p.group?.valid(direct: p) ?? true,
               // Match the same bytes as the binary chat GUID comparison in Messages.
               p.chat.utf8.elementsEqual(("iMessage;-;" + p.handle).utf8) ||
               p.chat.utf8.elementsEqual(("any;-;" + p.handle).utf8),
@@ -132,6 +138,19 @@ func validGUID(_ s: String) -> Bool {
     s.utf8.count == 36 && UUID(uuidString: s)?.uuidString == s
 }
 
+// These fields share the checkpoint's single SQLite row. An interrupted
+// rename can leave either expiry visible, never a third one.
+struct Renewal: Codable {
+    let observed: Int64
+    let pending: Int64
+    let lapsed: Bool
+}
+
+struct FirstFault: Codable {
+    let code: Fault
+    let at_ms: Int64
+}
+
 struct Checkpoint: Codable {
     var generation: Int64
     var policy: String
@@ -142,6 +161,31 @@ struct Checkpoint: Codable {
     var cursor: Int64
     var high: Int64
     var active: Bool
+    var renewal: Renewal?
+    var first_fault: FirstFault?
+
+    static func stopped(generation: Int64, at now: Int64, first: FirstFault) -> Checkpoint {
+        Checkpoint(generation: generation, policy: "", store: "", activation: 0,
+                   boundary: 0, checked: now, cursor: 0, high: 0, active: false, first_fault: first)
+    }
+
+    func accepts(_ expiry: Int64, at now: Int64) -> Bool {
+        guard checked > 0, checked <= now else { return false }
+        if let renewal {
+            return renewal.observed >= checked + leaseMS && renewal.observed <= renewal.pending &&
+                renewal.pending <= now + leaseMS &&
+                (expiry == renewal.observed || expiry == renewal.pending)
+        }
+        return expiry == checked + leaseMS
+    }
+
+    mutating func disable(_ fault: FirstFault) {
+        active = false
+        renewal = nil
+        if first_fault == nil {
+            first_fault = fault
+        }
+    }
 }
 
 final class Ledger {

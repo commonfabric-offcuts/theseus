@@ -434,6 +434,20 @@ class AskChoiceCase(fixtures.ReaderCase):
         answer_row = self.source({"kind": "message", "id": ask}, "agent-a")["question"]["choice_rows"][0]
         self.assertFalse(answer_row.get("can_reopen_stale", False))
 
+    def test_two_visible_covers_keep_separate_answer_limits_and_order(self):
+        roots = [self.ask(), self.ask()]
+        children = [self.ask(parent=roots[0], exchange="Topic %s" % i) for i in range(8)]
+        for i, ask in enumerate(roots + children):
+            self.committed(self.choose(ask, ordinal=i % 2))
+        for reader in ("owner", "agent-a"):
+            def acts_for(ids):
+                result = self.store.view(reader, "message_acts", {"topic_id": "t1", "message_ids": ids})
+                return [item["acts"] for item in result["items"]]
+
+            separate = [acts_for([mid])[0] for mid in roots]
+            self.assertEqual([len(acts["answered_choices"]) for acts in separate], [8, 1])
+            self.assertEqual(acts_for(roots), separate)
+
     def test_literal_choice_exact_wait_and_retry(self):
         self.participation("other-reader", True)
         literal = "  @other-reader – **café**  "

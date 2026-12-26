@@ -53,7 +53,7 @@ BOOT = "boot.js"
 BOOT_TAG = b'<script src="/boot.js"></script>'
 STARTUP_ARCHIVE = "startup-modules.json.gz"
 STARTUP_CHUNKS = frozenset(("startup-app.mjs", "startup-look.mjs"))
-STARTUP_ARCHIVE_LIMIT = 8 * 1024 * 1024
+STARTUP_ARCHIVE_LIMIT = 16 * 1024 * 1024  # Expanded JSON bytes, including all module facades.
 
 
 def public(name: str) -> bool:

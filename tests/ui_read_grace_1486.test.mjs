@@ -385,3 +385,74 @@ test('1822 both open dossier rail readers keep the fixed cause after invalidatio
   assert.deepEqual(calls, [['topic_open_dossiers', 'background', 'open_dossiers'],
     ['topic_open_dossiers_by_tag', 'background', 'open_dossiers']]);
 });
+
+test('1819 folder clicks pass held syncs one at a time and drop obsolete requests', async () => {
+  const busy = [], calls = [], sync = Promise.withResolvers(), click = Promise.withResolvers();
+  const shell = new Shell({ doc: { documentElement: { toggleAttribute: (_, value) => busy.push(value) } } });
+  shell.handles = {};
+  shell.read = async (name, args, readClass) => {
+    calls.push([args.folder_id, readClass]);
+    if (args.folder_id === 'a') await sync.promise;
+    if (args.folder_id === 'b') await click.promise;
+    return args.folder_id;
+  };
+  const view = (folder_id, readClass = 'foreground', current) =>
+    shell.view('workspace_topics', { workspace_id: 'w', folder_id }, readClass, current);
+  const background = Array.from({ length: 4 }, () => view('a', 'background'));
+  await turn();
+  let current = true;
+  const late = view('b', 'foreground', () => current);
+  const stale = view('c', 'foreground', () => current);
+  const fresh = view('d');
+  await turn();
+  assert.deepEqual(calls, [['a', 'background'], ['b', 'foreground']]);
+  current = false;
+  click.resolve();
+  await Promise.all([assert.rejects(late, { name: 'Superseded' }), assert.rejects(stale, { name: 'Superseded' })]);
+  assert.equal(await fresh, 'd');
+  assert.deepEqual(calls.slice(2), [['d', 'foreground']]);
+  assert.equal(busy.at(-1), true, 'the background turn is still held');
+  sync.resolve();
+  await Promise.all(background);
+  assert.deepEqual(calls.slice(3), Array(3).fill(['a', 'background']));
+  assert.equal(busy.at(-1), false);
+});
+
+test('1819 a busy folder click yields to the next folder and retries through the real API', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const order = [];
+  const api = new Api('test', async (url, init) => {
+    order.push(JSON.parse(init.body).args.folder_id);
+    if (order.length === 1) return new Response(JSON.stringify({ error: { code: 'SERVER_BUSY' } }), { status: 503 });
+    return new Response(JSON.stringify({ instance_id: 'i' }));
+  });
+  const shell = new Shell();
+  shell.handles = {};
+  shell.read = readyView(api, { instance_id: 'i' }, checkedView);
+  const view = folder_id => shell.view('workspace_topics', { workspace_id: 'w', folder_id }, 'foreground');
+  const first = view('a'), second = view('b');
+  await turn();
+  assert.deepEqual(order, ['a', 'b']);
+  shell.handles = {}; // The outline still owns the read while the page changes during backoff.
+  t.mock.timers.tick(500);
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['a', 'b', 'a']);
+});
+
+test('1819 current folder reads survive a page change and queued clicks use the new page', async () => {
+  const shell = Object.assign(new Shell(), { page: {}, route: () => null });
+  const held = Promise.withResolvers(), sent = [];
+  const ready = (page, result) => shell.ready({ view: async (name, args) => {
+    sent.push([page, args.folder_id]);
+    return result;
+  } }, { deferNavigation: true });
+  ready('first', held.promise);
+  const open = folder_id => shell.view('workspace_topics', { workspace_id: 'w', folder_id }, 'foreground', () => true);
+  const reading = open('a'), queued = open('b');
+  await turn();
+  assert.deepEqual(sent, [['first', 'a']]);
+  ready('second', 'new rows');
+  held.resolve('first rows');
+  assert.deepEqual(await Promise.all([reading, queued]), ['first rows', 'new rows']);
+  assert.deepEqual(sent, [['first', 'a'], ['second', 'b']]);
+});

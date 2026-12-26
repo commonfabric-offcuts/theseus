@@ -375,7 +375,26 @@ export class TopicViews {
         !integer(answer.relevant_versions?.[versionKey])) throw invalid('The list page is malformed.');
     return answer;
   }
+  placeSentMessage(page, result) {
+    const item = page?.items?.[0], previous = page?.previous;
+    const held = this.messages.get(previous?.id);
+    // The server looked one visible row further in this same snapshot.
+    // A sparse dossier or unrelated global sequence cannot prove adjacency.
+    if (!held || held.seq !== previous.seq || held.seq !== this.newest || held.topic_id !== this.topicId ||
+        page.membership_revision !== this.membershipRevision || page.instance_id !== this.instanceId ||
+        !integer(page.commit_seq) || page.commit_seq < this.windowAt ||
+        page.items?.length !== 1 || item?.id !== result.message_id || item.seq !== result.seq ||
+        !integer(item.seq) || item.seq <= held.seq || item.topic_id !== this.topicId || item.author_id !== this.reader ||
+        this.messages.has(item.id) || this.removals.has(item.id)) return false;
+    try {
+      return this.messagesPage(page, { anchored: true, cursor: item.seq + 1, previous: held.id, draw: false });
+    } catch {
+      // A newer feed hint or an unusable projection needs a fresh page.
+      return false;
+    }
+  }
   messagesPage(answer, { initial = false, cursor, live = false, anchored = false, contiguous = false, draw = true, sparse = false,
+    previous: previousId,
     windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge, reserveArrival = false } = {}) {
     if (windowEpoch !== this.windowEpoch || windowReadStart < this.windowReadFloor) return false;
     // An explicit return to an old message adds one bounded run without moving the ordinary paging frontier.
@@ -411,6 +430,7 @@ export class TopicViews {
     // every run it overlaps; a page that does neither, such as the newest page
     // a commit reload reads after a gap, starts a run of its own.
     const joined = sparse ? new Set() : new Set(answer.items.map(item => this.runs.get(item.id)));
+    if (previousId) joined.add(this.runs.get(previousId));
     if (!sparse && !initial && (!anchored || contiguous)) for (const item of this.messages.values()) if (item.seq === cursor) joined.add(this.runs.get(item.id));
     // Consecutive global sequences leave no possible topic message between
     // them. This closes a reconstructed interval without an extra empty read;

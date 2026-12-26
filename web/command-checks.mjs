@@ -194,12 +194,18 @@ export class CommandChecks {
   }
 
   active(row) {
-    return this.pending.get(row.operation_id) === row && this.current() && !this.api.signedOut && !this.api.peopleChecking;
+    return this.current() && !this.api.signedOut && !this.api.peopleChecking &&
+      (row.automaticRead ? row.automaticRead() : this.pending.get(row.operation_id) === row);
   }
 
   waiting(request, options = {}) {
     if (!request.operation_id || ['message.deal', 'performance.record'].includes(request.kind) ||
         !this.current() || options.signal?.aborted) return null;
+    // Both reconnect and run() reach here. A sighting owns only its bounded
+    // checks, never a page notice or a pending entry awaiting a button press.
+    if (request.kind === 'topic.read_through' && options.automaticRead) {
+      return { automaticRead: options.automaticRead, query: lookupArgs(request) };
+    }
     return this.notice(request, options.describe?.() ?? commandAction(request), options.checkAgain);
   }
 
@@ -209,7 +215,8 @@ export class CommandChecks {
     if (row.reading) return row.reading;
     const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
     row.reading = deadline.bound(row.query.then(args => args && this.current() && !this.api.signedOut
-      ? this.api.view('operation', args, { readClass: 'foreground', signal: deadline.signal }) : null))
+      ? this.api.view('operation', args, { readClass: row.automaticRead ? 'background' : 'foreground',
+        whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
       .catch(() => null).finally(() => { row.reading = null; });
     return row.reading;
   }
@@ -228,7 +235,7 @@ export class CommandChecks {
     const row = this.waiting(request, options);
     if (!row) throw failure;
     failure.checking = true;
-    if (options.checkAgain) throw failure;
+    if (options.checkAgain || row.automaticRead && !this.active(row)) throw failure;
     let answer = await this.lookup(row);
     if (!answer && this.active(row) && !options.signal?.aborted) {
       // Give a briefly unavailable service one more chance while the
@@ -251,6 +258,7 @@ export class CommandChecks {
       this.observe(operation_id, retry, request);
       if (matches(request, retry)) return retry;
     }
+    if (row.automaticRead) throw failure;
     // After this point the original caller has unwound. A later button
     // press must also retire its retained request, particularly a read
     // boundary which must be captured afresh next time.

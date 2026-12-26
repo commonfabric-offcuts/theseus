@@ -317,6 +317,25 @@ note was the message's, not said. Topic reads, list items and a committed
 said, and for a reader outside a person's whisper that reopened the topic
 ([whispers.md](whispers.md)).
 
+## `workspace_opening`
+
+On a cold outcome page, `{workspace_id}` requests one authorized snapshot.
+Core reads both `changes` baselines before projecting any rows. It returns
+`instance_id`, `workspace_id`, `workspace_changes` and `actor_changes` (ordinary
+baseline responses at the same position for the workspace and authenticated
+actor), `header` (the complete `workspace` response), and `topics` (the first
+`workspace_topics` page with `build: false`, `scope: "root"`, `order_scope:
+"level"` and `limit: 20`). A workspace refusal applies to the whole response.
+If the result exceeds `summary_utf8_bytes`, Core returns `VIEW_TOO_LARGE`.
+
+The page checks both scopes and the workspace before publishing cards. The
+outline shares the two checkpoints for matching scopes. Dim uses the actor
+checkpoint for a new binding. Other lists
+covered by either checkpoint start after the reply. Later commits use the
+ordinary change windows, including any commit received during the request.
+Only the first matching card read may consume this page. Older servers and
+oversize openings use the separate baseline and list reads.
+
 ## `workspace_topics`
 
 - `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id, order_scope, selected_topic_id}`. `archived`

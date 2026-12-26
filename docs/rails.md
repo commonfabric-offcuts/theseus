@@ -424,6 +424,12 @@ success clears it. A rejection explains that the action could not be saved.
 The browser translates the server's internal explanation before any page or
 inline notice can display it.
 
+Automatic reading reports, including the read sent when opening **New**,
+check for a lost receipt quietly. They make at most two receipt lookups.
+Only a matching operation for the same reader, authority, topic, range and
+message revisions can confirm a sighting. **Mark all read** still offers
+**Check again** until the action settles or the reader dismisses the notice.
+
 Feed actions and folder selections keep their own retry and Undo rules.
 Other actions first look up the receipt for the saved operation. A check
 never creates a fresh command. An explicit unknown result can retry a
@@ -717,8 +723,15 @@ Each page is one run of `app.mjs`, which keeps its state in its module. A move
 between topics, Conversations, outcomes and Outcomes home goes like this:
 
 1. The page's guard (`TopicNavigation.openTarget`) decides first, as it does
-   for a load. Unsent writing that cannot be kept stops the move. A send under
-   way stops it with the same words as before. Where the move waits (it reads
+   for a load. Unsent writing that cannot be kept stops the move. Between
+   topics the page starts its private saves and waits only for the local
+   journal to keep the draft, reply target, images and pending submissions.
+   A restored card reply that still matches its saved server copy needs no
+   new local write for earlier confirmed saves. The guard checks the reply
+   again before moving, including when Back restores it during a link check.
+   A send can continue through this switch if the tab can recover the original
+   submission and operation IDs. Other moves still wait for the send and
+   private saves. Where the move waits (it reads
    the served build first, below), the guard's last look is asked again just
    before it is made. The shell's existing registered writing guards also hold
    this move, including Notebook device writes on pages without an editor registry.
@@ -921,12 +934,13 @@ move to another build is a load.
   can draw at the same position before it reads again.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
-  server uses the archive when its source hash matches the modules in
-  `web/`. A stale or absent archive falls back to the source modules. After
+  server checks the source hash and module names against `web/` and limits
+  the expanded archive to 16 MiB. A missing, stale, malformed or oversized
+  archive falls back to the source modules. After
   changing a module, run `npm ci` and `npm run build` in `tools/web-bundle`
-  to refresh the archive. The landing test compares the committed archive's
-  digest with the carry's modules. The server reads the archive with Python's
-  standard library.
+  to refresh the archive. The landing test checks the digest and uses the
+  Python loader to verify that the server can serve `startup-app.mjs` at
+  the build's stamped address. It reports expanded bytes and the module count.
 - Pencil Search assembles its scope controls and results layout the first
   time Search opens. The Knowledge tab and Pencil Search fact cards load
   their module on demand. Leaving either surface or choosing another fact
@@ -975,8 +989,8 @@ move to another build is a load.
   can write on. The page's guard therefore hands the move its last look
   (`still`, from `TopicNavigation.openTarget`), and the shell asks it again
   once the build is read, just before the move (`shell.decide`). The look is
-  the guard's own last check: no send under way, the same writing in the
-  same boxes with nothing typed since, images attached, and nothing unsafe.
+  the guard's own last check. It requires the same editors and submissions,
+  no newer typing, attached images and no unprotected writing or send.
   On the document's own build the move goes in place while the look stands.
   If the read fails, the move goes the same way, and the refusal above is
   what stops a run of another build. If what the guard cleared has changed,

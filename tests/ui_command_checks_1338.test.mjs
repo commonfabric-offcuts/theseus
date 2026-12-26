@@ -37,6 +37,85 @@ function fixture(fetcher) {
   return { api, host, calls, stale, doc };
 }
 
+test('1829 automatic reads check twice without mounting or retaining a notice, even beside a manual check', async () => {
+  const manual = request('topic.read_through', 'rail'), auto = request('topic.read_through', 'seen');
+  const { api, host, calls } = fixture(data => {
+    if (data.kind || data.args.operation_id === 'seen') return missing();
+    return response(receipt(manual));
+  });
+  const row = api.commandChecks.waiting(manual);
+  const append = host.append.bind(host);
+  host.append = () => assert.fail('no transient notice either');
+  await assert.rejects(api.command(auto, { automaticRead: () => true }), error => error.checking);
+  assert.deepEqual(calls, [auto, ...Array(2).fill({ name: 'operation', args: { operation_id: 'seen' } })]);
+  assert.deepEqual([...api.commandChecks.pending.keys()], ['rail']);
+  assert.equal(host.children[0], row.line);
+  host.append = append;
+  row.button.onclick();
+  await row.reading;
+  assert.equal(host.children.length, 0);
+});
+
+test('1829 the reconnect wait and saved replay of an automatic read both stay quiet', async () => {
+  const auto = request('topic.read_through');
+  const { api, host, calls } = fixture((data, n) => {
+    if (n === 1) throw TypeError('interrupted');
+    assert.equal(host.children.length, 0);
+    return response(receipt(data));
+  });
+  let openings = 0;
+  api.connectionGate = () => ++openings === 1 ? null : Promise.resolve(true);
+  const result = await api.command(auto, { automaticRead: () => true });
+  assert.deepEqual(result, receipt(auto));
+  assert.deepEqual(calls, [auto, auto]);
+  assert.equal(api.commandChecks.pending.size, 0);
+});
+
+test('1829 a changed reader cancels reconnect replay and busy retries remain bounded', async () => {
+  const auto = request('topic.read_through');
+  const interrupted = fixture(() => { throw TypeError('interrupted'); });
+  let current = true;
+  interrupted.api.connectionGate = () => interrupted.calls.length ? Promise.resolve().then(() => {
+    current = false;
+    return true;
+  }) : null;
+  await assert.rejects(interrupted.api.command(auto, { automaticRead: () => current }));
+  assert.deepEqual(interrupted.calls, [auto]);
+  assert.equal(interrupted.host.children.length, 0);
+  const busy = fixture(() => response({ recorded: false, error: { code: 'SERVER_BUSY' } }));
+  busy.api.pause = async () => assert.ok(busy.calls.length < 4);
+  await busy.api.command(auto, { automaticRead: () => true });
+  assert.equal(busy.calls.length, 4);
+  assert.equal(busy.host.children.length, 0);
+});
+
+test('1829 silent recovery returns the recorded answer and retries only a current, scoped unknown once', async () => {
+  const auto = request('topic.read_through');
+  for (const mode of ['receipt', 'unknown', 'stale', 'foreign', 'lost']) {
+    let current = true;
+    const { api, host, calls } = fixture((data, n) => {
+      if (n === 1 || n === 3 && mode === 'lost') return missing();
+      if (mode === 'stale') current = false;
+      if (n === 3 || mode === 'receipt') return response(receipt(auto));
+      return response({ ...unknown(auto), ...(mode === 'foreign' && { instance_id: 'elsewhere' }) });
+    });
+    const result = api.command(auto, { automaticRead: () => current });
+    if (mode === 'receipt' || mode === 'unknown') assert.deepEqual(await result, receipt(auto));
+    else await assert.rejects(result);
+    assert.equal(calls.length, mode === 'unknown' || mode === 'lost' ? 3 : 2, mode);
+    if (calls.length === 3) assert.deepEqual(calls[2], auto);
+    assert.equal(host.children.length, 0);
+    assert.equal(api.commandChecks.pending.size, 0);
+  }
+});
+
+test('1829 caller context cannot hide an unrelated explicit change', async () => {
+  const star = request('message.star');
+  const { api, host } = fixture(data => data.kind ? missing() : response(unknown(star)));
+  await assert.rejects(api.command(star, { automaticRead: () => true }));
+  assert.equal(host.querySelector('button').textContent, 'Check again');
+});
+
 test('1402 the connection gate never replays a journaled send behind the editor', async () => {
   const f = fixture(async () => { throw TypeError('Interrupted'); });
   const sending = request('message.send');
