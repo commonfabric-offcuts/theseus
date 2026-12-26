@@ -1092,7 +1092,9 @@ export class FolderSelection {
       this.outline.tree.say(restored ? restoredWords : 'Removed the new folder.');
       await this.refresh(outcome, result);
       if (!restored && sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
-        (outcome.folders.rows.get(parentId)?.button ?? outcome.name).focus({ preventScroll: true });
+        const current = this.outline.outcomes.get(outcome.id);
+        const focusTarget = current?.folders.rows.get(parentId)?.button ?? current?.name;
+        focusTarget?.focus({ preventScroll: true });
       }
       return;
     }
