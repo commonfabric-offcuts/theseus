@@ -210,6 +210,44 @@ try {
   await openDrawer();
   await link.waitFor();
   assert.equal(await editor.inputValue(), 'Private draft');
+  if (!baseline) {
+    // With a second star outstanding, arrow past the provisional row to the
+    // existing link. Moving that link during reconciliation causes native blur.
+    await closeDrawer();
+    const second = await post({whole_topic:true, body:'Bridge survey',
+      post_args:{intent:'tell', addressees:[actor], divergence_reason:'A second report.'}});
+    await page.reload();
+    await ready(home);
+    const button = page.locator('[data-stack="' + second + '"] .stack-star').first();
+    const preview = page.locator('#outline [data-star-pending="' + second + '"]');
+    const confirmed = page.locator('#outline a[data-dossier-id="' + second + '"]');
+    for (reject of [true, false]) {
+      write = hold();
+      const request = page.waitForRequest(r => r.url().endsWith('/api/command') && r.postDataJSON().kind === 'message.star');
+      await button.click();
+      const sent = await request;
+      await openDrawer();
+      await preview.waitFor();
+      await link.waitFor();
+      await row(home).focus();
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await link.evaluate(a => document.activeElement === a), true, 'arrow to existing star');
+      const focus = await link.evaluateHandle(a => {
+        const state = {link:a, blurred:false};
+        a.addEventListener('blur', () => { state.blurred = true; }, {once:true});
+        return state;
+      });
+      write.resolve();
+      assert.equal((await (await sent.response()).json()).status, reject ? 'rejected' : 'committed');
+      await preview.waitFor({state:'detached'});
+      await confirmed.waitFor({state:reject ? 'detached' : 'visible'});
+      assert.equal(await focus.evaluate(s => document.activeElement === s.link), true, 'existing star keeps focus');
+      assert.equal(await focus.evaluate(s => s.blurred), false, 'no transient blur');
+      await focus.dispose();
+      console.log('star focus preserved', reject ? 'refusal' : 'success');
+      await closeDrawer();
+    }
+  }
   assert.deepEqual(errors, []);
   console.log('passed', width, look, colorScheme);
 } catch (error) {

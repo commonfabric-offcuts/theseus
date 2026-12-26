@@ -444,6 +444,32 @@ test('1824 two pending replies share a non-link, preserve older stars and say wh
   assert.equal(subject.outline.message.hidden, false);
 });
 
+for (const saved of [false, true]) {
+  test(`1824 a ${saved ? 'confirmed' : 'refused'} star keeps keyboard focus on another dossier`, async () => {
+    const {subject, state, queue, page} = changingStars();
+    const old = star(1, 'a');
+    queue.push(page([old]), page([star(2, 'b'), old]));
+    await subject.load(state);
+    const settle = subject.previewStar('t', 'b', 'New dossier');
+    const link = state.links.get('a'), doc = subject.outline.doc;
+    link.focus();
+    // miniDocument does not blur a node on removal as the browser does.
+    const remove = link.remove.bind(link);
+    link.remove = () => {
+      if (doc.activeElement === link) doc.activeElement = null;
+      remove();
+    };
+    settle(saved ? undefined : 'Not saved');
+    await state.busy;
+    assert.ok(doc.activeElement === link, 'the existing link is still focused');
+    assert.deepEqual(state.box.children.map(node => node.dataset.dossierId), saved ? ['b', 'a'] : ['a']);
+    // When the focused star itself goes away, return to the topic.
+    state.stars = state.stars.filter(item => item.dossier.id !== 'a');
+    subject.paint(state);
+    assert.equal(doc.activeElement, state.parent);
+  });
+}
+
 test('1824 a confirmed star and then unstar outrun a held list and discard its stale answer', async () => {
   const {subject, state, calls, queue, page} = changingStars();
   let release;

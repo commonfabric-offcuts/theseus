@@ -5,7 +5,7 @@ import { swipeLanding } from './after-paint.mjs';
 import { glyph } from './glyphs.mjs';
 import { observePictureStar } from './image-stars.mjs';
 import { attachmentTitle, dossierPreview } from './message-preview.mjs';
-import { routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
+import { arrange, routeHref, paintUnread, landsOnUnread } from './topic-navigation.mjs';
 import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
@@ -794,10 +794,11 @@ export class OutlineDossiers {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);
     }
-    // Keep each title's element (and its native focus) while its words change.
-    if (focusedRetry && !nodes.some(node => node.contains(doc.activeElement))) state.parent?.focus();
-    for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
-    for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
+    // Moving the focused row to replace a pending star would blur it.
+    const active = doc.activeElement;
+    const focusedRow = nodes.find(node => node.contains(active));
+    if (focusedRetry && !focusedRow) state.parent?.focus();
+    arrange(state.box, nodes, focusedRow);
     state.box.dataset.loaded = String(state.loaded);
     this.outline.scheduleSnapshot?.();
   }
