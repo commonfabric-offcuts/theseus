@@ -458,7 +458,9 @@ class Landing(Seat):
         git(live, 'add', '.')
         git(live, 'commit', '-qm', 'Base')
         base = git(live, 'rev-parse', 'HEAD')
-        candidate = self.root / 'candidate'
+        # Keep the runtime isolated without registering a judged carry.
+        candidate = self.root / 'rehearsal' / 'candidate'
+        candidate.parent.mkdir()
         git(live, 'worktree', 'add', '-q', '--detach', str(candidate))
         (candidate / 'schema.txt').write_text('75\n')
         git(candidate, 'add', 'schema.txt')
@@ -608,6 +610,16 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
         linked_database.unlink()
+        # A misprovisioned worktree must stop preflight before admission
+        # or backup even when the kit, guard and live checkout agree.
+        partial = candidate.parent / '.theseus-sqlite'
+        partial.mkdir(mode=0o700)
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        partial.rmdir()
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('.theseus-sqlite', blocked.stdout + blocked.stderr)
+        self.assertFalse((folder / 'fixture-admission-called').exists())
+        self.assertFalse((folder / 'BACKUP-VERIFIED.json').exists())
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
