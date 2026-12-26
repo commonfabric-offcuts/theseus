@@ -141,6 +141,13 @@ or a reconnect follow normal refresh rules. Saving and the Saved indicator
 still use the receipt. During continuous typing the device keeps its
 recovery copy until a pause allows the usual cleanup checks to finish.
 
+When the device is busy, consecutive keystrokes that only append text to
+the same message reply can share a queued recovery write. The editor still
+waits for that strict transaction before showing that the text is on this
+device. No write in progress changes. A deletion, a change of recipient,
+a different session or an intervening journal operation starts a separate
+write. The save ticket and its acknowledgement keep their own writes.
+
 The drawer preview and private question total can reuse a successful read
 within the same live version and reader. The directory still reads its own
 badges, and only the open drawer reads previews.

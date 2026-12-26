@@ -130,7 +130,16 @@ try {
   const more = ' after another message arrives.';
   await a.keyboard.type(more, { delay: 95 });
   const incoming = await delivery;
-  await a.locator('#messages [data-id="' + incoming + '"]').first().waitFor();
+  const arrived = a.locator('#messages [data-id="' + incoming + '"]').first();
+  await arrived.waitFor({ state: 'attached' });
+  // The feed can hold the new dossier above an active editor. In that
+  // case follow the visible arrival notice, then check the same card.
+  if (!await arrived.isVisible()) {
+    const notice = a.locator('button.new-above:visible');
+    await a.locator('button.new-above:visible, #messages [data-id="' + incoming + '"]:visible').first().waitFor();
+    if (!await arrived.isVisible()) await notice.click();
+  }
+  await arrived.waitFor({ state: 'visible' });
   const complete = 'Still typing' + more;
   await value(a, complete);
   await saved(a);

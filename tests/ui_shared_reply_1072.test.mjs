@@ -93,6 +93,61 @@ test('1860 a key during a card read only settles an already acknowledged save', 
   assert.equal(f.b.editor.draft.body, 'new local 3');
 });
 
+test('1860 queued reply extensions wait for one durable copy without crossing a read or a selection change', async t => {
+  const { b: { registry, journal, editor, storage }, state } = await fixture(t);
+  const written = [], settled = [];
+  let start, release;
+  const started = new Promise(resolve => { start = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  storage.beforePut = async row => {
+    written.push(row.snapshot.draft.body);
+    if (written.length === 1) { start(); await hold; }
+  };
+  const type = body => {
+    editor.edit({ body, caret: { start: body.length, end: body.length } });
+    return registry.edited(editor).then(stamp => { settled.push(body); return stamp; });
+  };
+  const first = type('a');
+  await started;
+  const second = type('ab'), third = type('abc'), read = journal.own(editor.key);
+  const fourth = type('abcd'), replaced = type('x');
+  editor.edit({ body: 'xy', addressees: ['different'] });
+  const changed = registry.edited(editor);
+  assert.deepEqual(settled, []);
+  assert.deepEqual(written, ['a']);
+  release();
+  const [a, b, c, kept] = await Promise.all([first, second, third, read, fourth, replaced, changed]);
+  assert.notEqual(a, b);
+  assert.equal(b, c);
+  assert.equal(kept.stamp, c);
+  assert.equal(kept.snapshot.draft.body, 'abc');
+  assert.deepEqual(kept.snapshot.draft.caret, { start: 3, end: 3 });
+  assert.deepEqual(written, ['a', 'abc', 'abcd', 'x', 'xy']);
+  assert.deepEqual((await journal.own(editor.key)).snapshot.draft, editor.draft);
+  assert.notEqual((await state()).draft.body, editor.draft.body);
+});
+
+test('1860 a refused queued copy leaves the last durable reply and retries the complete writing', async t => {
+  const { b: { registry, journal, editor, storage }, state } = await fixture(t);
+  const type = body => {
+    editor.edit({ body, caret: { start: body.length, end: body.length } });
+    return registry.edited(editor);
+  };
+  await type('a');
+  let puts = 0;
+  storage.beforePut = () => { puts++; throw Error('disk full'); };
+  const results = await Promise.allSettled([type('ab'), type('abc')]);
+  assert.equal(puts, 1);
+  assert.deepEqual(results.map(row => row.reason.message), ['disk full', 'disk full']);
+  assert.equal(registry.saveSign(editor).state, 'attention');
+  assert.equal((await journal.own(editor.key)).snapshot.draft.body, 'a');
+  assert.equal(editor.draft.body, 'abc');
+  storage.beforePut = null;
+  await registry.flush(editor);
+  assert.equal((await state()).draft.body, 'abc');
+  assert.equal(registry.saveSign(editor).state, 'saved');
+});
+
 test('1860 maximum-delay autosaves keep the journal until typing pauses and normal proof runs', async t => {
   const { b: { registry, editor, journal }, state } = await fixture(t);
   const tasks = new Map(), run = ms => {
