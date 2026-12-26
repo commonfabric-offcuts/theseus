@@ -445,12 +445,11 @@ function taskTime(start, end, Observer, later) {
 }
 
 class OpeningReadTransport {
-  constructor(clock, displayRetryMs) {
+  constructor(clock) {
     this.clock = clock;
     this.row = {
       tries: 0, aim_admission_ms: null, admission_samples: 0, aim_store_ms: null, store_samples: 0,
       busy: {}, busy_waits: 0, busy_wait_ms: 0, refused: 0, failed: 0,
-      ...(displayRetryMs !== undefined && { display_retry_ms: reportMs(finite(displayRetryMs)) }),
     };
   }
 
@@ -537,24 +536,47 @@ export class TopicOpeningTiming {
     });
   }
 
-  read(view, trigger = 'initial', transport) {
+  read(view, trigger = 'initial', transport, started = this.clock()) {
     if (this.finished) return;
     if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
-    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null,
+    const row = { view, trigger, start_ms: started - this.start, end_ms: null,
       ...(transport && { transport }) };
-    this.reads.push(row);
+    if (this.reads.at(-1)?.start_ms > row.start_ms) {
+      const before = this.reads.findLastIndex(each => each.start_ms <= row.start_ms);
+      this.reads.splice(before + 1, 0, row);
+    } else this.reads.push(row);
     this.pending++;
-    return () => {
-      row.end_ms = this.clock() - this.start;
+    return (ended = this.clock()) => {
+      row.end_ms = ended - this.start;
       if (--this.pending === 0) this.drained?.();
     };
   }
 
-  transportRead(view, trigger, displayRetryMs) {
+  transportRead(view, trigger, foreground, openingRetry) {
     if (this.finished) return;
-    const transport = new OpeningReadTransport(this.clock, displayRetryMs);
-    transport.end = this.read(view, trigger, transport.row);
-    return transport.end ? transport : undefined;
+    const started = this.clock();
+    const transport = new OpeningReadTransport(this.clock);
+    let end, ended, captured = false;
+    const capture = () => {
+      if (captured) return;
+      captured = true;
+      end = this.read(view, trigger, transport.row, started);
+      if (ended !== undefined) end?.(ended);
+    };
+    transport.observeRetry = retry => {
+      if (!retry || this.finished) return;
+      const ms = retry(this);
+      if (ms === undefined || transport.row.display_retry_ms !== undefined) return;
+      transport.row.display_retry_ms = reportMs(finite(ms));
+      capture();
+    };
+    transport.end = () => {
+      ended = this.clock();
+      end?.(ended);
+    };
+    if (foreground) capture();
+    transport.observeRetry(openingRetry);
+    return captured && !end ? undefined : transport;
   }
 
   busyFallback() { if (!this.finished) this.busyFallbacks++; }
