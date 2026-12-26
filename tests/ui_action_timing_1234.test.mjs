@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTimings, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
+import { ActionTimings, TopicOpeningTiming, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
 import { Api, AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
 import { OutlineMenus } from '../web/outline-menus.mjs';
@@ -54,6 +54,97 @@ test('a synchronous report failure retries immutable payload and operation; late
   assert.equal(f.owner.dirty.size, 1, 'newer sequence is still owed');
   await f.owner.flush(); assert.notEqual(calls[2].operation_id, calls[0].operation_id);
   assert.deepEqual(calls[2].records[0].operations, ['later-operation']); assert.equal(calls[2].records[0].report_failures, 1);
+});
+
+
+function timingTransport(fetcher) {
+  const api = new Api('fixture-token', fetcher, async () => {});
+  return actionReporter({
+    instanceId: 'instance',
+    send: envelope => api.command(envelope),
+    authority: () => ({ authority_id: 'authority', authority_epoch: 'epoch' }),
+  });
+}
+
+function timingReceipt(envelope) {
+  return Response.json({ instance_id: 'instance', operation_id: envelope.operation_id,
+    kind: 'performance.record', recorded: true, status: 'committed' });
+}
+
+for (const [status, code] of [[503, 'SERVER_BUSY'], [200, 'DATABASE_BUSY']]) {
+  test('topic opening counts one lost upload after four ' + code + ' attempts and reports it on the next batch', async () => {
+    const attempts = [], jobs = [];
+    let refuseOpening = true;
+    const report = timingTransport(async (_url, options) => {
+      const envelope = JSON.parse(options.body);
+      attempts.push(envelope);
+      if (envelope.args.records[0].kind === 'topic_open' && refuseOpening) {
+        return Response.json({ recorded: false, status: 'retryable', error: { code, retryable: true } }, { status });
+      }
+      return timingReceipt(envelope);
+    });
+    const f = fixture({ report });
+    const open = new TopicOpeningTiming('switch', { clock: () => 25, perf: null, Observer: null,
+      later: job => jobs.push(job) });
+    const openingSettled = deferred();
+    const options = { topicId: 'fixture-topic', messageCount: 4, build: 'loaded-build', actions: f.owner,
+      current: () => true, send: row => {
+        const attempt = report([row], row.id);
+        void attempt.then(openingSettled.resolve, openingSettled.resolve);
+        return attempt;
+      } };
+
+    open.finish(options);
+    open.finish(options);
+    assert.equal(jobs.length, 1);
+    await jobs.shift()();
+    await openingSettled.promise;
+    await flush();
+    assert.equal(attempts.length, 4);
+    assert.ok(attempts.every(attempt => attempt.operation_id === attempts[0].operation_id));
+    assert.deepEqual(attempts[3], attempts[0]);
+    assert.equal(f.owner.failedReports, 1);
+    assert.equal(f.owner.flight, null);
+
+    refuseOpening = false;
+    const next = new TopicOpeningTiming('switch', { clock: () => 30, perf: null, Observer: null,
+      later: job => jobs.push(job) });
+    next.finish(options);
+    await jobs.shift()();
+    assert.equal(attempts.length, 5);
+    assert.equal(f.owner.failedReports, 1);
+
+    f.owner.begin('send');
+    assert.equal(await f.owner.flush(), true);
+    assert.equal(attempts.length, 6);
+    const [row] = attempts[5].args.records;
+    assert.equal(row.kind, 'send');
+    assert.equal(row.report_failures, 1);
+  });
+}
+
+test('an action batch survives four refused attempts and confirms on its next flush', async () => {
+  const attempts = [];
+  const report = timingTransport(async (_url, options) => {
+    const envelope = JSON.parse(options.body);
+    attempts.push(envelope);
+    if (attempts.length <= 4) {
+      return Response.json({ recorded: false, error: { code: 'SERVER_BUSY', retryable: true } }, { status: 503 });
+    }
+    return timingReceipt(envelope);
+  });
+  const f = fixture({ report });
+  const action = f.owner.begin('send');
+
+  assert.equal(await f.owner.flush(), false);
+  assert.equal(attempts.length, 4);
+  assert.equal(f.owner.failedReports, 1);
+  assert.ok(f.owner.dirty.has(action.row.id));
+  assert.equal(await f.owner.flush(), true);
+  assert.equal(attempts.length, 5);
+  for (const attempt of attempts) assert.deepEqual(attempt, attempts[0]);
+  assert.equal(f.owner.flight, null);
+  assert.equal(f.owner.dirty.size, 0);
 });
 
 test('mismatched receipt is not reporting success and concurrent flush shares one flight', async () => {
