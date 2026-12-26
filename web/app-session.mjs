@@ -975,7 +975,13 @@ export class EditorRegistry {
     const reply = () => editor.submissions.map(item => this.confirmationWork(session, item)).find(Boolean);
     const saving = () => {
       const entry = session.unsettledSave();
-      return !editor.conflict && entry && isBusy(entry.error) && !this.serverSaves.has(editor.key);
+      if (!entry || editor.conflict || this.serverSaves.has(editor.key)) return false;
+      // A retired editor can leave only the dispatched ticket. The new owner
+      // checks that operation before retrying. Journal errors are plain data.
+      const { error } = entry;
+      if (!error) return entry.dispatched && !entry.receipt;
+      if (isBusy(error)) return true;
+      return error.retryable !== false && (error.code === 'CONNECTION_UNKNOWN' || error.code === 'REQUEST_UNCONFIRMED');
     };
     if (!reply() && !saving()) return;
     const timer = this.timers.setTimeout(async () => {
