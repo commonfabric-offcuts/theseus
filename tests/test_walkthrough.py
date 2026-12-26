@@ -29,6 +29,8 @@ class WalkthroughTest(unittest.TestCase):
         original = request_trace.Connection
         with self.assertRaisesRegex(RuntimeError, "exercise cleanup"):
             with walk.fixture() as (path, factory, plan, _):
+                for key in ("home", "away", "filed"):
+                    self.assertRegex(plan[key], r"^t-[0-9a-f]{32}$")
                 token = secrets.token_urlsafe(32)
                 web = Path(__file__).resolve().parents[1] / "web"
                 with create_server(factory, plan["instance"], plan["actor"], web, token=token) as http:

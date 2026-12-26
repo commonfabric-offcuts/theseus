@@ -20,7 +20,8 @@ SEAT = SSD / "seats/coder-3"
 SEED = SEAT / "1740/private/seed/data.sqlite3"
 SCRATCH = SEAT / "1832/evidence/tmp"
 ROOM, WRITER = "walkthrough-room", "walkthrough-writer"
-HOME, AWAY, FILED = "walkthrough-home", "t-00000000000000000000000000001832", "walkthrough-filed"
+# Ordinary navigation skips label resolution only for canonical topic IDs.
+HOME, AWAY, FILED = (f"t-{i:032x}" for i in (0x1831, 0x1832, 0x1833))
 OPTIONS = ["First route", "Second route"]
 
 
