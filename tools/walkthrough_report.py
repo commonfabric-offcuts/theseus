@@ -31,6 +31,8 @@ def summary(report):
         if name.startswith("switch_"):
             for k in ("messages", "linked_count", "visible_count"):
                 public[k] = numeric(row[k])
+            for k in ("cover_count", "cover_first_count"):
+                public[k] = numeric(row.get(k, 0))
         requests = []
         for item in report["requests"]:
             if item["move"] != name:
@@ -58,7 +60,7 @@ def comparison(before, after=None):
     right = summary(after)
     require(len(left) == len(right))
     for a, b in zip(left, right):
-        require(all(a.get(key) == b.get(key) for key in ("move", "messages", "visible_count", "linked_count")))
+        require(all(a.get(key) == b.get(key) for key in ("move", "messages", "visible_count", "linked_count", "cover_count")))
     rows = sorted(zip(left, right), key=lambda pair: -pair[1]["elapsed_ms"])
     return dict(before_cpu_ms=numeric(before["server_cpu_ms"]), after_cpu_ms=numeric(after["server_cpu_ms"]),
                 ranked_moves=[dict(before=a, after=b, delta_ms=round(b["first_card_ms"] - a["first_card_ms"], 3))
@@ -78,14 +80,16 @@ def markdown(data):
              "Rows rank by summed request time on the " + ("second run." if paired else "baseline.")
              + " Overlapping requests count separately. The last column ranks operations by mean elapsed time × count "
              "within each move.", "", f"Server CPU was {cpu} ms.", "",
-             "| Move | Linked / visible | First frame | First result | Settled | At 120 ms | Requests | Total ms | Costliest operations |",
+             "| Move | Linked / visible messages + covers | First frame | First result | Settled | At 120 ms | Requests | Total ms | Costliest operations |",
              "|---|---:|---:|---:|---:|---|---:|---:|---|"]
     for row in data["ranked_moves"]:
         a, b = row["before"], row.get("after", row["before"])
         name, counts = b["move"].replace("_", " "), "—"
         if "messages" in b:
             name += f" ({b['messages']} messages)"
-            counts = f"{b['linked_count']} / {b['visible_count']}"
+            counts = f"{b['linked_count']} / {b['visible_count']} + {b['cover_count']}"
+            if b['cover_first_count']:
+                counts += " (cover first)"
         def pair(key):
             return f"{a[key]:.0f} → {b[key]:.0f}" if paired else f"{a[key]:.0f}"
         top = ", ".join(f"{op['name']} ×{op['count']} ({op['total_ms']:.0f} ms)" for op in b["ranked"][:3])

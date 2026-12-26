@@ -57,9 +57,10 @@ The two optional workloads are mutually exclusive.
 ```
 
 Each request row carries elapsed time, browser start and finish relative to
-the document, server time, admission wait, compressed or uncompressed body
-bytes as sent, and SQLite statement counts. The SQLite timers measure driver
-execution and cursor steps, including callbacks and row conversion. Python
+the document through response body completion, server time, admission wait, compressed or uncompressed body
+bytes as sent, and SQLite statement counts. The SQLite timers measure connection setup,
+driver execution and cursor steps, including callbacks and row conversion.
+Connection close and trace-file output stay outside the SQLite timer. Python
 CPU is the remaining request thread CPU, including other native work. A
 shared read can involve no SQL on the joining thread. Total server CPU
 includes work outside requests. The deliberate 25 ms delay in the release
@@ -67,10 +68,14 @@ probe is disabled. A fresh page may still do unrelated background reads.
 
 The gesture clock starts at the native click or first keydown. First frame
 is the first animation callback. First result is the first frame containing
-the requested visible card, control or local echo. The 120 ms sample uses
+the requested visible card, control or local echo. A folded dossier may
+show only a cover. The report counts it separately and counts linked messages
+only when their message cards are visible. The 120 ms sample uses
 DOM visibility without screenshots. The actual sample time records timer
 slip. Settled excludes the final 320 ms quiet interval and includes the last
-observed request finish, first result and any typing duration. Commands with
+observed request finish, first result and any typing duration. The probe
+presses 121 fixed keys over at least 12 seconds and waits for the final
+matching saved draft before sending. Commands with
 an expected mutation must also commit. Network totals count overlapping
 requests separately. Untimed setup and returns between samples are in the
 request log but excluded from the move ranking. The optional budget fails

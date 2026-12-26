@@ -1,6 +1,7 @@
 // Native input only. Never print Playwright diagnostics, DOM text, URLs or selectors.
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { traceRequests } from './walkthrough_fetch.mjs';
 import { instrument } from './release_speed_probe.mjs';
 
 const plan = JSON.parse(readFileSync(0, 'utf8'));
@@ -17,40 +18,11 @@ const card = id => '#messages .message-card' + member('data-id', id);
 const section = '#messages .reply-stack' + member('data-dossier', plan.card);
 const composer = section + ' .card-reply-composer';
 const editor = composer + ' textarea:not([readonly])';
-const reply = 'Measuring the reply editor while typing a few words. '.repeat(4);
+const reply = 'Measuring the reply editor while typing a few words. '.repeat(4).slice(0, 121);
 
-function observe() {
-  const pending = window.walk = { requests: [], current: null, commits: [], errors: 0 };
-  const send = window.fetch;
-  window.fetch = async (url, init) => {
-    const path = new URL(url, location.href).pathname;
-    if (!['/api/view', '/api/command'].includes(path)) return send(url, init);
-    const headers = new Headers(init.headers);
-    const row = { seq: pending.requests.length + 1, start: performance.now(), end: null };
-    headers.set('X-Replay-Request', String(row.seq));
-    pending.requests.push(row);
-    const before = speedTrace.reads.length;
-    try {
-      const result = send(url, { ...init, headers });
-      const read = speedTrace.reads[before];
-      const response = await result;
-      if (read) {
-        row.start = read.started;
-        row.end = read.finished;
-      }
-      row.status = response.status;
-      if (path === '/api/command') {
-        const operation = JSON.parse(init.body).kind;
-        response.clone().json().then(value => {
-          if (value.status === 'committed') pending.commits.push({ operation, start: row.start });
-        }).catch(() => {});
-      }
-      return response;
-    } finally {
-      row.end ??= performance.now();
-      row.status ??= 0;
-    }
-  };
+function observe(hook) {
+  const pending = window.walk = { requests: [], current: null, commits: [] };
+  hook(window, pending);
   const visible = el => {
     if (!el || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const rect = el.getBoundingClientRect();
@@ -63,12 +35,21 @@ function observe() {
     return true;
   };
   const shown = selector => Array.from(document.querySelectorAll(selector)).some(visible);
-  const old = () => shown('#messages .message-card, .for-you-list-row, .topic-agents-list, .topic-knowledge-home');
+  const old = () => shown('#messages .message-card, #messages .dossier-cover, .for-you-list-row, .topic-agents-list, .topic-knowledge-home');
+  function cardsFor(a) {
+    const cards = [...document.querySelectorAll('#messages .message-card[data-id]')].filter(el =>
+      a.ids.has(el.dataset.id) && visible(el) && (!a.focus || document.activeElement === el)).map(el => el.dataset.id);
+    // A folded dossier can draw its cover with no message body. Report those
+    // separately, never attributing an obscured source message to a cover.
+    const covers = a.focus ? [] : [...document.querySelectorAll('#messages .dossier-cover')].filter(visible)
+      .map(el => el.closest('.reply-stack')?.dataset.dossier).filter(id => a.ids.has(id));
+    return { cards, covers };
+  }
   function matches(a) {
     if (a.topic) {
       if (new URLSearchParams(location.search).get('topic') !== a.topic) return false;
-      return [...document.querySelectorAll('#messages .message-card[data-id]')].some(el =>
-        a.ids.has(el.dataset.id) && visible(el) && (!a.focus || document.activeElement === el));
+      const { cards, covers } = cardsFor(a);
+      return cards.length > 0 || covers.length > 0;
     }
     if (a.typing) return Boolean(document.querySelector(a.selector)?.value);
     if (a.sent) return [...document.querySelectorAll(a.selector)].some(el => visible(el) && el.textContent.includes(a.sent));
@@ -84,7 +65,10 @@ function observe() {
       if (pending.current !== a) return;
       const now = performance.now();
       a.first_frame_ms ??= now - a.start;
-      if (matches(a)) a.first_card_ms ??= now - a.start;
+      if (matches(a)) {
+        a.first_card_ms = now - a.start;
+        if (a.topic) a.coverFirst = !cardsFor(a).cards.length;
+      }
       if (a.first_card_ms == null) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -95,6 +79,7 @@ function observe() {
   };
   document.addEventListener('click', start, true);
   document.addEventListener('keydown', start, true);
+  pending.cardsFor = cardsFor;
   pending.visible = visible;
   pending.matches = matches;
 }
@@ -105,7 +90,8 @@ async function quiet(active = false) {
     const settled = () => {
       const { current: a, requests, commits, matches } = walk;
       if (active && (a.start == null || !a.frame || a.first_card_ms == null || (!a.sent && !matches(a)) ||
-          a.command && !commits.some(c => c.start >= a.start && c.operation === a.command))) return false;
+          a.command && !commits.some(c => c.start >= a.start && c.operation === a.command &&
+            (!a.typing || c.finalDraft)))) return false;
       const last = Math.max(active ? a.start + a.first_card_ms : 0, ...requests.map(r => r.end ?? Infinity));
       return performance.now() - last >= 320;
     };
@@ -135,17 +121,15 @@ async function move(name, locator, target, action) {
   if (target.typing) await page.evaluate(() => { walk.current.typed = performance.now(); });
   await quiet(true);
   const value = await page.evaluate(() => {
-    const { current: a, requests, visible } = walk;
+    const { current: a, requests } = walk;
     const finish = Math.max(a.start + a.first_card_ms, a.typed ?? 0, ...requests.map(r => r.end));
     const result = { start: a.start, stop: performance.now(), first_frame_ms: a.first_frame_ms,
       first_card_ms: a.first_card_ms, frame: a.frame, sample_ms: a.sample_ms, settled_ms: finish - a.start };
-    if (a.topic) {
-      const cards = [...document.querySelectorAll('#messages .message-card[data-id]')]
-        .filter(el => a.ids.has(el.dataset.id) && visible(el)).map(el => el.dataset.id);
-      result.visible_count = cards.length;
-      result.linked_count = cards.filter(id => a.linked?.includes(id)).length;
-      // Ordinals within the private plan, compared locally then dropped before export.
-      if (!a.focus) result.slots = cards.map(id => a.cards.indexOf(id));
+    if (a.topic && !a.focus) {
+      const { cards, covers } = walk.cardsFor(a);
+      result.slots = cards.map(id => a.cards.indexOf(id));
+      result.covers = covers.map(id => a.cards.indexOf(id));
+      result.cover_first_count = Number(a.coverFirst);
     }
     if (a.typing) result.typing_ms = a.typed - a.start;
     walk.current = null;
@@ -223,15 +207,16 @@ async function gestures() {
   const field = page.locator(editor);
   await move('reply', subject.locator(':scope > .message-preview .md-p').first(), { selector: editor + ':focus' });
   await field.click();
-  await move('typing', field, { typing: true, selector: editor, command: 'draft.save' }, async () => {
+  await move('typing', field, { typing: true, selector: editor, command: 'draft.save', expected: reply }, async () => {
+    await page.keyboard.press(reply[0]);
     const started = performance.now();
-    for (let i = 0; performance.now() - started < 12000; i++) {
-      await page.keyboard.press(reply[i % reply.length]);
-      await page.waitForTimeout(100);
+    for (let i = 1; i < reply.length; i++) {
+      await page.waitForTimeout(Math.max(0, Math.ceil(started + i * 100 - performance.now())));
+      await page.keyboard.press(reply[i]);
     }
   });
   const words = await field.inputValue();
-  if (!words || !reply.startsWith(words)) throw Error();
+  if (words !== reply) throw Error();
   await move('send', page.locator(composer + ' .compose-send:enabled').first(),
     { selector: section + ' .message-preview', sent: words.trim(), command: 'message.send' });
   const toggle = page.locator(section + ' > .stack-toggle');
@@ -255,8 +240,8 @@ async function gestures() {
   await move('answer', page.locator(choice).first(), { absent: choice, selector: ask, command: 'message.choose' });
   await move('star_elsewhere', page.locator(starLink(plan.other) + ' .ol-dossier-words').first(),
     { topic: plan.away, cards: [plan.other], focus: true });
-  await move('agents', page.getByRole('tab', { name: /^Agents/ }).first(), { selector: '.topic-agents-list' });
-  await move('knowledge', page.getByRole('tab', { name: /^Knowledge/ }).first(), { selector: '#topic-knowledge .knowledge-eyebrow, #topic-knowledge .knowledge-card-field, #topic-knowledge .knowledge-new-wiki, #topic-knowledge .knowledge-status' });
+  await move('agents', page.getByRole('tab', { name: /^Agents/ }).first(), { selector: '.topic-agents-list [data-team-actor="walkthrough-writer"]' });
+  await move('knowledge', page.getByRole('tab', { name: /^Knowledge/ }).first(), { selector: '#topic-knowledge .knowledge-new-wiki:enabled' });
 }
 
 try {
@@ -272,7 +257,7 @@ try {
   // Scope this substitution to the original probe's deliberate 25 ms view delay.
   const init = JSON.stringify({ instance: plan.instance, actor: plan.actor, delayed: false });
   await context.addInitScript({ content: '((setTimeout)=>(' + instrument.toString() + ')(' + init +
-    '))(queueMicrotask);(' + observe.toString() + ')();' });
+    '))(queueMicrotask);(' + observe.toString() + ')(' + traceRequests.toString() + ');' });
   page = await context.newPage();
   page.setDefaultTimeout(24000);
   phase = 'startup';

@@ -50,10 +50,11 @@ def combine(browser, server, topics, digest):
         row = dict(move=name, frame=raw["frame"], **{k: numeric(raw[k]) for k in TIMES})
         if index < len(topics):
             sample = topics[index]
-            slots = raw["slots"]
-            require(slots and all(type(i) is int and 0 <= i < sample["count"] for i in slots))
-            digest.update(json.dumps(sorted(slots)).encode())
-            row.update(messages=sample["count"], visible_count=len(slots),
+            slots, covers = raw["slots"], raw["covers"]
+            require((slots or covers) and all(type(i) is int and 0 <= i < sample["count"] for i in slots + covers))
+            digest.update(json.dumps([sorted(slots), sorted(covers)]).encode())
+            row.update(messages=sample["count"], visible_count=len(slots), cover_count=len(covers),
+                       cover_first_count=numeric(raw["cover_first_count"]),
                        linked_count=sum(sample["cards"][i] in sample["linked"] for i in slots))
         if name == "typing":
             row["typing_ms"] = numeric(raw["typing_ms"])
@@ -62,7 +63,7 @@ def combine(browser, server, topics, digest):
     if len(topics) > 1:
         if not any(r.get("linked_count", 0) for r in moves):
             raise Incomplete("missing_linked", [r["visible_count"] for r in moves[:len(topics)]])
-        require(any(r.get("linked_count") == 0 and not topics[i]["linked"] for i, r in enumerate(moves)))
+        require(any(r.get("visible_count") and not topics[i]["linked"] for i, r in enumerate(moves)))
     reads = []
     for seq, request in enumerate(browser["requests"], 1):
         require(request["seq"] == seq)
@@ -74,8 +75,11 @@ def combine(browser, server, topics, digest):
         if record is None:
             raise Incomplete("unmatched_request", [seq, request["status"]])
         reads.append(dict(move=move, **record, start_ms=start, finish_ms=end, elapsed_ms=numeric(end - start),
-                          failed_count=int(request["status"] not in (0, 200)), aborted_count=int(not request["status"])))
-    require(sum(r["move"] == "typing" and r["name"] == "draft.save" for r in reads) >= 2)
+                          failed_count=int(request["status"] not in (0, 200) or bool(request.get("bodyFailed"))
+                                           or bool(record.get("refused_count"))),
+                          aborted_count=int(not request["status"])))
+    require(sum(r["move"] == "typing" and r["name"] == "draft.save" and not r["failed_count"]
+                and not r["aborted_count"] for r in reads) >= 2)
     require(any(r["sql_count"] > 0 for r in reads))
     return dict(moves=moves, requests=reads, ranked=ranked(reads), aborted_count=sum(not r["status"] for r in browser["requests"]))
 
@@ -83,7 +87,13 @@ def combine(browser, server, topics, digest):
 def run_browser(path, plan):
     env = {k: os.environ[k] for k in ("PATH", "AIM_CHROME", "AIM_PLAYWRIGHT_CORE")}
     env.update({k: str(path.parent) for k in ("HOME", "TMPDIR", "TMP", "TEMP")})
-    require("Google Chrome for Testing.app" in env["AIM_CHROME"])
+    chrome = Path(env["AIM_CHROME"])
+    require(chrome.is_absolute())
+    chrome = chrome.resolve(strict=True)
+    require(str(chrome).endswith("/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+            and chrome.is_file() and os.access(chrome, os.X_OK))
+    env["AIM_CHROME"] = str(chrome)
+    plan = dict(plan, topics=[{"topic": t["topic"], "cards": t["cards"]} for t in plan["topics"]])
     # A lane interruption must not signal Chrome or remove the browser's
     # profile while it is still running. Let the driver's finally close it.
     with subprocess.Popen(["node", Path(__file__).with_name("walkthrough_browser.mjs")],
@@ -154,6 +164,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     os.nice(10)
     signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
     if args.rehearsal:
         try:
             with open(os.devnull, "w") as discard, redirect_stderr(discard):

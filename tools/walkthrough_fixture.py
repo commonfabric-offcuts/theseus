@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 from aim_next import Store, initialize, instance_copy
+from aim_next.whispers import VISIBLE
 from tools.lane_lock import inside_admission
 from tools.walkthrough_history import project
 
@@ -74,21 +75,28 @@ def clone(path, pruned):
     return path, pin["instance_id"], binding, digest, removed
 
 
-def topic_plan(db, store):
-    """Choose one owner and a deterministic, disjoint sample across scales."""
+def catalog(db):
+    """Only count messages the selected reader could actually receive."""
     actor = db.execute("SELECT w.owner_id FROM workspaces w JOIN actors a ON a.id=w.owner_id "
                        "JOIN topics t ON t.workspace_id=w.id JOIN messages m ON m.topic_id=t.id "
-                       "WHERE a.kind='human' AND a.enabled GROUP BY w.owner_id "
+                       "WHERE a.kind='human' AND a.enabled AND " + VISIBLE.replace(":actor", "a.id") +
+                       " GROUP BY w.owner_id "
                        "ORDER BY count(*) DESC,w.owner_id LIMIT 1").fetchone()[0]
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT t.id,count(*),count(s.message_id),f.folder_id IS NOT NULL
         FROM topics t JOIN workspaces w ON w.id=t.workspace_id JOIN messages m ON m.topic_id=t.id
         LEFT JOIN (SELECT DISTINCT message_id FROM pipeline_item_sources) s ON s.message_id=m.id
         LEFT JOIN folder_entries f ON f.topic_id=t.id AND NOT f.alias
-        WHERE NOT t.archived AND t.state != 'done' AND t.kind='topic' AND t.replaced_by IS NULL AND w.owner_id=?
+        WHERE NOT t.archived AND t.state != 'done' AND t.kind='topic' AND t.replaced_by IS NULL AND w.owner_id=:actor AND {VISIBLE}
         AND NOT EXISTS (SELECT 1 FROM pipeline_done_topics d WHERE d.topic_id=t.id)
         GROUP BY t.id ORDER BY t.id
-    """, (actor,)).fetchall()
+    """, {"actor": actor}).fetchall()
+    return actor, rows
+
+
+def topic_plan(db, store):
+    """Choose a deterministic, disjoint sample without recording first exposure."""
+    actor, rows = catalog(db)
     selected = []
     for size, low, high, linked in [(14, 2, 19, False), (14, 2, 19, True), (8, 2, 19, False),
                                     (140, 100, 149, None), (150, 150, 600, None),
@@ -96,15 +104,17 @@ def topic_plan(db, store):
         candidates = [r for r in rows if low <= r[1] <= high and (linked is None or bool(r[2]) == linked)]
         require(candidates)
         for row in sorted(candidates, key=lambda r: (abs(r[1] - size), bool(r[3]))):
-            opening = store.view(actor, "topic_opening", {"topic_id": row[0]})
-            if opening.get("feed", {}).get("items"):
+            opening = store._view(actor, "topic_opening", {"topic_id": row[0]}, marks=False)
+            if (opening.get("feed") or {}).get("items"):
                 break
         else:
             raise ValueError("Empty topic sample")
         rows.remove(row)
         topic, count, _, _ = row
         cards = db.execute("SELECT id,EXISTS(SELECT 1 FROM pipeline_item_sources WHERE message_id=m.id) "
-                           "FROM messages m WHERE topic_id=? ORDER BY seq", (topic,)).fetchall()
+                           f"FROM messages m WHERE topic_id=:topic AND {VISIBLE} ORDER BY seq",
+                           {"actor": actor, "topic": topic}).fetchall()
+        require(count == len(cards))
         selected.append(dict(topic=topic, count=count,
                              cards=[m for m, _ in cards], linked=[m for m, source in cards if source]))
     return actor, selected

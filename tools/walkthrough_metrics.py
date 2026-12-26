@@ -13,7 +13,7 @@ import os
 import time
 from unittest.mock import patch
 
-from aim_next import request_trace, server
+from aim_next import request_trace, server, store
 from aim_next.validation import COMMANDS, VIEWS
 
 _current = ContextVar("walkthrough_request", default=None)
@@ -75,9 +75,6 @@ class Measured(request_trace.Connection):
     def __init__(self, *args, **kw):
         _timed(super().__init__, *args, **kw)
 
-    def close(self):
-        return _timed(super().close)
-
     def start_trace(self, *args):
         super().start_trace(*args)
         self.set_trace_callback(_count)
@@ -107,6 +104,15 @@ def capture(http, database):
     """Install instrumentation only in this child and only for its private DB."""
     rows = {}
 
+    original = store._connect
+
+    def connect(path, *args, **kw):
+        # Store construction verifies the authority before the named command
+        # or view. Cover those plain _connect calls on this file as well.
+        if path == database and _current.get() is not None and request_trace.configuration.get() is None:
+            return request_trace.connect(original, "walkthrough.open", path, *args, **kw)
+        return original(path, *args, **kw)
+
     class Handler(server.Handler):
         def do_POST(self):
             seq = self.headers.get("X-Replay-Request", "")
@@ -116,6 +122,7 @@ def capture(http, database):
             token = _current.set(counters)
             self.operation = None
             self.wire = 0
+            self.refused = False
             cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
             try:
                 return super().do_POST()
@@ -124,7 +131,7 @@ def capture(http, database):
                 _current.reset(token)
                 if self.operation:
                     kind, name = self.operation
-                    rows[int(seq)] = dict(kind=kind, name=name, response_bytes=self.wire,
+                    rows[int(seq)] = dict(kind=kind, name=name, response_bytes=self.wire, refused_count=int(self.refused),
                                           server_ms=ms(elapsed), admission_ms=self._action_timing.get("aim_admission", 0),
                                           sqlite_ms=ms(counters["sql_wall"]), sqlite_cpu_ms=ms(counters["sql_cpu"]),
                                           python_cpu_ms=ms(used - counters["sql_cpu"]), sql_count=counters["queries"])
@@ -137,11 +144,16 @@ def capture(http, database):
                 self.operation = (kind, name)
             return value
 
+        def _json_response(self, status, value):
+            self.refused = isinstance(value, dict) and (bool(value.get("error")) or value.get("status") == "refused")
+            return super()._json_response(status, value)
+
         def _send(self, status, body, *args, **kw):
             self.wire = len(body)
             return super()._send(status, body, *args, **kw)
 
     with ExitStack() as stack:
+        stack.enter_context(patch.object(store, "_connect", connect))
         stack.enter_context(patch.object(http, "RequestHandlerClass", Handler))
         stack.enter_context(patch.object(request_trace, "Connection", Measured))
         stack.enter_context(patch.object(request_trace, "MAX_BYTES", 16 * 1024**2))

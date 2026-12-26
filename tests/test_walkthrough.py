@@ -1,6 +1,7 @@
 """The ordinary check never opens the rehearsal seed or requires a browser."""
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
@@ -15,7 +16,8 @@ import unittest
 
 from aim_next import request_trace
 from aim_next.server import create_server
-from tools import walkthrough as walk
+from tools import walkthrough as walk, walkthrough_metrics as metrics
+from tools.walkthrough_fixture import catalog
 from tools.walkthrough_history import project
 from tools.walkthrough_report import comparison, markdown
 
@@ -31,6 +33,14 @@ class WalkthroughTest(unittest.TestCase):
                 web = Path(__file__).resolve().parents[1] / "web"
                 with create_server(factory, plan["instance"], plan["actor"], web, token=token) as http:
                     with walk.capture(http, path) as rows:
+                        opening = Counter()
+                        token_slot = metrics._current.set(opening)
+                        try:
+                            factory()
+                        finally:
+                            metrics._current.reset(token_slot)
+                        self.assertGreater(opening["queries"], 1)
+                        self.assertGreater(opening["sql_cpu"], 0)
                         thread = Thread(target=http.serve_forever, args=(0.01,))
                         thread.start()
                         try:
@@ -61,6 +71,27 @@ class WalkthroughTest(unittest.TestCase):
         self.assertEqual(setting, os.environ.get(request_trace.SETTING))
         self.assertFalse(path.parent.exists())
 
+    def test_reader_catalog_excludes_third_party_whispers_and_unsent(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE actors(id, kind, enabled);
+                CREATE TABLE workspaces(id, owner_id);
+                CREATE TABLE topics(id, workspace_id, archived, state, kind, replaced_by);
+                CREATE TABLE messages(id, topic_id, author_id, private_to);
+                CREATE TABLE message_removals(message_id, kind);
+                CREATE TABLE pipeline_item_sources(message_id);
+                CREATE TABLE folder_entries(topic_id, folder_id, alias);
+                CREATE TABLE pipeline_done_topics(topic_id);
+                INSERT INTO actors VALUES('reader','human',1);
+                INSERT INTO workspaces VALUES('room','reader');
+                INSERT INTO topics VALUES('t','room',0,'active','topic',NULL);
+                INSERT INTO messages VALUES('open','t','a',NULL), ('to-reader','t','b','reader'),
+                    ('invisible','t','a','b'), ('gone','t','reader',NULL);
+                INSERT INTO message_removals VALUES('gone','unsent');
+                INSERT INTO pipeline_item_sources VALUES('invisible'), ('gone');
+            """)
+            self.assertEqual(catalog(db), ("reader", [("t", 2, 0, 0)]))
+
     def test_projection_keeps_open_history_and_source(self):
         with walk.fixture() as (path, factory, plan, _):
             store = factory()
@@ -78,6 +109,10 @@ class WalkthroughTest(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
                 self.assertEqual(db.execute("SELECT count(*) FROM topics WHERE id=?", (plan["filed"],)).fetchone(), (0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE topic_id=?", (plan["home"],)).fetchone(), (5,))
+                for table in ("submissions", "drafts"):
+                    self.assertIsNone(db.execute(f"SELECT 1 FROM {table} WHERE topic_id=?", (plan["filed"],)).fetchone())
+                self.assertIsNone(db.execute("SELECT 1 FROM changes WHERE scope_kind='topic' AND scope_id=?",
+                                             (plan["filed"],)).fetchone())
                 self.assertGreater(db.execute("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").fetchone()[0], 0)
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
             with self.assertRaises(FileExistsError):
