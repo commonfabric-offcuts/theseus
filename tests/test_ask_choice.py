@@ -440,13 +440,13 @@ class AskChoiceCase(fixtures.ReaderCase):
         for i, ask in enumerate(roots + children):
             self.committed(self.choose(ask, ordinal=i % 2))
         for reader in ("owner", "agent-a"):
-            def read(ids):
+            def acts_for(ids):
                 result = self.store.view(reader, "message_acts", {"topic_id": "t1", "message_ids": ids})
                 return [item["acts"] for item in result["items"]]
 
-            separate = [read([mid])[0] for mid in roots]
+            separate = [acts_for([mid])[0] for mid in roots]
             self.assertEqual([len(acts["answered_choices"]) for acts in separate], [8, 1])
-            self.assertEqual(read(roots), separate)
+            self.assertEqual(acts_for(roots), separate)
 
     def test_literal_choice_exact_wait_and_retry(self):
         self.participation("other-reader", True)

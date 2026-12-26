@@ -1082,7 +1082,7 @@ def _seen_acts(db, actor, topic):
         if recent is None and upper is not None:
             recent = db.execute(
                 "SELECT max(a.id) FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
-                "WHERE " + visible, params).fetchone()
+                "WHERE a.topic_id=:topic AND a.owner IN ('',:actor) AND " + VISIBLE, {"topic": topic, "actor": actor}).fetchone()
     message_act = (recent[0] or 0) if recent else 0
     return max(message_act, last_seen_act(db, actor, topic))
 
@@ -1680,12 +1680,14 @@ class Stacks:
         # from a singleton. Seek only its indexed reply/join edges, once per root;
         # EXISTS stops at the first other visible member (never unrelated history).
         roots = list(dict.fromkeys(position["root_id"] for position in found.values()))
-        others = dict(db.execute(
+        membership = db.execute(
             "SELECT r.value,EXISTS(" + dossier_members("SELECT r.value") +
             " SELECT 1 FROM members WHERE id<>r.value) FROM json_each(:roots) r",
-            {"roots": json.dumps(roots), "actor": actor}))
+            {"roots": json.dumps(roots), "actor": actor})
+        others = {root: bool(has_other) for root, has_other in membership}
         for position in found.values():
-            position["has_other_messages"] = bool(others[position["root_id"]])
+            root = position["root_id"]
+            position["has_other_messages"] = others[root]
         from .dossier_positions import pack_positions
         items = [{"message_id": row["id"], "stack_position": found[row["id"]]} for row in rows]
         if args.get("reading") and self._actor_kind(db, actor) == "human":
