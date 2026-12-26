@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { SingleDossierView } from '../web/single-dossier.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
 import { checkedView, readFailure } from '../web/freshness.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
@@ -42,7 +43,7 @@ function fixture({ previous = 'first', closed = true, ask = false, keep = false,
   });
   view.workflow = { changed() {}, next: rows => rows.find(row => !row.kept)?.root_id };
   view.root = previous;
-  const reads = { address: async () => true, members: async () => true };
+  const reads = { address: async () => true, members: async () => true, reader: async () => true };
   const paging = { replies: new Map([...messages.keys()].map(id => [id, null])) };
   const env = {
     views: { messages, dossierPaging: paging }, topic: { id: 'topic' }, registry: { generation: 1 },
@@ -55,14 +56,18 @@ function fixture({ previous = 'first', closed = true, ask = false, keep = false,
       if (view.canCenter(explicit)) view.select(explicit);
     },
     loadAnchoredMessagePage: (...args) => reads.address(...args),
+    openSource(ref, opener, act, mode, card, { still, admitArchive }) {
+      calls.push(['reader', ref, act, mode, Boolean(admitArchive)]);
+      return reads.reader(still, admitArchive);
+    },
     loadDossierMembers: (...args) => reads.members(...args),
-    bootstrap: { actor: 'person' }, ownWithdrawnQuestion: () => false,
+    bootstrap: { actor: 'person', instance_id: 'i' }, ownWithdrawnQuestion: () => false,
     coveredLanding: () => null, feedAddresses: new WeakMap(), lightWaitingCard() {},
     landOn: (id, { windowOnly }) => windowOnly ? null : cards.get(id),
   };
   const land = new Function(...Object.keys(env), guard + selection + landing + '\nreturn landOnMessage;')(...Object.values(env));
   return { calls, view, document, reads, paging, messages, position: messages.get('middle').stack_position,
-    open: (id = 'middle') => land(id, { dossier: true }),
+    open: (id = 'middle', readClosed = true) => land(id, { dossier: true, readClosed }),
     reply: current => land('reply', { current, starRoot: 'middle', exact: true, cardOnly: true, highlight: true }) };
 }
 
@@ -310,3 +315,142 @@ for (const code of ['NOT_FOUND', 'FORBIDDEN']) {
     await assert.rejects(cold(code, { land: 'question' }), new RegExp(code));
   });
 }
+
+// A Search cover match and the person page's Shared row address the root.
+// The same dossier may be opened in the center only after it is kept.
+for (const ask of [false, true]) for (const previous of ['first', null]) {
+  test('unstarred ' + (ask ? 'answer' : 'archive') + ' opens Reader from ' + (previous ?? 'a cold link'), async () => {
+    const f = fixture({ ask, previous });
+    f.position.starred = [];
+    const before = structuredClone(f.position);
+    f.reads.members = () => assert.fail('a closed address never needs a refill');
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await f.open(), true);
+      assert.equal(f.view.root, null);
+      assert.ok(!f.view.addressRefused);
+      assert.equal(f.view.canCenter('middle', true), false);
+      assert.deepEqual(f.position, before);
+    }
+    assert.deepEqual(f.calls.filter(([kind]) => kind !== 'paint'),
+      Array(2).fill(['reader', { kind: 'message', id: 'middle' }, null, 'reply', true]));
+    f.position.starred.push('middle');
+    assert.ok(await f.open());
+    assert.equal(f.view.root, 'middle');
+  });
+}
+
+test('a saved place skips an unstarred archive and a kept neighbor', async () => {
+  const f = fixture({ previous: null });
+  f.position.starred = [];
+  const saved = { root: 'middle', single: true };
+  const rows = [{ root_id: 'first', kept: true }, { root_id: 'last' }];
+  await f.view.restore(rows, { saved, still: () => true });
+  assert.equal(f.view.root, 'last');
+  assert.deepEqual(f.calls[0], ['restore', 'last']);
+});
+
+test('only a confirmed archive opens Reader, respecting newer reopen and trash receipts', async () => {
+  const f = fixture();
+  f.position.starred = [];
+  const record = f.messages.get('middle');
+  record.acts = { aside_revision: 3, aside: null };
+  assert.ok(await f.open());
+  assert.equal(f.view.root, 'middle');
+  record.acts = { aside_revision: 4, aside: 10, trash_revision: 2, trashed: true };
+  assert.equal(await f.open(), false);
+  assert.equal(f.view.addressRefused, true);
+  assert.equal(f.calls.some(([kind]) => kind === 'reader'), false);
+  record.acts.trashed = false;
+  assert.ok(await f.open());
+  assert.equal(f.view.addressRefused, false);
+  assert.equal(f.calls.filter(([kind]) => kind === 'reader').length, 1);
+});
+
+test('a failed Reader or a late success cannot clear another selection', async () => {
+  const f = fixture();
+  f.position.starred = [];
+  f.reads.reader = async () => null;
+  assert.equal(await f.open(), false);
+  assert.equal(f.calls.at(-1)?.[0], 'reader');
+  assert.equal(f.view.root, 'first');
+  const entered = deferred(), held = deferred();
+  f.reads.reader = still => { entered.resolve(still); return held.promise; };
+  const pending = f.open();
+  const still = await entered.promise;
+  assert.ok(await f.open('last'));
+  assert.equal(still(), false);
+  held.resolve(true);
+  assert.equal(await pending, false);
+  assert.equal(f.view.root, 'last');
+});
+
+test('an archived answer newer than a neighbor is history, while a live reply is still dealt with', () => {
+  const f = fixture({ ask: true });
+  f.position.starred = [];
+  f.view.pendingJump = {};
+  const deals = [];
+  const feed = { newestSeen: 1, viewer: 'person', singleDossierWorkflow: { view: f.view },
+    state: { kept: new Set() }, arrange() {}, deal: item => deals.push(item.id) };
+  const item = { id: 'answer', seq: 10, reply_to: 'middle', author_id: 'person', stack_position: f.position };
+  StackFeed.prototype.arrived.call(feed, [item]);
+  assert.deepEqual(deals, []);
+  assert.equal(feed.state.kept.size, 0);
+  assert.equal(feed.newestSeen, 10);
+  StackFeed.prototype.arrived.call(feed, [item], null, null, new Set(['answer']));
+  assert.deepEqual(deals, ['answer']);
+  const open = { ...item, id: 'live', seq: 11, stack_position: f.messages.get('last').stack_position, reply_to: 'last' };
+  StackFeed.prototype.arrived.call(feed, [open]);
+  assert.deepEqual(deals, ['answer', 'live']);
+});
+
+test('a menu or composer loading a closed dossier does not open the Reader', async () => {
+  const f = fixture();
+  f.position.starred = [];
+  assert.equal(await f.open('middle', false), false);
+  assert.equal(f.view.root, 'first');
+  assert.deepEqual(f.calls, []);
+});
+
+test('unstarred kept and snoozed roots remain explicit center choices', async () => {
+  for (const placement of [{ aside_keep: true }, { aside_until_ms: 500 }]) {
+    const f = fixture();
+    Object.assign(f.position, placement, { starred: [] });
+    assert.equal(f.view.canCenter('middle'), false);
+    assert.ok(await f.open());
+    assert.equal(f.view.root, 'middle');
+    assert.equal(f.view.inspectingKept, true);
+    assert.equal(f.calls.some(([kind]) => kind === 'reader'), false);
+  }
+});
+
+test('a newer source Trash refuses preview and a newer local Undo overrides an earlier source', async () => {
+  const f = fixture();
+  f.position.starred = [];
+  const source = { instance_id: 'i', source_ref: { kind: 'message', id: 'middle' },
+    acts: { trashed: true, trash_revision: 2 } };
+  f.reads.reader = async (_, admit) => admit(source);
+  assert.equal(await f.open(), false);
+  assert.equal(f.view.addressRefused, true);
+  assert.equal(f.view.root, null);
+  f.messages.get('middle').acts = { trashed: false, trash_revision: 3 };
+  assert.equal(await f.open(), true);
+  assert.equal(f.view.addressRefused, false);
+});
+
+test('Trash between preview and presentation refuses the Reader but cannot replace a later choice', async () => {
+  for (const superseded of [false, true]) {
+    const f = fixture();
+    f.position.starred = [];
+    const source = { instance_id: 'i', source_ref: { kind: 'message', id: 'middle' },
+      acts: { trashed: false, trash_revision: 1 } };
+    f.reads.reader = async (_, admit) => {
+      assert.equal(admit(source), true);
+      f.messages.get('middle').acts = { trashed: true, trash_revision: 2 };
+      if (superseded) assert.ok(await f.open('last'));
+      return admit(source);
+    };
+    assert.equal(await f.open(), false);
+    assert.equal(f.view.root, superseded ? 'last' : null);
+    assert.equal(f.view.addressRefused, !superseded);
+  }
+});
