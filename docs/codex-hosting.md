@@ -413,8 +413,8 @@ receiver. The following describes the interface for authorized provisioning.
   validation intentionally refuses it. The hosted receiver runs
   `/usr/bin/python3 -I -B tools/imessage_replies.py --profile RELAY_PROFILE watch`.
   It registers a directory watch before scanning on startup and rechecks at
-  least once a minute. It reads the consent lease and event file metadata
-  only. An enabled lease and a safe file allow one private ID notice. The
+  least once a minute. For incoming texts it reads just the lease and event file metadata.
+  A separate pass reads group candidates under that same lease. An enabled lease and a safe file allow one private ID notice. The
   relay scans in reader publication order, using file modification time in
   nanoseconds, then inode and GUID for deterministic ties. This is local
   arrival order. Exact file-time ties cannot prove composition order.
@@ -493,27 +493,41 @@ Check status consults the same IDs. Dismiss is the default. If still
 unknown, ask the person to ask again in Messages. A sent receipt confirms
 acceptance by Messages. Device delivery remains unverified.
 
-#### Opt in to one group chat
+#### Approve and manage group chats
 
-Leave the group unenrolled until the reader and hosted intake both support
-Event v2. The local operator verifies the exact reader chat, its two enrolled
-people, and the sender's approved group alias and pair. Then call
-`aim_next.imessage_reply.configure_group(store, alias=..., display=...,
-members=...)` alongside the direct binding. Use the same group alias at both
-ends. Supply a plain chat label and a mapping from the reader's two member
-aliases to existing Theseus person IDs, including the direct owner. The
-group alias must differ from both member aliases and the direct alias. Reuse
-the direct alias as a member alias only for the direct owner. Actor labels are
-fixed at enrollment. Repeating the same binding is safe. A change
-to the alias, label or member mapping is refused. Group enrollment grants no
-Theseus access. Start with a fresh reader consent generation and no backfill.
+The reader offers chat identities in a separate reader-owned `candidates`
+directory. The hosted receiver checks the lease, file and membership digest
+before opening one For you Ask per chat and membership. It writes no candidate
+receipt. Only the direct owner's signed-in session can see the masked details
+in `imessage_chats` or approve, decline or stop via `imessage_chat.change`.
+Filter the view by `ask_id`, or follow its `after` alias for the next 32
+chats. The command targets `alias` and the full `digest`, requires
+`expected.chat_seq` and takes `action` (`approve`, `decline` or `stop`) and
+a boolean `greet`. Only approval can request a greeting. An ordinary
+reply or choice cannot enable reading. Settings → Group chats also lets the
+owner start later or stop reading. Existing Terminal enrollments need new
+approval. Neither enrollment nor greeting grants anyone Theseus access.
+
+The local helper uses the disabled relay's bound profile with
+`tools/imessage_replies.py --profile P chats pending` to list approvals and
+stops in request order. It calls `chats settle ALIAS SEQ applied SINCE_MS`
+with the policy entry's actual start time, `stopped` after removal, or
+`failed:CODE` if approval failed. A stale sequence changes nothing. A
+replacement retires its predecessor in the same commit as activation.
+Only an applied chat can route texts, and stopping revokes that immediately.
+A requested greeting is reserved once at activation and sent by the hosted
+receiver after commit. Check Messages if its result is uncertain. A missing
+receipt never triggers a retry. A second chat with the same members blocks
+sending until the other chat is gone. A complete, unchanged directory scan
+can clear a missing candidate. Applied chats keep their protection after
+the reader removes their files.
 
 Direct events stay at v1. Group v2 adds `from` for the member alias and uses
 `alias` for the chat. The same 16 KiB cap applies. Both versions share the
 reader's arrival order and recovery. Old wakes keep their original permissions.
-Once any group is bound, new wakes name neither person nor chat. Only the
+Once any group is reading, new wakes name neither person nor chat. Only the
 assistant's private read validates the event version, chat and sender before
-returning text. Its `reply_context` provides the enrolled sender and identity,
+returning text. Its `reply_context` provides a name or masked sender label and an optional identity,
 chat, reply audience and instructions separately from `event`. Unknown chat
 or member aliases are refused. A group reply requires this completed read
 even if a trusted consumer has already fetched the event.
@@ -524,7 +538,7 @@ unique chat with the approved pair at send time. If a replacement thread with
 that exact pair becomes the only match, a delayed reply can go to it. The
 reader still accepts incoming text only from the enrolled thread.
 
-Use the sender's own Theseus rights and answer only requests meant for the
+A masked sender has no Theseus rights. Answer only requests meant for the
 assistant. Skip talk between group members. Anything only the direct owner
 can authorize still waits for that person. Use only information everyone in
 the chat may see. When a send is uncertain, the same time-only Ask names the

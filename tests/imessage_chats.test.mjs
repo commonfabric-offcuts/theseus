@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { miniDocument } from './fixtures/mini_dom.mjs';
+import { question, statusWords, showGroupChats, bindChatAsk } from '../web/imessage-chats.mjs';
+
+const agent = 'Kalyan';
+const chat = {
+  ask_id: 'ask', alias: 'g-abcdef123456', digest: 'abcdef123456'.padEnd(64, '0'), seq: 1, state: 'asked',
+  display_name: 'Family', first_seen_ms: 1700000000000, applied_ms: 1700000060000,
+  members: [{ label: 'Owner', owner: true }, { label: '+1 ··· ··12', owner: false }],
+};
+
+function fixture(initial = chat) {
+  const doc = miniDocument(), timers = [], calls = [];
+  doc.defaultView = { setTimeout: (callback, delay) => timers.push({ callback, delay }) };
+  const host = Object.assign(doc.byId('chat'), { ownerDocument: doc });
+  const owner = {
+    current: () => true, instanceId: 'instance',
+    api: { view: async name => {
+      assert.equal(name, 'imessage_chats');
+      return { instance_id: 'instance', agent, chats: [owner.item] };
+    } },
+    item: initial,
+    review: async (_key, kind, target, args, expected, confirmed) => {
+      assert.equal(kind, 'imessage_chat.change');
+      assert.deepEqual(target, { alias: chat.alias, digest: chat.digest });
+      assert.deepEqual(expected, { chat_seq: owner.item.seq });
+      assert.equal(confirmed({ result: { seq: owner.item.seq } }), false);
+      calls.push(args);
+      owner.item = { ...owner.item, state: { approve: 'approved', decline: 'declined', stop: 'stopping' }[args.action],
+        seq: owner.item.seq + 1 };
+      assert.equal(confirmed({ result: { seq: owner.item.seq } }), true);
+      return true;
+    },
+  };
+  return { host, doc, owner, timers, calls };
+}
+
+function ask(item) {
+  const f = fixture(item), { doc, host, owner } = f;
+  const card = { heading: doc.createElement('strong'), hold: value => { f.held = value; } };
+  const buttons = (item.members.length === 2 ? ['Read this chat', 'Not now'] : ['Dismiss']).map(words => {
+    const button = doc.createElement('button');
+    for (const [suffix, textContent] of [['label', words], ['suffix', '']]) {
+      button.append(Object.assign(doc.createElement('span'), { className: 'ask-choice-' + suffix, textContent }));
+    }
+    host.append(button);
+    return button;
+  });
+  f.ready = bindChatAsk(host, chat, owner, () => true, buttons, card);
+  return { ...f, buttons, card, press: index => buttons[index].onclick({ stopPropagation() {} }) };
+}
+
+test('1810 enrollment names the chat, shows the masked guest and pins each greeting choice', async () => {
+  assert.equal(question({ ...chat, display_name: null }, agent), 'Kalyan was added to a group chat with +1 ··· ··12');
+  assert.equal(question({ ...chat, changed: true }, agent), 'Members changed in Family. Read this chat?');
+  for (const greet of [true, false]) {
+    const f = ask(chat);
+    f.host.root = false; // The phone sheet attaches the row after the first read.
+    await f.ready;
+    assert.equal(f.card.heading.textContent, 'Kalyan was added to a group chat · Family');
+    assert.match(f.host.text, /\+1 ··· ··12 · not in Theseus, no access/);
+    const check = f.host.querySelector('input');
+    assert.equal(check.checked, true);
+    assert.equal(f.buttons[0].text, 'Read and say hello');
+    check.checked = greet;
+    check.onchange();
+    assert.equal(f.buttons[0].text, greet ? 'Read and say hello' : 'Read this chat');
+    await f.press(0);
+    assert.deepEqual(f.calls, []);
+    f.host.root = true;
+    await Promise.all([f.press(0), f.press(0)]);
+    assert.deepEqual(f.calls, [{ action: 'approve', greet }]);
+    assert.equal(f.host.querySelector('.chat-state').text, 'Setting up…');
+    assert.equal(f.timers.length, 1);
+  }
+});
+
+test('1810 an ambiguous pair cannot greet and a larger group offers only dismissal', async () => {
+  const pair = ask({ ...chat, ambiguous: true });
+  await pair.ready;
+  assert.equal(pair.host.querySelector('input'), null);
+  assert.match(pair.host.text, /Same people as another chat/);
+  await pair.press(0);
+  assert.deepEqual(pair.calls, [{ action: 'approve', greet: false }]);
+  const large = ask({ ...chat, members: [...chat.members, { label: 'another' }] });
+  await large.ready;
+  assert.equal(large.card.heading.textContent, 'Kalyan reads chats with you and one other person for now.');
+  assert.equal(large.host.querySelector('input'), null);
+  await large.press(0);
+  assert.deepEqual(large.calls, [{ action: 'decline', greet: false }]);
+});
+
+test('1810 reading survives every greeting outcome without a retry button', async () => {
+  for (const [greeting, message] of [['uncertain', 'The hello may not have sent. Check Messages.'],
+    ['refused', "Couldn't say hello."], ['ambiguous', "Couldn't say hello: two chats with the same people"], ['sent', '']]) {
+    const item = { ...chat, state: 'applied', greeting };
+    const f = ask(item);
+    await f.ready;
+    assert.ok(f.buttons.every(b => b.disabled));
+    assert.ok(f.host.querySelector('.chat-state').text.endsWith(message));
+    assert.match(statusWords(item, agent, true), /^Reading · since /);
+    assert.doesNotMatch(statusWords(item, agent, true), /hello/);
+    assert.equal(f.timers.length, 1);
+  }
+});
+
+test('1810 Settings offers retry for exactly two reader errors and stop only after activation', async () => {
+  for (const [state, error, expected] of [['applied', null, 'Stop reading'], ['stopping'], ['approved'],
+    ['stopped', null, 'Read this chat'], ['asked', null, 'Read this chat'], ['declined', null, 'Read this chat'],
+    ['failed', 'write_failed', 'Try again'], ['failed', 'reader_not_ready', 'Try again'],
+    ['failed', 'digest_mismatch'], ['failed', 'candidate_gone'], ['failed', 'too_many_members'], ['failed', 'not_enrolled']]) {
+    const f = fixture({ ...chat, state, error, at_ms: 1700000060000 });
+    await showGroupChats(f.host, f.owner, () => true);
+    const button = f.host.querySelector('button');
+    assert.equal(button?.text, expected);
+    assert.doesNotMatch(f.host.text, /undefined/);
+    if (!button) continue;
+    await button.onclick();
+    assert.deepEqual(f.calls, [{ action: state === 'applied' ? 'stop' : 'approve', greet: false }]);
+    assert.match(f.host.text, /Setting up…/);
+  }
+});

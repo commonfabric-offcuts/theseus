@@ -11882,12 +11882,21 @@ async function initialize() {
     attention = new Attention({ api: { view: (name, args, options) => options.readClass === 'background'
       ? api.view(name, args, options) : displayView(api, name, args, options) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
       doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
+    const chatOwner = new AskChoices({ api, instanceId: bootstrap.instance_id,
+      current: () => !retired && !shell.peopleFenced && !authorityReviewPending(),
+      authority: () => registry?.runtime?.current ?? bootstrap.authority,
+      refresh: () => { forYouWindow?.refresh(0); attention?.refresh(); } });
+    const chats = async () => {
+      const { showGroupChats } = await import('./imessage-chats.mjs');
+      const visible = () => deviceSettings.showing('Group chats');
+      if (visible()) await showGroupChats($('settings-chats'), chatOwner, visible);
+    };
     deviceSettings.connect({
       people: bootstrap.people_admin === true ? routeHref({ kind: 'people' }) : null,
       permission: () => attention.notifications?.permission,
       request: () => run(() => attention.ask()),
       views: {
-        show: (name, person) => name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
+        show: (name, person) => name === 'Group chats' ? chats() : name === 'Health' ? showSettingsHealth() : showSettingsPeople(person),
         keepOpen: dismissForm => peopleAdminPage?.keepOpen(dismissForm),
         close: closeSettingsPeople,
       },

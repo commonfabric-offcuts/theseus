@@ -824,7 +824,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true, ask 
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, snooze = false,
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply, withCoverNote, withCoverReply, review, chatCard, snooze = false,
   inlineClose = false, leadingControls = [], otherLabel = otherReply ? 'Reply…' : 'Other…', showLiteralDefault = true, showReason = true, optionsOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
@@ -881,7 +881,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     lines.append(chip);
     return { chip, suffix };
   });
-  if (otherActionable && !optionsOnly) {
+  const dismissOnly = row.group_chat && row.options.length === 1;
+  if (otherActionable && !optionsOnly && !dismissOnly) {
     other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
     other.textContent = otherLabel;
@@ -897,7 +898,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     controls.push(other); lines.append(other);
   }
-  if (snooze && (otherActionable || (inlineClose && canClose))) {
+  if (snooze && !dismissOnly && (otherActionable || (inlineClose && canClose))) {
     timer = snoozeChip(doc, row.ask_id, owner, current);
     controls.push(timer);
     lines.append(timer);
@@ -955,6 +956,18 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
+  if (actionable && row.group_chat) {
+    const chips = buttons.map(({ chip }) => chip);
+    for (const chip of chips) {
+      chip.disabled = true;
+      chip.onclick = null;
+    }
+    import('./imessage-chats.mjs').then(({ bindChatAsk }) =>
+      bindChatAsk(group, row, owner, current, chips, chatCard)).catch(() => {
+      group.append(text(doc, 'Open Group chats in Settings to review this chat.', 'ask-choice-status'));
+    });
+    return group;
+  }
   if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const feedback = () => answerFeedback(doc, row.ask_id, viewer, row.revision);

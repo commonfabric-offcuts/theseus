@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 import sys
 import uuid
@@ -84,14 +85,14 @@ class Spool:
 
     @contextmanager
     def directory(self, name):
-        require(name in ("replies", "reply-acks"))
+        require(name in ("replies", "reply-acks", "candidates"))
         root = os.open(self.root, READ | os.O_DIRECTORY)
         try:
             _check(os.fstat(root), self.admin, self.group, 0o750)
             _no_acl(root)
             fd = os.open(name, READ | os.O_DIRECTORY, dir_fd=root)
             try:
-                _check(os.fstat(fd), self.reader if name == "replies" else self.host, self.group, 0o2750)
+                _check(os.fstat(fd), self.host if name == "reply-acks" else self.reader, self.group, 0o2750)
                 _no_acl(fd)
                 yield fd
             finally:
@@ -136,6 +137,32 @@ class Spool:
         """A committed reply outlives the event file, but never its consent."""
         with self.directory("replies") as directory:
             return self._lease(directory)
+
+    def candidate(self, directory, name, generation):
+        from tools.imessage_spool import HANDLES
+        require(re.fullmatch(r"[0-9a-f]{64}\.json", name) and self.generation() == generation)
+        identity = self._file(directory, name, self.reader, LIMIT)
+        data = self._read(directory, name, self.reader, LIMIT, identity)
+        item = _record(data, {"digest", "display_name", "first_seen_ms", "guid", "identifier", "members", "v"})
+        guid, identifier, members = item["guid"], item["identifier"], item["members"]
+        require(type(item["v"]) is int and item["v"] == 1 and _positive(item["first_seen_ms"])
+                and item["first_seen_ms"] <= _now_ms()
+                and (item["display_name"] is None or isinstance(item["display_name"], str))
+                and isinstance(guid, str) and re.fullmatch(r"(?:iMessage|any);\+;[!-~]{1,254}", guid)
+                and isinstance(identifier, str) and re.fullmatch(r"[!-~]{1,254}", identifier)
+                and isinstance(members, list) and len(members) >= 2
+                and all(isinstance(h, str) and len(h) <= 254 and HANDLES.fullmatch(h) for h in members)
+                and len(set(h.lower() for h in members)) == len(members) and members == sorted(members))
+        digest = hashlib.sha256("\n".join([guid, *members]).encode("ascii")).hexdigest()
+        require(digest == name[:-5] == item["digest"])
+
+        def check():
+            with self.directory("candidates") as current:
+                require(self._file(current, name, self.reader, LIMIT) == identity)
+            require(self.generation() == generation)
+
+        check()
+        return item, check
 
     def queued(self, directory):
         self._lease(directory)

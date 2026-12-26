@@ -159,7 +159,11 @@ class AskCover:
         from . import action_confirmations, reminder_proposals
         confirmation = action_confirmations.receipt(db, ask_id)
         proposal = reminder_proposals.receipt(db, ask_id)
-        generated = confirmation or proposal
+        from .imessage_chats import ASK, _metadata
+        group = _metadata(db, ASK + ask_id)
+        if group and envelope["kind"] != "imessage_chat.change":
+            raise Refusal("FORBIDDEN", "Review this group chat before choosing")
+        generated = confirmation or proposal or group
         # Publishing a reply can itself grant writer status.
         if confirmation and ordinal == 0 and not self._may_say(db, topic, actor):
             raise Refusal("FORBIDDEN", "You can no longer run this scheduled action")

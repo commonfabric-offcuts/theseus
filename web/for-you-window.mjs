@@ -481,6 +481,7 @@ export class ForYouWindow {
     if (isNotice(item)) return false;
     const id = waitSource(item);
     const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
+    if (item.wait?.group_chat && this.rows.get(rowId(item))?.checking) return false;
     if (this.showingAnswer(item, feedback)) return false;
     if (feedback?.phase === 'saved' || instantAnswer(feedback) && feedback.phase === 'sending') return true;
     const thumb = this.thumbState(item);
@@ -2511,6 +2512,10 @@ export class ForYouWindow {
       confirmed.append(timeNode(wait.confirmed_ms, doc));
       heading.before(confirmed);
     }
+    if (wait.group_chat) {
+      context.chatCard = { heading, hold: value => { entry.checking = value; },
+        finish: () => this.settle(entry, '', 'chip') };
+    }
     const summary = forYouContext(doc, wait, heading, title);
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
@@ -2659,7 +2664,8 @@ export class ForYouWindow {
       }
     };
     let checkControl = null;
-    if (checkTier === 'fresh') {
+    const dismissOnly = wait.group_chat && wait.options?.length === 1;
+    if (!dismissOnly && checkTier === 'fresh') {
       const corner = node(doc, 'button', 'for-you-check-corner');
       corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
@@ -2669,7 +2675,7 @@ export class ForYouWindow {
       checkControl = corner;
     }
     let reply = actions.querySelector('.ask-choice-other');
-    if (!release && !reply) {
+    if (!release && !reply && !wait.group_chat) {
       reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
@@ -2697,7 +2703,7 @@ export class ForYouWindow {
         entry.doneButton.onclick = runAction(entry.doneButton, source.revision);
       };
     }
-    if (checkTier === 'outlined' || checkTier === 'yellow') {
+    if (!dismissOnly && (checkTier === 'outlined' || checkTier === 'yellow')) {
       const classes = checkTier === 'yellow'
         ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
         : 'ask-choice-chip for-you-still-needed';
