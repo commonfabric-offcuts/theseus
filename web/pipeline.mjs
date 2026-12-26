@@ -1360,13 +1360,14 @@ function gateWords(stage, owner) {
 // The rail's Pipeline row (D19): the pipeline's title, Waiting on you when an
 // item is ❓ for the reader, and the work ring when a Now piece's topic has work seen.
 export class PipelineRow {
-  constructor({ section, host, workspace, current = false, read, reader }) {
-    Object.assign(this, { section, host, workspace, current, read, reader });
+  constructor({ section, host, workspace, current = false, read, reader, opening = null }) {
+    Object.assign(this, { section, host, workspace, current, read, reader, opening });
     this.on = false; // whether the outcome's pipeline is on: a message offers Add to pipeline only then
   }
   async load(openingTrigger) {
-    let answer;
-    try { answer = await this.read('pipeline_row', { workspace_id: this.workspace }, openingTrigger); }
+    let answer = openingTrigger === undefined ? this.opening : null;
+    this.opening = null;
+    try { answer ??= await this.read('pipeline_row', { workspace_id: this.workspace }, openingTrigger); }
     catch { return false; }
     if (answer?.error) return false;
     const row = answer.pipeline;

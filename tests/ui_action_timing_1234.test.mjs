@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ActionTimings, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
-import { Api } from '../web/api.mjs';
+import { Api, AttemptError } from '../web/api.mjs';
+import { AskChoices } from '../web/ask-choice-controls.mjs';
+import { OutlineMenus } from '../web/outline-menus.mjs';
+import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { RecoveryJournal, openJournal } from '../web/journal.mjs';
 import { Editor } from '../web/editor.mjs';
 import { Reactions } from '../web/reactions.mjs';
@@ -212,7 +215,9 @@ for (const steps of [
     for (const name of required) {
       assert.deepEqual(record.phases.filter(phase => phase.name === name).map(phase => phase.request), requests, name);
     }
-    for (const phase of record.phases.filter(phase => phase.name === 'fetch_dispatch')) {
+    const dispatches = record.phases.filter(phase => phase.name === 'fetch_dispatch');
+    assert.deepEqual(dispatches.map(phase => phase.call), steps.map(step => step === 'read' ? 'topic' : step));
+    for (const phase of dispatches) {
       assert.equal(phase.operation, operations.get(phase.request), 'the dispatch keeps the request-to-operation link');
     }
     for (const phase of record.phases.filter(phase => operations.has(phase.request) && phase.operation !== null)) {
@@ -316,6 +321,71 @@ test('Health exposes incomplete and drop limits alongside own slowest observatio
   assert.match(line.details.join(' '), /Frame callbacks do not prove pixels/); assert.match(line.details.join(' '), /loaded build loaded-build/);
 });
 
+test('a crowded reply open spends bytes on one call name per request and keeps its phases', async () => {
+  let id = 0;
+  const f = fixture({ uuid: () => String(++id).padStart(36, 'a') });
+  const trace = f.owner.begin('reply_open');
+  const names = ['topic_messages', 'message_acts', 'stack_positions'];
+  const api = new Api('fixture-token', async () => {
+    f.advance(120);
+    return new Response(JSON.stringify({ instance_id: 'instance' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  for (const name of names) {
+    for (let n = 0; n < 2; n++) trace.mark('api_queue');
+    await api.attempt('/api/view', { name }, { timing: trace });
+  }
+  trace.finish();
+
+  const original = JSON.stringify(trace.row);
+  const withoutCalls = JSON.stringify(trace.row, (key, value) => key === 'call' ? undefined : value);
+  const addedBytes = names.reduce((total, name) => total + Buffer.byteLength(`,"call":"${name}"`), 0);
+  assert.equal(Buffer.byteLength(original) - Buffer.byteLength(withoutCalls), addedBytes);
+  assert.deepEqual(trace.row.phases.filter(phase => phase.call).map(phase => [phase.name, phase.call]),
+    names.map(name => ['fetch_dispatch', name]));
+  const bytes = Buffer.byteLength(original);
+  assert.ok(bytes > 3700 && bytes <= 4096, `crowded trace is ${bytes} bytes`);
+  assert.equal(trace.snapshot().phases.length, trace.row.phases.length);
+  assert.equal(trace.snapshot().dropped_phases, 0);
+});
+
+test('Health shows the slowest named request and latest sends without guessing old or unfinished calls', async () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const api = new Api('fixture-token', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    f.advance(body.name === 'topic_messages' ? 80 : 12);
+    return new Response(JSON.stringify({ instance_id: 'instance', recorded: true, status: 'committed' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  await api.view('topic_messages', { topic_id: 'private-topic' }, { timing: trace });
+  await api.command({ operation_id: 'send-op', kind: 'message.send', args: { body: 'private writing' } }, { timing: trace });
+  trace.mark('fetch_dispatch', { request: 'unfinished', call: 'workspace_team' });
+  trace.mark('api_queue', { call: 'should_not_be_kept' });
+  trace.finish();
+  const row = trace.snapshot();
+  assert.equal(row.phases.find(phase => phase.name === 'api_queue').call, undefined);
+  assert.deepEqual(row.phases.filter(phase => phase.call).map(({ name, call }) => [name, call]),
+    ['topic_messages', 'message.send', 'workspace_team'].map(call => ['fetch_dispatch', call]));
+  for (const phase of row.phases.filter(phase => phase.call)) assert.ok(phase.request);
+  assert.doesNotMatch(JSON.stringify(row), /private-topic|private writing|should_not_be_kept/);
+  assert.ok(Buffer.byteLength(JSON.stringify(row)) < 3900);
+  assert.ok(row.phases.length < 32);
+
+  const oldTab = f.owner.begin('send').snapshot();
+  oldTab.outcome = 'complete'; oldTab.build = 'earlier-build';
+  const now = 1000000;
+  const line = healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 2, record_limit: 256, retention_ms: 3600000, window_start_ms: now, window_end_ms: now,
+    counts: { complete: 2, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
+    report_failures: 0, slowest: [{ ...row, kind: 'reply_open' }], latest_sends: [row, oldTab], unfinished: [],
+  } }, { now }).find(line => line.key === 'action-timing');
+  const details = line.details.slice(3, 7);
+  assert.match(details[0], /^reply_open: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.equal(details[1], 'Latest completed send per loaded build:');
+  assert.match(details[2], /^send: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.match(details[3], /^send: 0 ms · complete · loaded build earlier-build/);
+});
+
 test('evicting an already confirmed local observation does not invent an upload loss', async () => {
   const f = fixture();
   for (let n = 0; n < 129; n++) { f.owner.begin('thumb').finish('failed', 'refused'); await f.owner.flush(); }
@@ -390,34 +460,83 @@ for (const mode of ['complete', 'failed', 'incomplete', 'frame-settle']) {
   });
 }
 
-test('Team opening times a shared read even when diagnostics arrive after it started', async () => {
-  const f = fixture(), context = deferred(), calls = [];
-  const api = new Api('secret', async (url, options) => {
-    calls.push(JSON.parse(options.body));
-    if (url.startsWith('/api/command')) return new Response('{}');
-    return context.promise;
+for (const mode of ['fresh', 'joined', 'retried']) {
+  test(`Team opening names the ${mode} shared Agents read in Health without tagging the URL`, async t => {
+    let now = 100;
+    t.mock.method(performance, 'now', () => now);
+    const f = fixture({ now: () => now }), calls = [], urls = [];
+    const attempts = mode === 'retried' ? 2 : 1;
+    const reached = Array.from({ length: attempts }, deferred);
+    const responses = Array.from({ length: attempts }, deferred);
+    const headers = { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' };
+    const api = new Api('secret', async (url, options) => {
+      calls.push(JSON.parse(options.body));
+      if (url === '/api/command') return new Response('{}');
+      const attempt = urls.push(url) - 1;
+      reached[attempt].resolve();
+      return responses[attempt].promise;
+    }, async () => { now += 29; });
+    const args = { workspace_id: 'room', directory_count: true };
+    const preexisting = mode === 'joined' ? api.view('workspace_team', args) : null;
+    if (preexisting) {
+      await reached[0].promise;
+      now += 50;
+    }
+
+    const timing = f.owner.begin('agents_open');
+    const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+    const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
+    page.grid.contains = page.additions.grid.contains = () => false;
+    const open = page.load(timing);
+    await reached[0].promise;
+
+    if (preexisting) await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
+    const likewise = preexisting ? api.view('workspace_team', args) : null;
+    if (mode === 'retried') {
+      now += 13;
+      responses[0].resolve(Response.json({ recorded: false, error: { code: 'SERVER_BUSY' } }, { status: 503, headers }));
+      await reached[1].promise;
+    }
+    now = mode === 'retried' ? now + 191 : 291;
+    responses.at(-1).resolve(Response.json({
+      workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
+      hosted_seats: { in_use: 0, limit: 8 },
+    }, { headers }));
+    await Promise.all([preexisting, likewise]);
+    assert.equal(await open, true, page.note.textContent);
+    assert.deepEqual(calls.map(call => call.name ?? call.kind), mode === 'joined'
+      ? ['workspace_team', 'performance.record'] : Array(attempts).fill('workspace_team'));
+    assert.deepEqual(urls, Array(attempts).fill('/api/view'));
+    now += 9; f.frame();
+    now += 9; f.frame();
+    await f.owner.flush();
+    assertObservation(f, 'agents_open', 'agents_grid_dom', attempts);
+
+    const [row] = f.sent[0].records;
+    const dispatches = row.phases.filter(phase => phase.name === 'fetch_dispatch');
+    const replies = row.phases.filter(phase => phase.name === 'response_headers');
+    assert.equal(dispatches.length, attempts);
+    assert.equal(new Set(dispatches.map(phase => phase.request)).size, attempts);
+    assert.deepEqual(dispatches.map(phase => phase.request), replies.map(phase => phase.request));
+    for (const phase of dispatches) {
+      assert.match(phase.request, /^[a-f0-9-]{36}$/);
+      assert.equal(phase.call, 'workspace_team');
+    }
+    assert.ok(replies.every(phase => !Object.hasOwn(phase, 'call')));
+    if (mode === 'joined') {
+      assert.equal(dispatches[0].at_ms, 0, 'a late observer clips the dispatch offset at its own start');
+      assert.equal(replies[0].at_ms, 141);
+    }
+    assert.deepEqual(replies.map(phase => phase.duration_ms), attempts === 1 ? [191] : [13, 191]);
+    assert.ok(Buffer.byteLength(JSON.stringify(row)) <= 4096 && row.phases.length <= 32);
+    const line = healthLines({ runner: {}, agents: [], tab_performance: {
+      retained: 1, window_start_ms: now, window_end_ms: now, record_limit: 256, retention_ms: 3600000,
+      counts: { complete: 1, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0,
+      local_lost: 0, report_failures: 0, slowest: [row], unfinished: [],
+    } }, { now }).find(line => line.key === 'action-timing');
+    assert.match(line.details[3], /agents_open: .* · complete · slowest call workspace_team 191 ms · loaded build/);
   });
-  const started = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  await flush();
-  assert.equal(calls.length, 1, 'the pre-existing view has reached the transport');
-  const timing = f.owner.begin('agents_open');
-  const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
-  const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
-  page.grid.contains = page.additions.grid.contains = () => false;
-  const open = page.load(timing);
-  await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
-  const likewise = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  context.resolve(new Response(JSON.stringify({
-    workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
-    hosted_seats: { in_use: 0, limit: 8 },
-  }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } }));
-  await Promise.all([started, likewise]);
-  assert.equal(await open, true, page.note.textContent);
-  assert.deepEqual(calls.map(call => call.name ?? call.kind), ['workspace_team', 'performance.record']);
-  f.advance(18); f.frame(); f.frame();
-  await f.owner.flush();
-  assertObservation(f, 'agents_open', 'agents_grid_dom', 1);
-});
+}
 
 test('a Wiki page switch times one existing pinned-facts read before painting the empty section', async () => {
   const f = fixture(), reads = [], urls = [];
@@ -564,4 +683,386 @@ test('Research Home owns the Wiki opening sample when Contents finishes first', 
   assertObservation(f, 'wiki_open', 'wiki_content_dom', reads.length);
   const [row] = f.sent[0].records;
   assert.equal(row.phases.find(phase => phase.name === 'wiki_content_dom').at_ms, 30);
+});
+
+const actionPin = { authority_id: 'private-authority', authority_epoch: 'epoch' };
+const actionMessage = 'private-message', optionText = 'private-option', replyId = 'private-reply';
+const actionRow = { actor_id: 'private-reader', ask_id: actionMessage, revision: 4,
+  can_choose: true, options: [optionText, 'other'] };
+function actionReceipt(request, changes = {}) {
+  const result = request.kind === 'message.choose'
+    ? { message_id: actionMessage, choice: { ordinal: 0, option: optionText, reply_id: replyId } }
+    : { message_id: actionMessage, starred: request.args.starred, star_revision: 2, changed: true };
+  return { instance_id: 'instance', kind: request.kind, operation_id: request.operation_id,
+    status: 'committed', recorded: true, result, ...changes };
+}
+function timingResponse(receipt) {
+  return new Response(JSON.stringify(receipt), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } });
+}
+function actionFeed(f, api, initial = false) {
+  const item = { id: actionMessage, acts: { starred: initial, star_revision: 1 } };
+  const card = { isConnected: true, dataset: { id: item.id, starred: String(initial) } };
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    viewer: actionRow.actor_id, instanceId: 'instance', messages: () => new Map([[item.id, item]]),
+    list: { isConnected: true, addEventListener() {} }, cardEntryFor: () => card,
+    beginTiming: kind => f.owner.begin(kind), commandOf: (envelope, timing) => api.command(envelope, { timing }),
+    pending: new Map(), drawn: new Map(), made: new WeakMap(), notices: new Map(), makes: 0, clock: () => 0,
+    chain: Promise.resolve(), authority: () => actionPin, actsOf: () => item.acts,
+    draws: new Map(), press: { after: (key, draw) => feed.draws.set(key, draw) },
+    draw() { for (const draw of this.draws.values()) draw(); this.draws.clear(); },
+    arrange() { card.dataset.starred = String(item.acts.starred); },
+    acted() {}, paintNotice() {}, starsChanged() {}, failed() {},
+  });
+  return { item, feed, card };
+}
+function actionChoices(f, api) {
+  return new AskChoices({ api, instanceId: 'instance', authority: () => actionPin, beginTiming: kind => f.owner.begin(kind) });
+}
+function actionDetails(row) {
+  return healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 1, record_limit: 256, retention_ms: 3600000, window_start_ms: 1000000, window_end_ms: 1000000,
+    counts: { complete: 0, failed: 0, incomplete: 0, running: 0, [row.outcome]: 1 },
+    cap_dropped: 0, expired: 0, local_lost: 0, report_failures: 0, slowest: [row], unfinished: [],
+  } }, { now: 1000000 }).find(line => line.key === 'action-timing').details.join(' ');
+}
+async function finalAction(f, kind, request) {
+  f.advance(16); f.frame(); await f.owner.flush(); assert.deepEqual(f.sent, []);
+  f.advance(16); f.frame(); await f.owner.flush(); await f.owner.flush();
+  assertObservation(f, kind, kind + '_confirmed_dom', 1);
+  const [row] = f.sent[0].records;
+  assert.ok(row.elapsed_ms >= 300);
+  assert.deepEqual(row.operations, []); assert.equal(row.submission, null);
+  assert.ok(row.phases.every(p => p.operation === null));
+  assert.doesNotMatch(JSON.stringify(row), /private-/);
+  assert.ok(!JSON.stringify(row).includes(request.operation_id));
+  assert.ok(actionDetails(row).includes(kind + ': ' + Math.round(row.elapsed_ms) + ' ms · complete'));
+}
+
+for (const starred of [true, false]) test('1830 a delayed reply star waits for its settled draw, starred=' + starred, async () => {
+  const f = fixture(), held = deferred();
+  let request;
+  const api = new Api('secret', async (_, options) => {
+    request = JSON.parse(options.body); await held.promise; return timingResponse(actionReceipt(request));
+  });
+  const { feed, item, card } = actionFeed(f, api, !starred);
+  const sent = feed.act('message.star', item, { starred });
+  await flush(); f.advance(300);
+  card.dataset.starred = String(starred); // A preview alone cannot stop this trace.
+  await f.owner.flush(); assert.deepEqual(f.sent, []);
+  held.resolve(); await sent;
+  assert.equal(f.frames.size, 0); assert.equal(item.acts.starred, starred);
+  f.advance(45); feed.draw();
+  await finalAction(f, 'star', request);
+});
+
+test('1830 an Ask highlights pending but only its exact saved reply can confirm a choice', async () => {
+  const f = fixture(), held = deferred();
+  let request;
+  const choices = actionChoices(f, new Api('secret', async (_, options) => {
+    request = JSON.parse(options.body); await held.promise; return timingResponse(actionReceipt(request));
+  }));
+  const sent = choices.choose(actionRow, 0, () => choices.state(actionRow)?.reply);
+  await flush(); f.advance(300);
+  assert.equal(choices.state(actionRow).busy, true);
+  assert.equal(f.frames.size, 0); await f.owner.flush(); assert.deepEqual(f.sent, []);
+  held.resolve(); await sent;
+  assert.equal(choices.state(actionRow).reply, replyId);
+  await finalAction(f, 'choose', request);
+});
+
+for (const kind of ['star', 'choose']) for (const mode of ['refused', 'unknown', 'retired', 'mismatched']) {
+  test('1830 ' + kind + ' cannot report a confirmed draw for ' + mode, async () => {
+    const f = fixture();
+    const api = { command: async request => {
+      if (mode === 'unknown') throw new AttemptError('private-error', 500, { error: { code: 'REQUEST_UNCONFIRMED' } });
+      if (mode === 'refused') return actionReceipt(request, { status: 'rejected', error: { code: 'DENIED' } });
+      return actionReceipt(request, mode === 'mismatched' ? { operation_id: 'private-foreign' } : {});
+    }, view: async () => null };
+    if (kind === 'star') {
+      const { feed, item, card } = actionFeed(f, api);
+      if (mode === 'retired') card.isConnected = false;
+      const sent = feed.act('message.star', item, { starred: true });
+      if (mode === 'unknown' || mode === 'refused') await assert.rejects(sent);
+      else { await sent; feed.draw(); }
+    } else {
+      const choices = actionChoices(f, api);
+      await choices.choose(actionRow, 0, () => mode === 'retired' ? null : choices.state(actionRow)?.reply);
+    }
+    await f.owner.flush();
+    const rows = f.sent.flatMap(batch => batch.records);
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.equal(row.kind, kind);
+    assert.equal(row.failure, mode === 'mismatched' ? 'unknown' : mode);
+    assert.equal(row.outcome, mode === 'retired' ? 'incomplete' : 'failed');
+    assert.equal(row.phases.some(p => p.name.endsWith('_confirmed_dom')), false);
+    if (row.failure === 'unknown') assert.match(actionDetails(row), /ms · unconfirmed/);
+    assert.doesNotMatch(JSON.stringify(row), /private-/);
+  });
+}
+
+for (const starred of [true, false]) test('1830 rail star waits for a fresh row without blocking the menu, starred=' + starred, async () => {
+  const f = fixture(), refreshed = deferred(), id = actionMessage;
+  const item = { id, topic_id: 'private-topic', acts: { starred: !starred, star_revision: 1 } };
+  const state = { box: { isConnected: true }, stars: [], links: new Map() };
+  const show = present => {
+    state.stars = present ? [{ dossier: { id } }] : [];
+    state.links = new Map(present ? [[id, { isConnected: true }]] : []);
+  };
+  show(!starred);
+  let request;
+  const handles = { bootstrap: { instance_id: 'instance', actor: 'private-reader', authority: actionPin },
+    beginTiming: kind => f.owner.begin(kind), api: new Api('secret', async (_, options) => {
+      request = JSON.parse(options.body); return timingResponse(actionReceipt(request));
+    }) };
+  const menus = Object.assign(Object.create(OutlineMenus.prototype), {
+    commands: new RailMenuCommands(), notice() {}, outline: { handles,
+      dossiers: { states: new Map([[item.topic_id, state]]), refresh: () => refreshed.promise } },
+  });
+  const restore = await menus.railStar(handles, item, starred, observation => starred ?
+    menus.commands.message(handles, item, 'star', 'Star', observation.timing, observation) :
+    menus.commands.unstar(handles, item, observation));
+  if (!starred) assert.equal(typeof restore, 'function');
+  f.advance(300); await f.owner.flush(); assert.deepEqual(f.sent, []); assert.equal(f.frames.size, 0);
+  show(starred); refreshed.resolve(); await flush();
+  await finalAction(f, 'star', request);
+});
+
+test('1830 after an unconfirmed choice only the checked operation and live draw can settle it', async () => {
+  const f = fixture(), read = deferred();
+  let request, trace;
+  const choices = actionChoices(f, {
+    command(envelope, { timing }) { request = envelope; trace = timing; throw new AttemptError('private-error'); },
+    view(name, args, { timing }) {
+      assert.equal(name, 'operation'); assert.equal(args.operation_id, request.operation_id); assert.equal(timing, undefined);
+      return read.promise;
+    },
+  });
+  const sent = choices.choose(actionRow, 0, () => choices.state(actionRow)?.reply);
+  await flush(); f.advance(400); await f.owner.flush(); assert.deepEqual(f.sent, []);
+  read.resolve(actionReceipt(request)); await sent;
+  assert.equal(trace.row.phases.find(p => p.name === 'followup_read').duration_ms, 400);
+  f.frame(); f.frame(); await f.owner.flush();
+  assertObservation(f, 'choose', 'choose_confirmed_dom', 0);
+});
+
+test('1830 a newer star press or authority change blocks the previous settled draw', async () => {
+  for (const change of ['press', 'authority', 'revision']) {
+    const f = fixture(), { feed, item } = actionFeed(f, { command: async request => actionReceipt(request) });
+    await feed.act('message.star', item, { starred: true });
+    if (change === 'press') feed.pending.set(item.id, [{ starred: false }]);
+    if (change === 'authority') feed.authority = () => ({ ...actionPin, authority_epoch: 'other' });
+    if (change === 'revision') item.acts.star_revision++;
+    feed.draw(); await f.owner.flush();
+    const [row] = f.sent[0].records;
+    assert.equal(row.outcome, 'incomplete'); assert.equal(row.failure, 'retired');
+    assert.equal(row.phases.some(p => p.name === 'star_confirmed_dom'), false);
+  }
+});
+
+test('1830 one dossier Unstar waits for every member and the final header draw', async () => {
+  const f = fixture(), last = deferred(), started = deferred(), requests = [];
+  const { feed, item, card } = actionFeed(f, new Api('secret', async (_, options) => {
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    if (requests.length === 2) { started.resolve(); await last.promise; }
+    const receipt = actionReceipt(request);
+    receipt.result.message_id = request.target.message_id;
+    return timingResponse(receipt);
+  }), true);
+  const other = { id: 'private-second', acts: { starred: true, star_revision: 1 } };
+  const messages = new Map([[item.id, item], [other.id, other]]);
+  feed.messages = () => messages;
+  const header = { isConnected: true, dataset: { starred: 'true' } };
+  card.closest = () => ({ dataset: { stack: item.id }, querySelector: () => header });
+  const position = { root_id: item.id, starred: [item.id, other.id], at: { messages: 2, acts: 2 } };
+  for (const member of messages.values())
+    Object.assign(member, { topic_id: 'private-topic', stack_position: position });
+  feed.readNamed = async () => ({ instance_id: 'instance', items: [...messages.values()] });
+  feed.reread = feed.say = () => {};
+  feed.status = error => assert.fail(error.message);
+  const sent = feed.unstarDossier(item, { head: item, replies: [other] });
+  await started.promise; f.advance(350); feed.draw();
+  await f.owner.flush(); assert.deepEqual(f.sent, []); assert.equal(f.frames.size, 0);
+  last.resolve(); await sent;
+  assert.equal(f.frames.size, 0);
+  header.dataset.starred = 'false';
+  feed.draw(); f.frame(); f.frame(); await f.owner.flush();
+  assertObservation(f, 'star', 'star_confirmed_dom', 2);
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(f.sent), /private-/);
+});
+
+test('1830 a changed choice authority retires a saved result before the draw', async () => {
+  const f = fixture(), held = deferred();
+  let authority = actionPin;
+  const choices = actionChoices(f, { async command(request) { await held.promise; return actionReceipt(request); } });
+  choices.authority = () => authority;
+  const sent = choices.choose(actionRow, 0, () => replyId);
+  authority = { ...actionPin, authority_epoch: 'changed' };
+  held.resolve(); await sent;
+  await f.owner.flush();
+  assert.equal(f.frames.size, 0);
+  const [row] = f.sent[0].records;
+  assert.equal(row.outcome, 'incomplete');
+  assert.equal(row.failure, 'retired');
+  assert.ok(!row.phases.some(p => p.name === 'choose_confirmed_dom'));
+});
+
+test('1830 a star receipt must advance precisely the revision it changed', async () => {
+  const f = fixture(), { feed, item } = actionFeed(f, { command: async request => {
+    const receipt = actionReceipt(request);
+    receipt.result.star_revision += 1;
+    return receipt;
+  } });
+  await feed.act('message.star', item, { starred: true });
+  feed.draw(); await f.owner.flush();
+  const [row] = f.sent[0].records;
+  assert.equal(row.failure, 'unknown');
+  assert.equal(row.outcome, 'failed');
+  assert.ok(!row.phases.some(p => p.name === 'star_confirmed_dom'));
+});
+
+test('1830 a Reader-only Star or Unstar needs the same saved message and drawn button', async () => {
+  for (const mode of ['star', 'unstar', 'closed', 'replaced', 'revision', 'hidden', 'pending', 'glyph']) {
+    const f = fixture(), held = deferred(), initial = mode === 'unstar';
+    const { feed, item } = actionFeed(f, { command: async request => { await held.promise; return actionReceipt(request); } }, initial);
+    const button = { isConnected: true, hidden: false, getAttribute: name => name === 'aria-pressed' ? button.pressed : null };
+    let visible = item;
+    Object.assign(feed, {
+      messages: () => new Map(), standIns: new Map(), cardEntryFor: () => null, refreshPositions: async () => {},
+      redrawn() { button.pressed = String(item.acts.starred); },
+      readerStar: id => id === item.id ? () => visible && { item: visible, button } : null,
+    });
+    const sent = feed.act('message.star', item, { starred: !initial });
+    button.pressed = String(!initial);
+    await flush(); f.advance(350); await f.owner.flush(); assert.deepEqual(f.sent, []);
+    held.resolve(); await sent;
+    if (mode === 'closed') visible = null;
+    if (mode === 'replaced') visible = { ...item, id: 'private-other' };
+    if (mode === 'revision') item.acts.star_revision++;
+    if (mode === 'hidden') button.hidden = true;
+    if (mode === 'pending') feed.pending.set(item.id, [{ starred: initial }]);
+    if (mode === 'glyph') button.pressed = String(initial);
+    feed.draw();
+    if (mode === 'star' || mode === 'unstar') {
+      f.frame(); f.frame(); await f.owner.flush();
+      assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    } else {
+      assert.equal(f.frames.size, 0, mode); await f.owner.flush();
+      const [row] = f.sent[0].records;
+      assert.equal(row.outcome, 'incomplete', mode); assert.equal(row.failure, 'retired', mode);
+      assert.equal(row.phases.some(p => p.name === 'star_confirmed_dom'), false, mode);
+    }
+  }
+});
+
+test('1830 a failed positions read preserves Reader recovery and leaves a saved Star to its draw', async () => {
+  for (const mode of ['immediate', 'held', 'closed']) {
+    const f = fixture(), error = Error('positions unavailable'), recovery = [];
+    const { feed, item } = actionFeed(f, { command: async request => actionReceipt(request) });
+    const button = { isConnected: true, getAttribute: name => name === 'aria-pressed' ? button.pressed : null };
+    const others = new Map([['other', { id: 'other' }]]);
+    Object.assign(feed, {
+      messages: () => others, standIns: new Map(), cardEntryFor: () => null,
+      refreshPositions: async () => { throw error; },
+      redrawn() { button.pressed = String(item.acts.starred); },
+      readerStar: () => () => ({ item, button }),
+      failed: StackFeed.prototype.failed, status: reason => recovery.push(reason), reread: () => recovery.push('reread'),
+    });
+    if (mode === 'immediate') feed.press.after = (_, draw) => draw();
+    const sent = feed.act('message.star', item, { starred: true });
+    f.advance(300);
+    await assert.rejects(sent, error);
+    assert.deepEqual(recovery, [error, 'reread']);
+    assert.equal(item.acts.star_revision, 2);
+    await f.owner.flush(); assert.deepEqual(f.sent, [], mode);
+    if (mode === 'closed') button.isConnected = false;
+    feed.draw();
+    if (mode === 'closed') {
+      assert.equal(f.frames.size, 0); await f.owner.flush();
+      const [row] = f.sent[0].records;
+      assert.equal(row.outcome, 'incomplete'); assert.equal(row.failure, 'retired');
+      assert.ok(!row.phases.some(p => p.name === 'star_confirmed_dom'));
+    } else {
+      f.frame(); await f.owner.flush(); assert.deepEqual(f.sent, []);
+      f.frame(); await f.owner.flush();
+      assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    }
+  }
+});
+
+test('1830 a refused rail Unfold cannot turn a saved Star into a refusal', async () => {
+  for (const refused of ['message.fold', 'message.star']) {
+    const f = fixture(), requests = [];
+    const item = { id: actionMessage, topic_id: 'private-topic', acts: { starred: false, star_revision: 1, folded: true } };
+    const handles = { bootstrap: { instance_id: 'instance', actor: 'private-reader', authority: actionPin },
+      beginTiming: kind => f.owner.begin(kind), api: new Api('secret', async (_, options) => {
+        const request = JSON.parse(options.body);
+        requests.push(request.kind);
+        return timingResponse(actionReceipt(request, request.kind === refused ?
+          { status: 'refused', error: { message: 'refused ' + refused }, result: null } : {}));
+      }) };
+    const menus = Object.assign(Object.create(OutlineMenus.prototype), {
+      commands: new RailMenuCommands(), outline: { handles }, notice: () => assert.fail('unexpected success'),
+    });
+    await assert.rejects(menus.dossierAction(item, 'star', 'Star', {}, handles), { message: 'refused ' + refused });
+    const saved = refused === 'message.fold';
+    assert.deepEqual(requests, saved ? ['message.star', 'message.fold'] : ['message.star']);
+    await f.owner.flush();
+    const rows = f.sent.flatMap(batch => batch.records);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome, saved ? 'incomplete' : 'failed');
+    assert.equal(rows[0].failure, saved ? 'retired' : 'refused');
+    assert.ok(!rows[0].phases.some(p => p.name === 'star_confirmed_dom'));
+    assert.equal(rows[0].counts.requests, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /private-/);
+  }
+});
+
+test('1830 only a fully saved dossier Unstar with a matching draw survives a positions failure', async () => {
+  for (const mode of ['cleared', 'unchanged', 'partial', 'all', 'changed', 'pending']) {
+    const f = fixture(), requests = [], error = Error('positions unavailable');
+    const { feed, item, card } = actionFeed(f, { command: async request => {
+      requests.push(request.target.message_id);
+      const receipt = actionReceipt(request);
+      receipt.result.message_id = request.target.message_id;
+      return receipt;
+    } });
+    const other = { id: 'private-off-page', acts: { starred: true, star_revision: 1 } };
+    const members = mode === 'partial' ? [other, item] : mode === 'all' ? [item, other] : [other];
+    item.acts.starred = members.includes(item);
+    const position = { root_id: item.id, starred: members.map(member => member.id), at: { messages: 2, acts: 2 } };
+    for (const member of [item, other]) Object.assign(member, { topic_id: 'private-topic', stack_position: position });
+    const header = { isConnected: true, dataset: { starred: 'true' } };
+    card.closest = () => ({ dataset: { stack: item.id }, querySelector: () => header });
+    const starredMembers = new Map([[item.id, { ids: position.starred }]]);
+    Object.defineProperty(feed, 'state', { value: { starredMembers } });
+    let recovery = 0;
+    Object.assign(feed, {
+      standIns: new Map(), redrawn() {}, readNamed: async () => ({ instance_id: 'instance', items: members }),
+      refreshPositions: async () => { throw error; }, failed: StackFeed.prototype.failed,
+      status: reason => assert.equal(reason, error), reread: () => ++recovery,
+    });
+    const sent = feed.unstarDossier(item, { head: item, replies: [] });
+    f.advance(250); await sent;
+    assert.equal(recovery, 1);
+    assert.deepEqual(requests, mode === 'all' ? [item.id, other.id] : [other.id]);
+    assert.deepEqual(other.acts, { starred: false, star_revision: 2 });
+    if (mode !== 'unchanged') { header.dataset.starred = 'false'; starredMembers.clear(); }
+    if (mode === 'changed') feed.standIns.set(other.id, { ...other, acts: { starred: true, star_revision: 3 } });
+    if (mode === 'pending') feed.pending.set(other.id, [{ starred: true }]);
+    feed.draw();
+    if (mode === 'all' || mode === 'cleared') {
+      f.frame(); await f.owner.flush(); assert.deepEqual(f.sent, []);
+      f.frame(); await f.owner.flush(); assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    } else {
+      assert.equal(f.frames.size, 0, mode); await f.owner.flush();
+      const rows = f.sent.flatMap(batch => batch.records);
+      assert.equal(rows.length, 1, mode);
+      assert.equal(rows[0].outcome, 'incomplete', mode);
+      assert.equal(rows[0].failure, 'retired', mode);
+      assert.ok(!rows[0].phases.some(p => p.name === 'star_confirmed_dom'));
+    }
+  }
 });

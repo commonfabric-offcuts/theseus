@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,14 +19,28 @@ async function modulePaths(directory = '') {
   return paths;
 }
 
-test('the committed startup archive matches the web modules in the release tree', async () => {
+test('the committed startup archive matches the web modules in the release tree', async t => {
+  // A matching digest alone cannot tell us whether the server fell back to source modules.
+  const probe = fileURLToPath(new URL('./fixtures/startup_bundle.py', import.meta.url));
+  const { limit, modules, served } = JSON.parse(execFileSync('/usr/bin/python3', ['-IB', probe]));
   const digest = createHash('sha256');
   for (const path of (await modulePaths()).sort()) {
     const bytes = await readFile(join(web, path));
     digest.update(path + '\0' + bytes.length + '\0');
     digest.update(bytes);
   }
-  const archive = JSON.parse(gunzipSync(await readFile(join(web, 'startup-modules.json.gz'))));
+  const compressed = await readFile(join(web, 'startup-modules.json.gz'));
+  let expanded;
+  try {
+    expanded = gunzipSync(compressed, { maxOutputLength: limit });
+  } catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE') assert.fail(`Startup archive exceeds the server limit of ${limit} expanded bytes.`);
+    throw error;
+  }
+  t.diagnostic(`Startup archive uses ${expanded.length} of ${limit} expanded bytes. The server loaded ${modules} modules.`);
+  const archive = JSON.parse(expanded);
   assert.equal(archive.source, digest.digest('hex'),
     'The startup archive is stale. In tools/web-bundle, run npm ci and npm run build, then commit the archive.');
+  assert.ok(served, 'The server did not load and serve startup-app.mjs from the committed archive.');
+  assert.equal(modules, Object.keys(archive.files).length);
 });

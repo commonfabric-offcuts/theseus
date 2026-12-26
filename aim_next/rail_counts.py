@@ -24,9 +24,15 @@ class RailCounts:
         else:
             self.waits = {}
             routes = Routes(db, actor)
+            # Read the permitted page once. An empty group is a complete
+            # answer too, so no outcome repeats the payload lookup.
+            payloads = {workspace: [] for workspace in workspaces}
+            for row in store._payload_candidates(db, actor, workspaces, None):
+                payloads[row["workspace_id"]].append(row)
             for workspace in workspaces:
                 self.uncovered[workspace] = {}
-                batch = self.batches[workspace] = WorkspaceWaits(db, actor, workspace, self.timers.active)
+                batch = self.batches[workspace] = WorkspaceWaits(
+                    db, actor, workspace, self.timers.active, payloads=payloads[workspace])
                 waits = store._reader_wait_counts(db, actor, workspace_id=workspace, routes=routes, batch=batch,
                                                   uncovered=self.uncovered[workspace], counted_asks=asks, snoozed=self.timers.active)
                 self.waits.update(waits)
