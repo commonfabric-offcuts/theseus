@@ -508,8 +508,10 @@ reply or choice cannot enable reading. Settings → Group chats also lets the
 owner start later or stop reading. Existing Terminal enrollments need new
 approval. Neither enrollment nor greeting grants anyone Theseus access.
 
-Stopping or replacing a chat invalidates outstanding choices for that thread
-in the same transaction. A stale tap refreshes the card for another decision.
+Every membership of a chat shares one consent boundary. Each new offer or
+state change advances the sequence of every record for that thread in the
+same transaction, including stopped memberships and pending helper work.
+A stale tap refreshes the card for another decision.
 Only an applied predecessor can be replaced. A verified file returning after
 `candidate_gone` offers one fresh Ask, without resuming reading or greeting.
 Repeated scans leave approved and applied chats unchanged.

@@ -20,7 +20,7 @@ HELLO = "imessage-chat-hello:"
 ACTIVE = "imessage-chat-active:"
 EPOCH = "imessage-chat-epoch"
 THREAD = "imessage-chat-thread:"
-CHOICE = "imessage-chat-choice:"
+MEMBERSHIP = "imessage-chat-membership:"
 BUSY = "imessage-chat-busy:"
 PAIR = "imessage-chat-pair:"
 RETRY = ("reader_not_ready", "write_failed")
@@ -91,28 +91,37 @@ def ambiguous(db, chat):
                       (prefix, prefix + "~", prefix + chat["alias"])).fetchone() is not None
 
 
-def _choices(guid):
-    return CHOICE + _hash(guid) + ":"
+def _memberships(guid):
+    return MEMBERSHIP + _hash(guid) + ":"
 
 
-def _retarget(store, db, guid, person, active):
-    # Only this thread's outstanding decisions can name the moving predecessor.
-    # Fence them in the same transaction, even when the next scan is delayed.
-    prefix = _choices(guid)
-    for value, in db.execute("SELECT value FROM metadata WHERE key>=? AND key<?", (prefix, prefix + "~")).fetchall():
-        other = _chat(db, json.loads(value))
-        require(other["guid"] == guid and other["state"] not in ("approved", "applied", "stopping"))
-        if other["replaces"] != active:
-            other.update(replaces=active, seq=other["seq"] + 1)
-            _put(db, CHAT + other["alias"], other)
-            store._change(db, "actor", person, "imessage_chat", other["alias"], other["seq"])
+def _transition(store, db, person, chat, displaced=None):
+    """All memberships of one thread share a consent boundary, even after Stop."""
+    _save(db, chat)
+    prefix = _memberships(chat["guid"])
+    rows = db.execute("SELECT value FROM metadata WHERE key>=? AND key<?", (prefix, prefix + "~"))
+    for value, in rows.fetchall():
+        alias = json.loads(value)
+        if alias == chat["alias"]:
+            continue
+        other = _chat(db, alias)
+        require(other["guid"] == chat["guid"])
+        if alias != displaced:
+            # A swap already advanced its predecessor. For all other siblings,
+            # invalidate even when the predecessor is unchanged or already null.
+            other["seq"] += 1
+            if chat["state"] in ("applied", "stopping"):
+                other["replaces"] = chat["alias"] if chat["state"] == "applied" else None
+            # A sibling revision must not start a new activation epoch.
+            _put(db, CHAT + alias, other)
+        store._change(db, "actor", person, "imessage_chat", alias, other["seq"])
+    store._change(db, "actor", person, "imessage_chat", chat["alias"], chat["seq"])
 
 
 def _save(db, chat):
     alias = chat["alias"]
     _put(db, CHAT + alias, chat)
-    selectable = chat["state"] not in ("approved", "applied", "stopping")
-    _put(db, _choices(chat["guid"]) + alias, alias if selectable else None)
+    _put(db, _memberships(chat["guid"]) + alias, alias)
     if chat["state"] == "applied":
         epoch = (_metadata(db, EPOCH) or 0) + 1
         _put(db, EPOCH, epoch)
@@ -202,10 +211,11 @@ def receive(consumer, candidate, check):
                 old.update(replaces=_metadata(db, THREAD + old["guid"]), seq=old["seq"] + 1)
                 if rediscovered:
                     old.update(state="asked", error=None, greet=False, by=None, at_ms=None)
-                _save(db, old)
-                if rediscovered:
+                    _transition(store, db, person, old)
                     _offer(store, db, binding, topic, old, person)
-                store._change(db, "actor", person, "imessage_chat", alias, old["seq"])
+                else:
+                    _put(db, CHAT + alias, old)
+                    store._change(db, "actor", person, "imessage_chat", alias, old["seq"])
             elif _metadata(db, _pair(old) + alias):
                 return False
             _put(db, _pair(old) + alias, True)
@@ -224,7 +234,7 @@ def receive(consumer, candidate, check):
                     by=None, at_ms=None, greet=False, replaces=_metadata(db, THREAD + guid), applied_ms=None, error=None)
         _owner(chat, direct)
         check()
-        _save(db, chat)
+        _transition(store, db, person, chat)
         _put(db, _pair(chat) + alias, True)
         _offer(store, db, binding, topic, chat, person)
         check()
@@ -324,7 +334,6 @@ def change(store, db, actor, envelope):
             new_state = "approved"
         else:
             require(action == "stop" and state == "applied" and active == alias)
-            _retarget(store, db, guid, actor, None)
             chat["replaces"] = None
             new_state = "stopping"
         _put(db, BUSY + guid, alias)
@@ -341,8 +350,7 @@ def change(store, db, actor, envelope):
     chat.update(seq=chat["seq"] + 1, state=new_state, by=actor, at_ms=_now_ms(), greet=greet,
                 error=None, applied_ms=None)
     _put(db, HELLO + alias, None)
-    _save(db, chat)
-    store._change(db, "actor", actor, "imessage_chat", alias, chat["seq"])
+    _transition(store, db, actor, chat)
     return {"state": new_state, "seq": chat["seq"]}, affected
 
 
@@ -375,15 +383,16 @@ def settle(consumer, alias, seq, outcome, since=None):
         person = _owner(chat, _direct(store, db, binding))
         require(chat["by"] == person and _metadata(db, BUSY + chat["guid"]) == alias)
         require(chat["state"] == ("stopping" if outcome == "stopped" else "approved"))
+        displaced = None
         if outcome == "applied":
             require(chat["at_ms"] <= since <= _now_ms() and _metadata(db, THREAD + chat["guid"]) == chat["replaces"])
-            _retarget(store, db, chat["guid"], person, alias)
             if chat["replaces"]:
                 prior = _chat(db, chat["replaces"])
                 require(prior["guid"] == chat["guid"] and prior["state"] == "applied" and prior["by"] == person)
                 prior.update(state="stopped", seq=prior["seq"] + 1, at_ms=since, applied_ms=None, greet=False,
                              replaces=None)
                 _save(db, prior)
+                displaced = prior["alias"]
                 chat["replaces"] = None
             if chat["greet"]:
                 greeting.update(id=f"hello.{alias}.{seq}", group=alias, attachments=[],
@@ -394,8 +403,7 @@ def settle(consumer, alias, seq, outcome, since=None):
                                             until_ms=_now_ms() + (RECEIPT_TIMEOUT + 5) * 1000))
         chat.update(state="failed" if error else outcome, seq=seq + 1, error=error, applied_ms=since)
         _put(db, BUSY + chat["guid"], None)
-        _save(db, chat)
-        store._change(db, "actor", person, "imessage_chat", alias, chat["seq"])
+        _transition(store, db, person, chat, displaced)
         return True
 
     changed = store._operator_write(write, "settled", "private group chat")
