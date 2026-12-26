@@ -40,7 +40,11 @@ try {
     await commit({method:'light_outcome', ...other});
     open[other.outcome] = true;
   }
+  const orchard = {outcome:'w1847orchard', title:'Orchard', topic:{id:'t-' + '7'.repeat(32), title:'Pruning plans'}};
+  await commit({method:'light_outcome', ...orchard});
+  open[orchard.outcome] = false;
   await page.addInitScript(({instance, actor, open}) => {
+    performance.setResourceTimingBufferSize(4000);
     localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify(open));
     const state = window.traceSwitch = {reads:[]};
     const send = window.fetch;
@@ -52,7 +56,9 @@ try {
       try {
         const response = await send(url,init);
         read.status = response.status;
-        if (state.hold && data.name === 'changes' && data.args.scope.id === state.hold) {
+        if (state.hold && data.name === 'changes' && data.args.scope.id === state.hold ||
+            state.list && data.name === 'workspace_topics' && data.args.workspace_id === state.list) {
+          state.list = null;
           state.hold = null;
           await new Promise(resolve => state.release = resolve);
         }
@@ -97,15 +103,30 @@ try {
   });
   const snapshot = () => page.locator('#outline').evaluate(el => [...el.querySelectorAll('a[data-topic-id],button[aria-expanded]')]
     .filter(n => n.getClientRects().length).map(n => [n.dataset.topicId, n.textContent, n.getAttribute('aria-expanded')]));
-  const switchTo = async (target, change) => {
+  const switchTo = async (target, change, opening = false) => {
     await page.evaluate(({title,hold}) => Object.assign(window.traceSwitch,{target:title,hold}), {title:target.title,hold:change?.outcome});
     if (phone) await row(target).tap();
     else await row(target).click();
+    if (opening) {
+      await until(() => Boolean(window.traceSwitch.release));
+      const section = page.locator('.ol-outcome[data-workspace-id="' + orchard.outcome + '"]');
+      if (!baseline) await section.getByText('Loading…',{exact:true}).waitFor();
+      await section.scrollIntoViewIfNeeded();
+      await shot('loading');
+      await page.evaluate(() => window.traceSwitch.release());
+      await row(orchard.topic).waitFor();
+      assert.equal(await section.getByText('Loading…',{exact:true}).isVisible(),false);
+    }
     if (change) {
       await until(() => Boolean(window.traceSwitch.release));
+      const neighbor = row(others[1].topic);
+      if (!phone) await neighbor.hover();
+      const position = await neighbor.boundingBox();
       await commit({method:'agent_state',topic_id:change.topic.id,sender:agent,args:{title:'Extended hours'}});
       await page.evaluate(() => window.traceSwitch.release());
       await until(id => document.querySelector('#outline a[data-topic-id="' + id + '"]')?.textContent.includes('Extended hours'), change.topic.id);
+      if (!phone) assert.deepEqual(await neighbor.boundingBox(),position);
+      assert.equal(await page.locator('#outline a[data-topic-id="' + change.topic.id + '"]').count(),1);
     }
     await ready(target);
     await settle();
@@ -135,14 +156,25 @@ try {
   await row(filed).waitFor();
   await row(garden).scrollIntoViewIfNeeded();
   await settle();
+  await page.mouse.move(2,2);
   const before = await snapshot();
   await shot('before');
   const first = await switchTo(garden);
+  await page.mouse.move(2,2);
   const after = await snapshot();
   await shot('after');
   const second = await switchTo(home);
   const changed = await switchTo(garden, others[0]);
   await shot('changed');
+  if (!phone) {
+    await page.evaluate(({actor,instance,open,id}) => {
+      localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]),JSON.stringify({...open,[id]:true}));
+      Object.assign(window.traceSwitch,{release:null,list:id});
+    },{actor,instance,open,id:orchard.outcome});
+    const opened = await switchTo(home,null,true);
+    if (!baseline) assert.deepEqual(opened.lists,[orchard.outcome]);
+    await shot('loaded');
+  }
   if (!baseline) {
     assert.deepEqual(after,before);
     assert.deepEqual([first.lists,second.lists],[[],[]]);

@@ -62,7 +62,9 @@ function fixture() {
   };
   return {subject, begin, calls, loads, opened, outcomes, listeners,
     bind(...args) {subject.ready(begin(...args)); return subject.sidebarChanges;},
-    change(workspace='b') {events.push({workspace,seq:events.length+1,resource_kind:'topic',resource_id:'t'+workspace,version:1});},
+    change(workspace='b',kind='topic',id='t'+workspace) {
+      events.push({workspace,seq:events.length+1,resource_kind:kind,resource_id:id,version:1});
+    },
     signal(event={kind:'commit',seq:events.length}) {for(const fn of listeners) fn(event);},
     holdRead() {const gate=Promise.withResolvers(); nextRead=gate.promise;return gate;},
     holdLoad() {const gate=Promise.withResolvers(); nextLoad=gate.promise;return gate;},
@@ -279,4 +281,60 @@ test('a superseded opening does not lose the last mounted projection', async () 
   await flush();
   assert.deepEqual(f.loads,[]);
   assert.equal(f.calls.length,4);
+});
+
+test('only the new owner publishes actor changes, including an edit predating the page checkpoint', async () => {
+  const f = fixture(), activity = [];
+  const start = id => {
+    const h = f.begin();
+    if (id === 'mounted') h.outlineActorCheckpoint = checkpoint({kind:'actor',id:'reader'},2);
+    h.onMemoryStars = versions => activity.push([id,'stars',...versions.keys()]);
+    h.invalidatePreview = () => activity.push([id,'preview']);
+    f.subject.ready(h);
+    return f.subject.sidebarChanges;
+  };
+  start('retired');
+  await flush();
+  const late = f.holdRead();
+  f.change('reader','memory_star','page');
+  f.change('reader','edit','ta');
+  f.signal();
+  await flush();
+  const owner = start('mounted');
+  await flush();
+  late.resolve();
+  await flush();
+  f.signal();
+  await flush();
+  const expected = [['mounted','stars','page']];
+  // The separately approved navigation patch adds this callback.
+  if ('invalidatePreview' in owner) expected.unshift(['mounted','preview']);
+  assert.deepEqual(activity,expected);
+});
+
+test('an interrupted folder update is retried only for the affected workspace', async () => {
+  const f = await openedFixture();
+  const outcome = f.outcomes.get('b');
+  f.subject.folderRefresh = new Map([[outcome,false]]);
+  f.bind();
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
+});
+
+test('a failed reset retries a full baseline before the next incremental commit', async () => {
+  const f = await openedFixture();
+  const read = f.holdRead(), load = f.holdLoad();
+  f.bind();
+  await flush();
+  read.reject(resync());
+  await flush();
+  load.resolve(false);
+  await flush();
+  f.signal();
+  await flush();
+  assert.deepEqual(f.loads,[undefined,null]);
+  f.clear();
+  f.change(); f.signal();
+  await flush();
+  assert.deepEqual(targets(f.loads),[['b']]);
 });

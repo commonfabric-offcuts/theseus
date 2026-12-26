@@ -407,6 +407,8 @@ export class OutlineRail {
     const open = new Set();
     for (const [id, outcome] of this.outcomes) {
       const rail = outcome.rail;
+      // A canceled folder read may postdate its root's accepted window.
+      if (this.folderRefresh?.has(outcome) || this.folderRefreshReading?.has(outcome.folderRefreshToken)) continue;
       if (this.isOpen(id) && !outcome.li.hidden && rail?.pages.started && !rail.denied &&
           !rail.loading && rail.retry?.hidden !== false) open.add(id);
     }
@@ -580,7 +582,15 @@ export class OutlineRail {
     if (resumed) {
       const targets = new Set();
       for (const [id, outcome] of this.outcomes) {
-        if (this.isOpen(id) && !outcome.li.hidden && !kept.open.has(id)) targets.add(id);
+        if (!this.isOpen(id) || outcome.li.hidden || kept.open.has(id)) continue;
+        targets.add(id);
+        // Until the first list arrives, use its own status line. TopicRail
+        // clears this on success or replaces it with the actual read error.
+        const message = outcome.parts?.message;
+        if (message?.hidden && !outcome.rail?.pages.started && !outcome.rail?.pages.items?.length) {
+          message.textContent = 'Loading…';
+          message.hidden = false;
+        }
       }
       if (openingHome || targets.size) {
         const routeReads = new Set();
