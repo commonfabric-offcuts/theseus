@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
+import { bindingOf } from '../web/freshness.mjs';
 import { TopicPreview } from '../web/topic-preview.mjs';
 
 function fixture() {
@@ -86,4 +88,80 @@ test('1824 the latest press owns the preview, and a fenced reader loses it immed
   handles.readable = () => false;
   redraw();
   assert.equal(preview.panel, null);
+});
+
+function switching() {
+  const {preview, handles, row, title, redraw} = fixture();
+  const doc = preview.doc, shell = Object.create(Shell.prototype);
+  handles.topic = {id:'s', title:'Origin'};
+  doc.byId('outline').querySelectorAll = () => [row];
+  const line = doc.byId('topic-switch-status');
+  line.hidden = true;
+  const build = Promise.withResolvers(), destination = Promise.withResolvers(), notices = [];
+  const way = {keepSource:true, target:{kind:'topic',id:'t'}, title:'Authorized title'};
+  Object.assign(shell, {doc, handles, build:'b', topicPreview:preview, stay() {},
+    page:{refused() { this.denied = true; }, connectionNotice(words) { notices.push(words); return true; }},
+    waitForBuild:() => build.promise, prepareOpening() {
+      this.opening = {bootstrap:Promise.resolve(handles.bootstrap), binding:bindingOf(handles.bootstrap)};
+      return destination.promise;
+    }});
+  return {preview, row, title, redraw, line, shell, way, build, destination, notices};
+}
+
+test('1824 a denied destination stays unnamed while the build and send guard wait', async () => {
+  const {preview, line, shell, way, build, destination, notices} = switching();
+  const move = shell.checkMove(way);
+  assert.ok(preview.panel);
+  destination.reject(Object.assign(Error('Unavailable'), {code:'FORBIDDEN'}));
+  try {
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(preview.panel, null);
+    assert.equal(line.textContent, 'Opening topic…');
+    assert.equal(shell.pausesSend(), true);
+    assert.equal(line.textContent, 'Opening topic…');
+    shell.reconnectingTo(way);
+    assert.doesNotMatch(notices.at(-1), /Authorized title/);
+  } finally {
+    build.resolve('b');
+    await move;
+  }
+  assert.equal(shell.page.denied, true);
+});
+
+test('1824 withdrawing a preview scrubs already drawn slow and reconnect notices', () => {
+  const {preview, line, shell, way, title, redraw, notices} = switching();
+  const finish = shell.showOpening(way);
+  try {
+    shell.pausesSend();
+    assert.match(line.textContent, /Authorized title/);
+    shell.reconnectingTo(way);
+    assert.match(notices.at(-1), /Authorized title/);
+    title.firstChild.nodeValue = 'Withdrawn';
+    redraw();
+    assert.equal(preview.panel, null);
+    assert.doesNotMatch(notices.at(-1), /Authorized title/);
+    assert.equal(line.textContent, 'Opening topic…');
+    shell.reconnecting(false);
+    shell.pausesSend();
+    assert.equal(line.textContent, 'Opening topic…');
+  } finally {
+    finish();
+  }
+});
+
+test('1824 a later reconnect cannot reuse an unavailable title from a hidden fallback line', () => {
+  const {shell, way, preview} = switching();
+  const status = shell.doc.byId('topic-reconnecting');
+  delete shell.page.connectionNotice;
+  const finish = shell.showOpening(way);
+  try {
+    shell.reconnectingTo(way);
+    assert.match(status.textContent, /Authorized title/);
+    shell.reconnecting(false);
+    preview.clear();
+    shell.reconnecting(true);
+    assert.doesNotMatch(status.textContent, /Authorized title/);
+  } finally {
+    finish();
+  }
 });

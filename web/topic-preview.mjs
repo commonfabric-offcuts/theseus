@@ -35,10 +35,13 @@ export class TopicPreview {
     if (this.feeds.size > 6) this.feeds.delete(this.feeds.keys().next().value);
   }
   clear() {
+    const invalidate = this.onInvalidate;
     this.feeds.clear();
     this.close();
+    invalidate?.();
   }
   close() {
+    this.onInvalidate = null;
     this.observer?.disconnect();
     this.observer = null;
     if (!this.panel) return;
@@ -46,8 +49,9 @@ export class TopicPreview {
     this.panel = null;
     this.doc.documentElement.removeAttribute('data-topic-preview');
   }
-  show(handles, row) {
+  show(handles, row, onInvalidate) {
     this.close();
+    this.onInvalidate = onInvalidate;
     const doc = this.doc, title = titleOf(row);
     if (!title || !row.isConnected || !canRead(handles)) return;
     const id = row.dataset.topicId, reader = key(handles), token = handles.api.token;

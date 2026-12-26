@@ -181,7 +181,10 @@ try {
       await page.waitForTimeout(Math.max(0, 1400 - (Date.now() - countStart)));
       counts.resolve();
       await link.click();
-      await page.waitForFunction(id => document.activeElement?.closest('#messages [data-id]')?.dataset.id === id, root);
+      // Poll with a locator. The fixture intentionally forbids evaluating
+      // predicate strings in the page when a landing needs another frame.
+      await page.locator('#messages [data-id="' + root + '"]:focus-within').first().waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.closest('#messages [data-id]')?.dataset.id), root);
     } else await closeDrawer();
   }
   // Deliver a second tab's star in the same actor window as our draft save.

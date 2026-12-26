@@ -658,7 +658,6 @@ export class Shell {
     const line = this.doc.getElementById('topic-switch-status');
     const host = line?.parentNode, after = line?.nextSibling;
     const root = this.doc.documentElement;
-    const title = way.title && way.title !== way.target.id && way.title !== way.target.kind ? way.title : null;
     const rows = [...(this.doc.getElementById('outline')?.querySelectorAll('a[data-topic-id]') ?? [])]
       .filter(row => row.dataset.topicId === way.target.id);
     // The selected row responds right away. The page and its current-topic
@@ -667,19 +666,34 @@ export class Shell {
     root.setAttribute('data-topic-switch-pending', '');
     const source = this.page;
     this.topicPreview?.remember(this.handles);
-    this.topicPreview?.show(this.handles, rows[0]);
-    const opening = this.openingNotice = { line, shown: false, show: near => {
-      opening.shown = true;
-      if (!line) return;
-      const dialog = near?.closest('dialog[open]');
-      if (dialog) near.before(line);
-      line.textContent = title ? 'Opening ' + title + '…' : 'Opening topic…';
-      line.hidden = Boolean(this.waitingToOpen);
-    } };
+    // The timer, send guard and reconnect warning share one revocable title.
+    const opening = this.openingNotice = {
+      line, shown: false,
+      revoke: () => {
+        if (this.openingNotice !== opening || !way.title) return;
+        way.title = null;
+        if (line && opening.shown) line.textContent = 'Opening topic…';
+        if (this.waitingToOpen && !this.owed) this.reconnectingTo(way);
+      },
+      show: near => {
+        opening.shown = true;
+        if (!line) return;
+        const dialog = near?.closest('dialog[open]');
+        if (dialog) near.before(line);
+        const title = way.title;
+        line.textContent = title && title !== way.target.id && title !== way.target.kind
+          ? 'Opening ' + title + '…' : 'Opening topic…';
+        line.hidden = Boolean(this.waitingToOpen);
+      },
+    };
+    this.topicPreview?.show(this.handles, rows[0], opening.revoke);
     // After a long wait the existing source draft remains reachable.
     // Reveal the source, including its send guard, before the editor opens.
     const writing = this.doc.getElementById('new-message');
-    const resume = () => this.topicPreview?.close();
+    const resume = () => {
+      opening.revoke();
+      this.topicPreview?.close();
+    };
     writing?.addEventListener?.('click', resume, true);
     const slow = setTimeout(opening.show, 500);
     return () => {
@@ -771,6 +785,7 @@ export class Shell {
     controller?.signal.addEventListener('abort', cancelMove, { once: true });
     const watchOpeningIdentity = (opening, snapshot) => {
       if (!way.keepSource || !opening) return;
+      const notice = this.openingNotice;
       const fence = () => {
         if (sessionLost || this.page !== page || opening !== this.opening || !current() || controller.signal.aborted) return;
         sessionLost = true;
@@ -787,7 +802,10 @@ export class Shell {
         if (!Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key])) fence();
       }, refused);
       void snapshot.catch(error => {
-        if (this.opening === opening && current()) this.topicPreview?.clear();
+        if (this.openingNotice === notice && this.page === page && current() && !controller.signal.aborted) {
+          notice?.revoke();
+          this.topicPreview?.clear();
+        }
         refused(error);
       });
     };
@@ -955,12 +973,14 @@ export class Shell {
     const opening = this.openingNotice;
     if (opening?.line) opening.line.hidden = waiting || !opening.shown;
     const words = title && 'Reconnecting… ' + title + ' opens when the server is back.';
+    // A later retry with no destination must never reuse an earlier title.
+    if (!waiting) status.textContent = 'Reconnecting… This page finishes opening when the server is back.';
+    else if (words && status.textContent !== words) status.textContent = words;
     // Keep the first-load line until the page can present its own warning.
     if (this.page?.connectionNotice?.(waiting ? words || status.textContent : '')) {
       status.hidden = true;
       return;
     }
-    if (words && status.textContent !== words) status.textContent = words;
     status.hidden = !waiting;
   }
   async waitForBuild(interrupted = () => this.reconnecting(true), timing, wanted = () => true) {
