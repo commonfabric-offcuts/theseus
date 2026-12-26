@@ -346,7 +346,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if (scenario === 'guarded-local') {
               // The server still refuses every save. Return through the outline from a fresh document.
               assert.equal(departure.result,true,'a successful local keep permits the exact requested move');
-              await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-local-only');
+              const allowed = await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-local-only');
+              assert.deepEqual(allowed.notices, [], 'a successful local keep shows no false refusal before reload');
               assert.ok(!(await otherView()).draft?.body,'the other topic receives no draft');
               await p.evaluate('window.item715OldDocument=true');
               await p.send('Page.reload');
@@ -458,7 +459,8 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.unloaded.root),width);
             await until(()=>p.evaluate(`new URL(location.href).searchParams.get('topic')===${JSON.stringify(seed.unloaded.topic)} && document.body.dataset.ready==='true'`),'the restored save allows the actual destination');
-            await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
+            const retried = await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
+            assert.deepEqual(retried.notices, [], 'the successful retry leaves no refusal on the destination');
             const destination = await otherView();
             assert.ok(!destination.draft?.body,'the new topic inherits no original writing');
             const saved = await until(async () => {
