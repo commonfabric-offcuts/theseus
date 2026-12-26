@@ -1378,14 +1378,17 @@ class Health:
         if args.get("capacity"):
             from . import core_capacity
             capacity_workspace, capacity_topic = workspace_id, args.get("topic_id")
-            if capacity_topic is None and capacity_workspace is not None:
-                top = db.execute(
-                    "SELECT id FROM topics INDEXED BY workspace_topic_order "
-                    "WHERE workspace_id=? AND archived=0 AND (state='done')=0 "
-                    "ORDER BY list_position DESC,id DESC LIMIT 1", (capacity_workspace,),
-                ).fetchone()
-                capacity_topic = top[0] if top else None
-            topic = self._topic(db, actor, capacity_topic) if capacity_topic is not None else None
+            topic = None
+            if capacity_topic is not None:
+                topic = self._topic(db, actor, capacity_topic)
+            elif capacity_workspace is not None:
+                top = core_capacity.default_topic(db, capacity_workspace)
+                if top is not None:
+                    try:
+                        topic = self._topic(db, actor, top)
+                    except Refusal as error:
+                        if error.code != "FORBIDDEN":
+                            raise
             if topic is not None and topic["workspace_id"] != capacity_workspace:
                 capacity_workspace = topic["workspace_id"]
                 try:

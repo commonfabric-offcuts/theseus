@@ -475,7 +475,7 @@ returns:
 | `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
 | `owner_posts` | up to five readable public Asks written by the release pipeline's owner by hand, still open for the addressed agent after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's answer clears their own row using the same Ask state as the topic. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An inbox acknowledgment alone leaves it open. |
 
-`aim-next health` explicitly asks for the Core capacity report. The Health
+`aim-next health --capacity` explicitly asks for the Core capacity report. The Health
 view accepts `capacity: true` and an optional `topic_id` for this read. It
 returns `core_capacity` rows with a limit name, a description, a scope,
 `count`, `limit`, `percent` and `status`. Usage warns at 80% and is marked
@@ -485,11 +485,13 @@ operational counts and include no record IDs, names or message content.
 The stage and target counts apply to the readable outcome, using the
 release outcome by default. The front-page limit applies to the reader's
 open dossier roots in one topic. Use `health --topic TOPIC` for a different
-readable topic. The default is the first topic in the release outcome's
-active ordering. If that topic's message history exceeds the bounded read
-budget, its root count is unavailable. Normal topic reads, the rail,
-automatic Health page reads and the committed Health light do not run the
-capacity probes or cache their results.
+readable topic. By default, the report uses the active topic with the most
+public messages in the readable release outcome, using its saved summary.
+If there are more than 1,024 active topics, specify a topic explicitly.
+If the chosen topic's message history exceeds the bounded read budget, its
+root count is unavailable. Routine CLI and page Health reads, normal topic
+reads, the rail and the committed Health light do not run the probes or
+cache the report.
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.

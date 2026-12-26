@@ -7,6 +7,24 @@ import json
 from . import covers, dossier_feed, hosted_recovery, outcome_asks, piece_clock, route_pins, runner_sources
 
 
+# The default selection uses public topic summaries, not the message history.
+DEFAULT_TOPIC_LIMIT = 1024
+
+
+def default_topic(db, workspace_id):
+    row = db.execute(
+        "WITH candidates AS ("
+        " SELECT id,replaced_by FROM topics INDEXED BY workspace_topic_order"
+        " WHERE workspace_id=:workspace AND archived=0 AND (state='done')=0"
+        " ORDER BY list_position DESC,id DESC LIMIT :probe_limit"
+        ") SELECT c.id FROM candidates c CROSS JOIN topic_summaries s ON s.topic_id=c.id"
+        " WHERE c.replaced_by IS NULL AND (SELECT count(*) FROM candidates)<=:limit"
+        " ORDER BY s.message_count DESC,c.id LIMIT 1",
+        {"workspace": workspace_id, "limit": DEFAULT_TOPIC_LIMIT, "probe_limit": DEFAULT_TOPIC_LIMIT + 1},
+    ).fetchone()
+    return row[0] if row else None
+
+
 def _count(db, select, limit, **params):
     return db.execute(
         "SELECT count(*) FROM (" + select + " LIMIT :probe_limit)",

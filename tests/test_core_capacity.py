@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import io
 import json
+from pathlib import Path
 from unittest import mock
 
-from aim_next import covers, dossier_feed, outcome_asks, piece_clock
+from aim_next import cli, core_capacity, covers, dossier_feed, outcome_asks, piece_clock
+from aim_next.contract import Refusal
 from aim_next.health import report_lines
+from aim_next.profile import write_profile
 from test_pipeline_steering import PipelineCase
 
 
@@ -90,9 +94,42 @@ class CoreCapacityCase(PipelineCase):
             foreign = self.health(topic=None, actor="other-reader")
             self.assertNotIn("_RECORD_TARGET_LIMIT", {row["name"] for row in foreign["core_capacity"]})
 
-    def test_normal_reads_and_health_light_skip_capacity(self):
-        from aim_next import core_capacity
+    def test_default_uses_the_largest_public_summary_and_skips_an_unreadable_topic(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.post("A second public message in the larger topic", actor="owner")
+        self.build_topic("t-newer", "A newer topic with only its opening")
+        answer = self.health(topic=None)
+        self.assertEqual(self.by_name(answer, "_FRONT_PAGE_ROOT_LIMIT")["scope"],
+                         {"kind": "topic", "id": "t1"})
+        read_topic = self.store._topic
 
+        def restricted(db, actor, topic, *args, **kwargs):
+            if topic == "t1":
+                raise Refusal("FORBIDDEN", "Topic is not readable")
+            return read_topic(db, actor, topic, *args, **kwargs)
+
+        with mock.patch.object(self.store, "_topic", side_effect=restricted):
+            automatic = self.health(topic=None)
+            self.assertNotIn("error", automatic, automatic)
+            self.assertNotIn("_FRONT_PAGE_ROOT_LIMIT", {row["name"] for row in automatic["core_capacity"]})
+            self.assertEqual(self.health()["error"]["code"], "FORBIDDEN")
+        with mock.patch.object(core_capacity, "DEFAULT_TOPIC_LIMIT", 1):
+            automatic = self.health(topic=None)
+            self.assertNotIn("_FRONT_PAGE_ROOT_LIMIT", {row["name"] for row in automatic["core_capacity"]})
+            self.assertEqual(self.by_name(self.health(), "_FRONT_PAGE_ROOT_LIMIT")["scope"]["id"], "t1")
+
+    def test_cli_capacity_is_opt_in(self):
+        profile = Path(self.temp.name).resolve() / "capacity-agent.json"
+        write_profile(profile, str(self.path.resolve()), "test-instance", "agent-a", binding=self.binding)
+        for flags, wanted in (((), False), (("--capacity",), True), (("--topic", "t1"), True)):
+            out, err = io.StringIO(), io.StringIO()
+            result = cli.main(["--profile", str(profile), "health", *flags], stdin=io.BytesIO(), stdout=out, stderr=err)
+            self.assertEqual(result, 0, err.getvalue())
+            self.assertEqual("Core capacity" in out.getvalue(), wanted)
+            if flags == ("--topic", "t1"):
+                self.assertIn("Open dossier roots", out.getvalue())
+
+    def test_normal_reads_and_health_light_skip_capacity(self):
         with mock.patch.object(core_capacity, "measure", side_effect=AssertionError("unexpected capacity probe")):
             for view, args in (
                 ("health", {}), ("health_light", {}), ("topic_dossiers", {"topic_id": "t1"}),
