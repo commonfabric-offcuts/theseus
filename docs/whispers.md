@@ -21,8 +21,11 @@ Core also uses the private delivery path for generated notices. A configured
 assistant in one topic with only a canonical event GUID. Its actor is disabled
 for ordinary commands. Core sets `imessage_wake: true` only on that notice in
 the recipient's deliveries and topic messages. For a wake committed after
-[direct reply enrollment](codex-hosting.md#opt-in-to-direct-replies), Core
-also includes `imessage_sender`, the enrolled display name or a neutral label.
+[direct reply enrollment](codex-hosting.md#opt-in-to-direct-replies) on a
+direct-only route, Core includes `imessage_sender`, the enrolled display name
+or a neutral label. If [a group is enrolled](codex-hosting.md#opt-in-to-one-group-chat)
+when a wake is committed, Core includes `imessage_mixed: true` and the wake
+gives no person or chat name. The assistant's private read supplies those names.
 The GUID stays the entire body. It changes no shared topic facts. The
 assistant reads the ID privately and never answers the relay.
 The rules below still apply to all authored whispers.

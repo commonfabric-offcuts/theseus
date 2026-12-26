@@ -304,6 +304,11 @@ let topicSharedLinks = null;
 let desktopTopicBar = null, singleDossier = null, singleDossierStarted = false;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
+function reconnectCleanup() {
+  registry?.cleanup.reconnected();
+  outcomePencil?.registry?.cleanup.reconnected();
+}
+window.addEventListener('online', reconnectCleanup);
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
 let pipelineRow = null, pipelineAddFor = null;
 // An outcome page's Notebook page shown in place (page-here.mjs), and that outcome.
@@ -377,7 +382,7 @@ const reviewState = editor => {
   // A discovery pass alone is not a warning. Preserve the path to an
   // actual unresolved copy or upload even when the current draft is saved.
   const writing = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) ||
-    editor.openingRecovery === 'retry' || editor.cleanupError || unsettled;
+    editor.openingRecovery === 'retry' || unsettled;
   const images = editor.uploadOpaque || editor.imageStorageError || retained ||
     editor.recoveryDiscovery && editor.openingRecovery !== 'checking' && (editor.imageCopiesNext || editor.imageCopies?.size);
   const recovery = writing || images || editor.openingRecovery || editor.recoveryDiscovery;
@@ -981,7 +986,7 @@ function focusPendingSend(item, current = () => true, fallback = null) {
 function keepPendingReplySource(item) {
   return stackFeed?.keepClosedReplySource(pendingSendReplyTo(item));
 }
-async function handoffReaderSend(p, editor, item, current, owns) {
+async function handoffReaderSend(p, editor, item, current, owns, dialog) {
   const access = listAccessEpoch, destination = topic;
   const available = () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending() &&
     topic === destination && listAccessEpoch === access && !item.detached && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
@@ -992,8 +997,16 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   // and Reader state that could change during that keep. No command is awaited.
   const finish = cardReplies?.trackReaderHandoff(p, editor, item);
   let handed = false;
-  try { handed = await registry.close(p, { current: () => owns() && available() }); }
-  finally { finish?.(handed); }
+  try {
+    const closing = registry.close(p, { current: () => owns() && available() });
+    // Reveal the card for the first paint without dismissing the Reader
+    // before both editors are safe. A slow keep reveals the Reader again.
+    if (dialog?.open && registry.closing?.presentation === p) dialog.dataset.pendingPreview = item.id;
+    handed = await closing;
+  } finally {
+    if (dialog?.dataset?.pendingPreview === item.id) delete dialog.dataset.pendingPreview;
+    finish?.(handed);
+  }
   if (!handed) return false;
   if (keptSource && feed === stackFeed && available()) feed.arrange();
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
@@ -1028,7 +1041,8 @@ function paintSubmittedWriting() {
     visual: (editor, item) => pendingSendVisual(editor, item, { authorKind: bootstrap.actor_kind,
       parent: pendingSendReplyTo(item) ? feedMessages().get(pendingSendReplyTo(item)) : null,
       pictureSize: attachment => registry.sessionFor(editor).uploads.previewSubmissionSize?.(item, attachment) }),
-    nameOf: displayActor, displayRules: displayRules(), editableCode: item => mayEdit(item, editRights()), end: $('new-message-sheet'),
+    nameOf: displayActor, displayRules: displayRules(), editableCode: item => mayEdit(item, editRights()), end: views.directMessages?.bottom ?? $('new-message-sheet'),
+    lastBubble: views.directMessages?.lastBubble,
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     pictureLayout: (paint, act, options) => keepListAnchor(paint, act, options),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
@@ -1938,6 +1952,31 @@ function currentReplyTarget(presentation, ref, destination) {
   return target;
 }
 
+// A hint belongs to one presentation of the source. Failure to warm it
+// leaves the foreground check (and the person's writing) in charge.
+const replyLookups = new WeakMap();
+function warmReplyTarget(host, editor, presentation) {
+  const owner = registry, source = presentation.source, topicId = editor.context.topicId;
+  if (!source || source.topic_id !== topicId || topic?.id !== topicId || topic.archived !== false ||
+      presentation.sourceUnavailable || !presentation.destinationAvailable || !owner.isCurrent(presentation, editor)) return;
+  const prior = replyLookups.get(presentation);
+  if (prior?.source === source && prior.editor === editor) return;
+  const lookup = { source, editor };
+  replyLookups.set(presentation, lookup);
+  presentation.replyDestination = null;
+  const current = () => !retired && owner === registry && owner.isCurrent(presentation, editor) &&
+    presentation.source === source && topic?.id === topicId && replyLookups.get(presentation) === lookup;
+  api.view('reply_destination', { topic_id: topicId }, { readClass: 'background', whileBusy: current }).then(answer => {
+    if (!current()) return;
+    const { topic: destination } = checkedView(answer, bootstrap.instance_id);
+    if (destination?.id !== topicId || typeof destination.archived !== 'boolean') return;
+    const target = currentReplyTarget(presentation, { sourceRef: editor.sourceRef, topicId }, destination);
+    if (!target) return;
+    presentation.replyDestination = destination;
+    paintReplyTarget(host, target, target.dossier);
+  }).catch(() => { /* Sending will check again. */ });
+}
+
 function paintComposerTarget(host, editor, presentation) {
   const topicId = editor?.context.topicId;
   const destination = topic?.id === topicId ? topic : presentation?.replyDestination ??
@@ -1945,6 +1984,7 @@ function paintComposerTarget(host, editor, presentation) {
       : { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) });
   const target = currentReplyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination);
   paintReplyTarget(host, target, target?.dossier);
+  if (target) warmReplyTarget(host, editor, presentation);
 }
 
 let checkingReplyTarget = null;
@@ -1959,6 +1999,19 @@ async function checkReplyTarget(editor, presentation, host,
     owner.isCurrent(presentation, editor) && presentation.source === source &&
     editor.sourceRef === ref && editor.localVersion === localVersion && editor.clientCycleId === clientCycleId &&
     !editor.unavailable && !editor.authorityRecovery && !presentation.availabilityUnconfirmed && stillReviewing();
+  // Corrections (no host), cross-topic replies and archived destinations
+  // always use the fresh check below. Core still checks false at prepare.
+  const warm = replyLookups.get(presentation);
+  if (host && current() && warm?.editor === editor && warm.source === source &&
+      shown?.id === topicId && shown.archived === false && source.topic_id === topicId &&
+      !presentation.sourceUnavailable && presentation.destinationAvailable && presentation.replyDestination?.id === topicId &&
+      presentation.replyDestination.archived === false &&
+      currentReplyTarget(presentation, { sourceRef, topicId }, presentation.replyDestination)) return false;
+  // An outstanding lookup must never supersede this foreground result.
+  if (host) {
+    replyLookups.set(presentation, { source, editor });
+    presentation.replyDestination = null;
+  }
   checkingReplyTarget = current;
   try {
     const { topic: destination } = await foregroundRead(owner.cleanup, async options =>
@@ -11486,6 +11539,7 @@ const unheard = heard(settleOwed);
 function reached() {
   if (api?.peopleChecking) return;
   registry?.resumeHeld();
+  reconnectCleanup();
   topicKnowledge?.activeDiscussions?.resume();
   for (const writer of retiringWikiWriters.keys()) void keepRetiringWikiWriter(writer);
 }
@@ -11839,10 +11893,7 @@ async function initialize() {
         close: closeSettingsPeople,
       },
     });
-    live?.listen(event => {
-      if (refreshesContent(event)) attention.refresh(event.kind === 'commit' ? 'commit' : 'reconnect');
-      else if (refreshesReading(event)) attention.refresh('reading');
-    });
+    live?.listen(event => attention.heard(event));
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh('visibility'); });
     if (!(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
@@ -11853,7 +11904,7 @@ async function initialize() {
     // without it, the page opening and the page coming back into view read
     // it, and it says it could not check while the feed is down
     // (health-light.mjs).
-    healthLight = new HealthLight({ link: $('health-link'), settings: $('settings-open'),
+    healthLight = new HealthLight({ instanceId: bootstrap.instance_id, link: $('health-link'), settings: $('settings-open'),
       feed: () => live?.state === 'down' && !releaseToasts.gap ? null : live?.state ?? null,
       held: () => Boolean(releaseToasts.gap),
       observe: answer => { if (!retired) releaseToasts.observe(answer); },
@@ -12528,7 +12579,14 @@ async function initialize() {
     ...topicWritingCallbacks(),
     captureCenterPost,
     pending: (_p, _editor, item) => {
-      if (views.directMessages && _p === registry.inline) { views.directMessages.show(); return false; }
+      if (views.directMessages && _p === registry.inline) {
+        const transcript = views.directMessages;
+        transcript.show();
+        // Let the editor finish resizing, then pin the pending bubble
+        // above the sticky composer before the first animation frame.
+        queueMicrotask(() => { if (transcript.opening) transcript.latest(); });
+        return Boolean(pendingSendCard(item.id)?.getClientRects().length);
+      }
       const single = stackFeed?.singleDossierWorkflow?.view;
       if (!single?.enabled && !pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic' && single?.enabled) {
@@ -13221,6 +13279,7 @@ async function initialize() {
       if (topic.kind === 'conversation' && singleDossier?.wheelhouse?.visit?.feed) singleDossier.wheelhouse.refresh();
       return outcomeScope.load(dirty, openingTrigger);
     }, conversation: loadConversation, marks: loadMarks,
+      markedHere: id => marks.isMarkedIn(topic.id, id),
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {

@@ -48,6 +48,15 @@ class RetryChecks:
         self.assertEqual(err.getvalue(), "")
         return code, json.loads(out.getvalue())
 
+    def assert_counts(self, answer, attempts, busy_results, waits):
+        if self.verb == "record-release-disk":
+            self.assertTrue({"record_attempts", "busy_results", "retry_waits_ms"}.isdisjoint(answer))
+            return
+        self.assertEqual((answer["record_attempts"], answer["busy_results"], answer["retry_waits_ms"]),
+                         (attempts, busy_results, waits))
+        for count in [answer["record_attempts"], answer["busy_results"], *answer["retry_waits_ms"]]:
+            self.assertIs(type(count), int)
+
     def test_busy_open_keeps_the_original_actor_and_record_even_if_both_files_change(self):
         original = Profile.store
         attempts = []
@@ -68,6 +77,7 @@ class RetryChecks:
         self.assertEqual(len(attempts), 2)
         self.assertIs(attempts[0], attempts[1])
         self.assertEqual(len(self.sleeps), 1)
+        self.assert_counts(answer, 2, 1, [250])
 
     def test_busy_report_after_commit_replays_once_without_a_second_commit(self):
         original = Store._operator_write
@@ -85,6 +95,7 @@ class RetryChecks:
             code, answer = self.invoke()
         self.assertEqual(code, 0, answer)
         self.assertFalse(answer["recorded"])
+        self.assert_counts(answer, 2, 1, [250])
         self.assertEqual(seq, [seq[0], seq[0]])
         self.assertEqual(answer[self.result_key]["release"], 19)
         self.assertEqual(self.sql(self.rows), [(19,)])
@@ -107,6 +118,7 @@ class RetryChecks:
             code, answer = self.invoke()
         self.assertEqual((code, answer["error"]["code"], answer["error"]["retryable"]), (75, "DATABASE_BUSY", True))
         self.assertEqual(self.sleeps, [.25, .125])
+        self.assert_counts(answer, 2, 2, [250, 125])
         self.assertEqual(self.now, 60)
 
     def test_no_sleep_or_retry_after_an_attempt_exhausts_the_budget(self):
@@ -119,6 +131,7 @@ class RetryChecks:
             code, answer = self.invoke()
         self.assertEqual((code, answer["error"]["code"]), (75, "DATABASE_BUSY"))
         self.assertEqual((self.now, self.sleeps), (61, []))
+        self.assert_counts(answer, 1, 1, [])
 
     def test_retry_rechecks_the_original_actor(self):
         def disable_actor(*args):
@@ -130,6 +143,7 @@ class RetryChecks:
         with patch.object(Store, "_operator_write", side_effect=disable_actor) as write:
             code, answer = self.invoke()
         self.assertEqual((code, answer["error"]["code"]), (2, "INVALID_ACTOR"))
+        self.assert_counts(answer, 2, 1, [250])
         write.assert_called_once()
         self.assertEqual(len(self.sleeps), 1)
         self.assertEqual(self.sql(self.rows), [])
@@ -142,10 +156,12 @@ class RetryChecks:
             with self.subTest(error=error), patch.object(Profile, "store", side_effect=error) as opened:
                 code, answer = self.invoke()
                 self.assertEqual((code, answer["error"]["code"]), (status, error.code))
+                self.assert_counts(answer, 1, 0, [])
                 opened.assert_called_once()
         with patch.object(store, self.writer, side_effect=sqlite3.OperationalError("no such table: busy_log")) as write:
             code, answer = self.invoke()
             self.assertEqual((code, answer["error"]["code"]), (1, "UNCONFIRMED"))
+            self.assert_counts(answer, 1, 0, [])
             write.assert_called_once()
         self.assertEqual(self.sleeps, [])
 
@@ -156,6 +172,45 @@ class RecordReleaseRetry(RetryChecks, PipelineCase):
     writer = "write_release"
     rows = "SELECT number FROM releases"
     value = record(release=19)
+
+    def test_clean_write_and_replay_each_report_one_attempt(self):
+        for recorded in (True, False):
+            code, answer = self.invoke()
+            self.assertEqual((code, answer["ok"], answer["instance_id"], answer["recorded"]),
+                             (0, True, "test-instance", recorded))
+            self.assert_counts(answer, 1, 0, [])
+
+    def check_held_lock(self, statement):
+        pause = admin.sleep
+        with closing(sqlite3.connect(self.path)) as holder:
+            holder.execute(statement)
+
+            def unlock(seconds):
+                pause(seconds)
+                holder.rollback()
+
+            # Use a short SQLite timeout and release the lock at the first retry wait.
+            with patch.object(store, "WRITE_BUSY_MS", 1), patch.object(admin, "sleep", unlock):
+                code, answer = self.invoke()
+        self.assertEqual((code, answer["recorded"]), (0, True))
+        self.assertEqual(self.sleeps, [.25])
+        self.assert_counts(answer, 2, 1, [250])
+        code, replay = self.invoke()
+        self.assertEqual((code, replay["recorded"]), (0, False))
+        self.assert_counts(replay, 1, 0, [])
+
+    def test_exclusive_lock_blocks_open(self):
+        self.check_held_lock("BEGIN EXCLUSIVE")
+
+    def test_immediate_lock_blocks_write(self):
+        self.check_held_lock("BEGIN IMMEDIATE")
+
+    def test_continuous_busy_counts_every_attempt_and_wait_until_exhaustion(self):
+        with patch.object(Profile, "store", side_effect=busy()) as opened:
+            code, answer = self.invoke()
+        self.assertEqual((code, answer["ok"], answer["error"]["code"]), (75, False, "DATABASE_BUSY"))
+        self.assertEqual((opened.call_count, self.now), (240, 60))
+        self.assert_counts(answer, 240, 240, [250] * 240)
 
     def test_write_connection_and_transaction_contention_retry_the_saved_record(self):
         connect, write = store._connect, store.write_release
@@ -182,12 +237,14 @@ class RecordReleaseRetry(RetryChecks, PipelineCase):
         self.assertEqual(writes, [record(release=19)] * 2)
         self.assertEqual(self.sql("SELECT number FROM releases"), [(19,)])
         self.assertEqual(len(self.sleeps), 2)
+        self.assert_counts(answer, 3, 2, [250, 250])
 
     def test_invalid_record_is_refused_before_waiting_for_a_lock(self):
         self.payload.write_text(json.dumps(record(release=0)))
         with patch.object(Profile, "store", side_effect=busy()) as opened:
             code, answer = self.invoke()
         self.assertEqual((code, answer["error"]["code"]), (2, "INVALID_ARGUMENT"))
+        self.assert_counts(answer, 0, 0, [])
         opened.assert_not_called()
         self.assertEqual(self.sleeps, [])
 
@@ -205,6 +262,7 @@ class RecordReleaseRetry(RetryChecks, PipelineCase):
         with patch.object(Store, "_operator_write", writing):
             code, answer = self.invoke()
         self.assertEqual((code, answer["error"]["code"]), (2, "RELEASE_EXISTS"))
+        self.assert_counts(answer, 2, 1, [250])
         self.assertEqual(len(self.sleeps), 1)
         self.assertEqual(self.sql("SELECT items FROM releases"), [("[3]",)])
 
@@ -215,6 +273,7 @@ class RecordReleaseRetry(RetryChecks, PipelineCase):
                               stdout=out, stderr=err)
             answer = json.loads(out.getvalue())
         self.assertEqual((code, answer["error"]["code"]), (75, "DATABASE_BUSY"))
+        self.assertTrue({"record_attempts", "busy_results", "retry_waits_ms"}.isdisjoint(answer))
         opened.assert_called_once()
         self.assertEqual(self.sleeps, [])
 

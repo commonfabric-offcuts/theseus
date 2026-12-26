@@ -22,11 +22,13 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
+from .store import Store
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed, person_snapshot
+from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
 from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
@@ -444,6 +446,20 @@ class AIMHTTPServer(ThreadingHTTPServer):
         super().server_close()
 
 
+class ProfileStores:
+    """Production factory. Injected store factories keep their own view dispatch."""
+
+    def __init__(self, profile):
+        self.profile = profile
+
+    def __call__(self):
+        return self.profile.store()
+
+    def capabilities(self, actor, person):
+        session = (person.cookie, person.person_id) if person is not None else None
+        return Store.read_capabilities(self.profile, actor, session=session)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     default_request_version = "HTTP/1.0"
@@ -710,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None, slot_wait=None, read_class=None):
+                    disconnected=None, arrived=None, slot_wait=None, read_class=None, capabilities=False):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -742,7 +758,10 @@ class Handler(BaseHTTPRequestHandler):
         begun()
         store = None
         try:
-            store = self.server.store_factory()
+            factory = self.server.store_factory
+            if capabilities and isinstance(factory, ProfileStores):
+                return self._session_answer(factory.capabilities(self.request_actor, self.person_request))
+            store = factory()
             if command:
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
@@ -847,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
                 return store.view(self.request_actor, value["name"], value["args"])
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view,
+                view, capabilities=value["name"] == "capabilities" and not value["args"],
                 begun=begun, disconnected=disconnected, arrived=arrived, read_class=read_class),
                 self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
@@ -1050,7 +1069,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}))
+            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}),
+                                            capabilities=True)
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
@@ -1208,6 +1228,7 @@ class Handler(BaseHTTPRequestHandler):
         if stream is None:
             raise RequestError(503, "SERVER_BUSY", "Every live stream slot is taken.")
         person_store = None
+        reader = LiveAttention(self.person_request.person_id) if self.person_request is not None else None
         try:
             self.close_connection = True
             self.binary_headers_started = True
@@ -1218,7 +1239,7 @@ class Handler(BaseHTTPRequestHandler):
             sent, pending, ping, received = None, b"", None, b""
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
-                seq, light, outcomes, browser_versions, ended = feed.commit_snapshot()
+                seq, light, outcomes, browser_versions, attention, ended = feed.commit_snapshot()
                 wait = None
                 retrying = False
                 if self.person_request is not None:
@@ -1229,7 +1250,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, browser_versions, expires = person_snapshot(person_store, self.person_request)
+                        seq, light, outcomes, browser_versions, attention, expires = person_snapshot(
+                            person_store, self.person_request, reader)
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1245,8 +1267,12 @@ class Handler(BaseHTTPRequestHandler):
                         pending, ping = _ws_frame(ping, 10), None
                     elif not pending and seq != sent:
                         message = {"seq": seq, "outcomes": outcomes}
+                        if attention is not None:
+                            message['attention'] = attention
                         if light is not None:
-                            message['health'] = light
+                            # Explicit null distinguishes a complete observation
+                            # with no notice from an older feed missing the field.
+                            message['health'] = {"release": None, **light}
                         if browser_versions is not None:
                             message['browser_versions'] = browser_versions
                         pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq

@@ -77,7 +77,7 @@ def main(argv):
             return _reply(Intake(profile, Spool.hosted()), argv[3], argv[4:])
         else:
             require(len(argv) == 4 and argv[2] == "read")
-            event = Intake(profile, Spool.hosted()).fetch(argv[3])
+            event = Intake(profile, Spool.hosted()).read(argv[3])
             print(_json(event))
         return 0
     except UNAVAILABLE as error:

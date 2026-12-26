@@ -131,8 +131,14 @@ shows is one pure function of what it has (`standing` in
   other write the act made, the notices it posts included, and kept with the
   number of the commit it is true at, so it is what the views answer at that
   commit. The live feed sends it with that number:
-  `{"seq": N, "health": {"red": [...], "seq": N}}`. On a current server the
-  link follows the feed alone and reads nothing.
+  `{"seq": N, "health": {"red": [...], "seq": N, "release": null}}`.
+  A notifier can put a public release observation in the kept light.
+  The stream carries the phase, release number, commit, start time,
+  applicable failure or live time and optional build and dossier.
+  An explicit null means no notice. The link and release observer use
+  this frame without a second read. An older stream carrying only red
+  keys updates the link. The opening and visibility reads still check
+  for release notices on those servers.
 - A commit the feed sends without it (an older server, or a commit that did
   not settle what is red, such as a migration) is read through the
   `health_light` view, whose answer names the commit it was read at
@@ -449,7 +455,8 @@ never on a timer of its own, and never again while nothing changes.
 ## The views
 
 `health_light` (no arguments) returns `red`, the sorted keys of what is red,
-and `commit_seq`, the commit the answer was read at. The link reads it when
+and `commit_seq`, the commit the answer was read at. A current public
+release observation, when present, travels as `release`. The link reads it when
 the page opens, when it comes back into view, and for a commit the live feed
 sent without what is red.
 
