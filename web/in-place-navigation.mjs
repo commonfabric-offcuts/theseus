@@ -156,8 +156,7 @@ export function retiredIds(doc) {
   return found;
 }
 
-// What the rails read goes one read at a time, after the one before it has
-// settled, so the rails never crowd the page's own reads out of their lanes.
+// Each queue runs one read at a time so the rails leave room for the page.
 // busy(true) when a read is waiting or out, busy(false) when none is.
 export function oneAtATime(busy = () => {}) {
   let last = Promise.resolve(), pending = 0;
@@ -239,8 +238,15 @@ export class Shell {
     // ⌘Return on another place (write): the place asked, and whether the move
     // under way is to it, so its New message box opens once its run is up.
     this.writeTo = null; this.writing = false;
-    // While the rails have a read waiting or out, the page says so (data-rails-reading), for whoever waits for them to be quiet.
-    this.inTurn = oneAtATime(busy => this.doc?.documentElement?.toggleAttribute('data-rails-reading', busy));
+    // Folder clicks need one independent turn even during a folder sync.
+    // Neither queue can declare the rails quiet while the other is busy.
+    let busyQueues = 0;
+    const reading = busy => {
+      busyQueues += busy ? 1 : -1;
+      this.doc?.documentElement?.toggleAttribute('data-rails-reading', busyQueues > 0);
+    };
+    this.inTurn = oneAtATime(reading);
+    this.folderTurn = oneAtATime(reading);
   }
   // make(doc, win): builds what the shell keeps (rails.mjs), once, when it installs.
   extend(make) { this.makers.push(make); }
@@ -417,6 +423,16 @@ export class Shell {
     // The outline survives page changes. Keep its busy retries outside
     // the shared turn so a busy folder sync cannot block the other rail.
     const read = () => this.read(name, args, readClass, undefined, openingTrigger);
+    if (name === 'workspace_topics' && readClass === 'foreground' && args.folder_id) {
+      const wanted = () => this.handles === handles && current();
+      const attempt = () => this.folderTurn(async () => {
+        if (!wanted()) throw new Superseded();
+        const answer = await read();
+        if (!wanted()) throw new Superseded();
+        return answer;
+      });
+      return repeatBusyRead(attempt, wanted, () => new Superseded());
+    }
     // The unread badge must follow a confirmed read even if the other rail
     // has a background read waiting on the same lane as draft recovery.
     // The API still gives the list read its usual foreground turn.
