@@ -17,8 +17,9 @@ class DossierLookup(ReaderCase):
         self.db, _ = _connect(self.path, write=True)
         self.addCleanup(self.db.close)
         self.db.execute("BEGIN")
-        for field, value in (("_snapshots", OrderedDict()), ("_large_snapshot", None)):
-            isolated = patch.object(exchanges, field, value)
+        for field, value in (("_snapshots", OrderedDict()), ("_large_snapshot", None),
+                             ("_oversized_feeds", OrderedDict())):
+            isolated = patch.object(exchanges, field, value, create=True)
             isolated.start()
             self.addCleanup(isolated.stop)
 
@@ -101,6 +102,11 @@ class DossierLookup(ReaderCase):
                 probes = [q for q in queries if "FROM members LIMIT 101" in q]
                 self.assertEqual(len(probes), 1)
 
+                repeat, queries = self.traced(exchanges.feed_layouts, *feed)
+                self.assertEqual(repeat, cold)
+                self.assertFalse(any("FROM members LIMIT" in q or "author.kind AS author_kind" in q
+                                     for q in queries))
+
                 # An explicit page still needs the full projection. This warms
                 # the separate large snapshot even when the feed skipped it.
                 (page, projection, _), queries = self.traced(
@@ -118,6 +124,17 @@ class DossierLookup(ReaderCase):
 
     def test_feed_reads_100_and_101_visible_replies(self):
         self.check_feed_reads(101)
+
+    def test_unsend_returns_oversized_dossier_to_feed(self):
+        ids = self.replies(100)
+        feed = (self.store, self.db, "owner", self.topic, [self.root],
+                [self.root, ids[-1], ids[-2]], {ids[0]}, 100)
+        self.assertEqual(exchanges.feed_layouts(*feed), {})
+        self.db.execute(
+            "INSERT INTO message_removals(message_id,kind,by,at_ms,operation_id) "
+            "VALUES (?,'unsent','agent-a',2,'remove')", (ids[-3],))
+        self.store._advance_commit_seq(self.db)
+        self.assertEqual(exchanges.feed_layouts(*feed)[self.root][0], list(reversed(ids[:-3])))
 
     def test_skipped_dossier_leaves_room_for_another_roots_extra_row(self):
         ids = self.replies(100)

@@ -27,6 +27,8 @@ EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_exchanges)"
 
 # Fresh HTTP Stores can reuse a recent dossier walk from the same snapshot.
 _snapshots = OrderedDict()
+# Remember skipped feed roots without evicting full page projections.
+_oversized_feeds = OrderedDict()
 _snapshot_lock = Lock()
 _SNAPSHOT_LIMIT = 16
 _large_snapshot = None
@@ -229,6 +231,9 @@ def _dossier(store, db, actor, topic, root, *, for_feed=False):
             return cached
         if _large_snapshot is not None and _large_snapshot[0] == key:
             return _large_snapshot[1]
+        if for_feed and key in _oversized_feeds:
+            _oversized_feeds.move_to_end(key)
+            return None
     if for_feed:
         # MEMBERS includes the root. Stop at the first size the feed cannot
         # group, before loading and sorting the full exchange projection.
@@ -238,6 +243,11 @@ def _dossier(store, db, actor, topic, root, *, for_feed=False):
             {"root": root, "actor": actor, "bound": bound},
         ).fetchone()[0]
         if count == bound:
+            with _snapshot_lock:
+                _oversized_feeds[key] = None
+                _oversized_feeds.move_to_end(key)
+                if len(_oversized_feeds) > _SNAPSHOT_LIMIT:
+                    _oversized_feeds.popitem(last=False)
             return None
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
