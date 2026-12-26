@@ -201,6 +201,10 @@ export class PeopleRail {
     let answer;
     try { answer = await handles.view('for_you', { workspace_id:'w-people' }, 'background', owns); }
     catch { /* Keep the last total until the next background refresh. */ }
+    // The stamp is global. A change elsewhere may never schedule another
+    // directory read for this reader. Replace only the still-owned request.
+    if (this.privateRead === read && read.current() && read.version && !this.samePrivateRead(handles))
+      return this.refreshPrivateWaiting(handles, read.current);
     if (!owns() || answer?.instance_id !== handles.bootstrap.instance_id ||
         !Number.isSafeInteger(answer?.count) || answer.count < 0) {
       if (this.privateRead === read) this.privateRead = null;

@@ -583,3 +583,25 @@ test('a private count resolving just before the next matching directory response
   assert.deepEqual(pending.map(p => p.name), ['people', 'for_you', 'people']);
   assert.deepEqual(totals, [2]);
 });
+
+test('a changed live stamp retries a pending private total even without a second directory refresh', async () => {
+  const pending = [], totals = [];
+  const rail = Object.assign(Object.create(PeopleRail.prototype), {
+    dmWaiting: 0, outline: { paintWaitingCount() { totals.push(rail.dmWaiting); } }
+  });
+  const handles = { bootstrap: { instance_id: 'one' }, live: { forYouVersion: {} },
+    view() { return new Promise(resolve => pending.push(count => resolve({ instance_id: 'one', count }))); }
+  };
+  const request = rail.refreshPrivateWaiting(handles, () => true);
+  handles.live.forYouVersion = {};
+  handles.live.forYouVersion = {};
+  pending[0](1);
+  await Promise.resolve();
+  assert.equal(pending.length, 2, 'one replacement for the newest stamp');
+  assert.deepEqual(totals, []);
+  pending[1](2);
+  await request;
+  await rail.refreshPrivateWaiting(handles, () => true);
+  assert.deepEqual(totals, [2]);
+  assert.equal(pending.length, 2);
+});
