@@ -204,7 +204,7 @@ def owner_asks(db, workspace_id):
     actor there. The watch supplies the clock and an answered-in link, while
     the Ask record decides whether a reply, including a partial one, settled it.
     """
-    from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
+    from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, waiting_timer_asks
 
     owner = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
     if owner is None:
@@ -228,11 +228,16 @@ def owner_asks(db, workspace_id):
         " AND (health_watches.closed=0 OR EXISTS (SELECT 1 FROM conversation_waits "
         "WHERE ask_id=m.id AND actor_id=named.actor_id) OR EXISTS (SELECT 1 FROM outcome_target_revisions "
         "WHERE ask_message_id=m.id AND outcome IS NULL) OR EXISTS (SELECT 1 FROM pipeline_stage_entries "
-        "WHERE ask_message_id=m.id AND left_ms IS NULL))",
-        (owner[0],))
-    original = [row for row in rows if ask_waits(
-        db, {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]},
-        row, row["agent_id"])]
+        "WHERE ask_message_id=m.id AND left_ms IS NULL)) "
+        "AND " + _NOT_REMOVED + " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id)",
+        (owner[0],)).fetchall()
+    # The batch rule expects active, non-withdrawn sources. An Ask can be
+    # answered for just one recipient. Keep the watch order across batches.
+    by_agent = {}
+    for row in rows:
+        by_agent.setdefault(row["agent_id"], {})[row["id"]] = row
+    waiting = {agent: waiting_timer_asks(db, agent, shown) for agent, shown in by_agent.items()}
+    original = [row for row in rows if row["id"] in waiting[row["agent_id"]]]
     # An edit adds a watch for that agent without amending the original Ask.
     # The metadata range indexes only open edit watches. Starting at
     # health_watches would scan old, unanswered Tells on every Core commit.
