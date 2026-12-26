@@ -114,11 +114,11 @@ final class Reader {
             let existing = try spool.replies.read("status.json", limit: 256)
             let prior = try existing.map(Lease.parse)
             generation = max(generation, prior?.generation ?? 0)
-            if previous == nil, let savedFault {
-                // An empty replacement ledger is not a first installation.
-                // Without a lease, require a higher generation than this policy.
-                let stopped = Checkpoint.stopped(generation: prior?.generation ?? generation,
-                                                 at: now, first: savedFault)
+            if previous == nil, savedFault != nil || prior != nil {
+                // Enrollment saves the new checkpoint before publishing the grant.
+                // A surviving lease can lag that lost checkpoint by a generation.
+                let first = savedFault ?? FirstFault(code: policy.enabled ? .staleConsent : .paused, at_ms: now)
+                let stopped = Checkpoint.stopped(generation: generation, at: now, first: first)
                 try store.save(stopped)
                 previous = stopped
             }
@@ -161,6 +161,9 @@ final class Reader {
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true)
                 try store.save(state)
+                #if OFFLINE
+                interruptFixture("after_activation_save")
+                #endif
                 savedFault = nil
                 try health(dir, .activated, now, expired: expired)
                 try lease(spool.replies, true, generation, now)
@@ -252,7 +255,6 @@ final class Reader {
                 try? health(dir, .busy, now, expired: expired, first: first)
                 return .busy
             }
-            blockedGeneration = max(blockedGeneration, generation)
             let fault = savedFault ?? FirstFault(code: failure, at_ms: now)
             var first: FirstFault? = fault
             if let ledger {
@@ -270,18 +272,22 @@ final class Reader {
                     // Keep the original fault in private health until SQLite recovers.
                 }
             }
-            if let dir = locked { try? health(dir, failure, now, expired: expired, first: first) }
+            if let dir = locked {
+                // The ledger might have failed before we saw the current policy.
+                if retryPolicy == nil, let (policy, _) = try? Policy.load(dir, paths.host) {
+                    generation = max(generation, policy.generation)
+                }
+                try? health(dir, failure, now, expired: expired, first: first)
+            }
             if let replies = shared ?? (try? paths.repliesDirectory()) {
                 // A ledger failure can precede the normal generation checks.
                 // Never turn a revoked policy into an apparently new enrollment.
                 if let data = try? replies.read("status.json", limit: 256), let prior = try? Lease.parse(data) {
                     generation = max(generation, prior.generation)
                 }
-                if generation == 0, let dir = locked, let (policy, _) = try? Policy.load(dir, paths.host) {
-                    generation = policy.generation
-                }
                 _ = try? lease(replies, false, max(1, generation), now)
             }
+            blockedGeneration = max(blockedGeneration, generation)
             return failure
         }
     }

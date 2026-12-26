@@ -1038,6 +1038,53 @@ class Intake(unittest.TestCase):
         self.activate()
         self.assertNotIn("first_fault", self.checkpoint())
 
+    def interrupt_enrollment(self):
+        self.configure(generation=6)
+        self.activate()
+        self.configure(generation=7)
+        self.tick(None, stop="after_activation_save", metadata=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assertEqual(self.grant()["generation"], 6)
+        self.assertFalse(self.grant()["enabled"])
+        self.append()
+        return self.private / "state.sqlite3"
+
+    def test_unavailable_ledger_prior_grant_without_a_fault_report(self):
+        self.interrupt_enrollment().unlink()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assert_stopped("staleConsent")
+        self.configure(generation=8)
+        self.activate()
+
+    def check_interrupted_enrollment(self, *, block_revocation=False):
+        ledger = self.interrupt_enrollment()
+        ledger.chmod(0o644)
+        if block_revocation:
+            self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        revoked = self.grant()["generation"]
+        self.queue.chmod(0o2750)
+        ledger.unlink()
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertEqual(state["first_fault"], first)
+            self.assertFalse(state["active"])
+            self.assertFalse(self.records())
+        self.assertEqual(revoked, 6 if block_revocation else 7)
+        self.configure(generation=8)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_unavailable_ledger_prior_grant_behind_policy(self):
+        self.check_interrupted_enrollment()
+
+    def test_unavailable_ledger_prior_grant_and_blocked_revocation(self):
+        self.check_interrupted_enrollment(block_revocation=True)
+
     def check_replaced_ledger(self, *, lose_lease=False, invalid_lease=False):
         self.configure(generation=7)
         self.activate()
