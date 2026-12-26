@@ -879,7 +879,11 @@ export class StackFeed {
       }
       for (const [id] of also) this.settled(id);
       if (starGroup && star?.result) starGroup.saved.set(item.id, star.result.star_revision);
-      this.settled(item.id, !starGroup && star?.result ? () => timingCall(this, 'observeStarDraw', star) : null);
+      if (!starGroup && star?.result) {
+        this.settled(item.id, () => timingCall(this, 'observeStarDraw', star));
+        return;
+      }
+      this.settled(item.id);
     });
     this.chain = sent.catch(() => {});
     sent.then(result => {
