@@ -10,6 +10,24 @@ The sending device keeps its visible words for retry. Other devices clear
 the matching editor only after confirming publication and checking that
 the editor has not changed during the read.
 
+## Placing a confirmed reply
+
+The editor requests a temporary `placed` page with the HTTP header
+`X-AIM-Send-Placement: 1` on a fresh `message.send`. The header stays outside
+the operation envelope. Older tabs receive the original receipt alone and
+can still match it against the saved operation during recovery. Older
+servers ignore the header, so updated tabs use normal paging with them.
+After closing the writer, Core reads one `topic_messages` item as the sender
+with no SQLite lock wait. The page includes the previous visible message’s
+ID and sequence in `previous` when there is one. If this needs an exposure
+write, the session has ended or the read fails, Core returns the receipt alone.
+
+The browser can join that page to the newest message it holds when the
+predecessor and membership match. If the feed already placed the reply,
+the browser keeps that copy. A gap or missing page uses normal bounded
+paging. The page stays out of the recovery journal, recorded operation and
+replay response.
+
 ## When a send loses its answer
 
 The page records the frozen reply, its destination and the original send ID

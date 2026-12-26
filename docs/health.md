@@ -612,9 +612,26 @@ grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. Each view or command dispatch can carry one fixed call name,
+without URL, parameters or payload. Other milestones use the same request ID.
+Older samples can omit the name. Health shows the slowest named call with both
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
+
+When the browser cannot confirm a thumb or send preparation, Health shows
+“unconfirmed” for a failed observation with code `unknown`. An incomplete
+observation with that code reads “incomplete (unconfirmed)”. Other codes
+appear beside the outcome, including `refused` for a refusal and `transport`
+for a lost connection. These labels leave recorded counts, receipt checks
+and retries unchanged.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.

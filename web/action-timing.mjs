@@ -9,6 +9,7 @@ const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const admissionPriority = 5;
 const requestPriority = 6;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
@@ -62,6 +63,11 @@ function compactRequestOperations(row) {
   return { ...row, phases };
 }
 
+// Use the same notTaken kind as the card, without reporting its error text.
+export function timingFailure(kind) {
+  return kind === 'unconfirmed' ? 'unknown' : kind === 'unreached' ? 'transport' : 'refused';
+}
+
 export function timingCall(timing, method, ...args) {
   try { return timing?.[method]?.(...args); } catch { return undefined; }
 }
@@ -87,8 +93,19 @@ export function loadTimedModule(timing, load) {
 export class SharedReadTiming {
   constructor() { this.phases = []; this.counts = new Map(); }
 
+  requestId() { return id(); }
+  wantsResourceTag() { return false; }
+
   mark(name, fields) {
-    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+    if (this.phases.length >= 32) return;
+    const at = performance.now();
+    if (name === 'response_headers' && fields?.request) {
+      // A later reader can join after dispatch. Keep the transport's full duration
+      // even when that reader's action-relative offsets begin at zero.
+      const dispatch = this.phases.find(phase => phase.name === 'fetch_dispatch' && phase.fields.request === fields.request);
+      if (dispatch) fields = { ...fields, duration_ms: at - dispatch.at };
+    }
+    this.phases.push({ name, fields, at });
   }
 
   count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
@@ -252,7 +269,7 @@ class ActionTrace {
     try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
     finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
   }
-  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser' } = {}) {
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
@@ -261,7 +278,9 @@ class ActionTrace {
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
-      this.row.phases.push({ name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock });
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      this.row.phases.push(phase);
     });
   }
   span(name, fields = {}) {

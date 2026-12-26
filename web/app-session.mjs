@@ -488,7 +488,7 @@ export class EditorRegistry {
         scheduleRetry();
         this.scheduleRecovery(session); this.changed(current);
       },
-      published: (current, item, timing) => { if (!this.disposed) this.published(current, item, timing); },
+      published: (current, item, timing, placed) => { if (!this.disposed) this.published(current, item, timing, placed); },
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };

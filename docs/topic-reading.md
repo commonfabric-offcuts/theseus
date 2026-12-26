@@ -682,6 +682,15 @@ use space left after the ordinary feed and editor. If the required views cannot 
 read and the browser uses the separate reads. Links that first resolve a
 message or Notebook page retain their own opening paths.
 
+After the feed, editor and waiting roots, Core uses any remaining space for
+`marks` (the reader's first page of up to 50 marks in this topic) and then
+`pipeline_row` (the row for the topic's workspace). Each field uses the
+standalone view's permissions and format and can be omitted independently.
+A participant who cannot read the workspace receives no pipeline row.
+The browser uses each field once on a current opening. It reads missing
+or stale fields, later pages of marks and live changes through the ordinary
+views. A row with `pipeline: null` confirms that the pipeline is off.
+
 `topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
 dossier order, starting with their highest-ranked dossiers. A cursor is the
 last admitted root's `[order_key, order_tie, seq]`. A page contains the root

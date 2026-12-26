@@ -1,11 +1,14 @@
-import { timingCall } from './action-timing.mjs';
+import { timingCall, timingFailure } from './action-timing.mjs';
 const actionContexts = new WeakMap();
+// The journal reduces both a dropped connection and a missing answer to
+// CONNECTION_UNKNOWN. Keep the original kind with the error in memory only.
+const attemptKinds = new WeakMap();
 // Private saves are serialized. Public send confirmation never holds that queue.
 import { meaningfulSnapshot, same as sameSnapshot } from './cleanup.mjs';
 import { holdsWriting, noWriting } from './editor.mjs';
 import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
 import { writingValue } from './writing-comparison.mjs';
-import { sessionRefused, Deadline, isBusy } from './api.mjs';
+import { sessionRefused, Deadline, isBusy, notTaken } from './api.mjs';
 const copy = value => structuredClone(value);
 // What an attempt that got no recorded answer holds. A session's refusal says
 // retrying with that session cannot help; the page's next session can carry
@@ -13,6 +16,7 @@ const copy = value => structuredClone(value);
 const attemptError = error => {
   const found = copy(error.details?.error ?? { code: 'CONNECTION_UNKNOWN', message: error.message });
   if (sessionRefused(error) || found.code === 'REQUEST_UNCONFIRMED') found.retryable = true;
+  if (typeof found === 'object') attemptKinds.set(found, notTaken({ error }).kind);
   return found;
 };
 const writingFields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'caret', 'reply_to', 'exchange_id', 'wiki_subject', 'mention_exclusions'];
@@ -444,6 +448,12 @@ export class EditorSession {
   }
 
   async apply(entry, receipt, timing = actionContexts.get(entry)) {
+    // Only the current page may use this projection. Neither the recovery
+    // journal nor any later reconciliation should retain its private data.
+    let placed;
+    if (entry.envelope.kind === 'message.send' && receipt && Object.hasOwn(receipt, 'placed')) {
+      ({ placed, ...receipt } = receipt);
+    }
     if (!this.editor.matches(receipt, entry.envelope.operation_id, entry.envelope.kind) ||
         !['committed', 'rejected'].includes(receipt.status)) return false;
     // Restored histories can reuse IDs, generations and revisions. Only the
@@ -502,7 +512,7 @@ export class EditorSession {
     if (entry.envelope.kind === 'message.send' && receipt.status === 'committed' && !this.recovery &&
         same(authorityPair(this.authority), authorityPair(this.runtime.current))) {
       const item = this.editor.submissions.find(item => item.sendOperationId === entry.envelope.operation_id);
-      if (item && !item.detached) this.published(this.editor, item, timing);
+      if (item && !item.detached) this.published(this.editor, item, timing, placed);
     }
     return true;
   }
@@ -543,8 +553,11 @@ export class EditorSession {
     }
     let receipt;
     if (this.registered?.() === false) return null;
-    try { receipt = await this.api.command(copy(entry.envelope), { timing, journaledSend: !entry.ticket }); }
-    catch (error) {
+    try {
+      receipt = await this.api.command(copy(entry.envelope), {
+        timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+      });
+    } catch (error) {
       if (this.registered?.() === false) return null;
       entry.error = attemptError(error);
       if (sessionRefused(error)) {
@@ -654,7 +667,12 @@ export class EditorSession {
       finally { this.preparingSends.delete(item.id); }
     }, timing);
     return this.track(item.id, preparing.then(async ready => {
-      if (!ready || item.detached || this.registered?.() === false) { timingCall(timing, 'finish', 'incomplete', item.detached ? 'retired' : 'refused'); return item; }
+      if (!ready || item.detached) {
+        const failure = item.detached ? 'retired' : timingFailure(attemptKinds.get(item.blocked));
+        timingCall(timing, 'finish', failure === 'unknown' || failure === 'transport' ? 'failed' : 'incomplete', failure);
+        return item;
+      }
+      if (this.registered?.() === false) { timingCall(timing, 'finish', 'incomplete', 'refused'); return item; }
       // prepare() persisted the successor and A before this navigation hook.
       this.prepared(this.editor, item, options);
       await this.sendPrepared(item);
@@ -686,6 +704,7 @@ export class EditorSession {
     item.blocked = { phase: entry?.envelope.kind ?? 'draft.save', operationId: entry?.envelope.operation_id,
       code: error?.code, retryable: error?.retryable !== false,
       message: error?.message ?? 'Waiting for this save to finish.' };
+    if (attemptKinds.has(error)) attemptKinds.set(item.blocked, attemptKinds.get(error));
     await this.persist();
     return false;
   }

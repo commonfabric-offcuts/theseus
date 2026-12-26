@@ -487,9 +487,10 @@ def discussion_answers(db, actor, *, workspaces_json=None, excluded_workspace=No
     params = dict(actor=actor, quiet=json.dumps(sorted(quiet)), held_after=_held_after(),
                   workspaces=workspaces_json, excluded_workspace=excluded_workspace,
                   topic=topic, dismissed=json.dumps(dismissed or {}), before=before, limit=21)
-    # Most readers have no pending discussion replies.
+    # No delivery can lead to a discussion answer without a tagged source.
     if not db.execute("SELECT 1 FROM delivery_groups INDEXED BY eligible_groups"
-                      " WHERE recipient_id=? AND active=1 AND pending_count>0 LIMIT 1", (actor,)).fetchone():
+                      " WHERE recipient_id=? AND active=1 AND pending_count>0"
+                      " AND EXISTS (SELECT 1 FROM message_data_subjects) LIMIT 1", (actor,)).fetchone():
         return {"answer_count": 0, "answers": [], "next_answer_cursor": None} if window else {"answer_count": 0}
     query = _ANSWER_QUERIES[topic is not None]
     if not window:
