@@ -18,11 +18,11 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "tests")]
-from fixtures.scale_1250 import Seed, construction_batch, copy_seed, open_seed, verify, verify_unread
-from fixtures.scale_history import History, Shape, verify_history
 from aim_next import Store
 from aim_next import store as core
 from aim_next.server import create_server
+from fixtures.scale_1250 import Seed, construction_batch, copy_seed, open_seed, verify, verify_unread
+from fixtures.scale_history import History, Shape, verify_history
 
 ARGS = {"topic_id": "target", "direction": "before", "limit": 30}
 VIEW_ARGS = {"topic_messages": ARGS, "topic_unread": {"topic_id": "target"}}

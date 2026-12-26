@@ -978,6 +978,14 @@
     "f04226a8894528eed01d2f0fa49fd61b589ee42ac5d54964edab240d8d6d4273:3": {
       "inputs": [],
       "scope": "generated/system/product"
+    },
+    "1bc228cf015f62b7d710546a003d1d56013bf7c83c419edc1cf7d989c63bbcae:1": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "f04226a8894528eed01d2f0fa49fd61b589ee42ac5d54964edab240d8d6d4273:4": {
+      "inputs": [],
+      "scope": "generated/system/product"
     }
   },
   "tests/test_broker_routes.py": {
@@ -1664,6 +1672,10 @@
     "af13f14452c44bec2f259d2fc47085fcbc17db8e9e15e9bdaa2d5add8d3673eb": {
       "inputs": [],
       "scope": "generated/system/product"
+    },
+    "7d3e5a2fda4fbfac54f29c01e96142e1eead8e4b2de448ccdf6cbcae6cc72185:34": {
+      "inputs": [],
+      "scope": "generated/system/product"
     }
   },
   "tests/test_http_media.py": {
@@ -1848,6 +1860,15 @@
     "f5ae9dc68bd793194414fbb48b39cdfc618b5e52b4b4dd285381bb183d9ebcab": {
       "inputs": [],
       "scope": "generated/system/product"
+    }
+  },
+  "tests/test_landing_sqlite_1768.py": {
+    "eb2210ef5093d0d539e602dcbbf03b7c895f73c89260c09e5f415e1ac22b2a26": {
+      "inputs": [
+        "tools/landing/realdata_proof.py",
+        "tools/landing/scale_rehearsal.py"
+      ],
+      "scope": "repository"
     }
   },
   "tests/test_marks.py": {
@@ -3034,6 +3055,14 @@
       "scope": "generated/system/product"
     },
     "e0af7d3b21da02b68b834f055227e082a4a6d3682e5e3b922c75477221ec82c9": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "cd21bccdd71c568182e960b4626a382109077f227f7448a7ae003a19fd434e1a:10": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "cd21bccdd71c568182e960b4626a382109077f227f7448a7ae003a19fd434e1a:11": {
       "inputs": [],
       "scope": "generated/system/product"
     }
@@ -5408,6 +5437,26 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_sqlite_runtime_1745.py": {
+    "18d95c355e6cbbdadc2dfcfb70fd58ef7d32ad37dc7ac27f27633fce9d6c11e7": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "68e89aa4855e8c6b4591f5a535f40a42fd1d7818719baa3a3218f96b6196df60": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "76ef3cdbedd0e8e32a108a4197b6ec13ec676e95b45242856cdb70972a9f3928": {
+      "inputs": [
+        "aim_next/sqlite_runtime.py"
+      ],
+      "scope": "repository"
+    },
+    "d019551bc9d17d9e44da2645a70712faa39fc0b714cabfed9342c91124730f59": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
   "tests/test_static_cache_904.py": {
     "5d8d24f269986a98678e899ed883c558c18e36947a3177de9b9538860861b003": {
       "inputs": [],
@@ -6074,6 +6123,56 @@
   },
   "tests/test_scale_1250.py": {
     "53a41334a5a14347cc6c14e486b1f5fb5bf2528dc69de747597efef2f621db46": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
+  "tests/test_backup_wal_1746.py": {
+    "2145f71e9d3e5f0c7a6d9d96df8fa25d40e4ba186ceaed67c00c10efaae1df7f": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "2145f71e9d3e5f0c7a6d9d96df8fa25d40e4ba186ceaed67c00c10efaae1df7f:1": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "2145f71e9d3e5f0c7a6d9d96df8fa25d40e4ba186ceaed67c00c10efaae1df7f:2": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "2145f71e9d3e5f0c7a6d9d96df8fa25d40e4ba186ceaed67c00c10efaae1df7f:3": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "23afb692ca2aa82ae8040e0043ea32a33cc6e05b35119b1d13007dcde867c64c": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2:1": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2:2": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2:3": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2:4": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "63fe43050051667c49d206143d97b76530b5974d51896df65f41123d024cbae2:5": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "67ecc494d95943d8957fe6eafa2ecfa5bae9d4622c529d639390ea3f8cd3193d": {
       "inputs": [],
       "scope": "generated/system/product"
     }
