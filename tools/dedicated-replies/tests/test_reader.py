@@ -1048,16 +1048,18 @@ class Intake(unittest.TestCase):
             self.configure(enabled=False)
             self.tick("paused", metadata=True, disabled=True)
             self.assertEqual(self.checkpoint()["first_fault"], dict(code="paused", at_ms=self.now))
+        ledger = self.private / "state.sqlite3"
+        older = ledger.read_bytes()
         self.configure(generation=7, enabled=True)
         self.tick(None, stop="after_activation_save", metadata=True)
         self.assertEqual(self.checkpoint()["generation"], 7)
         self.assertEqual(self.grant()["generation"], 6)
         self.assertFalse(self.grant()["enabled"])
         self.append()
-        return self.private / "state.sqlite3"
+        return ledger, older
 
     def check_interrupted_pause(self, *, offline=False, replaced=False):
-        ledger = self.interrupt_enrollment(pause=True)
+        ledger, _ = self.interrupt_enrollment(pause=True)
         activation = self.checkpoint()["activation"]
         first = dict(code="unsafePath" if offline else "staleConsent", at_ms=self.now + 100)
         if offline:
@@ -1091,6 +1093,70 @@ class Intake(unittest.TestCase):
 
     def test_interrupted_paused_enrollment_replaced_after_outage(self):
         self.check_interrupted_pause(offline=True, replaced=True)
+
+    def check_revocation_with_unsafe_share(self, *, restore_before, reject_write=False, lose_health=False):
+        ledger, older = self.interrupt_enrollment(pause=True)
+        if restore_before:
+            write(ledger, older, 0o600)
+        elif not reject_write:
+            ledger.unlink()
+        if reject_write:
+            db = sqlite3.connect(ledger)
+            try:
+                if not restore_before:
+                    db.execute("DELETE FROM state")
+                db.execute("CREATE TRIGGER refuse BEFORE INSERT ON state BEGIN SELECT RAISE(FAIL, 'blocked'); END")
+                db.commit()
+            finally:
+                db.close()
+
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        for _ in range(2):
+            self.tick("unsafePath", metadata=True, offline_first=first)
+            self.assertEqual(self.grant()["generation"], 6)
+            self.assertFalse(self.grant()["enabled"])
+            if reject_write:
+                if restore_before:
+                    self.assertEqual(self.checkpoint()["generation"], 6)
+                else:
+                    self.assertEqual(self.ledger("SELECT value FROM state"), [])
+            else:
+                state = self.checkpoint()
+                self.assertEqual(state["generation"], 7)
+                self.assertFalse(state["active"])
+                self.assertEqual(state["first_fault"], first)
+        if lose_health:
+            (self.private / "status.json").unlink()
+        else:
+            # Discard even a successful repair. Private health must suffice.
+            write(ledger, older, 0o600)
+        self.queue.chmod(0o2750)
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            self.assertEqual(self.grant()["generation"], 7)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unsafe_share_older_checkpoint_before_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=True)
+
+    def test_unsafe_share_missing_checkpoint_restored_after_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=False)
+
+    def test_unsafe_share_older_checkpoint_rejects_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=True, reject_write=True)
+
+    def test_unsafe_share_empty_checkpoint_rejects_stop(self):
+        self.check_revocation_with_unsafe_share(restore_before=False, reject_write=True)
+
+    def test_unsafe_share_repaired_checkpoint_without_health(self):
+        self.check_revocation_with_unsafe_share(restore_before=False, lose_health=True)
 
     def test_newer_private_stop_fences_older_checkpoint_and_grant(self):
         self.configure(generation=6)
@@ -1149,7 +1215,8 @@ class Intake(unittest.TestCase):
         self.assertNotIn("first_fault", self.checkpoint())
 
     def test_unavailable_ledger_prior_grant_without_a_fault_report(self):
-        self.interrupt_enrollment().unlink()
+        ledger, _ = self.interrupt_enrollment()
+        ledger.unlink()
         self.tick("staleConsent", metadata=True, disabled=True)
         self.assertEqual(self.checkpoint()["generation"], 7)
         self.assert_stopped("staleConsent")
@@ -1157,7 +1224,7 @@ class Intake(unittest.TestCase):
         self.activate()
 
     def check_interrupted_enrollment(self, *, block_revocation=False):
-        ledger = self.interrupt_enrollment()
+        ledger, _ = self.interrupt_enrollment()
         ledger.chmod(0o644)
         if block_revocation:
             self.queue.chmod(0o2770)

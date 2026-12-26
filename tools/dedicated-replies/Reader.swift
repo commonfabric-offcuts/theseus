@@ -300,18 +300,22 @@ final class Reader {
                 generation = max(generation, prior.generation)
             }
             let fault = FirstFault(code: failure, at_ms: now)
-            var diagnostic: SavedFault? = SavedFault(fault_generation: generation,
-                                                    first_fault: savedFault?.first(for: generation) ?? fault)
+            let first = savedFault?.first(for: generation) ?? fault
+            var diagnostic: SavedFault? = SavedFault(fault_generation: generation, first_fault: first)
             if let ledger {
                 do {
-                    if var state = try ledger.load() {
-                        generation = max(generation, state.generation)
+                    if var state = try ledger.load(), state.generation >= generation {
+                        generation = state.generation
                         _ = state.reconcile(savedFault, at: now)
                         state.disable(fault)
                         diagnostic = state.diagnostic
                         try ledger.save(state)
+                    } else if generation > 0 {
+                        // An empty or restored ledger can predate this revocation.
+                        // Keep its full scope in health even if the write fails.
+                        try ledger.save(.stopped(generation: generation, at: now, first: first))
                     } else {
-                        // No checkpoint. Keep any outstanding private fault.
+                        // No evidence of an enrollment yet.
                         diagnostic = savedFault
                     }
                 } catch {
