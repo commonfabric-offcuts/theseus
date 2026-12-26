@@ -947,7 +947,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             counts = (answer["feed"] if opening else answer)["counts"]
             # The optional projection uses only space left by the existing
             # cards and editor, including final attachment annotations.
-            waiting_roots = counts.pop("waiting_roots")
+            optional = [(counts, "waiting_roots", counts.pop("waiting_roots"))]
+            if opening:
+                optional.extend((answer, key, answer.pop(key)) for key in ("marks", "pipeline_row") if key in answer)
             limit = LIMITS["summary_utf8_bytes"]
             size = len(_json(answer).encode("utf-8"))
             if opening and size > limit:
@@ -955,9 +957,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 size = len(_json(answer).encode("utf-8"))
                 if size > limit:
                     raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
-            field_bytes = len(_json({"waiting_roots": waiting_roots}).encode("utf-8")) - 1
-            if size + field_bytes <= limit:
-                counts["waiting_roots"] = waiting_roots
+            for target, key, value in optional:
+                # Both objects already have fields. Replace the braces with one comma.
+                field_bytes = len(_json({key: value}).encode("utf-8")) - 1
+                if size + field_bytes <= limit:
+                    target[key] = value
+                    size += field_bytes
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if agent and marks:

@@ -150,7 +150,7 @@ def step_group(name):
     return "measures"
 
 
-# Both the chart and the closed topic header use this same window. Reruns and
+# The chart, closed topic header and outcome light use this window. Reruns and
 # trials occupy slots in it even though they do not count as current readings.
 _RUN_WINDOW = (" FROM check_runs INDEXED BY runs_by_time WHERE workspace_id=? AND source<>'skill-check' "
                "ORDER BY started_ms DESC LIMIT ?")
@@ -341,11 +341,21 @@ class Checks:
         end = end_view(self._end(db, workspace_id))
         if end is not None:
             return {"reached": None, "kind": facts["kind"], "target_word": None, "checks": None, "end": end}
-        context = self._checks_context(db, workspace["owner_id"], workspace)
-        word, _ = self._target_word(db, workspace["owner_id"], workspace, context, facts)
-        runs = [run for run in context["runs"] if run["base_for_commit"] is None and run["trial_of"] is None]
-        checks = {"count": len(context["checks"]), "last_run_ms": runs[0]["finished_ms"] if runs else None} if context["checks"] else None
-        return {"reached": None, "kind": facts["kind"], "target_word": word, "checks": checks, "end": None}
+        checks = self._current_checks(db, workspace_id)
+        target = self._current_target(db, workspace_id)
+        statuses = self._target_line_statuses(db, workspace["owner_id"], workspace, checks)
+        word = outcome_rules.target_word(facts["kind"], facts["reached"], target is not None or bool(checks), statuses)
+        summary = None
+        if checks:
+            # Trial and base runs still take up slots before choosing the newest main run.
+            # Rowid preserves the run index's order when two runs started together.
+            latest = db.execute(
+                "SELECT finished_ms FROM (SELECT rowid,started_ms,finished_ms,base_for_commit,trial_of" + _RUN_WINDOW +
+                ") WHERE base_for_commit IS NULL AND trial_of IS NULL ORDER BY started_ms DESC,rowid LIMIT 1",
+                (workspace_id, _RUN_LIMIT),
+            ).fetchone()
+            summary = {"count": len(checks), "last_run_ms": latest["finished_ms"] if latest else None}
+        return {"reached": None, "kind": facts["kind"], "target_word": word, "checks": summary, "end": None}
 
     def _created(self, db, workspace):
         """D22: who started the outcome and when, from its start record; before release 21, the owner with no time."""
