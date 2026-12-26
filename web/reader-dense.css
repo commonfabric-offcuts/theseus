@@ -19,7 +19,9 @@ dialog#reader[open]:not([data-card-reply]){
   .reader-header>button:disabled,#reader-stepping>button:disabled{opacity:.35;background:transparent}
   #reader-menu{font-size:1rem;font-weight:700;letter-spacing:.02em}
   #reader-menu[aria-expanded=true]{background:var(--row-current);color:var(--ink);outline:0;box-shadow:none}
-  #reader-stepping{display:flex;gap:1px}
+  #reader-stepping{display:flex;gap:1px;position:relative}
+  .reader-step-progress{position:absolute;inset-inline-end:0;top:100%;z-index:1;padding:.15rem .4rem;
+    border-radius:.3rem;background:var(--panel);color:var(--ink);font-size:.8rem;pointer-events:none}
   .reader-heading{padding-top:.05rem}
   .reader-title-row{gap:.3rem}
   #reader-closed{flex:none;color:var(--sheet-quiet);font-size:.75rem}

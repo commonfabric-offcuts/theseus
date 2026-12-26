@@ -31,7 +31,7 @@ try {
     kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } }).then(must);
   await command('dossier_order.set', {}, { enabled: true }, { order_revision: 0 });
   report.served = {};
-  for (const file of ['app.mjs', 'app-session.mjs', 'single-dossier.mjs', 'stack-feed.mjs', 'person-pages.mjs', 'reader.mjs']) {
+  for (const file of ['app.mjs', 'app-session.mjs', 'single-dossier.mjs', 'stack-feed.mjs', 'person-pages.mjs', 'reader.mjs', 'stack-order.mjs', 'reader-dense.css']) {
     const served = await fetch(new URL('/' + file, origin));
     assert.ok(served.ok, file);
     const expected = execFileSync('git', ['rev-parse', report.head + ':web/' + file], { encoding: 'utf8' }).trim();
@@ -99,7 +99,7 @@ try {
         }
         if (path === '/api/view' && inspecting) {
           const { name, args } = request.postDataJSON();
-          if (name === 'topic_messages' && args.dossier_id === middle.id) inspecting.pages++;
+          if (name === 'topic_messages') inspecting.history.push(args);
         }
       });
       await page.addInitScript(({ key, saved, look }) => {
@@ -153,7 +153,7 @@ try {
     }
     for (const entry of ['Search', 'Shared']) {
       const option = await destination(entry);
-      const item = { entry, pages: 0 };
+      const item = { entry, history: [] };
       row.visits.push(item);
       inspecting = item;
       await press(option);
@@ -180,9 +180,66 @@ try {
       assert.equal(item.center, null);
       assert.equal(await reader().getByText('closed', { exact: true }).isVisible(), true);
       assert.ok(await reader().evaluate(dialog => dialog.matches(':modal')));
-      assert.equal(item.pages, 1, JSON.stringify(item));
+      assert.equal(item.history.length, 1, JSON.stringify(item));
+      assert.equal(item.history[0].dossier_id, middle.id);
       item.reply = await reader().locator('#writing-body').isEditable();
       row.checks.push(entry);
+
+      // Both native arrows and the palette use these same buttons. Check
+      // true endpoints, the first reply and the return to the exact root.
+      const up = reader().getByRole('button', { name: 'Previous message (above)' });
+      const down = reader().getByRole('button', { name: 'Next message (below)' });
+      assert.ok(await up.isDisabled() && await down.isEnabled());
+      if (entry !== 'Search') continue;
+      const box = () => reader().boundingBox();
+      const begin = await box();
+      const progress = reader().getByRole('status').filter({ hasText: 'Opening…' });
+      // Hold only the reply source, not the page, to prove that the
+      // delayed cue leaves the current words and header in place.
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name === 'source' && args.id === last.message_id) await hold;
+        await route.continue();
+      });
+      const forward = item.forward = { entry: 'Next', history: [] };
+      inspecting = forward;
+      try {
+        await press(down);
+        await progress.waitFor({ timeout: 2500 });
+        assert.ok(await reader().locator('#source-body').filter({ hasText: body }).isVisible());
+        assert.deepEqual(forward.waiting = await box(), begin);
+        await shot('Opening');
+      } finally { release(); }
+      await reader().locator('#source-body').filter({ hasText: 'Bring the blue marker.' }).waitFor();
+      await progress.waitFor({ state: 'hidden' });
+      await settled();
+      assert.ok(await up.isEnabled());
+      assert.equal(await down.isEnabled(), ask);
+      assert.ok(await reader().getByText('closed', { exact: true }).isVisible());
+      assert.deepEqual(forward.opened = await box(), begin);
+      await shot('Next');
+      assert.deepEqual(forward.history, []);
+      const back = item.back = { entry: 'Previous', history: [] };
+      inspecting = back;
+      await press(up);
+      await reader().locator('#source-body').filter({ hasText: body }).waitFor();
+      await settled();
+      assert.ok(await up.isDisabled() && await down.isEnabled());
+      assert.equal(await progress.count(), 0);
+      assert.deepEqual(back.history, []);
+      const repeat = item.repeat = { entry: 'Next and Previous again', history: [] };
+      inspecting = repeat;
+      await press(down);
+      await reader().locator('#source-body').filter({ hasText: 'Bring the blue marker.' }).waitFor();
+      await press(up);
+      await reader().locator('#source-body').filter({ hasText: body }).waitFor();
+      await settled();
+      assert.deepEqual(repeat.history, []);
+      assert.deepEqual(await state(), row.before);
+      inspecting = null;
+      row.checks.push('Next', 'Previous');
     }
     if (mode !== 'before') {
       row.phase = 'restore';
@@ -221,7 +278,7 @@ try {
             row.trashAtSource = source.acts?.trashed;
             await route.fulfill({ response });
           });
-          inspecting = { entry: 'Trash during Search', pages: 0 };
+          inspecting = { entry: 'Trash during Search', history: [] };
           await press(option);
           await unavailable().waitFor();
           await settled();

@@ -454,3 +454,36 @@ test('Trash between preview and presentation refuses the Reader but cannot repla
     assert.equal(f.view.addressRefused, !superseded);
   }
 });
+
+test('a slow archived step cannot leave its dossier or show progress for a replacement', async () => {
+  const f = fixture(), pending = deferred();
+  const presentation = { source: { topic_id: 'topic', dossier: { root_id: 'middle' } } };
+  const registry = { current: presentation }, offered = [], ref = { kind: 'message', id: 'reply' };
+  let expire, verify;
+  const env = {
+    registry, singleDossier: f.view, reader: { dialog: { open: true } },
+    setTimeout: (run, delay) => { assert.equal(delay, 300); expire = run; return 12; },
+    clearTimeout: timer => assert.equal(timer, 12),
+    document: { createElement: () => ({ setAttribute() {} }) }, $: () => ({ append: cue => offered.push(cue) }),
+    openSource(target, opener, act, mode, card, { admitArchive }) {
+      assert.deepEqual(target, ref);
+      verify = admitArchive;
+      registry.pendingOpen = 2;
+      return pending.promise;
+    },
+  };
+  const step = new Function(...Object.keys(env),
+    between('let archiveProgress =', '// The position includes stars') + '\nreturn stepArchive;')(...Object.values(env));
+  const run = step(presentation, ref);
+  const source = { ...presentation.source, source_ref: ref };
+  assert.equal(verify(source), true);
+  assert.equal(verify({ ...source, topic_id: 'elsewhere' }), false);
+  assert.equal(verify({ ...source, dossier: { root_id: 'other' } }), false);
+  f.messages.get('middle').acts = { trashed: true, trash_revision: 2 };
+  assert.equal(verify(source), false);
+  registry.pendingOpen = 3;
+  expire();
+  assert.deepEqual(offered, []);
+  pending.resolve();
+  await run;
+});

@@ -198,7 +198,7 @@ import { linkURL } from './workspace-links.mjs';
 import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
-import { readerSteps } from './stack-order.mjs';
+import { archiveReaderSteps, readerSteps } from './stack-order.mjs';
 import { headerClick, refreshFoldCue, dossierHandle, preparedDossierOf, wholeFoldedReplies } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
@@ -1329,7 +1329,7 @@ function noteRead() {
     sightNewArrivals();
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
     // An explicit look at an archived dossier leaves its reading state
-    // alone. Stepping to a different message gets a new presentation.
+    // alone, including while stepping through its replies.
     if (registry.current.inspectArchive) return;
     views.opened(source.seq);
     const { id } = source.source_ref, revision = revisionOf(source);
@@ -1540,6 +1540,12 @@ async function present(presentation, timing = null) {
 // topic's message (opened from an About link) is no part of this page's view.
 function onPage(presentation, core) {
   const here = presentation?.source?.topic_id === topic?.id;
+  if (presentation?.inspectArchive) {
+    const root = presentation.source.dossier?.root_id;
+    if (!here || !root || presentation.sourceUnavailable || !singleDossier?.enabled ||
+        singleDossier.trashed(root)) return { next: null, previous: null };
+    return archiveReaderSteps(presentation.source.source_ref.id, root, views.messages.values(), bootstrap.actor);
+  }
   return readerSteps(presentation?.source?.source_ref, core, here ? stackPage(stackState($('messages')), feedMessages()) : null);
 }
 // Core's word on the Reader's neighbours is kept with what it shows (core),
@@ -1553,6 +1559,29 @@ function takeNeighbors(presentation, core) {
   // While a message is edited the Reader steps nowhere; what it may step to once the edit ends is kept for then.
   if (reader?.editing) { reader.stepsBefore = [!presentation.neighbors.previous, !presentation.neighbors.next]; return; }
   $('previous-message').disabled = !presentation.neighbors.previous; $('next-message').disabled = !presentation.neighbors.next;
+}
+// Only a deliberate step reads the next source and its editor. Keep the
+// current Reader and writing in place while they arrive. A slow step owns
+// its own status so it cannot clear a newer notice or another step.
+let archiveProgress = null;
+async function stepArchive(presentation, ref) {
+  const view = singleDossier, root = presentation.source.dossier.root_id;
+  const admitArchive = source => view === singleDossier && view.enabled &&
+    !view.trashed(root, source?.source_ref?.id === root ? source.acts : null) &&
+    (!source || source.dossier?.root_id === root && source.topic_id === presentation.source.topic_id);
+  const opening = openSource(ref, presentation.opener, null, 'reply', null, { admitArchive });
+  const token = registry.pendingOpen;
+  const timer = setTimeout(() => {
+    if (!token || registry.pendingOpen !== token || registry.current !== presentation || !reader.dialog.open) return;
+    const progress = document.createElement('span');
+    progress.className = 'reader-step-progress';
+    progress.setAttribute('role', 'status');
+    progress.textContent = 'Opening…';
+    $('reader-stepping').append(progress);
+    archiveProgress = { token, progress };
+  }, 300);
+  try { await opening; }
+  finally { clearTimeout(timer); }
 }
 // The position includes stars beyond the loaded reply window. Read only
 // missing cards for displayed dossiers. A sparse read repaints the list, so
@@ -12884,7 +12913,8 @@ async function initialize() {
       const presentation = registry.current, neighbors = onPage(presentation, presentation.core ?? await registry.neighbors(presentation));
       if (!registry.isCurrent(presentation)) return;
       const ref = direction < 0 ? neighbors?.previous : neighbors?.next;
-      if (ref) await openSource(ref, presentation.opener);
+      if (ref && presentation.inspectArchive) await stepArchive(presentation, ref);
+      else if (ref) await openSource(ref, presentation.opener);
     },
     destination: value => run(() => switchDestination(value)),
     destinations: (host, source, topicId) => offerConversation(host, source, topicId),
@@ -12935,7 +12965,13 @@ async function initialize() {
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
     },
-    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
+    activity: () => {
+      if (archiveProgress && archiveProgress.token !== registry.pendingOpen) {
+        archiveProgress.progress.remove();
+        archiveProgress = null;
+      }
+      inline.paintStatus(); reader.paintStatus(); cardReplies?.paint();
+    },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
       cardReplies?.readerClosed(presentation); cardReplies?.paint();

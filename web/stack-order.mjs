@@ -662,6 +662,21 @@ export function stepTarget(candidate, page) {
   return candidate;
 }
 
+// An explicitly inspected closed dossier isn't in the queue. Follow its
+// own admitted cards, including folded replies, in the same order as an
+// open dossier. Never fall through to a different dossier at either end.
+export function archiveReaderSteps(current, root, messages, viewer) {
+  const members = [];
+  for (const item of messages) {
+    if (root && item.stack_position?.root_id === root && !item.stack_position.trashed &&
+        !item.withheld && !ownWithdrawnQuestion(item, viewer)) members.push(item);
+  }
+  members.sort((a, b) => compareDossierMembers(a, b, root));
+  const at = members.findIndex(item => item.id === current);
+  const ref = item => item ? { kind: 'message', id: item.id } : null;
+  return { next: ref(members[at - 1]), previous: at < 0 ? null : ref(members[at + 1]) };
+}
+
 // The Reader's neighbours of current (its source_ref), from Core's (core:
 // { next, previous }, next the one above) and the page: from where current
 // sits on the page, on show or not (opened by Read it or a link, put aside on

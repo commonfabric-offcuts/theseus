@@ -1033,7 +1033,10 @@ export class EditorRegistry {
 
   async neighbors(presentation, { read } = {}) {
     const source = presentation.source;
-    if (source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) || presentation.sourceUnavailable) return { previous: null, next: null };
+    // An archived address inspects one dossier. Topic-wide neighbours are
+    // neither its members nor its boundaries, including on a freshness pass.
+    if (presentation.inspectArchive || source.source_ref.kind !== 'message' || !Number.isInteger(source.seq) ||
+        presentation.sourceUnavailable) return { previous: null, next: null };
     const generation = ++this.neighborGeneration;
     const args = direction => ({ topic_id: source.topic_id, cursor: source.seq, audience: 'reader', direction, limit: 1 });
     let reads;

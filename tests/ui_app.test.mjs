@@ -573,6 +573,15 @@ test('stepping uses reader eligibility and enables the final neighbor even witho
   assert.equal((await f.api.view('topic_messages', reads.find(call => call.args.direction === 'after').args)).next_cursor, null);
 });
 
+test('archived Reader opening and freshness never request topic-wide history', async t => {
+  const f = await fixture(t), p = await f.registry.open(f.facts.sources[0], { topicId: f.facts.topic_id, inspectArchive: true });
+  assert.ok(p.inspectArchive);
+  const none = { previous: null, next: null };
+  assert.deepEqual(await f.registry.neighbors(p), none);
+  assert.deepEqual(await f.registry.neighbors(p, { read: () => assert.fail('freshness history') }), none);
+  assert.deepEqual(f.calls.filter(call => call.name === 'topic_messages'), []);
+});
+
 test('freshness neighbors read sequentially and discard an older answer after a newer request', async t => {
   const f = await fixture(t), p = await f.open(0), entered = deferred(), release = deferred(), calls = [];
   t.after(() => release.resolve());
