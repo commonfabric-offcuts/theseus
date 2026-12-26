@@ -380,11 +380,20 @@ test('448 landing on an open starred dossier keeps its level without arranging s
 
   setLevel(f.state, f.state.stacks[0], 'folded');
   f.draw();
-  assert.equal(f.section().dataset.headOpen, 'false');
+  assert.equal(f.section().dataset.fold, 'folded');
+  assert.equal(f.section().dataset.headOpen, 'true', 'the starred opening message stays whole under the closed header');
+  assert.notEqual(f.head().dataset.earlier, 'true');
+  assert.notEqual(f.head().dataset.folded, 'true');
   countArrangements();
   reveal(f.head(), { full: true });
+  assert.equal(f.section().dataset.fold, 'open');
   assert.equal(f.section().dataset.headOpen, 'true');
   assert.equal(draws, 1);
+
+  const ordinary = fixture({ count: 2 });
+  setLevel(ordinary.state, ordinary.state.stacks[0], 'folded');
+  ordinary.draw();
+  assert.equal(ordinary.section().dataset.headOpen, 'false', 'an unstarred opening message still closes');
 });
 
 test('1146 an unfolded reveal still sends the ordinary saved fold and keeps Undo', () => {
