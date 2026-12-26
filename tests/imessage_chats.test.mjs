@@ -9,7 +9,7 @@ const agent = 'Kalyan';
 const chat = {
   ask_id: 'ask', alias: 'g-abcdef123456', digest: 'abcdef123456'.padEnd(64, '0'), seq: 1, state: 'asked',
   display_name: 'Family', first_seen_ms: 1700000000000, applied_ms: 1700000060000,
-  members: [{ label: 'Owner', owner: true }, { label: '+1 ··· ··12', owner: false }],
+  members: [{ label: 'Owner', owner: true }, { label: '+1 ··· 0012', owner: false }],
 };
 
 function fixture(initial = chat) {
@@ -57,14 +57,14 @@ function ask(item, feed = false) {
 }
 
 test('1810 enrollment names the chat, shows the masked guest and pins each greeting choice', async () => {
-  assert.equal(question({ ...chat, display_name: null }, agent), 'Kalyan was added to a group chat with +1 ··· ··12');
+  assert.equal(question({ ...chat, display_name: null }, agent), 'Kalyan was added to a group chat with +1 ··· 0012');
   assert.equal(question({ ...chat, changed: true }, agent), 'Members changed in Family. Read this chat?');
   for (const greet of [true, false]) {
     const f = ask(chat);
     f.host.root = false; // The phone sheet attaches the row after the first read.
     await f.ready;
     assert.equal(f.card.heading.textContent, 'Kalyan was added to a group chat · Family');
-    assert.match(f.host.text, /\+1 ··· ··12 · not in Theseus, no access/);
+    assert.match(f.host.text, /\+1 ··· 0012 · not in Theseus, no access/);
     const check = f.host.querySelector('input');
     assert.equal(check.checked, true);
     assert.equal(f.buttons[0].text, 'Read and say hello');
@@ -104,7 +104,7 @@ test('1810 reading survives every greeting outcome without a retry button', asyn
     await f.ready;
     assert.ok(f.buttons.every(b => b.disabled));
     assert.ok(f.host.querySelector('.chat-state').text.endsWith(message));
-    assert.match(statusWords(item, agent, true), /^Reading · with \+1 ··· ··12 · since /);
+    assert.match(statusWords(item, agent, true), /^Reading · with \+1 ··· 0012 · since /);
     assert.doesNotMatch(statusWords(item, agent, true), /hello/);
     assert.equal(f.timers.length, 1);
   }
@@ -113,27 +113,81 @@ test('1810 reading survives every greeting outcome without a retry button', asyn
 test('1810 Settings distinguishes same-name chats before consent and binds the chosen guest', async () => {
   const { host, owner } = fixture();
   const other = { ...chat, alias: 'g-123456abcdef', digest: '123456abcdef'.padEnd(64, '0'),
-    members: [chat.members[0], { label: '+1 ··· ··85', owner: false }] };
+    members: [chat.members[0], { label: '+1 ··· 0085', owner: false }] };
   const unnamed = { ...chat, display_name: null };
   owner.api.view = async () => ({ instance_id: 'instance', agent, chats: [chat, other, unnamed] });
   const targets = [];
   owner.review = async (_key, _kind, target) => { targets.push(target); throw Error('offline'); };
   await showGroupChats(host, owner, () => true);
   const rows = host.querySelectorAll('.chat-setting');
-  assert.equal(rows[2].querySelector('strong').text, 'Chat with +1 ··· ··12');
+  assert.equal(rows[2].querySelector('strong').text, 'Chat with +1 ··· 0012');
   assert.match(rows[2].querySelector('.chat-state').text, /^Not now · first seen /);
   for (const [index, item] of [chat, other].entries()) {
     const row = rows[index], line = row.querySelector('.chat-state'), guest = item.members[1].label;
     assert.equal(row.querySelector('strong').text, 'Family');
     assert.ok(line.text.startsWith('Not now · with ' + guest + ' · first seen '));
     const press = row.querySelector('button').onclick();
-    assert.equal(line.text, 'Setting up… · with ' + guest);
+    assert.ok(line.text.startsWith('Setting up… · with ' + guest + ' · first seen '));
     await press;
     assert.ok(line.text.includes(guest));
     assert.deepEqual(targets[index], { alias: item.alias, digest: item.digest });
   }
   assert.match(statusWords({ ...chat, members: [chat.members[0], { label: 'Sam' }] }, agent, true),
     /^Not now · with Sam · first seen /);
+});
+
+test('1810 look-alikes block consent and retry in every view while preserving Not now and Stop', async () => {
+  for (const label of ['+1 ··· 0012', 'a···@e···.test']) for (const display_name of ['Family', null]) {
+    const item = { ...chat, display_name, members: [chat.members[0], { label, owner: false }], lookalike: 'candidate' };
+    assert.equal(statusWords({ ...item, lookalike: 'absent' }, agent), 'This chat is no longer available.');
+    for (const state of ['asked', 'declined', 'stopped', 'failed', 'applied']) {
+      const row = { ...item, state, at_ms: chat.first_seen_ms, error: 'write_failed' };
+      const settings = fixture(row);
+      await showGroupChats(settings.host, settings.owner, () => true);
+      assert.match(settings.host.text, /first seen .*\d:\d\d/);
+      assert.ok(settings.host.text.includes(label));
+      if (state === 'applied') {
+        const stop = settings.host.querySelector('button');
+        assert.equal(stop.text, 'Stop reading');
+        await stop.onclick();
+        assert.deepEqual(settings.calls, [{ action: 'stop', greet: false }]);
+        continue;
+      }
+      assert.equal(settings.host.querySelector('button'), null);
+      assert.match(settings.host.text, /remove Kalyan from the other in Messages/);
+      if (!['asked', 'failed'].includes(state)) continue;
+      for (const feed of [true, false]) {
+        const f = ask(row, feed);
+        await f.ready;
+        assert.equal(f.host.querySelector('input'), null);
+        assert.equal(f.buttons[0].hidden, true);
+        assert.equal(f.buttons[0].disabled, true);
+        assert.match(f.host.text, /First seen .*\d:\d\d/);
+        assert.match(f.host.text, /remove Kalyan from the other in Messages/);
+        await f.press(0);
+        assert.deepEqual(f.calls, []);
+        if (state === 'asked') {
+          assert.equal(f.buttons[1].disabled, false);
+          await f.press(1);
+          assert.deepEqual(f.calls, [{ action: 'decline', greet: false }]);
+        }
+      }
+    }
+  }
+});
+
+test('1810 a new look-alike blocks a stale Ask even if its own sequence did not change', async () => {
+  const f = ask(chat);
+  await f.ready;
+  f.owner.review = async () => {
+    f.owner.item = { ...chat, lookalike: 'reading' };
+    throw Object.assign(Error('stale'), { code: 'REVISION_CONFLICT' });
+  };
+  await f.press(0);
+  assert.equal(f.buttons[0].hidden, true);
+  assert.equal(f.host.querySelector('input'), null);
+  assert.match(f.host.text, /Stop that one in Settings › Group chats/);
+  assert.equal(f.buttons[1].disabled, false);
 });
 
 test('1810 Settings offers retry for exactly two reader errors and stop only after activation', async () => {
@@ -145,7 +199,7 @@ test('1810 Settings offers retry for exactly two reader errors and stop only aft
     await showGroupChats(f.host, f.owner, () => true);
     const button = f.host.querySelector('button');
     assert.equal(button?.text, expected);
-    assert.match(f.host.querySelector('.chat-state').text, / · with \+1 ··· ··12/);
+    assert.match(f.host.querySelector('.chat-state').text, / · with \+1 ··· 0012/);
     assert.doesNotMatch(f.host.text, /undefined/);
     if (!button) continue;
     await button.onclick();
@@ -162,7 +216,7 @@ test('1810 Not now confirms no reading or greeting and points to Settings withou
   assert.equal(f.host.querySelector('.chat-state').text,
     'Not now. Nothing was read or sent. You can change this in Settings › Group chats.');
   assert.equal(f.host.querySelector('.chat-state').querySelector('button'), null);
-  assert.match(statusWords(f.owner.item, agent, true), /^Not now · with \+1 ··· ··12 · first seen /);
+  assert.match(statusWords(f.owner.item, agent, true), /^Not now · with \+1 ··· 0012 · first seen /);
   assert.doesNotMatch(statusWords({ ...f.owner.item, members: [...chat.members, { label: 'another' }] }, agent), /Settings/);
 });
 

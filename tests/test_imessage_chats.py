@@ -137,7 +137,7 @@ class ChatCase(IntakeFixture):
         self.assertEqual(self.helper("pending"), [first, second])
         self.assertEqual(set(first), set("v alias digest guid display_name first_seen_ms members state seq "
                                          "by at_ms greet replaces applied_ms error".split()))
-        self.assertEqual(first["members"][chats._member("+15555550012")], dict(person=None, label="+1 ··· ··12"))
+        self.assertEqual(first["members"][chats._member("+15555550012")], dict(person=None, label="+1 ··· 0012"))
         self.assertEqual(first["members"][chats._member(ADDRESS)]["person"], "owner")
         self.assertEqual(first["by"], "owner")
         self.assertIsNone(second["display_name"])
@@ -245,6 +245,84 @@ class ChatCase(IntakeFixture):
             send.assert_called_once()
             self.assertEqual(send.call_args.args[0]["id"], "hello." + item["alias"] + ".6")
         self.assertEqual(self.chats()[0]["greeting"], "sent")
+
+    def test_consent_masks_distinguish_common_guests_without_storing_short_handles(self):
+        for handle, label in (("+15555550012", "+1 ··· 0012"), ("+15555550112", "+1 ··· 0112"),
+                              ("+442012345678", "+44 ··· 5678"), ("+358401234567", "+358 ··· 4567"),
+                              ("alex@example.test", "a···@e···.test"), ("blair@example.test", "b···@e···.test"),
+                              ("+alias@example.test", "···@e···.test")):
+            self.assertEqual(chats._masked(handle), label)
+        for handle in ("+12", "+12345", "+44123", "a@b.test"):
+            self.assertNotEqual(chats._masked(handle).replace(" ", "").replace("·", ""), handle)
+
+    def test_equal_masks_block_stale_approval_and_both_private_views_until_clean_removal(self):
+        for i, (one, two, title) in enumerate((("+15555550012", "+15556660012", "Family"),
+                                                ("alex@example.test", "avery@else.test", None))):
+            first = self.offer(chat=f"any;+;one{i}", other=one, display=title)
+            other = candidate(chat=f"any;+;two{i}", other=two, display=title)
+            other["first_seen_ms"] -= 3600000
+            self.scan(other)
+            rows = [c for c in self.chats() if c["display_name"] == title]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["members"], rows[1]["members"])
+            self.assertNotEqual(rows[0]["digest"], rows[1]["digest"])
+            self.assertNotIn(one, str(self.sql("SELECT value FROM metadata")))
+            self.assertNotIn(two, str(self.sql("SELECT value FROM metadata")))
+            for row in rows:
+                self.assertFalse(row["ambiguous"])
+                self.assertEqual(row["lookalike"], "candidate")
+                self.assertEqual(self.chats(ask_id=row["ask_id"]), [row])
+                for greet in (False, True):
+                    self.rejected(self.change(row, "approve", greet), "REVISION_CONFLICT")
+            self.rejected(self.change(first, "approve"), "REVISION_CONFLICT")
+            self.assertEqual(self.helper("pending"), [])
+            self.committed(self.change(first, "decline"))
+            (self.directory / (other["digest"] + ".json")).unlink()
+            bad = self.directory / "bad.json"
+            self.put(bad, b"{}")
+            with redirect_stderr(io.StringIO()):
+                self.scan()
+            self.assertEqual(self.chats(ask_id=first["ask_id"])[0]["lookalike"], "candidate")
+            bad.unlink()
+            self.scan()
+            ready, = self.chats(ask_id=first["ask_id"])
+            self.assertIsNone(ready["lookalike"])
+            gone = next(c for c in self.chats() if c["digest"] == other["digest"])
+            self.assertEqual(gone["lookalike"], "absent")
+            self.rejected(self.change(gone, "approve"), "REVISION_CONFLICT")
+            self.scan(other)
+            self.rejected(self.change(ready, "approve"), "REVISION_CONFLICT")
+            (self.directory / (other["digest"] + ".json")).unlink()
+            self.scan()
+            self.apply(self.approve(self.chats(ask_id=first["ask_id"])[0]))
+
+    def test_equal_masks_guard_retry_keep_stop_and_ignore_different_titles_and_same_people(self):
+        first = self.offer(display="Family")
+        self.helper("settle", self.approve(first)["alias"], 2, "failed:reader_not_ready")
+        failed, = self.chats()
+        other = self.offer(chat="any;+;second", other="+15556660012", display="Family")
+        self.rejected(self.change(failed, "approve"), "REVISION_CONFLICT")
+        self.assertEqual(self.chats(ask_id=failed["ask_id"])[0]["lookalike"], "candidate")
+        (self.directory / (other["digest"] + ".json")).unlink()
+        self.scan()
+        self.apply(self.approve(self.chats(ask_id=failed["ask_id"])[0]))
+        unrelated = self.offer(chat="any;+;third", other="+15556660012", display="Neighbors")
+        self.assertIsNone(unrelated["lookalike"])
+        twin = self.offer(chat="any;+;same", display="Family")
+        self.assertTrue(twin["ambiguous"])
+        self.assertIsNone(twin["lookalike"])
+        (self.directory / (first["digest"] + ".json")).unlink()
+        self.scan(candidate(chat="any;+;second", other="+15556660012", display="Family"))
+        blocked, = self.chats(ask_id=other["ask_id"])
+        self.assertEqual(blocked["lookalike"], "reading")
+        self.rejected(self.change(blocked, "approve"), "REVISION_CONFLICT")
+        active, = self.chats(ask_id=first["ask_id"])
+        self.committed(self.change(active, "stop"))
+        stop, = self.helper("pending")
+        self.helper("settle", stop["alias"], stop["seq"], "stopped")
+        (self.directory / (twin["digest"] + ".json")).unlink()
+        self.scan()
+        self.assertIsNone(self.chats(ask_id=other["ask_id"])[0]["lookalike"])
 
     def test_ambiguous_pair_cannot_greet_and_is_rechecked_after_approval(self):
         row = self.approve(self.offer(), True)
@@ -383,7 +461,7 @@ class ChatCase(IntakeFixture):
             self.assertEqual(context.pop("chat"), title)
             self.assertNotIn(title, str(context))
             self.assertEqual(context["reply_audience"], "Everyone in the group chat")
-            self.assertIn("+1 ··· ··12 texted the group chat", context["guidance"])
+            self.assertIn("+1 ··· 0012 texted the group chat", context["guidance"])
 
     def test_group_pin_requires_current_approval_and_excludes_start_instant(self):
         row = self.approve(self.offer())

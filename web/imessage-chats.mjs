@@ -7,11 +7,16 @@ function when(ms) {
     : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+const firstSeen = chat => new Date(chat.first_seen_ms).toLocaleString([], {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
 const guests = chat => chat.members.filter(m => !m.owner).map(m => m.label).join(', ');
 const namedGuest = chat => chat.display_name ? ' · with ' + guests(chat) : '';
 const tooMany = agent => `${agent} reads chats with you and one other person for now.`;
 const pending = chat => ['approved', 'stopping'].includes(chat.state) || chat.greeting === 'sending';
 const retryable = chat => chat.state === 'failed' && ['reader_not_ready', 'write_failed'].includes(chat.error);
+const canStart = chat => retryable(chat) || ['asked', 'declined', 'stopped'].includes(chat.state);
+const blocked = chat => Boolean(chat.lookalike && canStart(chat));
 const chatName = chat => chat.display_name || 'Chat with ' + guests(chat);
 
 export function question(chat, agent) {
@@ -23,9 +28,20 @@ export function question(chat, agent) {
 
 export function statusWords(chat, agent, settings = false) {
   const guest = settings ? namedGuest(chat) : '';
+  const seen = settings ? ' · first seen ' + firstSeen(chat) : '';
+  if (blocked(chat) && (settings || chat.state !== 'declined')) {
+    const reason = {
+      reading: "Looks the same as a chat " + agent + " already reads, so reading can't start. Stop that one in Settings › Group chats.",
+      candidate: "Looks the same as another chat, so reading can't start. To choose one, remove " + agent + " from the other in Messages.",
+      absent: "This chat is no longer available.",
+    }[chat.lookalike];
+    if (!settings) return reason;
+    const state = { stopped: 'Stopped', failed: "Couldn't start reading" }[chat.state] || 'Not now';
+    return state + guest + seen + '. ' + reason;
+  }
   if (chat.state === 'applied') {
     const time = clock(chat.applied_ms);
-    if (settings) return 'Reading' + guest + ' · since ' + time;
+    if (settings) return 'Reading' + guest + ' · since ' + time + seen;
     const greeting = {
       uncertain: 'The hello may not have sent. Check Messages.',
       refused: "Couldn't say hello.",
@@ -42,11 +58,11 @@ export function statusWords(chat, agent, settings = false) {
       reader_not_ready: "the Mac reader isn't running. Try again in a minute.",
       write_failed: "the Mac couldn't save the change. Try again.",
     }[chat.error];
-    return "Couldn't start reading" + (guest ? guest + ' · ' : ': ') + reason;
+    return "Couldn't start reading" + guest + seen + (settings ? ' · ' : ': ') + reason;
   }
-  if (pending(chat)) return 'Setting up…' + guest;
-  if (chat.state === 'stopped') return 'Stopped' + guest + ' · stopped ' + when(chat.at_ms);
-  if (settings) return 'Not now' + guest + ' · first seen ' + when(chat.first_seen_ms);
+  if (pending(chat)) return 'Setting up…' + guest + seen;
+  if (chat.state === 'stopped') return 'Stopped' + guest + ' · stopped ' + when(chat.at_ms) + seen;
+  if (settings) return 'Not now' + guest + seen;
   if (chat.state === 'asked') return '';
   return chat.members.length === 2
     ? 'Not now. Nothing was read or sent. You can change this in Settings › Group chats.'
@@ -106,8 +122,9 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       if (!member.owner) name.append(' · not in Theseus, no access');
       body.append(name);
     }
-    body.append(node(doc, 'div', 'chat-seen', 'First seen ' + when(chat.first_seen_ms)),
+    body.append(node(doc, 'div', 'chat-seen', 'First seen ' + firstSeen(chat)),
       node(doc, 'div', 'chat-terms', 'Reads only texts sent after reading starts, nothing earlier. Answers only when asked. Says only what everyone here may see.'));
+    if (blocked(chat)) return;
     if (chat.ambiguous) {
       body.append(node(doc, 'div', 'chat-terms', `Same people as another chat. ${agent} can read it but can't reply until only one is left.`));
     } else if (chat.state === 'asked') {
@@ -131,17 +148,19 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
       if (!owner.current() || (chat && !live())) return;
       const [next] = result.chats;
       if (!next || next.ask_id !== row.ask_id || (chat && chat.digest !== next.digest)) throw Error();
-      const redraw = !chat || (conflict && next.state === 'asked' && next.seq !== chat.seq);
+      const redraw = !chat || chat.lookalike !== next.lookalike || (conflict && next.state === 'asked' && next.seq !== chat.seq);
       chat = next;
       agent = result.agent;
       if (redraw) details();
       stateLine(line, chat, agent, false);
       const waiting = chat.state === 'asked';
-      if (conflict && redraw && waiting) line.textContent = 'This chat changed. Check it and choose again.';
+      if (conflict && redraw && waiting && !blocked(chat)) line.textContent = 'This chat changed. Check it and choose again.';
       for (const chip of group.querySelectorAll('button')) chip.disabled = !waiting;
+      primary.hidden = blocked(chat);
+      if (primary.hidden) primary.disabled = true;
       if (hello) hello.disabled = !waiting;
       if (pending(chat)) doc.defaultView.setTimeout(() => { if (live()) void load(); }, 1500);
-      else if (retryable(chat)) {
+      else if (retryable(chat) && !blocked(chat)) {
         primary.querySelector('.ask-choice-label').textContent = 'Try again';
         primary.querySelector('.ask-choice-suffix').textContent = '';
         primary.disabled = false;
@@ -154,7 +173,7 @@ export async function bindChatAsk(group, row, owner, current, buttons, card) {
   }
   async function press(event, action) {
     event.stopPropagation();
-    if (!chat || busy || !live()) return;
+    if (!chat || busy || !live() || (action === 'approve' && blocked(chat))) return;
     busy = true;
     card?.hold?.(true);
     for (const chip of group.querySelectorAll('button')) chip.disabled = true;
@@ -206,18 +225,19 @@ export async function showGroupChats(page, owner, visible) {
       line.setAttribute('role', 'status');
       stateLine(line, chat, agent, true);
       const stop = chat.state === 'applied';
-      if (stop || retryable(chat) || ['asked', 'declined', 'stopped'].includes(chat.state)) {
+      if (stop || (canStart(chat) && !blocked(chat))) {
         const button = node(doc, 'button', 'chat-action', stop ? 'Stop reading' : retryable(chat) ? 'Try again' : 'Read this chat');
         button.type = 'button';
         button.onclick = async () => {
           if (!live() || button.disabled) return;
           button.disabled = true;
-          line.textContent = 'Setting up…' + namedGuest(chat);
+          line.textContent = 'Setting up…' + namedGuest(chat) + ' · first seen ' + firstSeen(chat);
           try {
             await change(owner, chat, stop ? 'stop' : 'approve');
             if (live()) await showGroupChats(page, owner, visible);
-          } catch {
-            line.textContent = 'Couldn’t confirm the change. Reopen Group chats to check.' + namedGuest(chat);
+          } catch (error) {
+            if (error?.code === 'REVISION_CONFLICT' && live()) await showGroupChats(page, owner, visible);
+            else line.textContent = 'Couldn’t confirm the change. Reopen Group chats to check.' + namedGuest(chat);
           }
         };
         entry.append(button);

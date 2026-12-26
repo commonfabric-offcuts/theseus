@@ -23,6 +23,7 @@ THREAD = "imessage-chat-thread:"
 MEMBERSHIP = "imessage-chat-membership:"
 BUSY = "imessage-chat-busy:"
 PAIR = "imessage-chat-pair:"
+CONSENT = "imessage-chat-consent:"
 RETRY = ("reader_not_ready", "write_failed")
 FAILURES = (*RETRY, "candidate_gone", "digest_mismatch", "not_enrolled", "too_many_members")
 OPTIONS = ["Read this chat", "Not now"]
@@ -45,12 +46,26 @@ def _member(handle):
     return "m-" + _hash(handle)[:12]
 
 
+# E.164 calling codes have one, two or three digits. Only their width
+# matters here. Never reproduce every digit, even for a very short handle.
+_TWO_DIGIT_CODES = frozenset("""
+    20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56
+    57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98
+""".split())
+
+
 def _masked(handle):
-    if handle.startswith("+"):
-        if len(handle) <= 3:
-            return "+ ··· ····"
-        return ("+1 " if handle.startswith("+1") and len(handle) > 4 else "+ ") + "··· ··" + handle[-2:]
-    return "···@···"
+    if "@" not in handle:
+        end = 2 if handle[1] in "17" else 3 if handle[1:3] in _TWO_DIGIT_CODES else 4
+        if len(handle) <= end:
+            return "+ ···"
+        tail = handle[end + 1:][-4:]
+        return handle[:end] + " ···" + (" " + tail if tail else "")
+    local, domain = handle.lower().split("@")
+    first = local[0] if len(local) > 1 and local[0].isalnum() else ""
+    host = domain[0] if domain[0].isalnum() else ""
+    ending = domain.rsplit(".", 1)[1]
+    return f"{first}···@{host}···." + (ending if ending.isalpha() and len(ending) <= 12 else "···")
 
 
 def _direct(store, db, binding):
@@ -91,6 +106,38 @@ def ambiguous(db, chat):
                       (prefix, prefix + "~", prefix + chat["alias"])).fetchone() is not None
 
 
+def _consent_keys(chat):
+    """Compare the owner-visible title and mask independently of the actual guest."""
+    if len(chat["members"]) != 2:
+        return
+    owner, guest = sorted(chat["members"], key=lambda key: chat["members"][key]["person"] is None)
+    title = (chat["display_name"] or "").casefold()
+    label = chat["members"][guest]["label"]
+    group = CONSENT + _hash(json.dumps([owner, title, label])) + ":"
+    for kind in ("reading", "candidate"):
+        prefix = group + kind + ":"
+        yield kind, prefix, prefix + guest + ":"
+
+
+def _present(db, chat, present=True):
+    """The reply and consent indexes share the same verified presence boundary."""
+    alias = chat["alias"]
+    _put(db, _pair(chat) + alias, True if present else None)
+    current = "reading" if chat["state"] == "applied" else "candidate"
+    for kind, _, own in _consent_keys(chat):
+        _put(db, own + alias, True if present and kind == current else None)
+
+
+def _lookalike(db, chat):
+    # Seek on either side of this guest. Even many chats with the same
+    # people do not require scanning the group or the rest of the page.
+    for kind, prefix, own in _consent_keys(chat):
+        for lo, hi in ((prefix, own), (own + "~", prefix + "~")):
+            if db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? LIMIT 1", (lo, hi)).fetchone():
+                return kind if _metadata(db, _pair(chat) + chat["alias"]) else "absent"
+    return None
+
+
 def _memberships(guid):
     return MEMBERSHIP + _hash(guid) + ":"
 
@@ -126,9 +173,11 @@ def _save(db, chat):
         epoch = (_metadata(db, EPOCH) or 0) + 1
         _put(db, EPOCH, epoch)
         _put(db, ACTIVE + alias, epoch)
-        _put(db, _pair(chat) + alias, True)
+        _present(db, chat)
         _put(db, THREAD + chat["guid"], alias)
     else:
+        if _metadata(db, ACTIVE + alias):
+            _present(db, chat)
         _put(db, ACTIVE + alias, None)
         if _metadata(db, THREAD + chat["guid"]) == alias:
             _put(db, THREAD + chat["guid"], None)
@@ -218,7 +267,7 @@ def receive(consumer, candidate, check):
                     store._change(db, "actor", person, "imessage_chat", alias, old["seq"])
             elif _metadata(db, _pair(old) + alias):
                 return False
-            _put(db, _pair(old) + alias, True)
+            _present(db, old)
             check()
             return True
         members = {}
@@ -235,7 +284,7 @@ def receive(consumer, candidate, check):
         _owner(chat, direct)
         check()
         _transition(store, db, person, chat)
-        _put(db, _pair(chat) + alias, True)
+        _present(db, chat)
         _offer(store, db, binding, topic, chat, person)
         check()
         return True
@@ -251,15 +300,15 @@ def forget_absent(consumer, seen, check):
             if alias not in seen and not _metadata(db, ACTIVE + alias):
                 chat = _chat(db, alias)
                 if chat["state"] not in ("approved", "stopping"):
-                    yield key
+                    yield chat
 
     if not consumer._read("relay", lambda db, binding: any(missing(db))):
         return
 
     def write(db):
         intake._route(consumer.store, db, consumer.actor, "relay")
-        for key in list(missing(db)):
-            _put(db, key, None)
+        for chat in list(missing(db)):
+            _present(db, chat, False)
         check()
         return True
 
@@ -276,7 +325,7 @@ def _projection(db, chat, direct):
     status = hello and hello["status"]
     if status == "sending" and _now_ms() >= hello["until_ms"]:
         status = "uncertain"
-    row.update(ambiguous=ambiguous(db, chat), changed=bool(chat["replaces"]),
+    row.update(ambiguous=ambiguous(db, chat), lookalike=_lookalike(db, chat), changed=bool(chat["replaces"]),
                greeting=status, ask_id=_metadata(db, CARD + chat["alias"]))
     return row
 
@@ -316,6 +365,8 @@ def change(store, db, actor, envelope):
     _revision(envelope["expected"], "chat_seq", chat["seq"])
     action, greet, state = args["action"], args["greet"], chat["state"]
     alias, guid = chat["alias"], chat["guid"]
+    if action == "approve" and _lookalike(db, chat):
+        raise Refusal("REVISION_CONFLICT", "Another chat looks the same. Check Group chats in Settings.")
     require(not greet or action == "approve" and not ambiguous(db, chat))
     if action == "decline":
         require(state == "asked")

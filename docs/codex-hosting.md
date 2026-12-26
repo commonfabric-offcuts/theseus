@@ -509,6 +509,20 @@ An ordinary reply or choice cannot enable reading. Settings → Group chats also
 owner start later or stop reading. Existing Terminal enrollments need new
 approval. Neither enrollment nor greeting grants anyone Theseus access.
 
+Phone labels show a calling code and up to four trailing digits. Email
+labels show initials and a domain ending. Short handles retain a hidden
+character. Core stores the masked label and member alias, never the guest's
+raw handle. Settings and the Ask show when the reader first saw the chat.
+
+Two different guests can share a mask and chat title, including two
+unnamed chats. The owner view and the approval transaction check the same
+index, independent of the first-seen time. Neither approval nor retry is
+available while the rows match. Not now and Stop remain available. Remove
+the assistant from the other pending chat in Messages, or stop the active
+one in Settings. A complete scan clears a missing inactive candidate.
+Reopen Group chats to review the remaining choice. The separate same-people
+rule still permits reading but blocks sending.
+
 Every membership of a chat shares one consent boundary. Each new offer or
 state change advances the sequence of every record for that thread in the
 same transaction, including stopped memberships and pending helper work.
