@@ -95,14 +95,15 @@ function localReplies(writing) {
 }
 
 // A fresh landing can still reposition the feed. Wait for one native press, never retry it.
-async function reachableLink(selector) {
+async function reachableTarget(selector) {
   const link = document.querySelector(selector);
   if (!link || document.body.dataset.ready !== 'true' ||
       document.documentElement.hasAttribute('data-rails-reading')) return false;
   link.scrollIntoView({block:'center',behavior:'instant'});
   const box = link.getBoundingClientRect();
   await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-  return link.isConnected && Math.abs(link.getBoundingClientRect().top - box.top) < 1 &&
+  const settled = link.getBoundingClientRect();
+  return link.isConnected && Math.abs(settled.top - box.top) < 1 && Math.abs(settled.left - box.left) < 1 &&
     link.contains(document.elementFromPoint(box.left + box.width/2, box.top + box.height/2));
 }
 
@@ -283,14 +284,14 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.unloaded.root))}).closest('.ol-dossiers').previousElementSibling.dataset.topicId`),seed.unloaded.topic,'the title belongs to that loaded parent');
           }
           if(state==='guarded') {
-            const pressSource = async selector => {
-              await until(() => p.evaluate(`(${reachableLink})(${JSON.stringify(selector)})`),
-                'the reply link is stable and reachable before the native press');
+            const pressStable = async selector => {
+              await until(() => p.evaluate(`(${reachableTarget})(${JSON.stringify(selector)})`),
+                'the intended target is stable and reachable before the native press');
               await press(p,selector,width);
             };
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-original');
-            await pressSource(sourceLinks[0]);
+            await pressStable(sourceLinks[0]);
             await opened(p,seed.roots[0],seed.topic,label+'-original-reader');
             await p.point('#writing-body');
             const fault=await control({method:'item715_save_fault',enabled:true});
@@ -303,7 +304,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             const sameLanding=await landed(p,seed.roots[3],seed.topic,label+'-same-topic');
             assert.equal(sameLanding.notices.some(words => words.includes('not confirmed saved')),false,
               'same-topic landing does not invoke the leave-topic guard');
-            await pressSource(sourceLinks[1]);
+            await pressStable(sourceLinks[1]);
             const same=await opened(p,seed.roots[3],seed.topic,label+'-same-topic-reader');
             assert.equal(same.writing,'','another source does not inherit the original reply');
             await p.key('Escape');
@@ -311,7 +312,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-returned');
-            await pressSource(sourceLinks[0]);
+            await pressStable(sourceLinks[0]);
             const returned=await opened(p,seed.roots[0],seed.topic,label+'-returned-reader');
             assert.equal(returned.writing,writing,'returning to the original source retains exact writing and destination');
             await p.key('Escape');
@@ -362,11 +363,11 @@ export async function item715Checks({check, page, until, control, view, facts, s
               const journal = await p.evaluate(`(${localReplies})(${JSON.stringify(writing)})`);
               assert.deepEqual(journal,[{id:draftId,context:returned.context,body:writing}]);
               await p.evaluate(observeReader);
-              if(width!==1280) await press(p,'#rail-open',width);
+              if(width!==1280) await pressStable('#rail-open');
               await loaded(p,seed);
-              await press(p,row(seed.roots[0]),width);
+              await pressStable(row(seed.roots[0]));
               await landed(p,seed.roots[0],seed.topic,label+'-local-return');
-              await pressSource(sourceLinks[0]);
+              await pressStable(sourceLinks[0]);
               const recovered=await opened(p,seed.roots[0],seed.topic,label+'-local-recovery');
               assert.equal(recovered.writing,writing,'fresh Reader recovers the exact local text');
               assert.equal(await p.evaluate('window.item715Reader.sessions.reply.draft.id'),draftId);
@@ -454,7 +455,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await captureOriginalRow('original-row-ready', readiness);
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-original-after-refusal');
-            await pressSource(sourceLinks[0]);
+            await pressStable(sourceLinks[0]);
             const kept=await opened(p,seed.roots[0],seed.topic,label+'-writing-kept');
             assert.equal(kept.writing,writing,'the original reply remains readable after the guard');
             await p.key('Escape');
