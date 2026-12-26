@@ -6,6 +6,7 @@ import { checkedView } from '../web/freshness.mjs';
 import { displayRead, displayView, LiveReads, ReadNotices } from '../web/read-notices.mjs';
 import { oneAtATime, Shell } from '../web/in-place-navigation.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { TopicSharedLinks } from '../web/topic-shared-links.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -163,6 +164,22 @@ const start = app.indexOf('view: async (name, args, readClass', app.indexOf('fun
 const readyView = new Function('api', 'bootstrap', 'checkedView',
   'return ({' + app.slice(start, app.indexOf('    open: (target, title, from)', start)) + '}).view;');
 
+test('1822 the actual rail adapter labels sidebar checks independently of scope', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { headers }) => {
+    calls.push([headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i' });
+  });
+  const view = readyView(api, { instance_id: 'i' }, checkedView);
+  for (const kind of ['actor', 'workspace', 'topic'])
+    await view('changes', { scope: { kind, id: 'private' } });
+  await view('workspace_counts', {});
+  assert.deepEqual(calls, [
+    ['background', 'sidebar_check'], ['background', 'sidebar_check'], ['background', 'sidebar_check'],
+    ['background', 'rail_view'],
+  ]);
+});
+
 test('1486 a scoped rail read keeps its trigger and busy owner, and retirement aborts the pipeline fetch', async t => {
   const { notices, doc, host } = fixture(t);
   const requests = [], options = [], timers = [];
@@ -301,6 +318,72 @@ test('1486 retiring a scoped rail while queued drops the attempt before transpor
   held.resolve();
   await blocker;
   await assert.rejects(queued, { name: 'Superseded' });
+});
+
+test('1822 topic link refreshes through the page adapter keep their own cause', async () => {
+  const calls = [];
+  const api = new Api('test', async (url, { body, headers }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i', topic_id: args.topic_id, items: [], next_cursor: null });
+  });
+  const begin = app.indexOf('read: async (args, current)', app.indexOf('new TopicSharedLinks('));
+  const read = new Function('api', 'bootstrap', 'checkedView', 'displayView',
+    'return ({' + app.slice(begin, app.indexOf('    changed: options =>', begin)) + '}).read;');
+  const links = new TopicSharedLinks({ topicId: 't-private', limit: 5, current: () => true,
+    changed: () => {}, read: read(api, { instance_id: 'i' }, checkedView, displayView) });
+  await links.start();
+  await links.refresh();
+  assert.deepEqual(calls, [['topic_links', 'background', 'topic_links'], ['topic_links', 'background', 'topic_links']]);
+});
+
+function deferredReaders() {
+  const calls = [];
+  const api = new Api('test', async (url, { body, headers }) => {
+    const { name, args } = JSON.parse(body);
+    calls.push([name, headers['X-AIM-Read-Class'], headers['X-AIM-Read-Cause']]);
+    return Response.json({ instance_id: 'i', ...args, key: 'tag', pulse: null,
+      items: [], next_cursor: null, commit_seq: 3 });
+  });
+  const code = (from, to) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
+  const reader = (from, to) => {
+    const start = app.indexOf('read: ', app.indexOf(from));
+    return app.slice(start + 'read: '.length, app.indexOf(to, start));
+  };
+  const registry = { cleanup: { list: read => read({ readClass: 'background' }) } };
+  const build = new Function('api', 'registry', 'checkedView', `
+    const bootstrap = { instance_id: 'i' }, topic = { id: 't-private' }, stackFeed = null;
+    const views = {}, listAccessEpoch = 1, openDossierPage = () => true, pressHold = { over() {} };
+    const validDossierCounts = () => {}, dossierCursor = value => value === null;
+    ${code('async function readRecordCover(', 'function feedOf()')}
+    ${code('async function readOpenDossiers(', 'function leaveDockNotices()')}
+    ${code('const pipelineView = async', '// The pipeline page names')}
+    return { readOpenDossiers, readRecordCover,
+      topicReader: ${reader('const wheelOptions = {', ', nameOf: displayActor')},
+      outcomeReader: ${reader('outcomeWheelhouse = new TopicWheelhouse(', ', openComingUp')} };
+  `);
+  return { ...build(api, registry, checkedView), calls };
+}
+
+test('1822 deferred wheelhouse reads retain their cause without labelling cover revisions', async () => {
+  const { readWheelhouse } = await import('../web/wheelhouse.mjs');
+  const { calls, topicReader, outcomeReader, readRecordCover } = deferredReaders();
+  for (const options of [{ topicId: 't-private', read: topicReader }, { workspaceId: 'w-private', read: outcomeReader }]) {
+    await readWheelhouse({ ...options, current: () => true });
+  }
+  await readRecordCover('dossier_cover_revisions', { message_id: 'm-private' });
+  assert.deepEqual(calls, [['topic_pulse', 'background', 'wheelhouse'], ['outcome_pulse', 'foreground', 'wheelhouse'],
+    ['dossier_cover_revisions', 'background', 'other']]);
+});
+
+test('1822 both open dossier rail readers keep the fixed cause after invalidation', async () => {
+  const { calls, readOpenDossiers } = deferredReaders();
+  const current = () => true;
+  for (const tag of [null, { key: 'tag', name: 'private filter' }]) {
+    await readOpenDossiers({ limit: 20 }, current, tag, { whileBusy: current });
+  }
+  assert.deepEqual(calls, [['topic_open_dossiers', 'background', 'open_dossiers'],
+    ['topic_open_dossiers_by_tag', 'background', 'open_dossiers']]);
 });
 
 test('1819 folder clicks pass held syncs one at a time and drop obsolete requests', async () => {

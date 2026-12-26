@@ -1,3 +1,4 @@
+import { readCauseLabel } from './read-cause.mjs';
 import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
 
@@ -611,10 +612,11 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession, reader, placeSent, journaledSend } = {}) {
+  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader, placeSent, journaledSend } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
-    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const read = path === '/api/view' || path === '/api/bootstrap';
+    const background = readClass === 'background' && read;
     const receive = operation => {
       if (!background || !signal) return operation();
       signal.throwIfAborted();
@@ -646,7 +648,8 @@ export class Api {
           ...(path === '/api/command' && placeSent && journaledSend && data.kind === 'message.send' && !('for_actor' in data)
             ? { 'X-AIM-Send-Placement': '1' } : {}),
           ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
-          ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
+          ...(read ? { 'X-AIM-Read-Cause': readCauseLabel(data, readCause) } : {}),
+          ...(read && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),
       }));
@@ -738,7 +741,7 @@ export class Api {
     // Only opening reads can share a bounded retry across distinct owners.
     const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null);
+      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
       this.commandChecks.observe(args.operation_id, answer, args);
       return answer;
@@ -746,7 +749,8 @@ export class Api {
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger, timing, owner) {
+  shareView(data, readClass, signal, openingTrigger, timing, owner, readCause) {
+    // The first reader labels the shared request. A different cause must still join it.
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data, Boolean(owner)], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
@@ -758,7 +762,7 @@ export class Api {
       const next = { controller, forget, readers: 0, settled: false, observation, owners };
       next.answer = this.request('/api/view', data, {
         ...(owners && { retryBusy: 'opening', whileBusy: () => [...owners].some(o => !o.current || o.current()) }),
-        readClass, openingTrigger, signal: controller.signal, timing: observation,
+        readClass, readCause, openingTrigger, signal: controller.signal, timing: observation,
       }).finally(() => {
         next.settled = true;
         forget();

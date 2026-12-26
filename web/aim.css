@@ -2753,7 +2753,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .message-emoji [data-emoji-pending]::after{content:"";display:inline-block;background:currentColor;opacity:.55;
   width:.35rem;height:.35rem;border-radius:50%;margin-inline-start:.3rem;vertical-align:middle}
 .emoji-picker{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;
-  width:min(23rem,calc(100vw - 16px));max-height:min(27rem,calc(100dvh - 16px));overflow:hidden;
+  width:min(23rem,calc(100vw - 16px));height:min(27rem,calc(100dvh - 16px));overflow:hidden;
   border:1px solid var(--line);border-radius:.75rem;background:var(--panel);color:var(--ink);box-shadow:0 .35rem 1.25rem #0004}
 .emoji-picker-tabs{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:1px;padding:.35rem .45rem;border-bottom:1px solid var(--line)}
 .emoji-picker button{padding:0;border:0;border-radius:.4rem;background:none;color:inherit;cursor:pointer;touch-action:manipulation}
@@ -2763,7 +2763,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .emoji-category-icon{display:inline-block;filter:grayscale(1);opacity:.5}
 .emoji-category[aria-pressed=true] .emoji-category-icon{filter:none;opacity:1}
 .emoji-picker .emoji-search-toggle{display:grid;place-items:center;color:var(--muted)}
-.emoji-picker-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:0 .45rem .3rem;scroll-padding-top:1.8rem}
+.emoji-picker-scroll{flex:1;overflow-y:scroll;overscroll-behavior:contain;min-height:0;padding:0 .45rem .3rem;scroll-padding-top:1.8rem}
 .emoji-picker-heading{position:sticky;top:0;z-index:1;margin:0;padding:.3rem .35rem;background:var(--panel);color:var(--muted);
   font-size:.8rem;line-height:1.1rem;font-variant:all-small-caps;letter-spacing:.045em}
 .emoji-choices{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))}
@@ -2783,7 +2783,7 @@ button.connection-dot[data-state=warn] .connection-core, .connection-state[data-
 .emoji-picker-name{border-top:1px solid var(--line);min-height:1.25rem}
 .emoji-picker [hidden]{display:none}
 .emoji-picker-backdrop{position:fixed;inset:0;z-index:999;touch-action:none}
-.emoji-picker-sheet{inset-inline:0;bottom:0;width:auto;max-height:min(67dvh,calc(var(--emoji-viewport,100dvh) - 12px));
+.emoji-picker-sheet{inset-inline:0;bottom:0;width:auto;height:min(67dvh,calc(var(--emoji-viewport,100dvh) - 12px));
   border-radius:1rem 1rem 0 0;padding-bottom:env(safe-area-inset-bottom)}
 .emoji-picker-sheet .emoji-picker-tabs button,.emoji-picker-sheet .emoji-choice,.emoji-picker-sheet .emoji-picker-search{min-height:44px}
 .emoji-picker-sheet .emoji-picker-scroll{padding-inline:max(.35rem,calc((100vw - 384px) / 2))}
