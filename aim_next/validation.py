@@ -79,6 +79,7 @@ COMMANDS = {
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
+    "imessage_chat.change": "_command_imessage_chat_change",
     "for_you.release_ack": "_command_for_you_release_ack",
     "for_you.wiki_deadline_ack": "_command_for_you_wiki_deadline_ack",
     "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
@@ -334,6 +335,8 @@ EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["pipeline.checks_watch"] = set()
 EXPECTED["performance.record"] = set()
+EXPECTED["imessage_chat.change"] = {"chat_seq"}
+REQUIRED_EXPECTED["imessage_chat.change"] = "chat_seq"
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.wiki_deadline_ack"] = set()
 EXPECTED["topic.pulse"] = {"pulse_revision"}
@@ -412,6 +415,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "imessage_chats": {"ask_id", "after"},
     "outside_agent": {"agent_id"},
     "knowledge": {"topic_id", "cursor", "limit"},
     "outcome_knowledge_facts": {"workspace_id", "cursor", "limit"},

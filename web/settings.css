@@ -249,3 +249,29 @@
   letter-spacing:.12em;text-transform:uppercase;color:var(--muted)
 }
 #keyboard-shortcuts .rail-hotkey-guide { margin:0;padding:.7rem .9rem;color:var(--muted) }
+
+/* Group consent uses the same choices and Settings panel as other Asks. */
+.chat-consent, .chat-state, .chat-intro { color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.chat-consent, .chat-state { flex-basis: 100%; min-width: 0; text-align: start; }
+.chat-consent { padding: .25rem .65rem .55rem; font-size: .92rem; }
+.chat-consent :is(strong, label) { color: var(--ink); }
+.chat-consent .chat-member + .chat-member, .chat-seen { margin-block-start: .18rem; }
+.chat-terms { margin-block-start: .38rem; }
+.chat-hello { display: flex; align-items: center; gap: .45rem; cursor: pointer; min-height: 44px; margin-top: .35rem; }
+.chat-hello input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--highlight); }
+.chat-quote { display: block; margin-inline-start: 1.5rem; }
+.chat-state { font-size: .84rem; }
+.chat-state:empty { display: none; }
+.chat-reading::before {
+  content: ""; display: inline-block; width: .65rem; height: .65rem;
+  border-radius: 50%; margin-inline-end: .35rem; background: #40ac77;
+}
+#settings-chats > * { padding: .8rem; }
+#settings-chats .chat-setting { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem .8rem; }
+.chat-setting strong { overflow-wrap: anywhere; }
+.chat-setting .chat-state { grid-column: 1; }
+#settings-chats .chat-action { grid-column: 2; grid-row: 1 / 3; border: 1px solid var(--line); padding: .5rem .7rem; font-size: .85rem; }
+@media (max-width: 640px) {
+  #settings-chats .chat-setting { display: flex; flex-direction: column; align-items: start; gap: .45rem; }
+  .chat-consent { padding-inline: .5rem; }
+}

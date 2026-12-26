@@ -13,7 +13,6 @@ from .outside_agents import record_for as outside_record
 
 BINDING = "imessage-intake:v1"
 REPLIES = "imessage-direct:v1"
-GROUP_REPLIES = "imessage-group:v1"
 PIN = "imessage-reply:"
 WAKE = "imessage.wake"
 PROCESS = "imessage.process"
@@ -202,8 +201,8 @@ class Intake:
                 # upgrade an old wake, even when both commits share a millisecond.
                 if _metadata(db, REPLIES):
                     notice["direct"] = True
-                    if _metadata(db, GROUP_REPLIES):
-                        notice["group"] = True
+                    from .imessage_chats import wake_scope
+                    notice.update(wake_scope(db))
                 _record(self.store, db, self.actor, WAKE, dict(binding, source_guid=guid), notice, affected)
                 return True
             pin = _metadata(db, PIN + guid)

@@ -395,6 +395,9 @@ function cardFor(doc, data, context) {
     entry.dataset.ask = ask.message_id;
     const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId);
     const plainWords = description.textContent;
+    // In the deeper view the title shares the question with a byline.
+    const chatHeading = choice?.group_chat && (rich || workspaceId) ? node('span', 'wh-chat-heading', plainWords) : null;
+    if (chatHeading) description.replaceChildren(chatHeading);
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
@@ -419,6 +422,12 @@ function cardFor(doc, data, context) {
     if (question?.snooze?.woke_ms) detail.append(node('span', 'wh-wake', wakeWords(question.snooze)));
     const actions = node('div', 'wh-actions');
     const controls = { viewer, topicId: workspaceId ? ask.topic_id : topicId, nameOf, current: () => current() && card.isConnected, showReason: false };
+    if (choice?.group_chat) {
+      // Let the link take its accessible name from the loaded title.
+      if (chatHeading) description.querySelector('.wh-ask')?.removeAttribute('aria-label');
+      // An open disclosure can reuse the previous heading on refresh.
+      controls.chatCard = { get heading() { return chatHeading ?? entry.querySelector('.wh-question') ?? description; } };
+    }
     let answers;
     const canReply = !readOnly && item && !question.archived && !ask.checking;
     if (canReply) {

@@ -1022,6 +1022,14 @@ class Team(TeamOutputs):
             page.update(answers())
         return finish(page)
 
+    def _command_imessage_chat_change(self, db, actor, envelope):
+        from .imessage_chats import change
+        return change(self, db, actor, envelope)
+
+    def _view_imessage_chats(self, db, actor, args):
+        from .imessage_chats import view
+        return view(self, db, actor, args)
+
     def _command_for_you_release_ack(self, db, actor, envelope):
         return acknowledge_release(self, db, actor, envelope)
 

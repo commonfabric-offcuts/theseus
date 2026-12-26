@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+import os
+import re
 import select
 import sys
 import time
@@ -13,7 +15,7 @@ if __name__ == "__main__":
 
 from aim_next.contract import Refusal, StoreError, _json
 from aim_next.imessage_intake import Intake, require
-from aim_next import imessage_reply
+from aim_next import imessage_chats, imessage_reply
 from aim_next.profile import ProfileError, read_binding
 from tools.imessage_reply_spool import Spool
 
@@ -25,11 +27,40 @@ def scan(intake, directory):
     for guid in intake.spool.queued(directory):
         try:
             intake.receive(guid)
-        except UNAVAILABLE:
-            # One conflicting record cannot starve its neighbors. No file
-            # names, payloads or exception strings go to the service log.
+        except UNAVAILABLE as error:
             print("Private reply held", file=sys.stderr)
+            # Retry in arrival order, but let later replies past a permanent conflict.
+            if getattr(error, "retryable", False) is True:
+                break
     intake.spool.cleanup()
+    try:
+        with intake.spool.directory("candidates") as candidates:
+            generation = intake.spool.generation()
+            snapshot = os.fstat(candidates)
+            seen = set()
+            complete = True
+            with os.scandir(candidates) as entries:
+                for entry in entries:
+                    if not entry.name.endswith(".json"):
+                        continue
+                    try:
+                        item, check = intake.spool.candidate(candidates, entry.name, generation)
+                        imessage_chats.receive(intake, item, check)
+                        seen.add("g-" + item["digest"][:12])
+                    except UNAVAILABLE:
+                        complete = False
+                        print("Private group chat held", file=sys.stderr)
+
+            def unchanged():
+                with intake.spool.directory("candidates") as current:
+                    info = os.fstat(current)
+                    require(os.path.samestat(snapshot, info) and snapshot.st_mtime_ns == info.st_mtime_ns)
+                require(intake.spool.generation() == generation)
+
+            if complete:
+                imessage_chats.forget_absent(intake, seen, unchanged)
+    except FileNotFoundError:
+        pass  # The dedicated reader may not offer groups yet.
 
 
 def watch_once(intake, timeout=60):
@@ -67,12 +98,25 @@ def _reply(consumer, guid, options):
     return int(any(message["status"] != "sent" for message in result["messages"]))
 
 
+def _chats(consumer, args):
+    if args == ["pending"]:
+        return imessage_chats.pending(consumer)
+    require(len(args) in (4, 5) and args[0] == "settle" and re.fullmatch("[1-9][0-9]{0,18}", args[2]))
+    since = None
+    if len(args) == 5:
+        require(re.fullmatch("[1-9][0-9]{0,18}", args[4]))
+        since = int(args[4])
+    return imessage_chats.settle(consumer, args[1], int(args[2]), args[3], since)
+
+
 def main(argv):
     try:
         require(3 <= len(argv) <= 10 and argv[0] == "--profile")
         profile = read_binding(argv[1])
         if argv[2:] == ["watch"]:
             watch(profile)
+        elif argv[2] == "chats":
+            print(_json(_chats(Intake(profile, Spool.hosted()), argv[3:])))
         elif argv[2] == "reply" and len(argv) >= 4:
             return _reply(Intake(profile, Spool.hosted()), argv[3], argv[4:])
         else:
