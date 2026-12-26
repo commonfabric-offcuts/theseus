@@ -13,7 +13,7 @@ const width = Number(size), phone = width === 390;
 assert.ok(out && [390, 1280].includes(width) && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const { [engine]: type } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['app-session.mjs', 'command-checks.mjs', 'in-place-navigation.mjs', 'open-dossiers.mjs']);
+const build = pencilBuild(['app-session.mjs', 'command-checks.mjs', 'in-place-navigation.mjs', 'open-dossiers.mjs', 'toast-tray.mjs']);
 const report = { engine, width, commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--teardown-observations', join(out, 'teardown.jsonl')]);
@@ -151,6 +151,21 @@ try {
       await corner.waitFor();
       assert.match(await corner.innerText(), note ? /Fixture conversation|Garden plans/ : /Garden plans/);
       assert.equal((await snapshot()).total, 1);
+      if (phone) {
+        // The summary arrives after the composer in this short topic.
+        // Check the actual hit target before a tap could scroll it into view.
+        await page.locator('#feed-wheelhouse .wh-clear').waitFor();
+        const clear = await page.waitForFunction(() => {
+          const warning = document.querySelector('.draft-save-warning').getBoundingClientRect();
+          const composer = document.getElementById('inline-composer').getBoundingClientRect();
+          const tab = document.getElementById('inline-kind-message'), box = tab.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          if (!tab.contains(hit) || (warning.bottom > composer.top && warning.top < composer.bottom)) return false;
+          return { tab: tab.id, warningBottom: warning.bottom, composerTop: composer.top };
+        });
+        row.phone = await clear.jsonValue();
+        await clear.dispose();
+      }
       await shot('away');
       restoring = true;
       const accepted = await last.fetch();
