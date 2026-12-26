@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
@@ -11,7 +11,10 @@ assert.ok(out && ['chromium', 'webkit'].includes(engine));
 const build = pencilBuild(['dossier-calendar.mjs', 'open-dossiers.mjs', 'rails.css', 'look.css', 'look-touch.css', 'glyphs.mjs']);
 const driver = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 await mkdir(out, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixtureTemp = await mkdtemp(join(resolve(out), 'fixture-'));
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live'], {
+  env: { ...process.env, TMPDIR: fixtureTemp },
+});
 const { control, exit, errors } = fixtureControl(child);
 const now = Date.parse('2026-12-25T17:00:00-08:00');
 const openingTime = Date.parse('2026-12-25T08:00:00-08:00');
@@ -50,7 +53,7 @@ try {
     await post(longTopic, 'November report ' + (index + 1), '2026-11-' + day + 'T12:00:00');
   }
   const undated = await post(longTopic, 'Undated trail report', '2026-11-12T12:00:00');
-  assert.equal(await control({ method: 'legacy_undated_message', message_id: undated }), true);
+  execFileSync('/usr/bin/python3', ['-B', 'tests/fixtures/dossier_calendar_1724.py', fixtureTemp, undated]);
   await post(longTopic, 'Bridge checked this morning', '2026-12-25T09:05:00', { reply_to: opening });
   for (let index = 0; index < 18; index++)
     await post(shortTopic, 'Garden note ' + (index + 1), '2026-12-18T08:30:00');
@@ -218,5 +221,6 @@ try {
   await browser?.close();
   child.stdin.end();
   const stopped = await exit;
+  await rm(fixtureTemp, { recursive: true, force: true });
   await writeFile(join(out, 'observations.json'), JSON.stringify({ engine, report, stopped, fixtureErrors: errors() }, null, 2));
 }
