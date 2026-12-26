@@ -28,7 +28,7 @@ class SendPlacement(ReaderCase):
                 "Authorization": "Bearer fixture", "Origin": self.server.origin, "Content-Type": "application/json"})
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
-            return json.loads(response.read())
+            return json.load(response)
 
     def prepared(self, key="sent"):
         self.committed(self.save_draft(key, self.opening, "t1", "Synthetic reply"))
@@ -75,12 +75,12 @@ class SendPlacement(ReaderCase):
 
     def test_busy_read_cannot_undo_the_commit(self):
         send = self.prepared()
-        read, results = self.store._view, []
+        view, results = self.store._view, []
 
         def locked(*args, **kwargs):
             with closing(sqlite3.connect(self.path, timeout=0)) as blocker:
                 blocker.execute("BEGIN EXCLUSIVE")
-                answer = read(*args, **kwargs)
+                answer = view(*args, **kwargs)
                 results.append(answer["error"]["code"])
                 return answer
 
