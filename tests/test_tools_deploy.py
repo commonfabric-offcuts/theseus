@@ -3072,6 +3072,12 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
     def checks_read(self, host):
         return [argv for argv in host.calls if "checks" in argv and "--live" in argv]
 
+    def checks_evidence(self):
+        return json.loads((self.evidence / "02-checks.json").read_text())
+
+    def release_record(self):
+        return json.loads((self.evidence / "02-release.json").read_text())["record"]
+
     def planned(self, host, **release):
         """A dry run that must go on; a refusal or a crash fails the test rather than erroring it."""
         try:
@@ -3105,7 +3111,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         self.assertEqual(measure.call_count, 2)
         first_dir, replay_dir = [call.args[3] for call in measure.call_args_list]
         self.assertEqual(replay_dir, first_dir / "confirmation")
-        comparison = json.loads((self.evidence / "02-checks.json").read_text())
+        comparison = self.checks_evidence()
         self.assertEqual(comparison["worse"], [])
         first_reading = comparison["run"]["readings"][0]
         self.assertEqual(first_reading["detail"]["runs"], [150, 160, 170])
@@ -3126,7 +3132,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 mock.patch.object(deploy, "run", host):
             self.planned(host)
         measure.assert_called_once()
-        measured = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]
+        measured = self.release_record()["measurements"]
         self.assertIn("full_measurements", measured)
         self.assertEqual(measured["speed_gate"], {"rule": speed_checks.MATCHING_TREES, "replayed": False})
         evidence = json.loads((self.evidence / "02-speed.json").read_text())["gate"]
@@ -3165,7 +3171,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                     else:
                         self.planned(host)
                 self.assertEqual(measure.call_count, 2 if hard_hold else 1)
-                comparison = json.loads((self.evidence / "02-checks.json").read_text())
+                comparison = self.checks_evidence()
                 self.assertEqual(bool(comparison["worse"]), hard_hold)
                 self.assertEqual(comparison["shadow_speed_5ms"], {check["check_id"]: {
                     "candidate_median_ms": candidate, "live_median_ms": live, "delta_ms": candidate - live,
@@ -3176,7 +3182,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                     [recorded] = host.recorded_runs
                     self.assertNotIn("shadow", json.dumps(recorded))
                 else:
-                    release = json.loads((self.evidence / "02-release.json").read_text())["record"]
+                    release = self.release_record()
                     self.assertNotIn("shadow", json.dumps(release["measurements"]))
                 self.assertEqual(self.kills, [])
 
