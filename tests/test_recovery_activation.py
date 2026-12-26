@@ -1372,6 +1372,7 @@ recovery.activate(request)
     def test_online_backup_captures_writer_burst_and_restores_the_snapshot(self):
         commits = ['second', 'third', 'fourth']
         self.ready_media()
+        before = dict(self.sql(self.path, 'SELECT key,value FROM metadata'))
 
         def write():
             if commits:
@@ -1381,6 +1382,15 @@ recovery.activate(request)
         self.assertEqual(commits, [])
         manifest = self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
         self.assertEqual(len(manifest['media']), 1)
+        if self.sql(self.path, 'PRAGMA journal_mode') == [('wal',)]:
+            # The pinned copy predates the burst. Never activate it over the
+            # newer original. A fresh backup must still restore every write.
+            for key in ('commit_seq', 'commit_id'):
+                self.assertEqual(bundle[key], before[key])
+                self.assertEqual(manifest['metadata'][key], before[key])
+            self.refused(lambda: self.api().activate(self.request(bundle, name='stale')), 'HISTORY_MISMATCH')
+            bundle = self.backup(name='after-burst')
+            manifest = self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
         self.assertEqual(manifest['metadata']['commit_id'],
                          dict(self.sql(self.path, 'SELECT key,value FROM metadata'))['commit_id'])
         restored = self.opened(self.api().activate(self.request(bundle)))
