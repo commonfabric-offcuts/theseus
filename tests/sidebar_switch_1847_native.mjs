@@ -85,7 +85,7 @@ try {
   const row = t => page.locator('#outline a[data-topic-id="' + t.id + '"]').first();
   const ready = t => page.locator('body[data-ready=true] #topic-title').filter({hasText:t.title}).waitFor();
   const drawer = async () => {
-    if (phone) {
+    if (phone && !await page.locator('#rail.open').count()) {
       await page.locator('#rail-open').tap();
       await page.locator('#rail-close').waitFor();
     }
@@ -114,12 +114,30 @@ try {
     if (opening) {
       await until(() => Boolean(window.traceSwitch.release));
       const section = page.locator('.ol-outcome[data-workspace-id="' + orchard.outcome + '"]');
-      if (!baseline) await section.getByText('Loading…',{exact:true}).waitFor();
+      await drawer();
+      const geometry = node => node.evaluate(el => {
+        const row = el.closest('.rail-topic-line,a.nav-item').getBoundingClientRect();
+        const group = el.closest('.ol-outcome').getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return { height:row.height, inset:text.getBoundingClientRect().x - group.x, top:row.y - group.y };
+      });
+      if (!baseline) {
+        const pending = section.locator('[role=status] .rail-topic-pending');
+        await pending.waitFor();
+        assert.equal(await section.locator('.notice:visible').count(),0);
+        report.loading = await geometry(pending);
+      }
       await section.scrollIntoViewIfNeeded();
       await shot('loading');
       await page.evaluate(() => window.traceSwitch.release());
       await row(orchard.topic).waitFor();
       assert.equal(await section.getByText('Loading…',{exact:true}).isVisible(),false);
+      if (!baseline) {
+        report.loaded = await geometry(row(orchard.topic).locator('.topic-rail-title'));
+        console.log('Loading and loaded geometry', report.loading, report.loaded);
+        assert.deepEqual(report.loading,report.loaded);
+      }
     }
     if (change) {
       await until(() => Boolean(window.traceSwitch.release));
@@ -170,7 +188,7 @@ try {
   const second = await switchTo(home);
   const changed = await switchTo(garden, others[0]);
   await shot('changed');
-  if (!phone) {
+  if (!phone || !baseline) {
     await page.evaluate(({actor,instance,open,id}) => {
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]),JSON.stringify({...open,[id]:true}));
       Object.assign(window.traceSwitch,{release:null,list:id});
@@ -178,7 +196,8 @@ try {
     const opened = await switchTo(home,null,true);
     if (!baseline) assert.deepEqual(opened.lists,[orchard.outcome]);
     await shot('loaded');
-
+  }
+  if (!phone) {
     // Exercise actual read-through separately from the quiet measurements.
     // A delivery keyed only by its ID can invalidate more than one list.
     const unread = topic => row(topic).locator('.rail-pip[data-lands="unread"]');

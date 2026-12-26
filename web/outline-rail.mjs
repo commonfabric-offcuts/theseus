@@ -590,6 +590,7 @@ export class OutlineRail {
     this.doc.getElementById('rail')?.setAttribute('aria-label', 'Outcomes');
     this.paint();
     if (resumed) {
+      this.peopleRail?.resume(handles);
       const targets = new Set();
       for (const [id, outcome] of this.outcomes) {
         if (!this.isOpen(id) || outcome.li.hidden) continue;
@@ -598,12 +599,13 @@ export class OutlineRail {
           continue;
         }
         targets.add(id);
-        // Until the first list arrives, use its own status line. TopicRail
-        // clears this on success or replaces it with the actual read error.
-        const message = outcome.parts?.message;
-        if (message?.hidden && !outcome.rail?.pages.started && !outcome.rail?.pages.items?.length) {
-          message.textContent = 'Loading…';
-          message.hidden = false;
+        // Borrow the pending topic's space, leaving the error notice for failures.
+        if (!outcome.loadingRow && outcome.parts?.message.hidden && !outcome.rail?.pages.started &&
+            !outcome.rail?.pages.items?.length) {
+          const label = element(this.doc, 'div', { className: 'rail-topic-pending', textContent: 'Loading…' });
+          outcome.loadingRow = element(this.doc, 'div', { className: 'rail-topic-line' }, label);
+          outcome.loadingRow.setAttribute('role', 'status');
+          outcome.parts.host.before(outcome.loadingRow);
         }
       }
       // A direct link can reach a provisional row beyond the loaded page.
@@ -1996,6 +1998,10 @@ export class OutlineRail {
         const marker = this.createdLists?.get(folderId ? level : outcome.id);
         if (marker?.retry && level.rail?.pages.readAt !== marker.readAt) this.refreshCreatedLists();
         if (!folderId) {
+          if (outcome.loadingRow && (pages.started || !parts.retry.hidden)) {
+            outcome.loadingRow.remove();
+            outcome.loadingRow = null;
+          }
           this.paintConversation(outcome);
           if (outcome.pendingTopic || this.topicVisit?.fold === outcome.fold) outcome.fold.measure();
           else outcome.fold.soon();

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail } from '../web/outline-rail.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
+import { PeopleRail } from '../web/person-pages.mjs';
 
 const bootstrap = {instance_id:'fixture', actor:'reader', authority:{authority_id:'a',authority_epoch:'e'},
   transport:{read_admission:{version:1, header:'X-AIM-Read-Class',
@@ -396,4 +397,65 @@ test('a failed reset retries a full baseline before the next incremental commit'
   f.change(); f.signal();
   await flush();
   assert.deepEqual(targets(f.loads),[['b']]);
+});
+
+// Use the real post-paint People reader. Its answers are independent of the
+// change window and can be outstanding after the sidebar accepted its cursors.
+async function withPeople() {
+  const f = await openedFixture();
+  const people = f.subject.peopleRail = Object.assign(Object.create(PeopleRail.prototype),
+    { outline:f.subject, doc:f.subject.doc, items:[], dmWaiting:0 });
+  f.subject.paintWaitingCount = () => {};
+  const reads = [];
+  const person = {id:'reader2', name:'Jordan', dm_topic_id:'dm', asks_waiting:1};
+  const start = (options = {}) => {
+    const handles = f.begin('a',{...bootstrap,actor_kind:'human'});
+    if (options.page) {
+      handles.personPage = options.page;
+      handles.route = options.page.dm ? {kind:'topic',id:'dm'} : {kind:'person',id:person.id};
+    }
+    const view = handles.view;
+    handles.view = (name,...args) => {
+      if (name === 'changes') return view(name,...args);
+      reads.push(name);
+      if (options.hold === name) return options.gate.promise;
+      return Promise.resolve({instance_id:'fixture',items:[person],count:2});
+    };
+    f.subject.ready(handles);
+    return handles;
+  };
+  return {...f,people,person,reads,start};
+}
+
+for (const dm of [null,'dm']) test('quiet arrival updates the new ' + (dm ? 'DM' : 'Person') + ' page only', async () => {
+  const f = await withPeople();
+  f.start();
+  await flush();
+  f.reads.length = 0;
+  const updates = [];
+  f.start({page:{id:f.person.id,dm,update:person=>updates.push(person)}});
+  await flush();
+  assert.deepEqual(updates,[f.person]);
+  assert.deepEqual(f.reads,['people','for_you']);
+  f.start();
+  await flush();
+  assert.deepEqual(f.reads,['people','for_you']);
+  assert.deepEqual(f.loads,[]);
+});
+
+for (const hold of ['people','for_you']) test('a quiet switch retries an interrupted ' + hold + ' read and ignores its late result', async () => {
+  const f = await withPeople();
+  const gate = Promise.withResolvers();
+  f.start({hold,gate});
+  await flush();
+  assert.equal(f.reads.at(-1),hold);
+  f.reads.length = 0;
+  f.start();
+  await flush();
+  assert.deepEqual(f.reads,['people','for_you']);
+  gate.resolve({instance_id:'fixture',items:[],count:9});
+  await flush();
+  assert.deepEqual(f.people.items,[f.person]);
+  assert.equal(f.people.dmWaiting,2);
+  assert.deepEqual(f.loads,[]);
 });
