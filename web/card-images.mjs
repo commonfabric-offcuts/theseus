@@ -4,6 +4,7 @@
 // the composer's and right rail's reads, once it comes near the viewport.
 // The strip reserves room as it waits. An unavailable picture leaves its
 // file name, and a loaded picture opens the viewer on press.
+import { onLayout } from './after-paint.mjs';
 import { paintThumb, pictureSize } from './image-pick.mjs';
 import { isPictureAttachment } from './api.mjs';
 import { pictureRows } from './card-picture-layout.mjs';
@@ -49,10 +50,10 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
   const win = strip.ownerDocument.defaultView;
   if (!win?.ResizeObserver || typeof win.requestAnimationFrame !== 'function') return;
   strip.dataset.wholePictures = '';
-  let frame = 0, previousWidth = 0, previous = '';
-  const schedule = () => { if (!frame) frame = win.requestAnimationFrame(draw); };
+  let cancel = null, previous = '';
+  const schedule = () => { cancel ??= onLayout(win, draw); };
   function draw() {
-    frame = 0;
+    cancel = null;
     if (!strip.isConnected || !strip.clientWidth) return;
     const width = strip.clientWidth, style = win.getComputedStyle(strip);
     const minimum = parseFloat(style.getPropertyValue('--picture-minimum'));
@@ -69,13 +70,12 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
       tiles.map((tile, index) => [tile.dataset.key, measured[index], photos[index], dimensions.has(tile)])]);
     if (key === previous) return;
     previous = key;
-    previousWidth = width;
     if (!measured.some(Boolean) && !tiles.some(tile => tile.style.getPropertyValue('--picture-width'))) return;
     const unknown = { width: rem * 4.2, height: rem * 4.2 };
     const rows = pictureRows(measured.map((size, index) => ({ ...(size ?? unknown), photo: photos[index] })), {
       width: rowWidth, height: Math.min(.8 * win.innerHeight, 46 * rem), gap, minimum, upright, tallWidth: 26 * rem,
     });
-    withLayout(() => {
+    return () => withLayout(() => {
       // A picture smaller than its place: a Design look gives it room (designed-card.css).
       strip.toggleAttribute('data-picture-small', tiles.length === 1 && rows[0][0].width < rowWidth - 2);
       let index = 0;
@@ -104,14 +104,14 @@ function wholePictures(strip, withLayout, fillSingleRow = false) {
     }
     schedule();
   };
-  const observer = new win.ResizeObserver(() => { if (strip.clientWidth !== previousWidth) schedule(); });
+  const observer = new win.ResizeObserver(schedule);
   observer.observe(strip);
   win.addEventListener('resize', schedule);
   strip.addEventListener('load', loaded, true);
   strip.addEventListener('error', loaded, true);
   layouts.set(strip, { schedule, dispose() {
     observer.disconnect();
-    win.cancelAnimationFrame(frame);
+    cancel?.();
     win.removeEventListener('resize', schedule);
     strip.removeEventListener('load', loaded, true);
     strip.removeEventListener('error', loaded, true);

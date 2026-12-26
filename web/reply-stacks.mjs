@@ -29,7 +29,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
 import { revealDossierFrame } from './fold-motion.mjs';
-import { afterPaint } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 import { archiveOrder, closedStarOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, keyOf, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -783,7 +783,8 @@ function foldCueLayout(doc) {
   if (foldCueLayouts.has(doc)) return foldCueLayouts.get(doc);
   const pending = new Set();
   const queue = header => {
-    if (!pending.size) afterPaint(doc.defaultView, () => {
+    const schedule = swipeLanding(doc.defaultView) ? afterPaint : onLayout;
+    if (!pending.size) schedule(doc.defaultView, () => {
       const changes = [];
       const words = doc.createRange();
       for (const header of pending) {

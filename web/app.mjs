@@ -4600,7 +4600,12 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const holdHeader = kind === 'messages' && holdFeedArrivals($('messages'), arrivalsForFeed);
-  const paint = () => keepListAnchor(() => {
+  // A fresh dossier page has no reading position yet. Keep the normal
+  // anchor path for existing cards, local writing and subsequent arrivals.
+  const openingFeed = kind === 'messages' && !laidOut && dossierPaging && stackFeed?.newestSeen == null &&
+    !holdHeader && !pressHold.down && !messageEntries.size && !hasPendingSendCards($('messages')) &&
+    !typingField(document.activeElement);
+  const draw = () => {
   if (kind === 'messages') {
     topicAgents?.page?.topicRoster?.paintFirst();
   }
@@ -4678,16 +4683,22 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
-    placeLine(); menu?.paint(); paintDossierSourceStatus();
+    placeLine(); menu?.paint(undefined, { openingFeed }); paintDossierSourceStatus();
   }
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
+  };
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && views.dossierPaging &&
     document.scrollingElement && !$('messages').hidden
     ? beforeRecordArrival(arrivalsForFeed, holdHeader ? null : feedInteraction($('messages')), holdHeader) : null;
-  paint();
+  if (openingFeed) {
+    // Stack arrangement nests a hold inside this paint. It belongs to
+    // the same empty feed, including while the first nodes are detached.
+    anchorDepth++;
+    try { draw(); } finally { anchorDepth--; }
+    rememberListAnchor();
+  } else keepListAnchor(draw, null, { incoming: kind === 'messages', coverChange: kind === 'messages', holdHeader });
   if (holdHeader) offerHeldRepliesAbove($('messages'));
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
@@ -4702,7 +4713,9 @@ function topicWindowOptions() {
   for (const id of stackFeed?.noticePage?.roots.keys() ?? []) pins.add(id);
   if (messageWindows) for (const id of messageWindows.pins()) pins.add(id);
   const active = document.activeElement;
-  const selection = document.getSelection?.();
+  // Recheck reservations while building the first stacks, but a document
+  // selection cannot intersect the entries until they are attached.
+  const selection = [...messageEntries.values()].some(entry => entry.isConnected) ? document.getSelection?.() : null;
   const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, n) => selection.getRangeAt(n)) : [];
   for (const [id, entry] of messageEntries) {
     if (pressHold.down) pins.add(id);

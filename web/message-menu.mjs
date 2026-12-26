@@ -1,5 +1,5 @@
 import { dismissMenuUndos } from './toast-tray.mjs';
-import { swipeLanding } from './after-paint.mjs';
+import { onLayout, swipeLanding } from './after-paint.mjs';
 import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
@@ -424,7 +424,7 @@ export class MessageMenu {
     let toolFrame = null, resizeTools = false;
     const paintTools = () => {
       const landing = swipeLanding(doc.defaultView);
-      if (landing) { landing.then(paintTools); return; }
+      if (landing) { landing.then(() => onLayout(doc.defaultView, paintTools)); return; }
       toolFrame = null;
       const changed = resizeTools ? this.cardEntries() : [...toolEntries];
       toolEntries.clear();
@@ -440,15 +440,18 @@ export class MessageMenu {
         if (entry === this.lit && state.full !== this.barActions?.full) clippingChanged = true;
         tools.push([card, state]);
       }
-      for (const [card, state] of tools) this.paintCardTools(card, state);
-      if (clippingChanged) this.paintBar();
-      else this.place();
+      return () => {
+        for (const [card, state] of tools) this.paintCardTools(card, state);
+        if (clippingChanged) this.paintBar();
+        else this.place();
+      };
     };
     const refreshTools = entry => {
       if (entry) toolEntries.add(entry);
       else resizeTools = true;
-      toolFrame ??= doc.defaultView.requestAnimationFrame(paintTools);
+      toolFrame ??= onLayout(doc.defaultView, paintTools);
     };
+    this.refreshTools = refreshTools;
     doc.defaultView.addEventListener('resize', () => refreshTools());
     doc.fonts?.addEventListener('loadingdone', () => refreshTools());
     doc.addEventListener('load', event => {
@@ -848,7 +851,7 @@ export class MessageMenu {
     return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
-  paint(affected = this.cardEntries()) {
+  paint(affected = this.cardEntries(), { openingFeed = false } = {}) {
     const cards = [];
     for (const entry of affected) {
       if (entry.dataset.windowReference) continue;
@@ -858,6 +861,9 @@ export class MessageMenu {
       this.paintCardReactions(card, item);
       cards.push([card, item]);
     }
+    // Opening cards have no previous geometry. Read their clips from
+    // native layout, still in time for the first paint.
+    if (openingFeed && !this.lit) { this.refreshTools(); return; }
     // Read clipping for every card before writes to the tool rows change layout.
     const tools = cards.map(([card, item]) => [card, this.cardToolState(card, item)]);
     for (const [card, state] of tools) this.paintCardTools(card, state);

@@ -1,6 +1,6 @@
 import { caretRect } from './notebook-caret.mjs';
 import { typingField } from './writing-input.mjs';
-import { afterPaint, swipeLanding } from './after-paint.mjs';
+import { afterPaint, onLayout, swipeLanding } from './after-paint.mjs';
 
 const CARD = '.message-card, .dossier-cover, .for-you-list-row';
 const REST_MS = 500;
@@ -202,7 +202,7 @@ export function trackInteractionLayout(port, {
   const doc = port.ownerDocument, win = doc.defaultView, viewport = win.visualViewport;
   const scrollTarget = port === doc.scrollingElement ? win : port;
   const controller = new AbortController(), { signal } = controller;
-  let saved = null, frame = 0, restTimer = 0, pointer = null, cancelRebase = null;
+  let saved = null, cancelGesture = null, restTimer = 0, pointer = null, cancelRebase = null;
   const portTop = () => scrollTarget === win ? 0 : port.getBoundingClientRect().top;
   const viewportSize = () => [viewport?.width, viewport?.height, viewport?.scale, viewport?.offsetTop,
     port.clientWidth].join('/');
@@ -270,8 +270,8 @@ export function trackInteractionLayout(port, {
         event?.type === 'keydown' && !event.metaKey && !event.ctrlKey && !event.altKey &&
           (event.key.length === 1 || ['Enter', 'Backspace', 'Delete', 'Process', 'Dead'].includes(event.key)));
     if (!editing) saved = null;
-    if (!frame) frame = win.requestAnimationFrame(() => {
-      frame = 0;
+    cancelGesture ??= onLayout(win, () => {
+      cancelGesture = null;
       if (saved) settle();
       else rebase();
     });
@@ -305,7 +305,7 @@ export function trackInteractionLayout(port, {
   return { rebase, settle, stop: () => {
     controller.abort();
     cancelRebase?.();
-    win.cancelAnimationFrame(frame);
+    cancelGesture?.();
     win.clearTimeout(restTimer);
     saved = null;
   } };

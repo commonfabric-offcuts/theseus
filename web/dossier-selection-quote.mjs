@@ -2,6 +2,7 @@
 // It captures only the selected card; opening, writing and quoting stay with
 // replyMessage / Reader.quoteFrom (docs/dossier-selection-quote.md).
 import { cardIn } from './fold.mjs';
+import { onLayout } from './after-paint.mjs';
 import { cardPassageWords } from './feed-passages.mjs';
 import { drawnText, drawnRevision, sourcePosition } from './message-format.mjs';
 
@@ -25,10 +26,22 @@ export class DossierSelectionQuote {
     this.doc.body.append(this.pill);
     this.current = null; this.held = null; this.invalid = null;
 
-    this.doc.addEventListener('selectionchange', () => this.update());
-    this.doc.addEventListener('focusin', () => this.update());
+    // Even an empty Selection can flush style and layout. A repaint needs
+    // an immediate validity check only while there is an offer to protect.
+    let cancel = null;
+    const refresh = () => {
+      if (this.current || this.held || this.invalid) { this.update(); return; }
+      if (!this.phone.matches) return;
+      cancel ??= onLayout(this.win, () => {
+        cancel = null;
+        const chosen = this.choice();
+        if (chosen) return () => this.update();
+      });
+    };
+    this.doc.addEventListener('selectionchange', refresh);
+    this.doc.addEventListener('focusin', refresh);
     this.phone.addEventListener('change', () => this.update());
-    this.doc.addEventListener('scroll', () => this.update(), { capture: true, passive: true });
+    this.doc.addEventListener('scroll', refresh, { capture: true, passive: true });
     this.win.addEventListener('resize', () => this.update());
     this.win.visualViewport?.addEventListener('resize', () => this.update());
     this.win.visualViewport?.addEventListener('scroll', () => this.update());
@@ -89,14 +102,14 @@ export class DossierSelectionQuote {
         this.invalid = selection?.rangeCount === 1 ? selection.getRangeAt(0).cloneRange() : null;
         this.clear();
       }
-      this.update();
+      refresh();
     });
     this.changes.observe(this.doc.body, { subtree: true, childList: true, characterData: true,
       attributes: true, attributeFilter: ['hidden', 'inert', 'open', 'data-folded', 'data-head-open', 'data-cover-quote-revision', 'class'] });
-    this.sizes = new this.win.ResizeObserver(() => this.update());
+    this.sizes = new this.win.ResizeObserver(refresh);
     this.sizes.observe(host);
     this.win.addEventListener('pagehide', () => {
-      this.changes.disconnect(); this.sizes.disconnect(); this.clear(); this.pill.remove();
+      cancel?.(); this.changes.disconnect(); this.sizes.disconnect(); this.clear(); this.pill.remove();
     });
   }
 
