@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from aim_next import owner_wait_notices
+from aim_next import dossier_feed, owner_wait_notices
 from aim_next.outcome_asks import record_ask_ids
 from aim_next import stale_asks
 from aim_next import store as storage
@@ -1398,6 +1398,34 @@ class ForYouCase(ReaderCase):
         self.assertEqual(few, before)
         self.assertEqual(many, before)
         self.assertLessEqual(high, low + 30, (low, high))
+
+    def test_wait_prefetch_batches_only_roots_unresolved_by_the_recent_window(self):
+        def put_aside(body):
+            root = self.ask(body)
+            through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+            self.committed(self.command("stack.aside", {"through": through}, target={"message_id": root},
+                                        expected={"aside_revision": 0}))
+            return root, through
+
+        returned, first = put_aside("Old return")
+        self.post("Please reopen", reply_to=returned, intent="tell", addressees=["owner"], exchange="Update")
+        hidden, second = put_aside("Still put aside")
+        self.post("Private note", actor="owner", reply_to=hidden, addressees=["agent-b"], whisper=True)
+        with closing(storage._connect(self.path, write=True)[0]) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "WITH RECURSIVE h(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM h WHERE n<64) "
+                "INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                "SELECT 'other-'||n,'t1','agent-b','Note','[]','[]','[]','other-op-'||n FROM h")
+        recent, _ = put_aside("Recent question")
+        roots = [returned, hidden, recent]
+        with closing(storage._connect(self.path)[0]) as db:
+            waits = dossier_feed.VisibleWaitDossiers(db, "owner")
+            with patch.object(dossier_feed, "_returned_roots", wraps=dossier_feed._returned_roots) as walk:
+                waits.prefetch(roots)
+                walk.assert_called_once()
+                self.assertEqual(walk.call_args.args[2], {returned: first, hidden: second})
+            self.assertEqual([waits.includes_root("t1", root) for root in roots], [True, False, False])
 
     def test_an_aside_through_the_last_reply_skips_the_whole_old_thread(self):
         root = self.ask("Still hidden?")
