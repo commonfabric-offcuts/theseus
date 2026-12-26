@@ -687,7 +687,7 @@ class IntakeCase(IntakeFixture):
         for table in ("messages", "metadata", "operations"):
             self.assertNotIn(TEXT, str(self.sql("SELECT * FROM " + table)))
 
-    def test_busy_open_holds_one_reply_without_starving_its_sibling(self):
+    def test_busy_open_holds_the_following_reply_until_retry(self):
         self.put(self.replies / (OTHER + ".json"), dict(self.data, guid=OTHER))
         receive = self.receiver.receive
         errors = io.StringIO()
@@ -705,11 +705,98 @@ class IntakeCase(IntakeFixture):
             with patch.object(self.receiver, "receive", contend):
                 scan(self.receiver, directory)
             self.assertEqual(errors.getvalue(), "Private reply held\n")
-            self.assertEqual(self.wakes(), [(sibling, ASSISTANT, ASSISTANT, "pending")])
+            self.assertEqual(self.wakes(), [])
             for _ in range(2):
                 scan(self.receiver, directory)
-                self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in (sibling, first)])
+                self.assertEqual(self.wakes(), [(g, ASSISTANT, ASSISTANT, "pending") for g in (first, sibling)])
                 self.assertEqual(errors.getvalue(), "Private reply held\n")
+
+    def queue_replies(self, chats):
+        self.bind_replies()
+        self.bind_group()
+        events = []
+        earlier = self.file.stat().st_mtime_ns
+        for index, chat in enumerate(chats):
+            guid = GUID if not index else "%08X" % index + GUID[8:]
+            event = self.group_event(guid) if chat == "group" else dict(self.data, guid=guid)
+            path = self.replies / (guid + ".json")
+            self.put(path, event)
+            os.utime(path, ns=(earlier, earlier + 10_000_000 * index))
+            events.append(event)
+        return events
+
+    def check_order_on_retry(self, chats, blocked=1, holds=1):
+        events = self.queue_replies(chats)
+        order = [event["guid"] for event in events]
+        receive = self.receiver.receive
+
+        def contend(guid):
+            if guid != order[blocked]:
+                return receive(guid)
+            # Hold the writer only for this record. Its successor could
+            # publish immediately if the scan incorrectly continued.
+            with closing(sqlite3.connect(self.path)) as blocker:
+                blocker.execute("BEGIN IMMEDIATE")
+                return receive(guid)
+
+        errors = io.StringIO()
+        with self.spool.directory("replies") as directory, redirect_stderr(errors), \
+                patch.object(Spool, "payload", side_effect=AssertionError("relay opened payload")):
+            self.assertEqual(self.spool.queued(directory), order)
+            for _ in range(holds):
+                with patch("aim_next.store.WRITE_BUSY_MS", 1), patch.object(self.receiver, "receive", contend):
+                    scan(self.receiver, directory)
+                self.assertEqual([row[0] for row in self.wakes()], order[:blocked])
+            for _ in range(2):
+                scan(self.intake(RELAY), directory)
+                self.assertEqual([row[0] for row in self.wakes()], order)
+        self.assertEqual(errors.getvalue(), "Private reply held\n" * holds)
+        self.assertFalse(list(self.acks.iterdir()))
+        self.assertEqual([self.assistant.read(guid)["event"] for guid in order], events)
+
+    def test_retry_direct_direct_direct(self):
+        self.check_order_on_retry(["direct", "direct", "direct"])
+
+    def test_retry_direct_direct_group(self):
+        self.check_order_on_retry(["direct", "direct", "group"])
+
+    def test_retry_direct_group_direct(self):
+        self.check_order_on_retry(["direct", "group", "direct"])
+
+    def test_retry_direct_group_group(self):
+        self.check_order_on_retry(["direct", "group", "group"])
+
+    def test_retry_group_direct_direct(self):
+        self.check_order_on_retry(["group", "direct", "direct"])
+
+    def test_retry_group_direct_group(self):
+        self.check_order_on_retry(["group", "direct", "group"])
+
+    def test_retry_group_group_direct(self):
+        self.check_order_on_retry(["group", "group", "direct"])
+
+    def test_retry_group_group_group(self):
+        self.check_order_on_retry(["group", "group", "group"])
+
+    def test_retry_two_write_locks_in_mixed_burst(self):
+        self.check_order_on_retry(["direct", "group"] * 6, blocked=3, holds=2)
+
+    def test_permanent_conflict_does_not_starve_the_next_reply(self):
+        first, second = self.queue_replies(["group", "direct"])
+        self.receiver.receive(first["guid"])
+        self.put(self.file, dict(first, text="Changed after publication"))
+        later = self.file.stat().st_mtime_ns + 10_000_000
+        os.utime(self.replies / (second["guid"] + ".json"), ns=(later, later))
+        errors = io.StringIO()
+        with self.spool.directory("replies") as directory, redirect_stderr(errors):
+            self.assertEqual(self.spool.queued(directory), [first["guid"], second["guid"]])
+            scan(self.receiver, directory)
+        self.assertEqual(errors.getvalue(), "Private reply held\n")
+        self.assertEqual([row[0] for row in self.wakes()], [first["guid"], second["guid"]])
+        with self.assertRaises(Refusal) as conflict:
+            self.receiver.receive(first["guid"])
+        self.assertEqual(conflict.exception.code, "OPERATION_PAYLOAD_MISMATCH")
+        self.assertEqual(self.assistant.read(second["guid"])["event"], second)
 
     def test_interrupted_publication_rolls_back_and_restarts(self):
         with patch("aim_next.imessage_intake.record_operation", side_effect=InterruptedError):
