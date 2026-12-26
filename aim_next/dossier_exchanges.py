@@ -232,7 +232,7 @@ def _dossier(store, db, actor, topic, root):
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
-        "FROM members JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
+        "FROM members CROSS JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
         "LEFT JOIN message_exchanges act ON act.id=(SELECT a.id FROM message_exchanges a "
         "WHERE a.message_id=m.id ORDER BY a.revision DESC LIMIT 1) "
