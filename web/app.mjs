@@ -1566,10 +1566,21 @@ function takeNeighbors(presentation, core) {
 let archiveProgress = null;
 async function stepArchive(presentation, ref) {
   const view = singleDossier, root = presentation.source.dossier.root_id;
+  // A reply carries its own acts, not the root's Trash receipt. Ask for
+  // its current position only on a deliberate step, never on opening.
+  let position = null;
+  const confirmStep = ref.id === root ? null : async options => {
+    const topic_id = presentation.source.topic_id;
+    const answer = checkedView(await api.view('stack_positions', { topic_id, message_ids: [ref.id] }, options), bootstrap.instance_id);
+    const found = answer.items?.find(item => item.message_id === ref.id)?.stack_position;
+    if (answer.topic_id !== topic_id || found?.root_id !== root || view.trashed(root, found))
+      throw Error('This message is no longer available in this dossier.');
+    position = found;
+  };
   const admitArchive = source => view === singleDossier && view.enabled &&
-    !view.trashed(root, source?.source_ref?.id === root ? source.acts : null) &&
+    !view.trashed(root, source?.source_ref?.id === root ? source.acts : position) &&
     (!source || source.dossier?.root_id === root && source.topic_id === presentation.source.topic_id);
-  const opening = openSource(ref, presentation.opener, null, 'reply', null, { admitArchive });
+  const opening = openSource(ref, presentation.opener, null, 'reply', null, { admitArchive, confirmStep });
   const token = registry.pendingOpen;
   const timer = setTimeout(() => {
     if (!token || registry.pendingOpen !== token || registry.current !== presentation || !reader.dialog.open) return;
@@ -2310,7 +2321,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, admitArchive = null } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null, still = () => true, admitArchive = null, confirmStep = null } = {}) {
   if (!still()) return null;
   if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
@@ -2332,7 +2343,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive: Boolean(admitArchive), currentSource: samePage, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, inspectArchive: Boolean(admitArchive), confirmStep, currentSource: samePage, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;

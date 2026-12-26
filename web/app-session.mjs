@@ -599,7 +599,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null, inspectArchive = false } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null, inspectArchive = false, confirmStep = null } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -610,7 +610,7 @@ export class EditorRegistry {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
-    const previewsSource = previewSource && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
+    const previewsSource = previewSource && !confirmStep && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
     const current = () => !this.disposed && !this.peopleSignedOut && token === this.generation && currentSource();
     const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
       (!source || currentSource(source));
@@ -677,6 +677,14 @@ export class EditorRegistry {
     if (!sourceUnavailable && !confirmed(sourceAnswer)) throw Error('The full source identity could not be confirmed.');
     const availableSource = sourceUnavailable ? null : sourceAnswer;
     if (!ownsOpen(availableSource)) return null;
+    // The source and editor can both be slow. Confirm an archived reply's
+    // placement after both arrive and before it can replace the current text.
+    if (confirmStep) {
+      if (!availableSource) return null;
+      foreground?.release(); foreground = null;
+      await foregroundRead(this.cleanup, confirmStep, current);
+      if (!ownsOpen(availableSource)) return null;
+    }
     const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId };
     // The fresh list stands even if this open is dropped below; the view is told.
     this.setPending(editorKey({ ...context, kind: 'reply' }), copy(state.submissions));

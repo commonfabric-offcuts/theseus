@@ -582,6 +582,34 @@ test('archived Reader opening and freshness never request topic-wide history', a
   assert.deepEqual(f.calls.filter(call => call.name === 'topic_messages'), []);
 });
 
+test('an archived step checks placement after the slow reply and keeps the Reader on refusal or Escape', async t => {
+  const f = await fixture(t), root = await f.open(), source = deferred(), release = deferred(), read = f.transport.view;
+  const next = confirmStep => f.registry.open(f.facts.sources[1], { topicId: f.facts.topic_id, inspectArchive: true, confirmStep });
+  t.after(() => release.resolve());
+  f.transport.view = async (name, args, options) => {
+    const answer = await read(name, args, options);
+    if (name === 'source') { source.resolve(); await release.promise; }
+    return answer;
+  };
+  let checks = 0;
+  const attempt = next(async () => { checks++; throw Error('Trash'); });
+  await source.promise;
+  assert.equal(checks, 0);
+  release.resolve();
+  await assert.rejects(attempt, /Trash/);
+  assert.equal(checks, 1);
+  assert.equal(f.registry.current, root);
+  const started = deferred(), confirmed = deferred();
+  t.after(() => confirmed.resolve());
+  const late = next(async () => { started.resolve(); await confirmed.promise; });
+  await started.promise;
+  f.registry.cancelOpen();
+  confirmed.resolve();
+  assert.equal(await late, null);
+  assert.deepEqual(f.shown, [root]);
+  assert.ok(f.registry.isCurrent(root));
+});
+
 test('freshness neighbors read sequentially and discard an older answer after a newer request', async t => {
   const f = await fixture(t), p = await f.open(0), entered = deferred(), release = deferred(), calls = [];
   t.after(() => release.resolve());

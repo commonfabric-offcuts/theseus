@@ -459,13 +459,20 @@ test('a slow archived step cannot leave its dossier or show progress for a repla
   const f = fixture(), pending = deferred();
   const presentation = { source: { topic_id: 'topic', dossier: { root_id: 'middle' } } };
   const registry = { current: presentation }, offered = [], ref = { kind: 'message', id: 'reply' };
-  let expire, verify;
+  let expire, verify, confirm, returned;
   const env = {
     registry, singleDossier: f.view, reader: { dialog: { open: true } },
+    checkedView, bootstrap: { instance_id: 'instance' },
+    api: { view: async (name, args) => {
+      assert.equal(name, 'stack_positions');
+      assert.deepEqual(args, { topic_id: 'topic', message_ids: ['reply'] });
+      return { instance_id: 'instance', topic_id: 'topic', items: [{ message_id: 'reply', stack_position: returned }] };
+    } },
     setTimeout: (run, delay) => { assert.equal(delay, 300); expire = run; return 12; },
     clearTimeout: timer => assert.equal(timer, 12),
     document: { createElement: () => ({ setAttribute() {} }) }, $: () => ({ append: cue => offered.push(cue) }),
-    openSource(target, opener, act, mode, card, { admitArchive }) {
+    openSource(target, opener, act, mode, card, { admitArchive, confirmStep }) {
+      confirm = confirmStep;
       assert.deepEqual(target, ref);
       verify = admitArchive;
       registry.pendingOpen = 2;
@@ -479,7 +486,15 @@ test('a slow archived step cannot leave its dossier or show progress for a repla
   assert.equal(verify(source), true);
   assert.equal(verify({ ...source, topic_id: 'elsewhere' }), false);
   assert.equal(verify({ ...source, dossier: { root_id: 'other' } }), false);
+  returned = { root_id: 'other' };
+  await assert.rejects(confirm(), /no longer available/);
+  returned = { root_id: 'middle', trashed: true, trash_revision: 2 };
+  await assert.rejects(confirm(), /no longer available/);
+  returned = { root_id: 'middle', trashed: false, trash_revision: 3 };
+  await confirm();
   f.messages.get('middle').acts = { trashed: true, trash_revision: 2 };
+  assert.equal(verify(source), true, 'a newer Undo prevails');
+  f.messages.get('middle').acts = { trashed: true, trash_revision: 4 };
   assert.equal(verify(source), false);
   registry.pendingOpen = 3;
   expire();

@@ -100,6 +100,7 @@ try {
         if (path === '/api/view' && inspecting) {
           const { name, args } = request.postDataJSON();
           if (name === 'topic_messages') inspecting.history.push(args);
+          if (name === 'stack_positions') (inspecting.positions ??= []).push(args);
         }
       });
       await page.addInitScript(({ key, saved, look }) => {
@@ -221,6 +222,7 @@ try {
       assert.deepEqual(forward.opened = await box(), begin);
       await shot('Next');
       assert.deepEqual(forward.history, []);
+      assert.equal(forward.positions?.filter(args => args.message_ids.includes(last.message_id)).length, 1);
       const back = item.back = { entry: 'Previous', history: [] };
       inspecting = back;
       await press(up);
@@ -257,6 +259,44 @@ try {
       assert.ok(row.visits.every(item => item.reply === true) && await reply.isEnabled());
       row.checks.push('Reply parity');
       await act('message.star', middle.id, { starred: false });
+      // A reply's source has no receipt for Trash on its root. Delay
+      // that source until another client has moved the dossier to Trash.
+      row.phase = 'Trash during Next';
+      await press(await destination('Search'));
+      await reader().locator('#source-body').filter({ hasText: body }).waitFor();
+      const next = reader().getByRole('button', { name: 'Next message (below)' });
+      const slow = reader().getByRole('status').filter({ hasText: 'Opening…' });
+      await page.evaluate(() => {
+        window.replyShown = false;
+        new MutationObserver(records => {
+          if (records.some(record => [...record.addedNodes].some(node => node.textContent.includes('Bring the blue marker.'))) ||
+              document.querySelector('#source-body')?.textContent.includes('Bring the blue marker.')) window.replyShown = true;
+        }).observe(document.querySelector('#source-body'), { childList: true, subtree: true, characterData: true });
+      });
+      let resume;
+      const paused = new Promise(resolve => { resume = resolve; });
+      await page.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name === 'source' && args.id === last.message_id) await paused;
+        await route.continue();
+      });
+      inspecting = row.stepTrash = { entry: 'Trash during Next', history: [] };
+      await press(next);
+      try {
+        await slow.waitFor({ timeout: 2500 });
+        await act('stack.trash', middle.id, { trashed: true });
+      } finally { resume(); }
+      await slow.waitFor({ state: 'hidden' });
+      await settled();
+      assert.equal((await state()).trashed, true);
+      row.stepTrash.replyShown = await page.evaluate(() => window.replyShown);
+      assert.equal(row.stepTrash.replyShown, false, 'Reader exposed a reply after its root moved to Trash');
+      assert.deepEqual(row.stepTrash.history, []);
+      assert.equal(row.stepTrash.positions?.filter(args => args.message_ids.includes(last.message_id)).length, 1);
+      assert.equal(await reader().locator('#source-body').filter({ hasText: 'Bring the blue marker.' }).count(), 0);
+      inspecting = null;
+      row.checks.push('Trash during Next');
+      await act('stack.trash', middle.id, { trashed: false });
       for (const code of ['FORBIDDEN', 'NOT_FOUND', 'trash']) {
         row.phase = code;
         if (code === 'trash') {
