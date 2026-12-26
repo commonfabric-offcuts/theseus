@@ -93,6 +93,11 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(catalog(db), ("reader", [("t", 2, 0, 0)]))
 
     def test_projection_keeps_open_history_and_source(self):
+        def stored_queue(connection):
+            row = connection.execute("SELECT value FROM metadata WHERE key=?", (piece_clock.DUE,)).fetchone()
+            self.assertIsNotNone(row)
+            return json.loads(row[0])
+
         with walk.fixture() as (path, factory, plan, _):
             store = factory()
             actor, target = plan["actor"], {"topic_id": plan["filed"]}
@@ -129,7 +134,7 @@ class WalkthroughTest(unittest.TestCase):
                                             (plan["home"],)).fetchone(), (None,))
                 self.assertEqual(db.execute("SELECT source_message_id FROM topics WHERE id=?",
                                             (plan["away"],)).fetchone(), (plan["card"],))
-                self.assertEqual(piece_clock.read(db, piece_clock.DUE, []), queue[1:])
+                self.assertEqual(stored_queue(db), queue[1:])
                 self.assertEqual(db.execute("SELECT scope_id FROM memory_notebooks").fetchall(), [(plan["home"],)])
                 self.assertEqual(db.execute("SELECT id FROM memory_items").fetchall(), [("home",)])
                 self.assertEqual(db.execute("SELECT item_id FROM memory_revisions").fetchall(), [("home",)])
@@ -142,7 +147,7 @@ class WalkthroughTest(unittest.TestCase):
                 self.assertGreater(db.execute("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").fetchone()[0], 0)
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
             with closing(sqlite3.connect(path)) as original:
-                self.assertEqual(piece_clock.read(original, piece_clock.DUE, []), queue)
+                self.assertEqual(stored_queue(original), queue)
                 self.assertEqual(original.execute("SELECT source_message_id FROM topics WHERE id=?",
                                                   (plan["home"],)).fetchone(), (source,))
             with self.assertRaises(FileExistsError):
