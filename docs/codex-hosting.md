@@ -418,6 +418,9 @@ receiver. The following describes the interface for authorized provisioning.
   relay scans in reader publication order, using file modification time in
   nanoseconds, then inode and GUID for deterministic ties. This is local
   arrival order. Exact file-time ties cannot prove composition order.
+  A retryable refusal stops the scan so later messages cannot pass the
+  held message. The next scan retries in order. A permanent conflict
+  holds only the affected message.
 * Only the bound assistant uses
   `/usr/bin/python3 -I -B tools/imessage_replies.py --profile ASSISTANT_PROFILE read GUID`.
   Fix the executable, mode and profile in the operator's tool definition.

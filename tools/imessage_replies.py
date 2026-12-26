@@ -25,10 +25,11 @@ def scan(intake, directory):
     for guid in intake.spool.queued(directory):
         try:
             intake.receive(guid)
-        except UNAVAILABLE:
-            # One conflicting record cannot starve its neighbors. No file
-            # names, payloads or exception strings go to the service log.
+        except UNAVAILABLE as error:
             print("Private reply held", file=sys.stderr)
+            # Retry in arrival order, but let later replies past a permanent conflict.
+            if getattr(error, "retryable", False) is True:
+                break
     intake.spool.cleanup()
 
 
