@@ -76,8 +76,8 @@ export function sidebarInvalidation(windows, context) {
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars });
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, workspaceCheckpoint = null, onMemoryStars = null, invalidatePreview = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, workspaceCheckpoint, onMemoryStars, invalidatePreview });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   // Only accept() publishes checkpoints. Never carry an in-flight window,
@@ -124,6 +124,9 @@ export class SidebarChanges {
       if (readFailure(error).kind === 'resync') this.cursors.clear();
       throw error;
     }
+    if (windows.some(({items}) => items.some(item =>
+      ['participation', 'workspace', 'withdrawal', 'removal', 'edit'].includes(item.resource_kind))))
+      this.invalidatePreview?.();
     const outcomesKey = this.outcomesKey, dirty = baseline ? null : sidebarInvalidation(windows, context);
     if (baseline) {
       if (this.initialized) void this.onMemoryStars?.(null);

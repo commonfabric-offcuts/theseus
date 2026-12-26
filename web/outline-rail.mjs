@@ -257,7 +257,15 @@ export class OutlineRail {
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
     let pending = new Set(), full = false, result = true;
     const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
-    this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
+    this.reload = (dirty = null) => {
+      // A real star can arrive alongside draft saves or counts. Start its own
+      // authorized read now. The normal refresh still owns the change cursor.
+      const id = this.handles?.topic?.id;
+      if (id && dirty?.has('stars') && (!dirty.starTopics || dirty.starTopics.has(id)))
+        this.dossiers.refreshCurrent(id);
+      if (dirty) mergeSidebarDirty(pending, dirty); else full = true;
+      return reload().then(() => result);
+    };
     this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     // Navigation Timing describes the document, not later in-place arrivals.
@@ -373,6 +381,7 @@ export class OutlineRail {
     this.monogramChoice = null;
     this.folderSelection?.begin();
     this.host.hidden = !feed || !this.started;
+    this.starFailure = null;
     // topicsFor can initialize a different identity before ready. Associate
     // the checkpoints with the projection they actually describe, here.
     if (!feed || this.sidebarChanges) {
@@ -472,7 +481,7 @@ export class OutlineRail {
     }
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
-    this.sidebarChanges = new SidebarChanges({ bootstrap, current,
+    this.sidebarChanges = new SidebarChanges({ bootstrap, current, invalidatePreview: handles.invalidatePreview,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
       outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint,
       workspaceCheckpoint: handles.outlineWorkspaceCheckpoint, onMemoryStars: handles.onMemoryStars });
@@ -1915,11 +1924,13 @@ export class OutlineRail {
     const done = closedTopicGroup(doc, 'done', folder.folder.name), archived = closedTopicGroup(doc, 'archived', folder.folder.name);
     const glyphs = topicFooter(doc, done, archived, (row, control) => this.pickFooter(row, control));
     const footer = element(doc, 'div', { className: 'ol-folder-foot ol-topic-foot' }, glyphs, done.details, archived.details);
-    const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
+    const loadingRow = element(doc, 'div', { className: 'nav-item muted ol-folder-loading', hidden: true, textContent: 'Loading…' });
+    loadingRow.setAttribute('role', 'status');
+    const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, loadingRow, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
       undefined, folder.folder.id, topic => outcome.folders.homeOf(topic));
-    return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
+    return this.makeRail(outcome, { pages, host, more, retry, message, loadingRow, done, archived }, area);
   }
   createFolder(workspaceId) {
     return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
@@ -1996,7 +2007,10 @@ export class OutlineRail {
       }),
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
-        if (denied) clearOutlineSnapshot(this.tabStorage);
+        if (denied) {
+          this.handles?.invalidatePreview?.();
+          clearOutlineSnapshot(this.tabStorage);
+        }
         return denied;
       },
       painted: () => {
@@ -2607,7 +2621,9 @@ export class OutlineRail {
     const empty = this.filter === 'waiting' ? 'Nothing is waiting on you.' : this.filter === 'new' ? 'Nothing new anywhere.' : 'No outcomes are available yet.';
     if (this.empty.textContent !== empty) this.empty.textContent = empty;
     const failure = this.failed;
-    if (this.message.hidden !== !failure) this.message.hidden = !failure;
+    const notice = failure || this.starFailure;
+    if (this.message.hidden !== !notice) this.message.hidden = !notice;
+    if (!failure && this.starFailure) this.message.textContent = this.starFailure;
     if (this.retry.hidden !== !failure) this.retry.hidden = !failure;
     if (failure) this.message.textContent = `${failure.message ?? 'The outcomes could not be read.'} Retry outcomes.`;
     const hideMore = !this.pages || this.pages.next === null;
