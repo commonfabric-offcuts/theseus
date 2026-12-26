@@ -13677,7 +13677,7 @@ async function initialize() {
     if (!openTiming) return;
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
-    openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
+    openTiming.finish({ topicId, messageCount: result.summary.message_count, build, actions: actionTimings,
       current: () => !shell.peopleFenced && !openApi.signedOut,
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
