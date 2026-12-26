@@ -427,11 +427,24 @@ def bulk_sequence(db, actor, topic):
 def _sequence_rows(db, actor, topic):
     from .whispers import VISIBLE
     # Historical keys remain candidates after their source relation is removed.
-    # Scope precedes message lookup; no other actor's opaque clock is admitted.
-    return db.execute("SELECT c.resource_id,max(c.seq) AS seq FROM changes c INDEXED BY source_cover_changes "
-                      "CROSS JOIN messages m ON m.id=c.resource_id WHERE c.scope_kind='actor' AND c.scope_id=:actor "
-                      "AND c.resource_kind='source_cover_read' AND m.topic_id=:topic AND " + VISIBLE +
-                      " GROUP BY c.resource_id", {'actor': actor, 'topic': topic})
+    # Seek past all older versions of each key before checking its message.
+    # The same reader prefix bounds the first key, each successor and its clock.
+    scope = "c.scope_kind='actor' AND c.scope_id=:actor AND c.resource_kind='source_cover_read'"
+    return db.execute(f"""
+        WITH RECURSIVE keys(rid) AS (
+            SELECT min(c.resource_id) FROM changes c INDEXED BY source_cover_changes WHERE {scope}
+            UNION ALL
+            SELECT (SELECT min(c.resource_id) FROM changes c INDEXED BY source_cover_changes
+                    WHERE {scope} AND c.resource_id>keys.rid)
+            FROM keys WHERE keys.rid IS NOT NULL
+        )
+        SELECT keys.rid AS resource_id,
+               (SELECT max(c.seq) FROM changes c INDEXED BY source_cover_changes
+                WHERE {scope} AND c.resource_id=keys.rid) AS seq
+        FROM keys CROSS JOIN messages m ON m.id=keys.rid
+        WHERE keys.rid IS NOT NULL AND m.topic_id=:topic AND {VISIBLE}
+        ORDER BY keys.rid
+    """, {'actor': actor, 'topic': topic})
 
 
 def source_sequences_by_root(db, actor, topic, sources, roots):
