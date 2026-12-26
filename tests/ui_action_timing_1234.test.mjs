@@ -212,7 +212,9 @@ for (const steps of [
     for (const name of required) {
       assert.deepEqual(record.phases.filter(phase => phase.name === name).map(phase => phase.request), requests, name);
     }
-    for (const phase of record.phases.filter(phase => phase.name === 'fetch_dispatch')) {
+    const dispatches = record.phases.filter(phase => phase.name === 'fetch_dispatch');
+    assert.deepEqual(dispatches.map(phase => phase.call), steps.map(step => step === 'read' ? 'topic' : step));
+    for (const phase of dispatches) {
       assert.equal(phase.operation, operations.get(phase.request), 'the dispatch keeps the request-to-operation link');
     }
     for (const phase of record.phases.filter(phase => operations.has(phase.request) && phase.operation !== null)) {
@@ -314,6 +316,45 @@ test('Health exposes incomplete and drop limits alongside own slowest observatio
     counts: { complete: 0, failed: 0, incomplete: 1, running: 0 }, cap_dropped: 2, expired: 3, local_lost: 4, report_failures: 5, slowest: [row], unfinished: [row] } }, { now }).find(row => row.key === 'action-timing');
   assert.match(line.summary, /1 recorded/); assert.match(line.details.join(' '), /1 incomplete/); assert.match(line.details.join(' '), /at least 4 local drops/);
   assert.match(line.details.join(' '), /Frame callbacks do not prove pixels/); assert.match(line.details.join(' '), /loaded build loaded-build/);
+});
+
+test('Health shows the slowest named request and latest sends without guessing old or unfinished calls', async () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const api = new Api('fixture-token', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    f.advance(body.name === 'topic_messages' ? 80 : 12);
+    return new Response(JSON.stringify({ instance_id: 'instance', recorded: true, status: 'committed' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  await api.view('topic_messages', { topic_id: 'private-topic' }, { timing: trace });
+  await api.command({ operation_id: 'send-op', kind: 'message.send', args: { body: 'private writing' } }, { timing: trace });
+  trace.mark('fetch_dispatch', { request: 'unfinished', call: 'workspace_team' });
+  trace.mark('api_queue', { call: 'should_not_be_kept' });
+  trace.finish();
+  const row = trace.snapshot();
+  assert.equal(row.phases.find(phase => phase.name === 'api_queue').call, undefined);
+  assert.deepEqual(row.phases.filter(phase => phase.name === 'response_headers').map(phase => phase.call),
+    ['topic_messages', 'message.send']);
+  for (const phase of row.phases.filter(phase => phase.call)) assert.ok(phase.request);
+  assert.doesNotMatch(JSON.stringify(row), /private-topic|private writing|should_not_be_kept/);
+  assert.ok(Buffer.byteLength(JSON.stringify(row)) < 3900);
+  assert.ok(row.phases.length < 32);
+
+  const compact = structuredClone(row);
+  for (const phase of compact.phases) if (phase.name !== 'fetch_dispatch') delete phase.call;
+  const oldTab = f.owner.begin('send').snapshot();
+  oldTab.outcome = 'complete'; oldTab.build = 'earlier-build';
+  const now = 1000000;
+  const line = healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 2, record_limit: 256, retention_ms: 3600000, window_start_ms: now, window_end_ms: now,
+    counts: { complete: 2, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
+    report_failures: 0, slowest: [{ ...row, kind: 'reply_open' }], latest_sends: [compact, oldTab], unfinished: [],
+  } }, { now }).find(line => line.key === 'action-timing');
+  const details = line.details.slice(3, 7);
+  assert.match(details[0], /^reply_open: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.equal(details[1], 'Latest completed send per loaded build:');
+  assert.match(details[2], /^send: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.match(details[3], /^send: 0 ms · complete · loaded build earlier-build/);
 });
 
 test('evicting an already confirmed local observation does not invent an upload loss', async () => {

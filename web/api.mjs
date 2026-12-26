@@ -596,7 +596,8 @@ export class Api {
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
-    const fields = { request: request ?? null, operation };
+    const call = path === '/api/view' ? data.name : path === '/api/command' ? data.kind : undefined;
+    const fields = { request: request ?? null, operation, ...(request && call ? { call } : {}) };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
     const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
     const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;

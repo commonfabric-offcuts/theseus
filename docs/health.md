@@ -612,9 +612,16 @@ grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. View and command request phases can also carry a fixed call name,
+without URL, parameters or payload. Older samples can omit the name. Health
+shows the slowest named call with both dispatch and response headers observed
+on the same browser clock. Crowded send samples can refer to the name on
+their dispatch by request ID to stay inside the 4 KiB and 32-phase bounds.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.

@@ -9,6 +9,7 @@ const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const admissionPriority = 5;
 const requestPriority = 6;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
@@ -48,17 +49,19 @@ function trimReportPhases(row, tooLarge, below) {
   }
 }
 
-function compactRequestOperations(row) {
-  const operations = new Map();
-  for (const phase of row.phases) {
-    if (phase.name === 'fetch_dispatch' && phase.request && phase.operation) {
-      operations.set(phase.request, phase.operation);
-    }
-  }
-  // The dispatch still correlates the operation with every milestone sharing its request ID.
-  const phases = row.phases.map(phase =>
-    phase.name !== 'fetch_dispatch' && operations.get(phase.request) === phase.operation
-      ? { ...phase, operation: null } : phase);
+function compactRequestDetails(row) {
+  const dispatches = new Map(row.phases
+    .filter(phase => phase.name === 'fetch_dispatch' && phase.request)
+    .map(phase => [phase.request, phase]));
+  // Every milestone can recover the operation and call through its dispatch.
+  const phases = row.phases.map(phase => {
+    const dispatch = dispatches.get(phase.request);
+    if (!dispatch || dispatch === phase) return phase;
+    const compact = { ...phase };
+    if (dispatch.operation === phase.operation) compact.operation = null;
+    if (dispatch.call === phase.call) delete compact.call;
+    return compact;
+  });
   return { ...row, phases };
 }
 
@@ -252,7 +255,7 @@ class ActionTrace {
     try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
     finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
   }
-  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser' } = {}) {
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
@@ -261,7 +264,9 @@ class ActionTrace {
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
-      this.row.phases.push({ name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock });
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      this.row.phases.push(phase);
     });
   }
   span(name, fields = {}) {
@@ -336,7 +341,7 @@ class ActionTrace {
     if (row.kind === 'send') {
       trimReportPhases(row, tooLarge, admissionPriority);
       if (!tooLarge(row)) return row;
-      const compact = compactRequestOperations(row);
+      const compact = compactRequestDetails(row);
       trimReportPhases(compact, tooLarge, requestPriority);
       if (!tooLarge(compact)) return compact;
       // If the required milestones still cannot fit, retain the original links for survivors.
