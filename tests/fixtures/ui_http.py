@@ -2258,6 +2258,19 @@ def main():
                     elif freshness and request["method"] == "navigation_topics":
                         from fixtures.topic_history import navigation_topics
                         answer = navigation_topics(request, command, actor)
+                    elif freshness and request["method"] == "legacy_undated_message":
+                        # Recreate an undated message in the isolated fixture database.
+                        with contextlib.closing(sqlite3.connect(path)) as db, db:
+                            db.execute("BEGIN IMMEDIATE")
+                            trigger_sql, = db.execute(
+                                "SELECT sql FROM sqlite_master WHERE name = 'immutable_messages_update'"
+                            ).fetchone()
+                            db.execute("DROP TRIGGER immutable_messages_update")
+                            updated = db.execute("UPDATE messages SET sent_ms = NULL WHERE id = ?",
+                                                 (request["message_id"],))
+                            assert updated.rowcount == 1, "Unknown fixture message"
+                            db.execute(trigger_sql)
+                        answer = True
                     elif freshness and request["method"] == "wiki_filing_1024":
                         topics = request["topics"]
                         agent = on_team("wiki-filing")

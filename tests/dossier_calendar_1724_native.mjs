@@ -45,10 +45,12 @@ try {
   await post(longTopic, 'Wednesday volunteer roster', '2026-12-23T09:05:00');
   await post(longTopic, 'Last week crossing', '2026-12-18T09:30:00');
   await post(longTopic, 'Prior year survey', '2025-10-18T12:00:00');
-  for (let index = 0; index < 12; index++) {
+  for (let index = 0; index < 11; index++) {
     const day = String(index + 1).padStart(2, '0');
     await post(longTopic, 'November report ' + (index + 1), '2026-11-' + day + 'T12:00:00');
   }
+  const undated = await post(longTopic, 'Undated trail report', '2026-11-12T12:00:00');
+  assert.equal(await control({ method: 'legacy_undated_message', message_id: undated }), true);
   await post(longTopic, 'Bridge checked this morning', '2026-12-25T09:05:00', { reply_to: opening });
   for (let index = 0; index < 18; index++)
     await post(shortTopic, 'Garden note ' + (index + 1), '2026-12-18T08:30:00');
@@ -95,7 +97,7 @@ try {
       assert.equal(await calendar.getAttribute('aria-pressed'), 'true');
       sample.groups = await readGroups();
       assert.deepEqual(sample.groups.map(group => group.name),
-        ['Today', 'Yesterday', 'Wednesday', 'Last week', 'Earlier in December', 'November', 'October 2025']);
+        ['Today', 'Yesterday', 'Wednesday', 'Last week', 'Earlier in December', 'November', 'October 2025', 'Date unavailable']);
       assert.equal(sample.groups.reduce((total, { count }) => total + count, 0), 20);
       assert.equal(await date(latest).textContent(), '4:05 PM');
       assert.equal(await date(opening).textContent(), '9:05 AM');
@@ -103,6 +105,9 @@ try {
       const ordered = await dockRows.locator('[data-open-dossier]').evaluateAll(nodes =>
         nodes.map(node => node.dataset.openDossier));
       assert.deepEqual(ordered.slice(0, 2), [latest, opening]);
+      assert.equal(sample.groups.at(-1).count, 1);
+      sample.undated = { last: ordered.at(-1) === undated, times: await date(undated).count() };
+      assert.deepEqual(sample.undated, { last: true, times: 0 });
 
       sample.phase = 'geometry';
       sample.layout = await rail.locator('summary').evaluate(header => {
@@ -157,10 +162,13 @@ try {
       await headings.first().filter({ hasText: 'Yesterday' }).waitFor();
       sample.afterMidnight = await readGroups();
       assert.deepEqual(sample.afterMidnight.map(group => group.name),
-        ['Yesterday', 'Thursday', 'Wednesday', 'Last week', 'Earlier in December', 'November', 'October 2025']);
+        ['Yesterday', 'Thursday', 'Wednesday', 'Last week', 'Earlier in December', 'November', 'October 2025', 'Date unavailable']);
       assert.deepEqual(sample.afterMidnight.map(group => group.count), sample.groups.map(group => group.count));
       assert.equal(await date(latest).textContent(), '4:05 PM');
       assert.equal(await date(topics[0].result.message_id).textContent(), '8:00 AM');
+
+      assert.equal(await dockRows.locator('[data-open-dossier]').last().getAttribute('data-open-dossier'), undated);
+      assert.equal(await date(undated).count(), 0);
 
       sample.phase = 'preferences';
       await press(calendar);
