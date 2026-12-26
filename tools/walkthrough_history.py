@@ -12,6 +12,8 @@ import os
 import shutil
 import sqlite3
 
+from aim_next import piece_clock
+
 
 def ident(name):
     return '"' + name.replace('"', '""') + '"'
@@ -102,6 +104,14 @@ def project(source):
                               f"EXCEPT SELECT id FROM main.{table} LIMIT 1").fetchone()
             if lost:
                 raise ValueError("An open record depends on omitted history")
+        # Pending clock notices live in a bounded JSON queue, outside
+        # SQLite's FK graph. Drop only entries for pieces of omitted topics.
+        queue = piece_clock.read(db, piece_clock.DUE, [])
+        kept = [entry for entry in queue if not db.execute(
+            "SELECT 1 FROM baseline.pipeline_pieces WHERE id=? AND topic_id IN omitted",
+            (entry["piece_id"],)).fetchone()]
+        if len(kept) != len(queue):
+            piece_clock.put(db, piece_clock.DUE, kept)
         db.execute("INSERT INTO search_fts(search_fts) VALUES ('rebuild')")
         for kind, _, sql in schema:
             if kind == "trigger":

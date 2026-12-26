@@ -46,7 +46,8 @@ closed clone, omitting archived and completed topic histories and dependent
 rows, rebuilding search, and checking foreign keys, open records and database
 integrity. In that new fixture, an open topic keeps its history but receives
 a null source or state pointer if the referenced message was omitted.
-Pointers to retained messages stay intact. Repacking also changes index layout.
+Pointers to retained messages stay intact. The copy also omits scheduled
+notices of pieces whose topic was removed. Repacking changes index layout.
 The two optional workloads are mutually exclusive.
 
 ## Reading results
