@@ -638,3 +638,16 @@ test('1864 repeated editor attempts, cancelled checks and refusal leave no orpha
     assert.equal(f.api.commandChecks.pending.size, 0);
   }
 });
+
+test('1864 an unheld private save hands its visible check to the editor even after its last retry', async () => {
+  const change = request('draft.save');
+  const f = fixture(data => data.kind ? missing() : response(unknown(change)));
+  for (const retryPrivateSave of [true, false]) {
+    const row = f.api.commandChecks.waiting(change);
+    assert.equal(f.host.children.length, 1);
+    await assert.rejects(f.api.command(change, { retryPrivateSave }), error => error.checking && !error.checkedUnknown);
+    assert.equal(row.line.parentElement, null);
+    assert.equal(f.host.children.length, 0);
+    assert.equal(f.api.commandChecks.pending.size, 0);
+  }
+});

@@ -1230,9 +1230,9 @@ async function openDraft(draft, opener) {
 function changed(editor) {
   if (retired || registry.disposed) return;
   paintSubmittedWriting();
-  if (registry.sessions.get(editor.key)?.editor !== editor) return;
-  const session = registry.sessionFor(editor);
-  draftWarnings?.update(session, () => {
+  const registered = registry.sessions.get(editor.key);
+  if (registered?.editor !== editor) return;
+  draftWarnings?.update(registered, () => {
     const ref = editor.context.sourceRef;
     return (ref.kind === 'message' && (stackFeed?.dossierName(ref.id) || presentationFor(editor)?.dossierName)) ||
       knownTopicName(editor.context.topicId);
@@ -1251,6 +1251,7 @@ function changed(editor) {
   invalidateComparison(editor);
   // The hosted Conversation reply can belong to a different topic than this page.
   if (editor.context.topicId !== topic?.id) return;
+  const session = registry.sessionFor(editor);
   const saved = session.sharedSaveDue && !editor.dirty && !session.unsettledSave();
   if (freshness && (editor.visibleReply || saved) && !session.sends.size) {
     const replaced = editor.submissions.find(item => !checkedReplacedReplies.has(item) &&

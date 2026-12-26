@@ -59,7 +59,7 @@ export class DraftWarnings {
     if (this.disposed) return;
     const { editor } = session, { key, context } = editor;
     if (editor.dirty && !editor.journalError && !editor.unavailable && !editor.authorityRecovery && !editor.conflict &&
-        context.topicId && unconfirmedSave(session.unsettledSave())) {
+        context.topicId && unconfirmedSave(session.unsettledSave?.())) {
       this.drafts.set(key, { key, topicId: context.topicId, source: context.sourceRef,
         kind: context.kind, title: title() || this.drafts.get(key)?.title || 'Draft' });
     } else if (!this.drafts.delete(key)) return;
@@ -1110,7 +1110,7 @@ export class EditorRegistry {
     if (editor.conflict) return editor.sendConflict ? sign('attention', 'Could not save — writing kept on this device')
       : sign('device', 'Saved on this device');
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
-    if (unconfirmedSave(this.sessions.get(editor.key)?.unsettledSave())) return sign('device', deviceOnly);
+    if (unconfirmedSave(this.sessions.get(editor.key)?.unsettledSave?.())) return sign('device', deviceOnly);
     return this.scheduled.has(editor.key) || this.serverSaves.has(editor.key)
       ? sign('saving', 'Saved on this device — saving to Theseus…') : sign('device', deviceOnly);
   }
