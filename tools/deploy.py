@@ -1026,7 +1026,25 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
         raise Refused(str(error))
 
 
-def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
+def speed_playwright(explicit=None):
+    override = explicit or os.environ.get("AIM_PLAYWRIGHT_CORE")
+    if override:
+        return release_check.playwright_path(override)
+
+    settings = landing_config.path()
+    try:
+        values = json.loads(settings.read_text())
+        if not isinstance(values, dict):
+            raise ValueError("expected a JSON object")
+        directory = values.get("viewport_playwright")
+        if not isinstance(directory, str) or not directory:
+            raise ValueError("viewport_playwright must name a playwright-core directory")
+        return release_check.playwright_path(directory)
+    except (OSError, ValueError, release_check.Refused) as error:
+        raise release_check.Refused("Playwright in landing config %s: %s" % (settings, error)) from None
+
+
+def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None, playwright=None):
     """Return the summary, its evidence path and the times of any fresh speed pair."""
     if view is None:
         if config.outcome:
@@ -1053,7 +1071,8 @@ def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
     try:
-        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance, seeds=seeds)
+        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance,
+                                      seeds=seeds, playwright=speed_playwright(playwright))
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
         record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
@@ -1168,14 +1187,15 @@ def settle_mail_watcher(config, watcher):
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
-           train=None, github=None, revert=()):
+           train=None, github=None, revert=(), *, playwright=None):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
     with release_speed_seed.for_deploy(seed_directory) as seeds:
         return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
-                       train, github, revert, seeds)
+                       train, github, revert, seeds, playwright)
 
 
-def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
+            train, github, revert, seeds, playwright):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
     evidence.mkdir(parents=True, exist_ok=True)
@@ -1281,7 +1301,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     % (view["reader"], config.outcome, view["coordinator"]))
         try:
             written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
-                                                                     seeds=seeds if sha != head else None)
+                                                                     seeds=seeds if sha != head else None,
+                                                                     playwright=playwright)
         except train_check.Refused as error:
             raise Refused(str(error)) from None
     if written is not None:
@@ -1680,12 +1701,13 @@ def main(argv=None):
     parser.add_argument("--revert", type=int, action="append", default=[], metavar="N",
                         help="an item a commit in the range reverts without a 'Train-Item: Revert N' trailer (one made "
                         "before the trailer rule); the release does not ship it, and its record says by flag")
+    parser.add_argument("--playwright", help="playwright-core directory for the speed check, overriding the environment and landing config")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
         deploy(load_config(args.config), args.sha, args.evidence, args.release_check, args.dry_run, args.release,
                args.no_items, args.live_since, args.known_reds, revert=args.revert, train=args.train,
-               github=train_check.GhCli() if args.train else None)
+               github=train_check.GhCli() if args.train else None, playwright=args.playwright)
     except Refused as refusal:
         print("refused: %s" % refusal, file=sys.stderr)
         return 1
