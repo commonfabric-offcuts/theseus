@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
+import ctypes
+import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
-import subprocess
+import sys
 import tempfile
+from time import perf_counter_ns
 
 from aim_next import Store, initialize, instance_copy
 from aim_next.whispers import VISIBLE
@@ -41,20 +45,53 @@ def _closed_seed():
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
-def clone(path, pruned):
+def _copy(source, target, *, allow_byte_copy=False):
+    """Never let a failed same-volume Mac clone turn into a byte copy."""
+    require(source.resolve(strict=True) == source and target.resolve() == target and not os.path.lexists(target))
+    if sys.platform == "darwin" and source.stat().st_dev == target.parent.stat().st_dev:
+        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
+        clonefile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        clonefile.restype = ctypes.c_int
+        start = perf_counter_ns()
+        if clonefile(os.fsencode(source), os.fsencode(target), 0) != 0:
+            raise OSError(ctypes.get_errno(), "clonefile failed")
+    else:
+        require(allow_byte_copy)
+        start = perf_counter_ns()
+        if source.is_dir():
+            shutil.copytree(source, target, symlinks=True)
+        else:
+            shutil.copyfile(source, target)
+    elapsed = perf_counter_ns() - start
+    require(not target.is_symlink() and not target.samefile(source))
+    return elapsed / 1e6
+
+
+def _digest(path):
+    """Bypass the page cache on this one scanner, never on a SQLite handle."""
+    digest = sha256()
+    with path.open("rb", buffering=0) as copied:
+        length = os.fstat(copied.fileno()).st_size
+        require(fcntl.fcntl(copied.fileno(), fcntl.F_NOCACHE, 1) == 0)
+        for block in iter(lambda: copied.read(2**20), b""):
+            digest.update(block)
+        require(copied.tell() == length)
+    return digest
+
+
+def clone(path, pruned, *, receipt=None):
     source = _closed_seed()
     manifest = SEED.parent.parent / "seed.json"
     require(manifest.resolve(strict=True) == manifest and manifest.is_file())
     pin = json.loads(manifest.read_bytes())
     require(pin["db_path"] == str(SEED))
     require(Path(pin["binding"]["authority_path"]).resolve(strict=True).is_relative_to(manifest.parent))
-    require(path.parent.parent == SCRATCH and path.resolve() == path and not os.path.lexists(path))
-    subprocess.run(["/bin/cp", "-c", SEED, path], check=True, stderr=subprocess.DEVNULL)
-    require(not path.samefile(SEED) and path.stat().st_size == source[-1] and source == _closed_seed())
-    digest = sha256()
-    with path.open("rb") as copied:
-        for block in iter(lambda: copied.read(2**20), b""):
-            digest.update(block)
+    require(path.parent.parent == SCRATCH)
+    clone_ms = _copy(SEED, path)
+    require(path.is_file() and path.stat().st_size == source[-1] and source == _closed_seed())
+    start = perf_counter_ns()
+    digest = _digest(path)
+    hash_ms = (perf_counter_ns() - start) / 1e6
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         meta = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
                                "('authority_path','authority_epoch','authority_id','instance_id')"))
@@ -71,8 +108,10 @@ def clone(path, pruned):
     require(media.resolve(strict=True) == media and media.is_dir())
     with os.scandir(media) as entries:
         require(all(e.is_file(follow_symlinks=False) for e in entries))
-    subprocess.run(["/bin/cp", "-cR", media, target], check=True, stderr=subprocess.DEVNULL)
-    require(target.is_dir() and not target.samefile(media) and source == _closed_seed())
+    media_ms = _copy(media, target)
+    require(target.is_dir() and source == _closed_seed())
+    if receipt is not None:
+        receipt.update(clone_ms=clone_ms, uncached_hash_ms=hash_ms, media_clone_ms=media_ms)
     return path, pin["instance_id"], binding, digest, removed
 
 
@@ -175,7 +214,7 @@ def controls(store, instance, binding, actor, topics):
 
 
 @contextmanager
-def fixture(real=False, *, pruned=False):
+def fixture(real=False, *, pruned=False, receipt=None):
     require(real or not pruned)
     if real:
         require(inside_admission() and SCRATCH.resolve(strict=True) == SCRATCH)
@@ -184,7 +223,7 @@ def fixture(real=False, *, pruned=False):
         root = Path(folder).resolve()
         path = root / "data.sqlite3"
         if real:
-            path, instance, binding, digest, removed = clone(path, pruned)
+            path, instance, binding, digest, removed = clone(path, pruned, receipt=receipt)
             sample = Store(str(path), instance, expected_binding=binding, tools=root / "empty-tools")
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
                 actor, topics = topic_plan(db, sample)

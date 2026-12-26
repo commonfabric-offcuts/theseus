@@ -117,7 +117,8 @@ def run_browser(path, plan):
 
 def run(real=False, *, writes=False, pruned=False):
     require(not (writes and pruned))
-    with fixture(real, pruned=pruned) as (path, factory, plan, digest):
+    receipt = {}
+    with fixture(real, pruned=pruned, receipt=receipt) as (path, factory, plan, digest):
         http = create_server(factory, plan["instance"], plan["actor"], Path.cwd() / "web",
                              token=secrets.token_urlsafe(32))
         plan["origin"] = http.origin
@@ -138,6 +139,8 @@ def run(real=False, *, writes=False, pruned=False):
         if pruned:
             report["pruned_count"] = plan["pruned_count"]
         if real:
+            report["fixture"] = {key: numeric(receipt[key]) for key in
+                                 ("clone_ms", "uncached_hash_ms", "media_clone_ms")}
             # Only the local comparator sees this digest. Never put it in a report.
             baseline = SCRATCH.parent / "walkthrough.signature"
             if not baseline.exists():
