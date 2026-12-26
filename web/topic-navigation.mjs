@@ -1111,10 +1111,11 @@ export class TopicRail {
       if (target && (!first || target.reading)) return this.loading;
       // The read made after it shows at once if any that wait on it was asked for.
       this.queuedAsked ||= asked;
-      this.queuedTrigger = openingTrigger;
+      // A sync can share a queued folder open, but must not demote it.
+      if (!this.queued || openingTrigger !== 'folder-sync') this.queuedTrigger = openingTrigger;
       this.queued ??= this.loading.then(() => {
         const again = this.queuedAsked, trigger = this.queuedTrigger;
-        this.queued = null; this.queuedAsked = false;
+        this.queued = null; this.queuedAsked = false; this.queuedTrigger = null;
         return this.load(false, again, trigger);
       });
       return this.queued;
