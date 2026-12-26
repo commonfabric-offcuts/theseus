@@ -188,3 +188,57 @@ test('a direct display retry passes one wait through a wrapper with its own busy
   assert.ok(recorder.reads[1].transport.display_retry_ms >= 700);
   assert.equal(recorder.reads[2].transport.display_retry_ms, undefined);
 });
+
+for (const readClass of ['foreground', 'background']) {
+  test(`a display retry joins an active ${readClass} flight and records its actual dispatch once`, async () => {
+    const hold = Promise.withResolvers(), foregroundReady = Promise.withResolvers(), joined = Promise.withResolvers();
+    const background = readClass === 'background';
+    const initialFailures = background ? 2 : 1;
+    const { api, recorder, calls } = fixture(count => count <= initialFailures ? answer(500, 'REQUEST_UNCONFIRMED') : hold.promise);
+    const share = api.shareView.bind(api);
+    api.shareView = (...options) => {
+      const answer = share(...options);
+      if (typeof options.at(-1) === 'function') joined.resolve();
+      return answer;
+    };
+    const first = displayView(api, 'topic_opening', args, { readClass: 'foreground', onRetry: foregroundReady.resolve });
+    await foregroundReady.promise;
+    let second;
+    if (background) {
+      const backgroundReady = Promise.withResolvers();
+      second = displayView(api, 'topic_opening', args, { readClass, onRetry: backgroundReady.resolve });
+      await backgroundReady.promise;
+    }
+    const fresh = api.view('topic_opening', args, { readClass });
+    const flightStarted = recorder.clock() - recorder.start;
+    await joined.promise;
+    hold.resolve(answer(200, null, 'aim_admission;dur=0, aim_store;dur=4'));
+    await Promise.all([first, second, fresh]);
+    assert.equal(calls.length, initialFailures + 1);
+    assert.equal(recorder.reads.length, 2);
+    assert.equal(recorder.reads[0].transport.failed, 1);
+    const read = recorder.reads[1];
+    assert.ok(read.start_ms <= flightStarted, 'use the original in-flight request start');
+    assert.equal(read.transport.tries, 1);
+    assert.equal(read.transport.aim_admission_ms, 0);
+    assert.equal(read.transport.aim_store_ms, 4);
+    assert.ok(read.transport.display_retry_ms >= 700);
+  });
+}
+
+test('a retry attached as a shared reply settles retains the original end', () => {
+  let now = 0;
+  const recorder = new TopicOpeningTiming('switch', { clock: () => now, Observer: null });
+  now = 20;
+  const transport = recorder.transportRead('topic_opening', 'initial', false);
+  transport.dispatch();
+  now = 40;
+  transport.end();
+  assert.deepEqual(recorder.reads, []);
+  now = 60;
+  transport.observeRetry(() => 750);
+  const [read] = recorder.reads;
+  assert.deepEqual([read.start_ms, read.end_ms, read.transport.tries, read.transport.display_retry_ms],
+    [20, 40, 1, 750]);
+  assert.equal(recorder.pending, 0);
+});

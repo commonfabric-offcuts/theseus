@@ -530,7 +530,7 @@ export class Api {
     return this.acceptPeopleRead(answer, signal);
   }
 
-  request(path, data, options) {
+  request(path, data, options, sharedRead) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
     // Existing background reads can confirm HTTP recovery if the socket alone fails.
@@ -602,11 +602,14 @@ export class Api {
       : reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
         read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
-    // Sharing owns the transport. A display retry can use background admission on reconnect.
-    const displayRetryMs = read ? options?.openingRetry?.(this.openingTiming) : undefined;
-    if (read && (foreground || displayRetryMs !== undefined)) {
-      observation = this.openingTiming?.transportRead?.(path === '/api/bootstrap' ? 'bootstrap' : data.name,
-        options?.openingTrigger, displayRetryMs);
+    // A background request may serve a foreground retry that joins after
+    // dispatch. Keep its actual counts available without recording a row yet.
+    const openingTiming = this.openingTiming;
+    if (read && openingTiming && !openingTiming.finished &&
+        (foreground || options?.openingRetry || sharedRead && readSubject(data.name))) {
+      observation = openingTiming.transportRead?.(path === '/api/bootstrap' ? 'bootstrap' : data.name,
+        options?.openingTrigger, foreground, options?.openingRetry);
+      if (sharedRead) sharedRead.opening = observation;
     }
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
@@ -784,13 +787,13 @@ export class Api {
       next.answer = this.request('/api/view', data, {
         ...(owners && { retryBusy: 'opening', whileBusy: () => [...owners].some(o => !o.current || o.current()) }),
         readClass, readCause, openingTrigger, openingRetry, signal: controller.signal, timing: observation,
-      }).finally(() => {
+      }, next).finally(() => {
         next.settled = true;
         forget();
       });
       this.viewsInFlight.set(key, next);
       flight = next;
-    }
+    } else flight.opening?.observeRetry(openingRetry);
     flight.owners?.add(owner);
     flight.readers++;
     return new Promise((resolve, reject) => {
