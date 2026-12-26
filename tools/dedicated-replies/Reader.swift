@@ -8,8 +8,28 @@ private struct Lease: Codable {
     let generation: Int64
     let expires_ms: Int64
 
+    static func parse(_ data: Data) throws -> Lease {
+        guard let parsed = try? JSONDecoder().decode(Self.self, from: data),
+              parsed.generation > 0, parsed.generation <= 9_007_199_254_740_991,
+              parsed.expires_ms > 0, try parsed.data() == data else { throw Fault.staleConsent }
+        return parsed
+    }
+
     func data() throws -> Data {
         try canonical(["enabled": enabled, "generation": generation, "expires_ms": expires_ms])
+    }
+}
+
+// Only a code and time can cross back from private health. The shared
+// lease is never a source of diagnostics or evidence of a safe restart.
+private struct PriorHealth: Decodable {
+    let first_fault: FirstFault?
+
+    static func firstFault(_ dir: Directory) -> FirstFault? {
+        guard let data = try? dir.read("status.json", limit: 512),
+              let prior = try? JSONDecoder().decode(Self.self, from: data),
+              let first = prior.first_fault, first.at_ms > 0 else { return nil }
+        return first
     }
 }
 
@@ -20,7 +40,7 @@ private func health(_ dir: Directory, _ code: Fault, _ now: Int64, expired: Bool
         fields["code"] = Fault.lapsed.rawValue
         if code != .ready && code != .expired { fields["report"] = code.rawValue }
     }
-    if let first { fields["first_fault"] = ["code": first.code, "at_ms": first.at_ms] as [String: Any] }
+    if let first { fields["first_fault"] = ["code": first.code.rawValue, "at_ms": first.at_ms] as [String: Any] }
     if expired && (code != .expired || recovered) { fields["expired_ms"] = now }
     _ = try dir.publish("status.json", canonical(fields), replaceStatus: true)
 }
@@ -52,6 +72,7 @@ final class Reader {
         watching = false
         busyUntil = nil
         var locked: Directory?
+        var savedFault: FirstFault?
         var ledger: Ledger?
         var shared: Directory?
         var generation: Int64 = 0
@@ -64,13 +85,21 @@ final class Reader {
             let dir = try Directory(paths.privatePath, owner: geteuid(), mode: 0o700)
             guard flock(dir.fd, LOCK_EX | LOCK_NB) == 0 else { return .busy }
             locked = dir
+            savedFault = PriorHealth.firstFault(dir)
             let store = try Ledger(dir)
             ledger = store
             let replies = try paths.repliesDirectory()
             shared = replies
             try Spool.expire(store, replies: replies, now: now, expired: &expired)
-            let previous = try store.load()
+            var previous = try store.load()
             generation = previous?.generation ?? 0
+            // A previous pass may have been unable both to open the ledger
+            // and to revoke the public lease. Stop before testing that grant.
+            if var state = previous, state.first_fault == nil, let savedFault {
+                state.disable(savedFault)
+                try store.save(state)
+                previous = state
+            }
             for name in try dir.names(limit: 16) {
                 if try dir.cleanTemporary(name) { continue }
                 try require(["policy.json", "status.json", "state.sqlite3", "state.sqlite3-journal",
@@ -83,19 +112,21 @@ final class Reader {
             let fingerprint = digest(raw)
             generation = max(generation, policy.generation)
             let existing = try spool.replies.read("status.json", limit: 256)
-            var prior: Lease?
-            if let existing {
-                guard let parsed = try? JSONDecoder().decode(Lease.self, from: existing),
-                      try parsed.data() == existing else { throw Fault.staleConsent }
-                prior = parsed
-                generation = max(generation, parsed.generation)
+            let prior = try existing.map(Lease.parse)
+            generation = max(generation, prior?.generation ?? 0)
+            if previous == nil, let savedFault {
+                // An empty replacement ledger is not a first installation.
+                // Without a lease, require a higher generation than this policy.
+                let stopped = Checkpoint.stopped(generation: prior?.generation ?? generation,
+                                                 at: now, first: savedFault)
+                try store.save(stopped)
+                previous = stopped
             }
             guard policy.enabled else {
                 try lease(spool.replies, false, generation, now)
-                var paused = Checkpoint(generation: generation, policy: "", store: "", activation: 0,
-                                        boundary: 0, checked: now, cursor: 0, high: 0, active: false)
-                if previous?.generation == generation { paused.first_fault = previous?.first_fault }
-                paused.disable(.paused, at: now)
+                let first = previous?.generation == generation ? previous?.first_fault : nil
+                let paused = Checkpoint.stopped(generation: generation, at: now,
+                                                first: first ?? FirstFault(code: .paused, at_ms: now))
                 try store.save(paused)
                 try spool.sweep(discard: true)
                 try health(dir, .paused, now, expired: expired, first: paused.first_fault)
@@ -130,6 +161,7 @@ final class Reader {
                                        activation: activation, boundary: messages.high, checked: now,
                                        cursor: messages.high, high: messages.high, active: true)
                 try store.save(state)
+                savedFault = nil
                 try health(dir, .activated, now, expired: expired)
                 try lease(spool.replies, true, generation, now)
                 watching = true
@@ -216,19 +248,38 @@ final class Reader {
                 // An expired grant remains expired while the snapshot is busy.
                 // The regular timer can try recovery even after fast retries end.
                 busyUntil = publicExpiry
-                let first = try? ledger?.load()?.first_fault
+                let first = (try? ledger?.load()?.first_fault) ?? savedFault
                 try? health(dir, .busy, now, expired: expired, first: first)
                 return .busy
             }
             blockedGeneration = max(blockedGeneration, generation)
-            var first: FirstFault?
-            if var state = try? ledger?.load() {
-                state.disable(failure, at: now)
-                first = state.first_fault
-                try? ledger?.save(state)
+            let fault = savedFault ?? FirstFault(code: failure, at_ms: now)
+            var first: FirstFault? = fault
+            if let ledger {
+                do {
+                    if var state = try ledger.load() {
+                        generation = max(generation, state.generation)
+                        state.disable(fault)
+                        first = state.first_fault
+                        try ledger.save(state)
+                    } else {
+                        // No checkpoint. Keep any outstanding private fault.
+                        first = savedFault
+                    }
+                } catch {
+                    // Keep the original fault in private health until SQLite recovers.
+                }
             }
             if let dir = locked { try? health(dir, failure, now, expired: expired, first: first) }
             if let replies = shared ?? (try? paths.repliesDirectory()) {
+                // A ledger failure can precede the normal generation checks.
+                // Never turn a revoked policy into an apparently new enrollment.
+                if let data = try? replies.read("status.json", limit: 256), let prior = try? Lease.parse(data) {
+                    generation = max(generation, prior.generation)
+                }
+                if generation == 0, let dir = locked, let (policy, _) = try? Policy.load(dir, paths.host) {
+                    generation = policy.generation
+                }
                 _ = try? lease(replies, false, max(1, generation), now)
             }
             return failure

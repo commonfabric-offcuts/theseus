@@ -147,7 +147,7 @@ struct Renewal: Codable {
 }
 
 struct FirstFault: Codable {
-    let code: String
+    let code: Fault
     let at_ms: Int64
 }
 
@@ -164,6 +164,11 @@ struct Checkpoint: Codable {
     var renewal: Renewal?
     var first_fault: FirstFault?
 
+    static func stopped(generation: Int64, at now: Int64, first: FirstFault) -> Checkpoint {
+        Checkpoint(generation: generation, policy: "", store: "", activation: 0,
+                   boundary: 0, checked: now, cursor: 0, high: 0, active: false, first_fault: first)
+    }
+
     func accepts(_ expiry: Int64, at now: Int64) -> Bool {
         guard checked > 0, checked <= now else { return false }
         if let renewal {
@@ -174,11 +179,11 @@ struct Checkpoint: Codable {
         return expiry == checked + leaseMS
     }
 
-    mutating func disable(_ fault: Fault, at now: Int64) {
+    mutating func disable(_ fault: FirstFault) {
         active = false
         renewal = nil
         if first_fault == nil {
-            first_fault = FirstFault(code: fault.rawValue, at_ms: now)
+            first_fault = fault
         }
     }
 }

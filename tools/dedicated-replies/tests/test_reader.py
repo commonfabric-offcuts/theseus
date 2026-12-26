@@ -110,7 +110,8 @@ class Intake(unittest.TestCase):
         self.db.commit()
         return fields["guid"]
 
-    def tick(self, want, delta=100, metadata=False, disabled=False, expired=None, stop=None, finish=0, recovered=False):
+    def tick(self, want, delta=100, metadata=False, disabled=False, expired=None,
+             stop=None, finish=0, recovered=False, offline_first=None):
         self.now += delta
         env = dict(os.environ)
         if metadata:
@@ -129,6 +130,8 @@ class Intake(unittest.TestCase):
         if expired:
             self.assertFalse((self.queue / (expired + ".json")).exists(), "expired reply survived")
         private = self.private / "status.json"
+        if offline_first is not None:
+            self.assertTrue(private.exists())
         if private.exists() and stat.S_IMODE(self.private.stat().st_mode) == 0o700:
             expected = {"code": want, "at_ms": self.now}
             if recovered:
@@ -137,9 +140,12 @@ class Intake(unittest.TestCase):
                     expected["report"] = want
             if expired and (want != "expired" or recovered):
                 expected["expired_ms"] = self.now
-            state = self.ledger("SELECT value FROM state")
-            if state and "first_fault" in json.loads(state[0][0]):
-                expected["first_fault"] = json.loads(state[0][0])["first_fault"]
+            if offline_first is not None:
+                expected["first_fault"] = offline_first
+            else:
+                state = self.ledger("SELECT value FROM state")
+                if state and "first_fault" in json.loads(state[0][0]):
+                    expected["first_fault"] = json.loads(state[0][0])["first_fault"]
             self.assertEqual(json.loads(private.read_bytes()), expected)
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
         public = self.queue / "status.json"
@@ -1012,6 +1018,119 @@ class Intake(unittest.TestCase):
             self.assertEqual(state["first_fault"], first)
             self.assertEqual(json.loads((self.private / "status.json").read_bytes())["first_fault"], first)
             self.assertFalse(self.records())
+
+    def test_unavailable_ledger_retains_first_fault_across_two_restarts(self):
+        self.activate()
+        self.append()
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        for _ in range(2):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertEqual(json.loads((self.private / "status.json").read_bytes())["first_fault"], first)
+            self.assertFalse(self.records())
+        self.configure(generation=2)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def check_replaced_ledger(self, *, lose_lease=False, invalid_lease=False):
+        self.configure(generation=7)
+        self.activate()
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        public = self.queue / "status.json"
+        if invalid_lease:
+            write(public, encoded(dict(self.grant(), generation=0)))
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        self.assertEqual(self.grant()["generation"], 7)
+        # A replacement ledger must not make the original policy look fresh.
+        ledger.unlink()
+        if lose_lease:
+            public.unlink()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertEqual(self.grant()["generation"], 7)
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unavailable_ledger_does_not_lower_revoked_generation(self):
+        self.check_replaced_ledger()
+
+    def test_unavailable_ledger_replacement_without_a_lease_is_not_fresh_consent(self):
+        self.check_replaced_ledger(lose_lease=True)
+
+    def test_unavailable_ledger_rejects_invalid_lease_generation(self):
+        self.check_replaced_ledger(invalid_lease=True)
+
+    def test_unavailable_ledger_and_spool_cannot_revive_old_grant(self):
+        self.activate()
+        self.append()
+        self.tick(None, stop="before_publish")
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        for _ in range(2):
+            self.tick("unsafePath", metadata=True, offline_first=first)
+        self.assertTrue(self.grant()["enabled"])  # Neither safe revocation path was available.
+        ledger.chmod(0o600)
+        self.queue.chmod(0o2750)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertNotIn("renewal", self.checkpoint())
+        self.assertFalse(self.records())
+
+    def test_unavailable_ledger_does_not_overwrite_prior_fault(self):
+        self.activate()
+        self.configure(alias="changed")
+        self.tick("changedIdentity", metadata=True, disabled=True)
+        first = dict(code="changedIdentity", at_ms=self.now)
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+
+    def test_unavailable_ledger_write_reconciles_before_busy_reenrollment(self):
+        self.activate()
+        db = sqlite3.connect(self.private / "state.sqlite3")
+        self.addCleanup(db.close)
+        db.execute("CREATE TRIGGER refuse BEFORE INSERT ON state BEGIN SELECT RAISE(FAIL, 'blocked'); END")
+        self.configure(alias="changed")
+        first = dict(code="changedIdentity", at_ms=self.now + 100)
+        self.tick("changedIdentity", metadata=True, disabled=True, offline_first=first)
+        self.assertTrue(self.checkpoint()["active"])
+        db.execute("DROP TRIGGER refuse")
+        self.configure(generation=2)
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy", metadata=True, disabled=True)
+            self.assertFalse(self.checkpoint()["active"])
+            self.assertEqual(self.checkpoint()["first_fault"], first)
+        finally:
+            self.db.rollback()
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_unavailable_ledger_rejects_arbitrary_diagnostics(self):
+        self.activate()
+        forged = dict(code=SECRET, at_ms=self.now)
+        write(self.private / "status.json", encoded(dict(first_fault=forged)), 0o600)
+        ledger = self.private / "state.sqlite3"
+        ledger.chmod(0o644)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+        ledger.chmod(0o600)
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
 
     def test_lapse_choice_required_when_enabled(self):
         del self.policy["lapse"]

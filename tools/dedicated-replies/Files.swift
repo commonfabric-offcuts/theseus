@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import CryptoKit
 
-enum Fault: String, Error {
+enum Fault: String, Error, Codable {
     case unsafePath, access, invalidPolicy, staleConsent, changedIdentity, database, replacedStore
     case cursorRegression, unsupportedSchema, invalidRecord, invalidReceipt, full, conflict, expired
     case paused, activated, ready, busy, early, lapsed
