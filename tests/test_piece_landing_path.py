@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from unittest.mock import patch
 
@@ -455,6 +456,53 @@ class LandingPathCase(PipelineCase):
             self.assertIsNone(expired["group"].get("token"))
             self.rejected(self.command("pipeline.release_plan_choose", select, {"workspace_id": "w1"},
                                         {"release_plan_revision": 2}), "RELEASE_PLAN_STALE")
+
+    def test_release_plan_and_audit_window_refresh_the_board_without_source_cover_notices(self):
+        source = self.post("A source with a visible item")
+        unrelated = self.post("A source in a different dossier")
+        item = self.add("Work from the first source", section="later", sources=[{"message_id": source}])
+        self.add("Work from the second source", section="later", sources=[{"message_id": unrelated}])
+        candidate = self.group_plan()
+        workspace = {"workspace_id": "w1"}
+
+        def payloads():
+            result = [self.store.view(reader, "dossier_cover", {"message_id": message})
+                      for reader in ("owner", "agent-a", "agent-b") for message in (source, unrelated)]
+            self.assertTrue(all(row.get("cover") for row in result), result)
+            return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+        def version():
+            return self.store.view("owner", "pipeline", workspace)["pipeline"]["version"]
+
+        def last_change():
+            return self.sql("SELECT max(seq) FROM changes")[0][0]
+
+        def changes(since):
+            return self.sql("SELECT scope_kind,scope_id,resource_kind,resource_id,version FROM changes "
+                            "WHERE seq>? AND resource_kind IN ('pipeline','source_cover','source_cover_read') "
+                            "ORDER BY seq", (since,))
+
+        before = payloads()
+        for kind, args, revision, record in (
+            ("pipeline.release_group_record", candidate, {"release_plan_revision": 0}, "release_plan"),
+            ("pipeline.audit_window_set", {"open": True}, {"audit_window_revision": 0}, "audit-window"),
+            ("pipeline.audit_window_set", {"open": False}, {"audit_window_revision": 1}, "audit-window"),
+        ):
+            with self.subTest(kind=kind, args=args if record == "audit-window" else None):
+                since, current = last_change(), version()
+                self.committed(self.command(kind, args, workspace, revision))
+                self.assertEqual(version(), current + 1)
+                self.assertEqual(payloads(), before)
+                self.assertEqual(changes(since), [("workspace", "w1", "pipeline", record, current + 1)])
+
+        since, current = last_change(), version()
+        self.committed(self.edit(item, title="Updated first source work"))
+        self.assertEqual(version(), current + 1)
+        notices = changes(since)
+        self.assertEqual(notices[0], ("workspace", "w1", "pipeline", str(item), current + 1))
+        self.assertEqual({(kind, key) for _, _, kind, key, _ in notices[1:]},
+                         {("source_cover", "t1"), ("source_cover_read", source)})
+        self.assertIn("Updated first source work", payloads())
 
     def test_a_new_approval_or_predecessor_invalidates_the_exact_saved_group(self):
         candidate = self.group_plan()

@@ -321,6 +321,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
         # the code a process runs does not change under it (tool_records.Records, docs/skills-and-tools.md).
         self.tool_records = ToolRecords(Path(__file__).resolve().parents[1] if tools is None else tools)
+        self._bind(expected_instance_id, expected_binding, machine)
+        self._open()
+
+    def _bind(self, expected_instance_id, expected_binding, machine):
         # What reads the Mac's load for the Health view (health.machine_load when None).
         self._machine = machine
         self.instance_id = _identifier(expected_instance_id, "instance_id")
@@ -328,15 +332,36 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         self._person_access = None
         self._people_operator = None
         self._outside_access = None
+
+    @classmethod
+    def read_capabilities(cls, profile, actor, *, session=None):
+        """Read the page's capabilities in the profile opening transaction.
+
+        No Store or data survives this request. This view needs no tool files.
+        Keep opening failures distinct from refusals within the view.
+        """
+        store = cls.__new__(cls)
+        store.path = Path(profile.db_path).resolve()
+        store._bind(profile.instance_id, profile.binding, None)
+        return store._open(capabilities=(actor, session))
+
+    def _open(self, *, capabilities=None):
         opening_error = None
         try:
             with self._authority.shared() as fence:
                 try:
-                    db, _ = _connect(self.path)
+                    if capabilities is None:
+                        db, runtime = _connect(self.path)
+                    else:
+                        db, runtime = request_trace.connect(_connect, "view/capabilities", self.path)
                     try:
                         db.execute("BEGIN")
                         fence.verify()
                         self._check_instance(db)
+                        if capabilities is not None:
+                            actor, session = capabilities
+                            reader = self if session is None else self._scope_person_session(*session)
+                            return reader._view(actor, "capabilities", {}, opening=(db, runtime, fence))
                     finally:
                         try:
                             db.close()
@@ -563,6 +588,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                           "finish it with bin/aim-next-admin migrate. Nothing was changed" % stored)
         if any(metadata.get(key) != value for key, value in self.binding.items()):
             raise AuthorityError("AUTHORITY_CHANGED", "Binding changed: activate a recovery copy at a new path")
+        self._check_person(db)
+
+    def _check_person(self, db):
         if self._person_access is not None:
             token, person = self._person_access
             session = require_person_session(db, self.binding, token, _now_ms())
@@ -813,19 +841,26 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             answer["passkey_helper"] = passkey_helper.health(self.path)
         return answer
 
-    def _view(self, actor, view_name, args, between=None, marks=True):
+    def _view(self, actor, view_name, args, between=None, marks=True, *, opening=None):
         """One view, read in one transaction. between and marks are test seams (docs/message-edit.md): between() runs
         after phase 1's rollback and before phase 2, and marks=False runs the handler with nothing marked or recorded."""
         db = None
         fence = None
         try:
             args = _view_arguments(view_name, args)
-            fence = self._authority.shared()
-            fence.__enter__()
-            db, runtime = request_trace.connect(_connect, 'view/' + view_name, self.path)
-            db.execute("BEGIN")
-            fence.verify()
-            self._check_instance(db)
+            if opening is None:
+                fence = self._authority.shared()
+                fence.__enter__()
+                db, runtime = request_trace.connect(_connect, 'view/' + view_name, self.path)
+                db.execute("BEGIN")
+                fence.verify()
+                self._check_instance(db)
+            else:
+                # Only startup can borrow the transaction checked and owned by _open.
+                if view_name != "capabilities":
+                    raise StoreError("Only capabilities can run during opening")
+                db, runtime, fence = opening
+                self._check_person(db)
             self._require_session_actor(actor)
             identity = self._actor(db, actor)
             kind = identity["kind"]
@@ -885,11 +920,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                         if db.in_transaction:
                             db.rollback()
                     finally:
-                        db.close()
+                        if opening is None:
+                            db.close()
             except sqlite3.Error as error:
                 raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from error
             finally:
-                if fence is not None:
+                if opening is None and fence is not None:
                     fence.close()
 
     def _read_once(self, db, actor, kind, args, handler, marks):
@@ -906,12 +942,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
         media_removal.project(db, answer)
+        if handler == self._view_workspace_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+            raise Refusal("VIEW_TOO_LARGE", "The outcome opening cannot fit in the bounded response")
         opening = handler == self._view_topic_opening
         if opening or handler == self._view_topic_dossiers:
             counts = (answer["feed"] if opening else answer)["counts"]
             # The optional projection uses only space left by the existing
             # cards and editor, including final attachment annotations.
-            waiting_roots = counts.pop("waiting_roots")
+            optional = [(counts, "waiting_roots", counts.pop("waiting_roots"))]
+            if opening:
+                optional.extend((answer, key, answer.pop(key)) for key in ("marks", "pipeline_row") if key in answer)
             limit = LIMITS["summary_utf8_bytes"]
             size = len(_json(answer).encode("utf-8"))
             if opening and size > limit:
@@ -919,9 +959,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 size = len(_json(answer).encode("utf-8"))
                 if size > limit:
                     raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
-            field_bytes = len(_json({"waiting_roots": waiting_roots}).encode("utf-8")) - 1
-            if size + field_bytes <= limit:
-                counts["waiting_roots"] = waiting_roots
+            for target, key, value in optional:
+                # Both objects already have fields. Replace the braces with one comma.
+                field_bytes = len(_json({key: value}).encode("utf-8")) - 1
+                if size + field_bytes <= limit:
+                    target[key] = value
+                    size += field_bytes
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if agent and marks:
@@ -1055,6 +1098,19 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         return {"workspace": {"id": workspace_id, "owner_id": actor, "title": title, "version": 1},
                 "conversation_id": conversation_id}, [
             {"kind": "workspace", "id": workspace_id, "version": 1}]
+
+    def _view_workspace_opening(self, db, actor, args):
+        """One authorized opening, including both replay positions (docs/topic-list.md)."""
+        workspace_id = _identifier(args.get("workspace_id"), "workspace_id")
+        # Both baselines see the same changes head in this read transaction.
+        # Keep the ordinary scope checks, including membership, before projecting rows.
+        actor_changes = self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}})
+        workspace_changes = self._view_changes(db, actor, {"scope": {"kind": "workspace", "id": workspace_id}})
+        header = self._view_workspace(db, actor, args)
+        topics = self._view_workspace_topics(db, actor, {"workspace_id": workspace_id, "build": False,
+                                                         "scope": "root", "order_scope": "level", "limit": 20})
+        return {"instance_id": self.instance_id, "workspace_id": workspace_id, "header": header, "topics": topics,
+                "actor_changes": actor_changes, "workspace_changes": workspace_changes}
 
     def _view_workspace(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
