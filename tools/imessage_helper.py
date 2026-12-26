@@ -63,7 +63,7 @@ CHANGE = 'group-change.json'
 GROUP_LIMIT = 65536
 
 
-def group_pairs(state, name=REGISTRY):
+def _group_file(state, name):
     def unique(pairs):
         result = dict(pairs)
         require(len(result) == len(pairs))
@@ -72,8 +72,13 @@ def group_pairs(state, name=REGISTRY):
     try:
         encoded = read_file(state / name, GROUP_LIMIT, private=True)
     except FileNotFoundError:
-        return {}
-    groups = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
+        return None
+    value = json.loads(encoded.decode('utf-8'), object_pairs_hook=unique)
+    require(isinstance(value, dict))
+    return value
+
+
+def _checked_pairs(groups):
     require(isinstance(groups, dict))
     for key, pair in groups.items():
         require(wire.GROUP.fullmatch(key))
@@ -82,8 +87,24 @@ def group_pairs(state, name=REGISTRY):
     return groups
 
 
+def group_pairs(state):
+    return _checked_pairs(_group_file(state, REGISTRY) or {})
+
+
+def pending_change(state):
+    marker = _group_file(state, CHANGE)
+    if marker is None:
+        return {}, []
+    require(marker.keys() == {'pairs', 'checks'} and marker['pairs'])
+    checks = marker['checks']
+    require(isinstance(checks, list) and len(checks) == 2
+            and all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key) for key in checks))
+    return _checked_pairs(marker['pairs']), checks
+
+
 def approved_group(state, alias):
-    require(alias not in group_pairs(state, CHANGE))
+    blocked, _ = pending_change(state)
+    require(alias not in blocked)
     groups = group_pairs(state)
     require(alias in groups)
     return groups[alias]

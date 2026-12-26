@@ -12,7 +12,7 @@ from pathlib import Path
 # Installed beside the helper. A reviewed checkout has the helper one level up.
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE if HERE == Path("/Library/TheseusMessages") else HERE.parent))
-from imessage_helper import CHANGE, GROUP_LIMIT, REGISTRY, approved, group_pairs, state_lock
+from imessage_helper import GROUP_LIMIT, REGISTRY, approved, group_pairs, pending_change, state_lock
 import imessage_spool as wire
 from imessage_spool import Refused, publish, read_file, require
 
@@ -38,7 +38,8 @@ def register(state, alias, ask, display):
     with state_lock(state):
         require(approved(state, chosen) == chosen)
         groups = group_pairs(state)
-        require(alias not in groups and alias not in group_pairs(state, CHANGE))
+        blocked, _ = pending_change(state)
+        require(alias not in groups and alias not in blocked)
         groups[alias] = chosen
         require(len(json.dumps(groups, separators=(",", ":"))) <= GROUP_LIMIT)
         publish(state / REGISTRY, groups, replace=True, private=True)

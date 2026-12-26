@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 
-from imessage_helper import CHANGE, GROUP_LIMIT, REGISTRY, group_pairs, state_lock
+from imessage_helper import CHANGE, GROUP_LIMIT, REGISTRY, group_pairs, pending_change, state_lock
 from imessage_spool import GROUP, Refused, check_handles, publish, require
 
 LIMIT = 16384
@@ -134,6 +134,15 @@ def pair(item):
     return sorted(item['members'].values())
 
 
+def recovery_check(policy, record, changes, groups):
+    # Bind both possible sides of the rename to the approved operation.
+    # A fresh Core sequence or a new display label does not change consent.
+    request = {key: record[key] for key in ('alias', 'digest', 'guid', 'state', 'by', 'at_ms', 'replaces')}
+    request['people'] = {key: value['person'] for key, value in record['members'].items()}
+    touched = {key: groups.get(key) for key in changes}
+    return hashlib.sha256(encode([policy['handle'], request, changes, touched])).hexdigest()
+
+
 def sync_registry(state, registry, changes, groups):
     # A marker contains only the exact pairs touched by this transaction.
     # Policy is authoritative, including when a reader consumed the candidate.
@@ -233,7 +242,7 @@ def apply(home, candidates, host, group, record):
     with state_lock(state) as lock, directory(home / '.theseus-replies', 0o700) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
         check_file(lock, 0o700, None)
-        marker = group_pairs(state, CHANGE)
+        marker, checks = pending_change(state)
         try:
             policy = load(fd, 'policy.json')
             groups = index(policy, host)
@@ -243,6 +252,9 @@ def apply(home, candidates, host, group, record):
             return 'failed:reader_not_ready'
         registry = group_pairs(state)
         if marker:
+            # Never clear a dispatch hold or settle a failure for an unrelated
+            # request, a different approver, or an unexpected policy state.
+            require(recovery_check(policy, record, marker, groups) in checks)
             # The previous process may have died before syncing the rename.
             os.fsync(fd)
             registry = finish(state, lock, registry, marker, groups)
@@ -266,8 +278,9 @@ def apply(home, candidates, host, group, record):
         staged = {**registry, **{k: v for k, v in changes.items() if k in after}}
         if len(data) > LIMIT or len(encode(staged)) > GROUP_LIMIT:
             return 'failed:write_failed'
+        checks = [recovery_check(policy, record, changes, snapshot) for snapshot in (groups, after)]
         try:
-            publish(state / CHANGE, changes, private=True)
+            publish(state / CHANGE, dict(pairs=changes, checks=checks), private=True)
             if staged != registry:
                 publish(state / REGISTRY, staged, private=True, replace=True)
             replace_policy(fd, data)
@@ -276,7 +289,7 @@ def apply(home, candidates, host, group, record):
             # Never tell Core the old entry is still active without checking.
             if load(fd, 'policy.json') != policy:
                 raise
-            if group_pairs(state, CHANGE):
+            if pending_change(state)[0]:
                 finish(state, lock, group_pairs(state), changes, groups)
             return 'failed:write_failed'
         finish(state, lock, staged, changes, after)

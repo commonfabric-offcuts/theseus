@@ -178,6 +178,89 @@ class Apply(unittest.TestCase):
             self.assertEqual(self.settled.count((new, 'applied')), 1)
             self.assertEqual(self.rows[new]['applied_ms'], committed[new]['since_ms'])
 
+    def test_interrupted_swap_requires_original_approval_before_dispatch(self):
+        keep = self.propose('unrelated', '+15550100004')
+        old = self.propose('same')
+        self.run_helper()
+        new = self.propose('same', '+15550100003', replaces=old)
+        with patch.object(worker, 'finish', side_effect=Interrupted), self.assertRaises(Interrupted):
+            self.run_helper()
+        self.path(new).unlink()
+        committed = self.groups()
+        marker = self.state / sender.CHANGE
+        original = self.rows[new]
+        before = marker.read_bytes(), self.registry.read_bytes(), list(self.settled)
+        changed = dict(original['members'])
+        changed[worker.member(DIRECT)] = dict(person='different', label='masked')
+        for fields in ({'by': 'different'}, {'by': 'different', 'members': changed},
+                       {'digest': original['digest'][:12] + '0' * 52}, {'members': {}},
+                       {'guid': 'iMessage;+;wrong'}, {'replaces': None}, {'replaces': keep},
+                       {'state': 'stopping'}, {'at_ms': 3}):
+            self.rows[new] = dict(original, **fields)
+            with self.assertRaises(Refused):
+                self.run_helper()
+            self.assertEqual((marker.read_bytes(), self.registry.read_bytes(), self.settled), before)
+            self.assertEqual(self.groups(), committed)
+            for alias in (old, new):
+                self.assertRaises(Refused, sender.approved_group, self.state, alias)
+            self.assertEqual(sender.approved_group(self.state, keep), ['+15550100004', DIRECT])
+        # A fresh sequence can still settle the same verified approval.
+        self.rows[new] = dict(original, seq=2)
+        self.run_helper()
+        self.run_helper()
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.groups(), committed)
+        self.assertEqual(self.rows[new]['applied_ms'], committed[new]['since_ms'])
+        self.assertEqual(self.rows[old]['state'], 'stopped')
+        self.assertEqual(self.settled.count((new, 'applied')), 1)
+        self.assertEqual(sender.approved_group(self.state, new), ['+15550100003', DIRECT])
+
+    def test_replay_checks_policy_after_sender_cleanup(self):
+        old = self.propose('replaced')
+        self.run_helper()
+        new = self.propose('replaced', '+15550100003', replaces=old)
+        unlink = os.unlink
+
+        def interrupt_marker_removal(name, **kwargs):
+            if name == sender.CHANGE:
+                raise Interrupted()
+            unlink(name, **kwargs)
+
+        with patch.object(worker.os, 'unlink', interrupt_marker_removal), self.assertRaises(Interrupted):
+            self.run_helper()
+        self.assertEqual(set(json.loads(self.registry.read_text())), {new})
+        self.path(new).unlink()
+        original = self.policy.read_bytes()
+        changed = json.loads(original)
+        changed['groups'][0]['since_ms'] += 1
+        save(self.policy, changed)
+        self.assertRaises(Refused, self.run_helper)
+        self.assertEqual(self.rows[new]['state'], 'approved')
+        self.assertEqual(self.rows[old]['state'], 'applied')
+        self.assertRaises(Refused, sender.approved_group, self.state, new)
+        self.policy.write_bytes(original)
+        self.run_helper()
+        self.run_helper()
+        self.assertEqual(self.rows[new]['applied_ms'], self.groups()[new]['since_ms'])
+        self.assertEqual(self.rows[old]['state'], 'stopped')
+        self.assertEqual(self.settled.count((new, 'applied')), 1)
+        self.assertEqual(sender.approved_group(self.state, new), ['+15550100003', DIRECT])
+
+    def test_unrelated_record_cannot_release_interrupted_stop(self):
+        alias = self.propose('stop')
+        self.run_helper()
+        self.rows[alias].update(state='stopping', seq=3)
+        with patch.object(worker, 'finish', side_effect=Interrupted), self.assertRaises(Interrupted):
+            self.run_helper()
+        other = self.propose('unrelated')
+        self.assertRaises(Refused, self.apply, self.rows[other])
+        self.assertRaises(Refused, sender.approved_group, self.state, alias)
+        self.assertEqual(self.groups(), {})
+        self.assertEqual(set(json.loads(self.registry.read_text())), {alias})
+        self.run_helper()
+        self.assertEqual(set(self.groups()), {other})
+        self.assertEqual(self.rows[alias]['state'], 'stopped')
+
     def test_interrupted_add_rolls_back_when_candidate_disappears(self):
         alias = self.propose('lost')
         with patch.object(worker, 'replace_policy', side_effect=Interrupted), self.assertRaises(Interrupted):
