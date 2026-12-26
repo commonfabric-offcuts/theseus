@@ -78,13 +78,24 @@ try {
       });
       const ready = page.locator('body[data-ready=true]');
       const visit = async id => {
+        // A navigation can abort the old topic's timing upload in WebKit.
+        // Wait for its real response instead of hiding command failures.
+        const published = page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/command')) return false;
+          const command = response.request().postDataJSON();
+          return command.kind === 'performance.record' &&
+            command.args.records.some(row => row.kind === 'topic_open' && row.topic_id === id);
+        });
         reloading = id === topic;
         try { await page.goto(origin + '/?topic=' + id); } finally { reloading = false; }
         await ready.waitFor();
         await delay(500);
-        const theme = await page.evaluate(() => document.documentElement.dataset.look);
-        assert.equal(theme, look);
-        loads.push({ width, look, id, catalogs, suggestions: reads.length });
+        const response = await published;
+        assert.equal(await response.finished(), null);
+        assert.ok(response.ok());
+        const timing = response.request().postDataJSON().args.records.find(row => row.kind === 'topic_open' && row.topic_id === id);
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.look), look);
+        loads.push({ width, look, id, catalogs, suggestions: reads.length, readyMs: timing.ready_ms, firstCardMs: timing.first_card_ms });
         assert.deepEqual([catalogs, reads.length], [0, 0], 'no picker reads on topic load');
       };
       await visit(other);
