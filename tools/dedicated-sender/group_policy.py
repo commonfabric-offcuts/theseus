@@ -246,11 +246,13 @@ def precommit_failure(record, present, code):
         require(record['replaces'] is None or record['replaces'] in present)
     else:
         require(record['state'] == 'stopping' and alias in present)
-    return code
+    return dict(alias=alias, result=code)
 
 
-def apply(home, candidates, host, group, record):
+def apply(home, candidates, host, group, records):
     """Return a settle result. An uncertain write raises, leaving Core pending."""
+    require(isinstance(records, list) and records)
+    record = records[0]
     state = home / '.theseus-messages'
     with state_lock(state) as lock, directory(home / '.theseus-replies', 0o700) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -266,9 +268,12 @@ def apply(home, candidates, host, group, record):
             # The registry can still show a previous completed file change.
             return precommit_failure(record, registry, 'failed:reader_not_ready')
         if marker:
-            # Never clear a dispatch hold or settle a failure for an unrelated
-            # request, a different approver, or an unexpected policy state.
-            require(recovery_check(policy, record, marker, groups) in checks)
+            # Equal timestamps can change the order after a crash. Recover
+            # exactly one matching approval before touching any other chat.
+            matches = [row for row in records if row['alias'] in marker
+                       and recovery_check(policy, row, marker, groups) in checks]
+            require(len(matches) == 1)
+            record = matches[0]
             # The previous process may have died before syncing the rename.
             os.fsync(fd)
             registry = finish(state, lock, registry, marker, groups)
@@ -288,7 +293,7 @@ def apply(home, candidates, host, group, record):
             result = ['applied', since]
         if after == groups:
             sync_registry(state, registry, changes, groups)
-            return result
+            return dict(alias=record['alias'], result=result)
         data = encode(dict(policy, groups=[after[k] for k in sorted(after)]))
         staged = {**registry, **{k: v for k, v in changes.items() if k in after}}
         if len(data) > LIMIT or len(encode(staged)) > GROUP_LIMIT:
@@ -308,4 +313,4 @@ def apply(home, candidates, host, group, record):
                 finish(state, lock, group_pairs(state), changes, groups)
             return precommit_failure(record, groups, 'failed:write_failed')
         finish(state, lock, staged, changes, after)
-        return result
+        return dict(alias=record['alias'], result=result)

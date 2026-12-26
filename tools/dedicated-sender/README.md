@@ -98,7 +98,11 @@ appear in a group alias, so the worker verifies the full identity.
 The worker locks sender state and then the reader directory. It stages the
 new private sender pair before changing the policy and drops any old pair
 afterward. A private change marker prevents dispatch to either affected
-alias during recovery. It binds the original approval and exact pairs
+alias during recovery. Under both locks, the reader checks the full pending
+list for the one matching request before processing another chat. Equal
+timestamps can put the interrupted request anywhere in that list. The
+launcher checks the returned alias against the same list and uses Core's
+sequence for that alias. The marker binds the original approval and exact pairs
 to both possible policy states around the rename. If a retry differs in
 approver, chat identity or affected entries, both aliases remain blocked
 and Core stays pending. Each new or replaced entry gets its own

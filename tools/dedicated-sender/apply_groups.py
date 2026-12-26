@@ -37,11 +37,19 @@ def run_pass(core, worker):
         check(isinstance(records, list))
         if not records:
             return
-        record = records[0]
-        alias, seq, state = record['alias'], record['seq'], record['state']
-        check(re.fullmatch('g-[a-f0-9]{12}', alias) and type(seq) is int and 0 < seq < 2**63)
-        check(state in ('approved', 'stopping'))
-        result = worker(record)
+        pending = {}
+        for record in records:
+            alias, seq, state = record['alias'], record['seq'], record['state']
+            check(re.fullmatch('g-[a-f0-9]{12}', alias) and type(seq) is int and 0 < seq < 2**63)
+            check(state in ('approved', 'stopping') and alias not in pending)
+            pending[alias] = (seq, state)
+        # The reader alone can see which interrupted change needs recovery.
+        # Only Core's original snapshot supplies the settlement arguments.
+        reply = worker(records)
+        check(isinstance(reply, dict) and reply.keys() == {'alias', 'result'})
+        alias, result = reply['alias'], reply['result']
+        check(isinstance(alias, str) and alias in pending)
+        seq, state = pending[alias]
         if isinstance(result, list):
             check(state == 'approved' and len(result) == 2 and result[0] == 'applied')
             check(type(result[1]) is int and 0 < result[1] < 2**63)
@@ -95,8 +103,10 @@ def once(host, reader, gid, cli, profile):
     def core(*args):
         return invoke(host, gid, [cli, '--profile', profile, 'chats', *args])
 
-    def worker(record):
-        return invoke(reader, gid, [str(PROGRAM), '--worker', host.pw_name], json.dumps(record).encode('ascii'))
+    def worker(records):
+        data = json.dumps(records, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        check(len(data) <= LIMIT)
+        return invoke(reader, gid, [str(PROGRAM), '--worker', host.pw_name], data)
 
     run_pass(core, worker)
 

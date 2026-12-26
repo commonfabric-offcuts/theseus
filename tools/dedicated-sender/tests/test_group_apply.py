@@ -92,14 +92,19 @@ class Apply(unittest.TestCase):
         self.assertEqual(values, sorted(values, key=lambda item: item['alias']))
         return {item['alias']: item for item in values}
 
+    def apply_pending(self, records):
+        return worker.apply(self.home, self.candidates, HOST, self.gid, records)
+
     def apply(self, row):
-        return worker.apply(self.home, self.candidates, HOST, self.gid, row)
+        result = self.apply_pending([row])
+        self.assertEqual(result['alias'], row['alias'])
+        return result['result']
 
     def fake(self, account, gid, args, data=b''):
         self.assertEqual(gid, self.gid)
         if account is self.reader:
             self.assertEqual(args, [str(launcher.PROGRAM), '--worker', 'host'])
-            return self.apply(json.loads(data))
+            return self.apply_pending(json.loads(data))
         self.assertIs(account, self.host)
         self.assertEqual(args[:4], [CLI, '--profile', PROFILE, 'chats'])
         if args[4:] == ['pending']:
@@ -274,6 +279,110 @@ class Apply(unittest.TestCase):
         self.assertEqual(json.loads(self.registry.read_text()), {})
         self.assertEqual(self.settled, [(alias, 'failed:candidate_gone')])
 
+    def interrupted_stops(self):
+        first = self.propose('first')
+        second = self.propose('second', '+15550100002')
+        self.run_helper()
+        for alias, seq in ((first, 3), (second, 7)):
+            self.rows[alias].update(state='stopping', seq=seq, at_ms=201)
+            self.path(alias).unlink()
+        with patch.object(worker, 'finish', side_effect=Interrupted), self.assertRaises(Interrupted):
+            self.run_helper()
+        self.assertEqual(set(self.groups()), {second})
+        self.assertEqual(set(json.loads(self.registry.read_text())), {first, second})
+        self.assertRaises(Refused, sender.approved_group, self.state, first)
+        self.settled.clear()
+        return first, second
+
+    def check_stop_recovery(self, first, second):
+        self.run_helper()
+        self.run_helper()
+        self.assertEqual(self.settled, [(first, 'stopped'), (second, 'stopped')])
+        self.assertEqual([self.rows[k]['state'] for k in (first, second)], ['stopped', 'stopped'])
+        self.assertEqual(self.groups(), {})
+        self.assertEqual(json.loads(self.registry.read_text()), {})
+        self.assertFalse((self.state / sender.CHANGE).exists())
+
+    def test_equal_time_stops_original_order(self):
+        self.check_stop_recovery(*self.interrupted_stops())
+
+    def test_equal_time_stops_reversed_order(self):
+        first, second = self.interrupted_stops()
+        self.rows = {second: self.rows[second], first: self.rows[first]}
+        self.check_stop_recovery(first, second)
+
+    def test_reordered_stop_rejects_missing_or_mismatched_approval(self):
+        first, second = self.interrupted_stops()
+        saved = self.rows.pop(first)
+        marker = self.state / sender.CHANGE
+        unchanged = (marker.read_bytes(), self.policy.read_bytes(), self.registry.read_bytes())
+        for fields in (None, {'by': 'other'}, {'digest': saved['digest'][:12] + '0' * 52}):
+            if fields:
+                self.rows[first] = dict(saved, **fields)
+            self.assertRaises(Refused, self.run_helper)
+            self.assertEqual((marker.read_bytes(), self.policy.read_bytes(), self.registry.read_bytes()),
+                             unchanged)
+            self.assertFalse(self.settled)
+        self.rows[first] = dict(saved, seq=9)
+        self.check_stop_recovery(first, second)
+
+    def test_three_equal_time_stops_all_positions(self):
+        for position in range(3):
+            with self.subTest(position=position):
+                aliases = [self.propose(f'chat{position}-{n}') for n in range(3)]
+                self.run_helper()
+                for n, alias in enumerate(aliases):
+                    self.rows[alias].update(state='stopping', seq=3+n, at_ms=201)
+                with patch.object(worker, 'finish', side_effect=Interrupted), self.assertRaises(Interrupted):
+                    self.run_helper()
+                first, *others = aliases
+                order = others.copy()
+                order.insert(position, first)
+                self.rows = {k: self.rows[k] for k in order}
+                self.settled.clear()
+                self.run_helper()
+                self.run_helper()
+                self.assertEqual(self.settled, [(k, 'stopped') for k in aliases])
+                self.assertEqual(self.groups(), {})
+                self.assertEqual(json.loads(self.registry.read_text()), {})
+
+    def test_reordered_replacement_keeps_original_start_before_next_approval(self):
+        old = self.propose('swap')
+        self.run_helper()
+        new = self.propose('swap', '+15550100006', replaces=old)
+        other = self.propose('later')
+        with patch.object(worker, 'finish', side_effect=Interrupted), self.assertRaises(Interrupted):
+            self.run_helper()
+        since = self.groups()[new]['since_ms']
+        self.path(new).unlink()
+        self.rows = {k: self.rows[k] for k in (other, old, new)}
+        self.run_helper()
+        self.run_helper()
+        self.assertEqual(self.settled, [(old, 'applied'), (new, 'applied'), (other, 'applied')])
+        self.assertEqual(self.rows[new]['applied_ms'], since)
+        self.assertEqual(self.rows[old]['state'], 'stopped')
+        self.assertEqual(set(self.groups()), {new, other})
+        self.assertEqual(set(json.loads(self.registry.read_text())), {new, other})
+
+    def test_launcher_only_settles_unique_pending_aliases(self):
+        alias = self.propose('one')
+        row = self.rows[alias]
+        def pending(*args):
+            self.assertEqual(args, ('pending',))
+            return [row]
+        for result in (dict(alias='g-000000000000', result='failed:not_enrolled'),
+                       dict(alias=alias, seq=2, result='failed:not_enrolled'),
+                       dict(alias=alias, result='stopped')):
+            self.assertRaises(ValueError, launcher.run_pass, pending, lambda rows: result)
+        self.assertRaises(ValueError, launcher.run_pass, lambda *args: [row, row], self.fail)
+
+    def test_reader_refuses_more_than_one_match(self):
+        first, second = self.interrupted_stops()
+        rows = [self.rows[second], self.rows[first], self.rows[first]]
+        self.assertRaises(Refused, self.apply_pending, rows)
+        self.assertTrue((self.state / sender.CHANGE).exists())
+        self.assertFalse(self.settled)
+
     def test_interrupted_stop_finishes_registry(self):
         alias = self.propose('stop')
         self.run_helper()
@@ -302,14 +411,14 @@ class Apply(unittest.TestCase):
 
     def test_stale_settle_rereads_and_does_not_refresh_time(self):
         alias = self.propose('stale')
-        real = self.apply
-        def stale_once(record):
-            outcome = real(record)
-            if record['seq'] == 1:
+        real = self.apply_pending
+        def stale_once(records):
+            outcome = real(records)
+            if records[0]['seq'] == 1:
                 self.path(alias).unlink()
                 self.rows[alias]['seq'] += 1
             return outcome
-        with patch.object(self, 'apply', side_effect=stale_once) as calls, \
+        with patch.object(self, 'apply_pending', side_effect=stale_once) as calls, \
                 patch.object(worker.time, 'time_ns', side_effect=[93000000]):
             self.run_helper()
         self.assertEqual(calls.call_count, 2)
@@ -548,7 +657,7 @@ class Apply(unittest.TestCase):
         def malformed(*args):
             return [row] if args == ('pending',) else {'settled': 1}
         with self.assertRaises(ValueError):
-            launcher.run_pass(malformed, lambda r: 'failed:reader_not_ready')
+            launcher.run_pass(malformed, lambda rows: dict(alias=alias, result='failed:reader_not_ready'))
 
 
 if __name__ == '__main__':
