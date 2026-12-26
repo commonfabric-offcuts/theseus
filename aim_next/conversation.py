@@ -655,12 +655,12 @@ class Conversation:
                              (group["id"], topic_id, actor))
         # Keep one step per message, including misses, so a sparse range
         # cannot make a single fetch scan the whole topic.
-        messages = db.execute("SELECT d.* FROM messages m INDEXED BY topic_messages "
+        messages = db.execute("SELECT d.* FROM (SELECT id,topic_id,seq,? AS actor_id FROM messages INDEXED BY topic_messages "
+                              "WHERE topic_id=? AND seq BETWEEN ? AND ?) a "
                               "LEFT JOIN deliveries d INDEXED BY ordinary_message_delivery "
-                              "ON d.message_id=m.id AND d.recipient_id=? AND d.revision=1 "
-                              "AND d.answer_id IS NULL AND d.group_id=? AND d.topic_id=m.topic_id "
-                              "WHERE m.topic_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq",
-                              (actor, group["id"], topic_id, start, through))
+                              "ON d.message_id=a.id AND d.recipient_id=a.actor_id AND d.revision=1 "
+                              "AND d.answer_id IS NULL AND d.group_id=? AND d.topic_id=a.topic_id ORDER BY a.seq",
+                              (actor, topic_id, start, through, group["id"]))
 
         def in_range(row):
             # Check each row here so a backlog of corrections also yields
