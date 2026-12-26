@@ -922,3 +922,37 @@ test('1830 a star receipt must advance precisely the revision it changed', async
   assert.equal(row.outcome, 'failed');
   assert.ok(!row.phases.some(p => p.name === 'star_confirmed_dom'));
 });
+
+test('1830 a Reader-only Star or Unstar needs the same saved message and drawn button', async () => {
+  for (const mode of ['star', 'unstar', 'closed', 'replaced', 'revision', 'hidden', 'pending', 'glyph']) {
+    const f = fixture(), held = deferred(), initial = mode === 'unstar';
+    const { feed, item } = actionFeed(f, { command: async request => { await held.promise; return actionReceipt(request); } }, initial);
+    const button = { isConnected: true, hidden: false, getAttribute: name => name === 'aria-pressed' ? button.pressed : null };
+    let visible = item;
+    Object.assign(feed, {
+      messages: () => new Map(), standIns: new Map(), cardEntryFor: () => null, refreshPositions: async () => {},
+      redrawn() { button.pressed = String(item.acts.starred); },
+      readerStar: id => id === item.id ? () => visible && { item: visible, button } : null,
+    });
+    const sent = feed.act('message.star', item, { starred: !initial });
+    button.pressed = String(!initial);
+    await flush(); f.advance(350); await f.owner.flush(); assert.deepEqual(f.sent, []);
+    held.resolve(); await sent;
+    if (mode === 'closed') visible = null;
+    if (mode === 'replaced') visible = { ...item, id: 'private-other' };
+    if (mode === 'revision') item.acts.star_revision++;
+    if (mode === 'hidden') button.hidden = true;
+    if (mode === 'pending') feed.pending.set(item.id, [{ starred: initial }]);
+    if (mode === 'glyph') button.pressed = String(initial);
+    feed.draw();
+    if (mode === 'star' || mode === 'unstar') {
+      f.frame(); f.frame(); await f.owner.flush();
+      assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    } else {
+      assert.equal(f.frames.size, 0, mode); await f.owner.flush();
+      const [row] = f.sent[0].records;
+      assert.equal(row.outcome, 'incomplete', mode); assert.equal(row.failure, 'retired', mode);
+      assert.equal(row.phases.some(p => p.name === 'star_confirmed_dom'), false, mode);
+    }
+  }
+});

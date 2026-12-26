@@ -5445,6 +5445,14 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
+    // An old message opened by link can have a Reader but no feed card.
+    // Keep the original presentation so the next Reader cannot confirm it.
+    readerStar: id => {
+      const presentation = registry.current;
+      if (!reader.dialog.open || readerMessage()?.source_ref.id !== id) return null;
+      return () => reader.dialog.open && reader.presentation === presentation && registry.isSourceCurrent(presentation) &&
+        !presentation.availabilityUnconfirmed && { item: readerFeedItem(), button: $('reader-star') };
+    },
     send: async (envelope, timing, recovery) => {
       const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);

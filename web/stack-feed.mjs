@@ -249,13 +249,14 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null, doneFiling = null, archiveFiling = null,
     focusOpenHeading = null, foldArchive = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    openCover = null, coverSlot = null, floatingEntry = null,
+    openCover = null, coverSlot = null, floatingEntry = null, readerStar = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, beginTiming, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCounts, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.replyToDossier = replyToDossier;
     this.canReplyToDossier = canReplyToDossier;
     this.floatingEntry = floatingEntry;
+    this.readerStar = readerStar;
     this.keepArchivedStarred = keepArchivedStarred;
     this.dockShortcuts = dockShortcuts;
     this.unsent = unsent;
@@ -861,7 +862,8 @@ export class StackFeed {
     const starring = kind === 'message.star' && starTiming !== null;
     const timing = starring ? (starGroup ? starGroup.timing : starTiming ?? timingCall(this, 'beginTiming', 'star'))
       : folding ? timingCall(this, 'beginTiming', 'fold') : null;
-    const star = starring && timing ? { timing, anchor: starAnchor ?? item.id } : null;
+    const star = starring && timing ? { timing, anchor: starAnchor ?? item.id,
+      reader: !starGroup && !starAnchor && timingCall(this, 'readerStar', item.id) } : null;
     const queued = timingCall(timing, 'span', 'session_queue');
     if (kind === 'stack.place') this.state.replyPlaces.delete(item.stack_position?.root_id ?? item.id);
     const shown = shownAct(kind, args, this.viewer, this.clock());
@@ -1032,12 +1034,20 @@ export class StackFeed {
   // press held down waits for it to end, so nothing moves under the pointer.
   // One the page has not loaded (the Reader's, opened alone) is shown too by
   // what else shows its acts.
-  observeStarDraw({ result, timing, authority, anchor }) {
-    const id = result.message_id, actual = this.messages().get(id) ?? this.standIns.get(id);
-    const entry = this.cardEntryFor(anchor);
-    if (!this.gone && this.list.isConnected && entry?.isConnected && entry.dataset.id === anchor && samePin(authority, this.authority()) &&
-        !this.pending.get(id)?.some(mark => 'starred' in mark) &&
-        actual?.acts?.star_revision === result.star_revision && actual.acts.starred === result.starred) {
+  observeStarDraw({ result, timing, authority, anchor, reader }) {
+    const id = result.message_id;
+    const current = !this.gone && samePin(authority, this.authority()) &&
+      !this.pending.get(id)?.some(mark => 'starred' in mark);
+    const matches = item => item?.id === id && item.acts?.star_revision === result.star_revision && item.acts.starred === result.starred;
+    if (reader) {
+      const drawn = current && timingCall(reader, 'call');
+      if (matches(drawn?.item) && drawn.button?.isConnected && !drawn.button.hidden &&
+          drawn.button.getAttribute('aria-pressed') === String(result.starred)) finishPaint(timing, 'star_confirmed_dom');
+      else timingCall(timing, 'finish', 'incomplete', 'retired');
+      return;
+    }
+    const actual = this.messages().get(id) ?? this.standIns.get(id), entry = this.cardEntryFor(anchor);
+    if (current && this.list.isConnected && entry?.isConnected && entry.dataset.id === anchor && matches(actual)) {
       const card = anchor === id && cardIn(entry);
       const section = entry.closest?.('.reply-stack');
       const root = actual.stack_position?.root_id ?? id;
