@@ -40,27 +40,28 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) {
     const phone = width === 390;
-    page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(15000);
-    page.on('pageerror', error => report.errors.push(error.message));
-    let trial;
-    page.on('request', request => {
-      if (!trial || new URL(request.url()).pathname !== '/api/view') return;
-      const { name, args } = request.postDataJSON();
-      const lane = request.headers()['x-aim-read-class'];
-      trial.reads.push({ name, lane, ...(name === 'topic_opening' ? { args } : {}) });
-    });
-    // Optional equal latency on both paths, without changing a response or
-    // delaying any background, command, build or bootstrap request.
-    if (report.delay) await page.route('**/api/view', async route => {
-      const request = route.request();
-      if (trial && request.headers()['x-aim-read-class'] !== 'background' &&
-          ['source', 'topic', 'topic_opening', ...fallback].includes(request.postDataJSON().name))
-        await new Promise(resolve => setTimeout(resolve, report.delay));
-      await route.continue();
-    });
+    // A fresh page per trial keeps an unrelated reload from canceling reads
+    // still in progress after the prior landing.
     for (const pass of [1, 2]) for (const kind of ['message', 'star']) {
-      trial = null;
+      page = await browser.newPage({ viewport: { width, height: phone ? 844 : 900 }, hasTouch: phone, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(15000);
+      page.on('pageerror', error => report.errors.push(error.message));
+      let trial;
+      page.on('request', request => {
+        if (!trial || new URL(request.url()).pathname !== '/api/view') return;
+        const { name, args } = request.postDataJSON();
+        const lane = request.headers()['x-aim-read-class'];
+        trial.reads.push({ name, lane, ...(name === 'topic_opening' ? { args } : {}) });
+      });
+      // Optional equal latency on both paths, without changing a response or
+      // delaying any background, command, build or bootstrap request.
+      if (report.delay) await page.route('**/api/view', async route => {
+        const request = route.request();
+        if (trial && request.headers()['x-aim-read-class'] !== 'background' &&
+            ['source', 'topic', 'topic_opening', ...fallback].includes(request.postDataJSON().name))
+          await new Promise(resolve => setTimeout(resolve, report.delay));
+        await route.continue();
+      });
       await page.goto(origin + '/?topic=' + a.id);
       await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: a.title }).waitFor();
       if (kind === 'star') {
@@ -121,8 +122,8 @@ try {
         assert.ok(fallback.every(name => burst.includes(name)));
       }
       await page.screenshot({ path: output + '-' + [width, kind, pass].join('-') + '.png' });
+      await page.close();
     }
-    await page.close();
   }
   assert.deepEqual(report.errors, []);
 } catch (error) {
