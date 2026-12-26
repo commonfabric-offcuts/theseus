@@ -11699,40 +11699,60 @@ function holdOpeningReads(reads) {
   return { waiting: hold.waiting, release, cancel };
 }
 
+const checkingReader = new DOMException('Checking the reader.', 'AbortError');
+
+async function waitForTopicRetry(signal) {
+  const preview = shell.topicPreview.panel;
+  const line = preview?.querySelector('.preview-opening') ?? $('topic-switch-status');
+  const again = node('button', 'Try again');
+  again.type = 'button';
+  const retry = new Promise(resolve => { again.onclick = resolve; });
+  line.hidden = false;
+  line.replaceChildren('Theseus is busy. ', again);
+  try { await waitForRead(retry, signal); }
+  finally {
+    again.onclick = null;
+    line.textContent = preview ? 'Opening…' : '';
+    line.hidden = !preview;
+  }
+}
+
 // Keep the admitted visit and its checkpoints while the first header or
 // dossier page is busy. A manual retry resumes just that read, never startup.
 async function firstTopicRead(name, args) {
-  const client = api, controller = new AbortController();
-  const current = () => !retired && shell.page === thisRun && api === client &&
-    !shell.peopleFenced && !client.signedOut && !controller.signal.aborted &&
-    !shell.owed?.go && !shell.owed?.open && !shell.owed?.pop;
-  thisRun.openingRead = controller;
-  try {
-    for (;;) {
-      try {
-        const answer = await displayView(client, name, args,
-          { retryBusy: 'opening', whileBusy: current, signal: controller.signal });
-        return checkedView(answer, bootstrap.instance_id);
-      } catch (error) {
-        if (current() && readFailure(error).kind === 'forbidden') thisRun.refusedOpening = error;
-        if (!current() || !isBusy(error)) throw error;
-        const preview = shell.topicPreview.panel;
-        const line = preview?.querySelector('.preview-opening') ?? $('topic-switch-status');
-        const again = node('button', 'Try again');
-        again.type = 'button';
-        const retry = new Promise(resolve => { again.onclick = resolve; });
-        line.hidden = false;
-        line.replaceChildren('Theseus is busy. ', again);
-        try { await waitForRead(retry, controller.signal); }
-        finally {
-          again.onclick = null;
-          line.textContent = preview ? 'Opening…' : '';
-          line.hidden = !preview;
+  const client = api, pressed = Boolean(shell.topicPreview.panel);
+  const ownsVisit = () => !retired && shell.page === thisRun && api === client &&
+    !client.signedOut && !shell.leaving && !shell.owed?.go && !shell.owed?.open && !shell.owed?.pop;
+  let retry = false;
+  for (;;) {
+    const controller = thisRun.openingRead = new AbortController();
+    const { signal } = controller;
+    const current = () => ownsVisit() && !shell.peopleFenced && !signal.aborted;
+    try {
+      if (retry) {
+        // An account change removes the title and button. Only a confirmed
+        // return of this reader can redraw them, without replaying the read.
+        await client.waitForPeople(signal);
+        if (!current()) throw new DOMException('The visit ended.', 'AbortError');
+        if (pressed && !shell.topicPreview.panel) {
+          const row = [...$('outline').querySelectorAll('a[data-topic-id]')]
+            .find(row => row.dataset.topicId === args.topic_id);
+          shell.topicPreview.show({ api: client, bootstrap }, row);
+          shell.topicPreview.transfer();
         }
+        await waitForTopicRetry(signal);
       }
+      const answer = await displayView(client, name, args,
+        { retryBusy: 'opening', whileBusy: current, signal });
+      return checkedView(answer, bootstrap.instance_id);
+    } catch (error) {
+      if (current() && readFailure(error).kind === 'forbidden') thisRun.refusedOpening = error;
+      const interrupted = signal.reason === checkingReader && ownsVisit();
+      if (!interrupted && !(current() && isBusy(error))) throw error;
+      retry = true;
+    } finally {
+      thisRun.openingRead = null;
     }
-  } finally {
-    thisRun.openingRead = null;
   }
 }
 
@@ -11826,7 +11846,7 @@ async function initialize() {
     guardPeopleHistory(document, window);
     identity = guardPeopleIdentity(document, { api, renewal,
       pause: () => {
-        shell.pausePeopleMoves();
+        shell.pausePeopleMoves(checkingReader);
         if (forYouWindow?.sheet?.open) fenceForYou();
       },
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),

@@ -648,8 +648,8 @@ export class Shell {
       this.win.location.reload();
     }
   }
-  pausePeopleMoves() {
-    this.page?.openingRead?.abort();
+  pausePeopleMoves(reason) {
+    this.page?.openingRead?.abort(reason);
     this.accountDisplay = null;
     this.topicPreview?.clear();
     this.cancelTopicCreationPaint();

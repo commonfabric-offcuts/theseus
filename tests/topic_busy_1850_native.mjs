@@ -47,16 +47,37 @@ try {
     await page.locator('.topic-preview').waitFor({state:'detached'});
     assert.equal(await page.getByText('Try again in a moment.', {exact:true}).count(),0);
   };
-  const cases = mode === 'control' ? ['once'] : ['once','twice','header','dossiers','superseded','replace','forbidden','dossierDenied','denied','session','direct'];
+  const identityCases = ['sameHeader','sameDossiers','duringDelay','resumeDenied','resumeSwitch','signOut','otherReader'];
+  const cases = mode === 'control' ? ['once'] : mode === 'identity' ? identityCases : [...identityCases,'once','twice','header','dossiers','superseded','replace','forbidden','dossierDenied','denied','session','direct'];
   for (scenario of cases) {
-    page = await browser.newPage({viewport:{width:Number(width),height:phone ? 844 : 900}, isMobile:phone, hasTouch:phone,
+    const context = await browser.newContext({viewport:{width:Number(width),height:phone ? 844 : 900}, isMobile:phone, hasTouch:phone,
       colorScheme:look === 'black' ? 'dark' : 'light', reducedMotion:'reduce'});
+    page = await context.newPage();
     page.on('pageerror',err => errors.push(String(err)));
     page.setDefaultTimeout(8500);
     await page.addInitScript(({instance,actor,look}) => {
       localStorage.setItem('theseus-look', look);
       localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance,actor]), JSON.stringify({w1:true}));
     },{instance,actor,look});
+    // A second tab writes the same localStorage markers as changePeopleSession.
+    // The local fixture supplies the current actor. Only its confirmation is varied.
+    let peer, checking = false;
+    if (identityCases.includes(scenario)) {
+      peer = await context.newPage();
+      await peer.route(origin + '/peer', route => route.fulfill({ contentType:'text/html', body:'Other tab' }));
+      await peer.goto(origin + '/peer');
+      await page.bringToFront();
+      await page.route('**/api/bootstrap', async route => {
+        if (checking && scenario === 'signOut') return route.fulfill({status:401,
+          json:{error:{code:'PERSON_SESSION_REQUIRED',message:'Session ended.'}}});
+        const response = await route.fetch(), answer = await response.json();
+        answer.person = {actor_id:actor, name:'Fixture reader'};
+        if (checking && scenario === 'otherReader') answer.actor = 'another-reader';
+        await route.fulfill({json:answer});
+      });
+      if (scenario === 'signOut') await page.route(origin + '/', route => route.fulfill({
+        contentType:'text/html',body:'<meta name="theseus-sign-in" content="required">'}));
+    }
     let before;
     if (scenario !== 'direct') {
       await page.goto(origin + '/?topic=' + home.id);
@@ -65,8 +86,10 @@ try {
       await row(other).waitFor();
       before = await page.evaluate(() => history.length);
     }
-    const counts = {}, lane = ['dossiers','replace','dossierDenied'].includes(scenario) ? 'topic_dossiers' : 'topic';
+    const counts = {}, lane = ['dossiers','replace','dossierDenied','sameDossiers'].includes(scenario) ? 'topic_dossiers' : 'topic';
     let recover = false;
+    const firstBusy = scenario === 'duringDelay' && page.waitForResponse(r =>
+      r.url().endsWith('/api/view') && r.request().postDataJSON().name === lane && counts[lane] === 1);
     await page.route('**/api/view', async route => {
       const {name,args} = route.request().postDataJSON();
       if (args.topic_id === other.id && ['topic_opening','topic','topic_dossiers'].includes(name)) {
@@ -74,6 +97,8 @@ try {
         const refuse = (code,message) => route.fulfill({status:200,json:{error:{code,message}}}).catch(() => {});
         if (name === 'topic' && scenario === 'session' && n >= 2)
           return route.fulfill({status:401,json:{error:{code:'PERSON_SESSION_REQUIRED',message:'Session ended.'}}}).catch(() => {});
+        if (name === lane && scenario === 'resumeDenied' && recover)
+          return refuse('FORBIDDEN','This topic is unavailable.');
         if (name === 'topic_opening' && scenario === 'denied' || name === lane && ['forbidden','dossierDenied'].includes(scenario) && n === 2)
           return refuse('FORBIDDEN','This topic is unavailable.');
         if (name === 'topic_opening' || name === lane && !recover && scenario !== 'once' && (scenario !== 'twice' || n === 1))
@@ -83,7 +108,59 @@ try {
     });
     if (scenario === 'direct') await page.goto(origin + '/?topic=' + other.id);
     else await press(row(other));
-    if (scenario === 'direct') {
+    if (peer) {
+      const retry = page.getByRole('button',{name:'Try again',exact:true});
+      if (firstBusy) await firstBusy;
+      else await retry.waitFor();
+      const historySize = await page.evaluate(() => history.length);
+      const marker = 'theseus-people-session-change';
+      await peer.evaluate(key => {
+        localStorage.setItem(key + ':pending:test', String(Date.now() + 30000));
+        localStorage.setItem(key,'test');
+      }, marker);
+      await page.waitForSelector('body[data-people-checking]',{state:'attached'});
+      await page.locator('.topic-preview').waitFor({state:'detached'});
+      assert.equal(await retry.count(),0);
+      const paused = counts[lane];
+      if (firstBusy) assert.ok(paused > 0 && paused < 4);
+      else assert.equal(paused,4);
+      checking = true;
+      await peer.evaluate(key => {
+        localStorage.setItem(key,'settled');
+        localStorage.removeItem(key + ':pending:test');
+      }, marker);
+      if (scenario === 'signOut' || scenario === 'otherReader') {
+        await page.locator('#people-signed-out').waitFor();
+        assert.equal(await retry.count(),0);
+        assert.equal(await page.locator('#inline-writing-body:enabled:visible,#new-message:visible').count(),0);
+        assert.equal(counts[lane],4);
+        await shot(scenario);
+      } else {
+        await page.waitForSelector('body:not([data-people-checking]):not([data-people-session])',{state:'attached'});
+        await retry.waitFor({timeout:3000});
+        assert.equal(await page.locator('.preview-title').innerText(),other.title);
+        assert.equal(await page.locator('#inline-writing-body:enabled:visible,#new-message:visible').count(),0);
+        await selected(other);
+        assert.equal(counts[lane],paused);
+        await shot(scenario);
+        if (scenario !== 'resumeSwitch') {
+          recover = true;
+          await press(retry);
+          if (scenario === 'resumeDenied') {
+            await page.getByText('This topic is unavailable.',{exact:false}).first().waitFor();
+            await ready(home);
+            await selected(home);
+          } else await ready(other);
+          assert.equal(counts[lane],paused+1);
+        }
+        assert.equal(await page.evaluate(() => history.length),historySize);
+        if (phone && !await page.locator('#rail.open').count()) await drawer();
+        await press(row(last));
+        await ready(last);
+        await selected(last);
+        if (scenario === 'resumeSwitch') assert.equal(counts[lane],paused);
+      }
+    } else if (scenario === 'direct') {
       // A cold link has no pressed preview. Its normal notice ignores pointer events.
       const retry = page.getByRole('button',{name:'Try again',exact:true});
       await retry.waitFor();
@@ -158,7 +235,7 @@ try {
       await shot(scenario + '-ready');
     }
     console.log(scenario,counts);
-    await page.close();
+    await context.close();
   }
   assert.deepEqual(errors, []);
 } catch (error) {
