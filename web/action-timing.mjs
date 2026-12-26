@@ -133,6 +133,11 @@ export function actionReporter({ instanceId, send, authority }) {
   };
 }
 
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
+}
+
 export class ActionTimings {
   constructor({ instanceId, build, report, burden = () => ({}), now = () => performance.now(), wall = () => Date.now(),
     frame = globalThis.requestAnimationFrame?.bind(globalThis), cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
@@ -203,8 +208,7 @@ export class ActionTimings {
     const work = async () => {
       try {
         const answer = await this.report(copy(batch.records), batch.id);
-        if (answer?.instance_id !== this.instanceId || answer.operation_id !== batch.id || answer.kind !== 'performance.record' ||
-            answer.recorded !== true || answer.status !== 'committed') throw Error('Observation not confirmed');
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
         for (const row of batch.records) {
           if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
           if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
@@ -217,6 +221,16 @@ export class ActionTimings {
     };
     this.reporting = Promise.resolve().then(work);
     return this.reporting;
+  }
+
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
   }
 
   observe() {
@@ -523,7 +537,7 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, send, actions, current, starsStarted, starsCurrent = current }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
@@ -542,7 +556,7 @@ export class TopicOpeningTiming {
       }) : null;
       const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
-      await send({
+      const row = {
         v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
         messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
@@ -552,8 +566,10 @@ export class TopicOpeningTiming {
         burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
         reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
         star_reads: starReads,
-      });
+      };
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
     };
-    this.later(() => { void publish().catch(() => {}); });
+    this.later(() => publish().catch(() => {}));
   }
 }
