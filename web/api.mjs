@@ -341,10 +341,15 @@ async function attempted(api, attempt, signal, read = null) {
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(false); }
-      else if (noAnswer(error) && !signal?.aborted && contact.answered <= began) {
-        unansweredAttempt(began); api.connectionMissed?.();
+      else {
+        // Retire a half-open socket under the refused session, but close
+        // the hold first. Its foreground read can join renewal independently.
+        if (sessionRefused(error)) error.renewal = api.refused(error);
+        if (!signal?.aborted && contact.answered <= began) {
+          unansweredAttempt(began);
+          if (noAnswer(error)) api.connectionMissed?.();
+        }
       }
-      if (sessionRefused(error)) api.refused(error);
     }
     throw error;
   } finally { out.get(signal)?.delete(entry); }
@@ -559,6 +564,11 @@ export class Api {
       let answer;
       try { answer = await (read && options?.readTurn ? options.readTurn(dispatch) : dispatch()); }
       catch (error) {
+        if (replay && foreground && sessionRefused(error) && error.renewal) {
+          await waitForConnection(error.renewal, options, error);
+          if (reading.token === this.token) throw error;
+          return send(reading, false);
+        }
         // The reply journal reconciles its own operations. Reconnecting
         // must not redeliver an interrupted publication behind its back.
         const back = replay && !options?.journaledSend && connectionManaged && !signal?.aborted && noAnswer(error) && this.connectionGate?.();

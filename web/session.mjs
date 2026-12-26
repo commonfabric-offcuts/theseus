@@ -556,6 +556,7 @@ export class EditorSession {
     try {
       receipt = await this.api.command(copy(entry.envelope), {
         timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+        retryPrivateSave: !!entry.ticket && retries > 0,
       });
     } catch (error) {
       if (this.registered?.() === false) return null;

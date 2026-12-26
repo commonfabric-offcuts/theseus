@@ -11740,7 +11740,7 @@ async function initialize() {
   api.refused = error => {
     if (retired || api.signedOut || api.peopleChecking) return;
     releaseToasts?.sessionRefused(error, () => shell.leave());
-    run(reconnect);
+    return run(reconnect);
   };
   const client = api;
   api.commandChecks = new CommandChecks(api, $('page-notices'), () => !retired && api === client);

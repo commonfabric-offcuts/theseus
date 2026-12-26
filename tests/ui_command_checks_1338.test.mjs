@@ -478,3 +478,27 @@ test('1856 a session refusal before dispatch or at the held lookup never adds Ch
     assert.equal(f.calls.length, queued ? 0 : 2);
   }
 });
+
+test('1856 an interrupted idempotent retry checks the second gap once without a third delivery', async () => {
+  const change = request('message.star'), gates = [Promise.withResolvers(), Promise.withResolvers()];
+  let waiting, n = 0;
+  const f = fixture((data, index) => {
+    if (data.kind) throw TypeError('offline');
+    return response(index === 2 ? unknown(change) : receipt(change));
+  });
+  f.api.connectionGate = () => waiting;
+  f.api.connectionMissed = () => { waiting = gates[n++].promise; };
+  const pending = f.api.command(change);
+  for (const gate of gates) {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(waiting, gate.promise);
+    assert.equal(f.host.children.length, 0);
+    waiting = null;
+    gate.resolve(true);
+  }
+  assert.deepEqual(await pending, receipt(change));
+  const read = { name: 'operation', args: { operation_id: change.operation_id } };
+  assert.deepEqual(f.calls, [change, read, change, read]);
+  assert.equal(f.api.commandChecks.pending.size, 0);
+  assert.equal(f.host.children.length, 0);
+});

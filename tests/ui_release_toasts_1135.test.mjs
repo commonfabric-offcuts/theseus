@@ -404,3 +404,30 @@ test('1856 a session refusal ends the gap and never opens a second hold', async 
     f.owner.dispose();
   }
 });
+
+test('1856 only a new session reopens a refused foreground read, without holding the reconnect line', async () => {
+  for (const renewed of [true, false]) {
+    const f = fixture(), gate = deferred(), requests = [];
+    const api = new Api('old', async (_, options) => {
+      requests.push(options.headers.Authorization);
+      return options.headers.Authorization === 'Bearer old'
+        ? Response.json({ error: { code: 'SESSION_REQUIRED' } }, { status: 401 })
+        : Response.json({ instance_id: 'fixture' });
+    });
+    api.refused = error => {
+      f.owner.sessionRefused(error, () => {});
+      return gate.promise;
+    };
+    api.connectionMissed = () => f.owner.start(false, true);
+    const read = api.view('source', {});
+    await tick();
+    assert.equal(f.owner.gap, null);
+    assert.ok(f.doc.body.querySelector('.session-action'));
+    if (renewed) api.token = 'new';
+    gate.resolve(true);
+    if (renewed) assert.equal((await read).instance_id, 'fixture');
+    else await assert.rejects(read, { status: 401 });
+    assert.deepEqual(requests, renewed ? ['Bearer old', 'Bearer new'] : ['Bearer old']);
+    f.owner.dispose();
+  }
+});

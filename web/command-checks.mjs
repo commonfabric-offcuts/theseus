@@ -229,6 +229,18 @@ export class CommandChecks {
     return row.reading;
   }
 
+  async afterRecovery(row, options, failure, back) {
+    try {
+      await waitForConnection(back, options, failure);
+      if (row.receipt) return row.receipt;
+      if (!this.active(row)) throw failure;
+    } catch (error) {
+      if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
+      throw error;
+    }
+    return this.lookup(row);
+  }
+
   async run(request, send, options = {}) {
     const { kind, instance_id, operation_id } = request;
     let failure;
@@ -244,17 +256,8 @@ export class CommandChecks {
     const row = this.waiting(request, options, !!back);
     if (!row) throw failure;
     failure.checking = true;
-    if (back) {
-      try {
-        await waitForConnection(back, options, failure);
-        if (row.receipt) return row.receipt;
-        if (!this.active(row)) throw failure;
-      } catch (error) {
-        if (this.pending.get(operation_id) === row) this.pending.delete(operation_id);
-        throw error;
-      }
-    } else if (options.checkAgain || row.automaticRead && !this.active(row)) throw failure;
-    let answer = await this.lookup(row);
+    if (!back && (options.checkAgain || row.automaticRead && !this.active(row))) throw failure;
+    let answer = back ? await this.afterRecovery(row, options, failure, back) : await this.lookup(row);
     if (!back && !answer && this.active(row) && !options.signal?.aborted) {
       // Give a briefly unavailable service one more chance while the
       // original caller can still consume the receipt. A press checks now.
@@ -272,7 +275,16 @@ export class CommandChecks {
       answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4;
     if (retryUnknown.has(kind) && this.active(row) && !options.signal?.aborted && unknown) {
       // send closes over the immutable snapshot in Api.command.
-      const retry = await send().catch(() => null);
+      let retry;
+      try { retry = await send(); }
+      catch (error) {
+        if (back && sessionRefused(error)) row.refused = true;
+        if (back && error?.reconnect) {
+          // A second interruption still owns the line, but never earns a
+          // third delivery. Resolve this same operation once more.
+          retry = await this.afterRecovery(row, options, error, error.reconnect);
+        }
+      }
       this.observe(operation_id, retry, request);
       if (matches(request, retry)) return retry;
     }
@@ -286,7 +298,15 @@ export class CommandChecks {
     }
     // The editor may resume its own private, fenced save after this exact
     // unknown. It must not repeat the receipt read or replay a public act.
-    if (back && unknown) failure.checkedUnknown = true;
+    if (back && unknown && (kind === 'draft.save' || kind === 'note.save')) {
+      failure.checkedUnknown = true;
+      if (options.retryPrivateSave) {
+        // The editor still owns this attempt. A lost retry will register
+        // its own hold, and a refusal must leave only the session action.
+        this.pending.delete(operation_id);
+        throw failure;
+      }
+    }
     row.onChecked = options.onChecked;
     this.paint(row, false);
     throw failure;

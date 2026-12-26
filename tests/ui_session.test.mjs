@@ -2287,28 +2287,41 @@ test('1753 switching before debounce journals an idle save before the departure 
   } finally { release.resolve(); }
 });
 
-for (const delivered of [true, false]) test('1856 the active editor checks one receipt after a lost ' +
-    (delivered ? 'answer' : 'request'), async t => {
+for (const mode of ['lost answer', 'lost request', 'interrupted retry', 'refused retry'])
+test('1856 the active editor checks each gap once without stacking notices: ' + mode, { timeout: 12000 }, async t => {
   const { session, editor, api, state } = await fixture(t);
   const { CommandChecks } = await import('../web/command-checks.mjs');
   const { miniDocument } = await import('./fixtures/mini_dom.mjs');
   const doc = miniDocument(), create = doc.createElement;
   doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc });
   const host = doc.byId('page-notices'), gate = deferred(), stopped = deferred();
-  const calls = [];
+  const next = deferred(), interrupted = deferred(), calls = [];
+  let refused = 0, mounted = 0;
+  const append = host.append.bind(host);
+  host.append = line => { ++mounted; append(line); };
   const client = session.api = new Api('fixture', async (path, { body }) => {
     const data = JSON.parse(body);
     if (path === '/api/command') {
       calls.push([data.kind, data.operation_id]);
-      if (calls.length > 1) return Response.json(await api.command(data));
-      if (delivered) assert.equal((await api.command(data)).status, 'committed');
+      if (calls.length > 1) {
+        if (mode === 'refused retry') return Response.json({ error: { code: 'SESSION_REQUIRED' } }, { status: 401 });
+        const result = await api.command(data);
+        if (mode === 'interrupted retry') throw TypeError('lost retry response');
+        return Response.json(result);
+      }
+      if (mode === 'lost answer') assert.equal((await api.command(data)).status, 'committed');
       throw TypeError('lost connection');
     }
     calls.push([data.name, data.args.operation_id]);
     return Response.json(await api.view(data.name, data.args));
   });
   client.commandChecks = new CommandChecks(client, host, () => true);
-  client.connectionMissed = () => { client.connectionGate = () => gate.promise; stopped.resolve(); };
+  client.refused = () => { ++refused; };
+  client.connectionMissed = () => {
+    const first = calls.length === 1;
+    client.connectionGate = () => first ? gate.promise : next.promise;
+    (first ? stopped : interrupted).resolve();
+  };
   editor.edit({ body: 'Keep the first version.' });
   const saved = session.save();
   await stopped.promise;
@@ -2318,9 +2331,28 @@ for (const delivered of [true, false]) test('1856 the active editor checks one r
   const id = session.unsettledSave().envelope.operation_id;
   client.connectionGate = () => false;
   gate.resolve(true);
-  assert.equal((await saved).status, 'committed');
-  assert.deepEqual(calls, [['draft.save', id], ['operation', id], ...(delivered ? [] : [['draft.save', id]])]);
-  assert.equal(host.children.length, 0);
-  assert.equal(editor.dirty, false);
-  assert.equal((await state()).draft.body, editor.draft.body);
+  const expected = [['draft.save', id], ['operation', id]];
+  if (mode !== 'lost answer') expected.push(['draft.save', id]);
+  if (mode === 'interrupted retry') {
+    await interrupted.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(host.children.length, 0);
+    client.connectionGate = () => false;
+    next.resolve(true);
+    expected.push(['operation', id]);
+  }
+  const result = await saved;
+  assert.deepEqual(calls, expected);
+  assert.equal(mounted, 0);
+  assert.equal(client.commandChecks.pending.size, 0);
+  assert.equal(refused, Number(mode === 'refused retry'));
+  if (refused) {
+    assert.equal(result, null);
+    assert.equal(editor.dirty, true);
+    assert.equal(session.unsettledSave().envelope.operation_id, id);
+  } else {
+    assert.equal(result.status, 'committed');
+    assert.equal(editor.dirty, false);
+    assert.equal((await state()).draft.body, editor.draft.body);
+  }
 });
