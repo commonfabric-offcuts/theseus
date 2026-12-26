@@ -159,6 +159,26 @@ class AnswerDelivery625(ReaderCase):
         self.assertTrue(self.inbox()[0].get("answer"))
         self.rejected(self.post(parent=ask), "ANSWER_UNREAD")
 
+    def test_answer_to_a_self_addressed_ask_is_not_an_ordinary_delivery(self):
+        ask = self.ask(addressees=["owner", "agent-a"])
+        self.committed(self.thumb(ask))
+        # There is an addressee row for the author, but the only delivery
+        # for this (message, recipient, revision) is the owner's answer.
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (ask,))[0][0]
+        before = [item["id"] for item in self.inbox() if item.get("answer")]
+        self.assertEqual(len(before), 1)
+        # No pending direct group, then a tie (pending wins), then the
+        # message walk wins. The later direct messages are out of range.
+        for backlog in range(3):
+            with self.subTest(backlog=backlog):
+                if backlog:
+                    self.committed(self.post(actor="owner", ask=False))
+                result = self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq},
+                                                     target={"topic_id": "t1"}, actor="agent-a"))
+                self.assertEqual([item["id"] for item in self.inbox() if item.get("answer")], before)
+                self.assertEqual(result["acknowledged"], 0)
+        self.rejected(self.post(parent=ask), "ANSWER_UNREAD")
+
     def test_actual_bound_cli_and_hosted_notice_name_the_answer_and_question(self):
         import subprocess
         import sys

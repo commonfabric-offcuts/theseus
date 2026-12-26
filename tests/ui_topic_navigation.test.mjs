@@ -324,12 +324,22 @@ test('topic navigation hands the move its last look, which refuses new typing, a
   assert.equal(await later, true); assert.equal(looks[1](), true, 'and the newer one stands');
 });
 
+function savedCardAttempt(editor) {
+  const { id: draft_id, generation, revision: draft_revision } = editor.draft;
+  return { dispatched: true, ticket: editor.saveTicket('saved-card'),
+    envelope: { kind: 'draft.save', operation_id: 'saved-card' },
+    receipt: { recorded: true, status: 'committed', kind: 'draft.save', instance_id: editor.context.instanceId,
+      operation_id: 'saved-card', result: { draft_id, generation, draft_revision } } };
+}
+
 test('449 an authored opening can finish after an unmodified card draft is restored', async () => {
   const keep = /Keep this page open until your writing and selected images are safely saved/;
   const saved = { id: 'draft', generation: 'generation', body: '> saved quote', quotes: [{ message_id: 'm1' }], revision: 2 };
   const cases = [
     ['empty recovery', null, () => {}, null],
     ['saved quote recovery', saved, () => {}, null],
+    ['confirmed save restored from the journal', saved, (editor, session) => { session.attempts = [savedCardAttempt(editor)]; }, null],
+    ['unconfirmed save restored from the journal', saved, (editor, session) => { session.attempts = [{ ...savedCardAttempt(editor), receipt: null }]; }, keep],
     ['typing after restore', saved, editor => editor.edit({ body: 'new writing' }), keep],
     ['different local copy', saved, editor => { editor.draft.body = 'other recovered writing'; }, keep],
     ['unconfirmed writing', { body: 'unconfirmed draft' }, () => {}, keep],
@@ -580,4 +590,122 @@ test('Done pages use completion time for receipt placement, page validation and 
   const older = { ...closed('z', time), archived: true }, newer = { ...closed('a', 1), archived: true };
   archived.accept(answer([newer, older]));
   assert.equal(archived.last(), '1:878:z');
+});
+
+function switching() {
+  const f = fixture(), kept = [];
+  f.registry.journal = { keepForTopicSwitch: () => kept.push('return') };
+  f.registry.hasUnprotectedLocalWriting = false;
+  return { ...f, returned: kept };
+}
+
+test('1753 a topic read can start after the local keep while the remote save is still pending', async () => {
+  const f = switching(), remote = deferred(), local = deferred();
+  f.registry.flush = () => remote.promise;
+  f.registry.keepEditorsLocal = async editors => {
+    assert.deepEqual(editors, f.editors);
+    await local.promise;
+  };
+  const move = f.navigation.open('b');
+  await Promise.resolve();
+  assert.deepEqual(f.visits, []);
+  local.resolve();
+  try {
+    const firstTurn = await Promise.race([move, new Promise(resolve => setImmediate(() => resolve('still waiting')))]);
+    assert.equal(firstTurn, true);
+    assert.deepEqual(f.returned, ['return']);
+    assert.deepEqual(f.visits, ['b']);
+  } finally { remote.resolve({ recorded: true, status: 'committed' }); }
+});
+
+test('1753 a topic switch keeps the pending send identity and leaves other send guards active', async () => {
+  const f = switching(), item = { ...pendingItem('one'), topicId: 'a' };
+  f.editors[0].context.topicId = 'a';
+  for (const e of f.editors) e.ackVersion = e.localVersion;
+  f.editors[0].submissions.push(item);
+  f.registry.sessions.get('inline').sends.set(item.id, Promise.resolve());
+  f.registry.hasUnprotectedWriting = true;
+  assert.equal(await f.navigation.open('b'), true);
+  assert.deepEqual(f.visits, ['b']);
+  assert.deepEqual(f.saved, []);
+  assert.ok(f.keptEditors.includes(f.editors[0]));
+  assert.deepEqual(f.returned, ['return']);
+  assert.equal(item.sendOperationId, 'one-send');
+  await assert.rejects(f.navigation.openTarget({ kind: 'root' }), /send/);
+  assert.deepEqual(f.visits, ['b']);
+});
+
+test('1753 storage failure, fresh typing and changed image safety stop a locally kept departure', async () => {
+  for (const fault of ['device', 'hint', 'typing', 'image']) {
+    const f = switching();
+    f.registry.flush = async () => null;
+    if (fault === 'hint') f.registry.journal.keepForTopicSwitch = () => { throw Error('disabled'); };
+    f.registry.keepEditorsLocal = async () => {
+      if (fault === 'device') throw Error('quota');
+      if (fault === 'typing') f.editors[0].localVersion++;
+      if (fault === 'image') f.registry.hasUnprotectedLocalWriting = true;
+    };
+    await assert.rejects(f.navigation.open('b'), fault === 'device' ? /Free space/ :
+      fault === 'hint' ? /Allow storage/ : /Keep this page open|Writing changed/);
+    assert.deepEqual(f.visits, []);
+  }
+});
+
+test('1753 a switch cannot release an untracked send, a different topic or an unresolved local conflict', async () => {
+  for (const fault of ['missing', 'topic', 'correction', 'unavailable', 'authorityRecovery', 'conflict']) {
+    const f = switching(), editor = f.editors[0];
+    f.registry.flush = async () => null;
+    editor.context.topicId = 'a';
+    if (['missing', 'topic', 'correction'].includes(fault)) {
+      const item = { ...pendingItem('one'), topicId: fault === 'topic' ? 'b' : 'a' };
+      if (fault === 'missing') delete item.sendOperationId;
+      editor.submissions.push(item);
+      f.registry.sessions.get('inline').sends.set(fault === 'correction' ? Symbol() : item.id, Promise.resolve());
+    } else editor[fault] = true;
+    await assert.rejects(f.navigation.open('b'), /Keep this page open|Wait for the send/);
+    assert.deepEqual(f.visits, []);
+  }
+});
+
+test('1753 Back then a topic link avoids rewriting a restored card only when its save is confirmed and unchanged', async () => {
+  for (const [label, change] of [
+    ['confirmed', null],
+    ['new writing', editor => editor.edit({ body: 'typing again' })],
+    ['different server copy', editor => { editor.recoveryServerDraft.body = 'other'; }],
+    ['missing receipt', (_, entry) => { entry.receipt = null; }],
+    ['different operation', (_, entry) => { entry.receipt.operation_id = 'unrelated'; }],
+    ['not dispatched', (_, entry) => { entry.dispatched = false; }],
+    ['different instance', (_, entry) => { entry.receipt.instance_id = 'other'; }],
+    ['future receipt', (_, entry) => { entry.receipt.result.draft_revision++; }],
+    ['different generation', (_, entry) => { entry.receipt.result.generation = 'other'; }],
+    ['rejected save', (_, entry) => { entry.receipt.status = 'rejected'; }],
+    ['send attempt', (_, entry) => { entry.envelope.kind = 'message.send'; }],
+    ['detached', (_, entry) => { entry.detached = true; }],
+    ['journal error', editor => { editor.journalError = 'storage'; }],
+    ['has submission', editor => { editor.submissions.push({ id: 'sending', status: 'prepared' }); }],
+    ['conflict', editor => { editor.conflict = {}; }],
+  ]) {
+    const f = switching(), draft = { id: 'draft', generation: 'generation', body: 'saved', revision: 1 };
+    const editor = new Editor({ instanceId: 'i1', actor: 'a1', kind: 'reply', sourceRef: { kind: 'message', id: 'm1' }, topicId: 'a' }, draft);
+    editor.recoveryServerDraft = structuredClone(draft);
+    const attempt = savedCardAttempt(editor);
+    f.registry.sessions.set(editor.key, { ...owner(editor), attempts: [attempt] });
+    change?.(editor, attempt);
+    const writes = [];
+    for (const session of f.registry.sessions.values()) session.attempts ??= [];
+    f.registry.sessionFor = e => f.registry.sessions.get(e.key);
+    f.registry.persistLocal = async e => { writes.push(e); };
+    f.registry.keepEditorsLocal = EditorRegistry.prototype.keepEditorsLocal;
+    let recheck;
+    f.navigation.navigateTarget = async (_target, still) => { recheck = still; return true; };
+    assert.equal(await f.navigation.openTarget({ kind: 'topic', id: 'b' }, 'Next', { confirm: async () => true }), true, label);
+    if (!change) {
+      assert.equal(recheck(), true);
+      editor.conflict = {};
+      assert.throws(recheck, /Keep this page open/, 'a conflict appeared before the move');
+    }
+    assert.equal(writes.includes(editor), !!change, label);
+    assert.ok(f.editors.every(e => writes.includes(e)), label);
+    assert.equal(f.registry.sessionFor(editor).attempts[0], attempt, 'retain the original record');
+  }
 });
