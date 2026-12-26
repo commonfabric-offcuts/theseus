@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Bounded local timing of Core SQLite requests on one explicitly selected database."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 import fcntl
 import json
@@ -22,6 +23,28 @@ _OPERATION = re.compile(r'[A-Za-z0-9_./-]{1,96}')
 
 
 configuration = ContextVar('sqlite_request_trace_configuration', default=None)
+
+
+# Only this fixed vocabulary may enter the trace, irrespective of the client.
+_READ_CAUSES = frozenset({
+    'changes_topic', 'changes_actor', 'changes_workspace', 'sidebar_check', 'rail_view',
+    'topic', 'acts', 'actors', 'topic_workspace', 'workspace_members', 'availability', 'starred',
+    'dossier_move', 'open_dossiers', 'dossier_view', 'dossier_draft', 'topic_links', 'reader_writing',
+    'memory', 'notebook', 'knowledge', 'knowledge_card', 'wiki_discussions', 'wiki_documents', 'wiki_photos',
+    'whisper', 'reaction', 'question', 'withdrawal', 'removal', 'design', 'edit', 'edit_placement',
+    'answered_in', 'yours', 'edit_session', 'discussion', 'wheelhouse',
+})
+_read_cause = ContextVar('sqlite_read_cause', default='other')
+
+
+@contextmanager
+def read_cause(values):
+    cause = values[0] if len(values) == 1 and values[0] in _READ_CAUSES else 'other'
+    token = _read_cause.set(cause)
+    try:
+        yield
+    finally:
+        _read_cause.reset(token)
 
 
 def connect(connector, operation, path, *args, **kwargs):
@@ -85,6 +108,8 @@ class Connection(sqlite3.Connection):
         self._destination = destination
         self._trace = {'operation': operation, 'pid': os.getpid(),
                        'connect_at_ns': clock_ns, 'transactions': []}
+        if operation.startswith('view/'):
+            self._trace['read_cause'] = _read_cause.get()
         self._span = None
 
     def execute(self, sql, parameters=()):

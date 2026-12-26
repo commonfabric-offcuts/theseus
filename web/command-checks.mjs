@@ -1,4 +1,4 @@
-import { AttemptError, Deadline, unconfirmed } from './api.mjs';
+import { AttemptError, Deadline, unconfirmed, noAnswer, sessionRefused, waitForConnection } from './api.mjs';
 import { showLine } from './lines.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { fileDigest } from './uploads.mjs';
@@ -142,12 +142,13 @@ export class CommandChecks {
     if (answer.status === 'committed' || row.feedFold && answer.error.code === 'REVISION_CONFLICT') line.remove();
     else {
       const why = answer.error.code === 'REVISION_CONFLICT' ? 'It changed on another tab or device.' : 'Please try again.';
+      if (!line.parentElement) this.host.append(line);
       showLine(line, `Theseus couldn’t finish ${action}. ${why}`);
     }
     if (focused) doc.getElementById(destination)?.focus({ preventScroll: true });
   }
 
-  notice(request, action, checkAgain) {
+  notice(request, action, checkAgain, held) {
     const { instance_id, operation_id, kind, for_actor, for_workspace } = request;
     const existing = this.pending.get(operation_id);
     if (existing) return existing;
@@ -160,7 +161,6 @@ export class CommandChecks {
     const row = { instance_id, operation_id, kind, for_actor, for_workspace, action, line, button,
       feedFold: kind === 'message.fold' && !!checkAgain, query: lookupArgs(request).catch(() => null) };
     this.pending.set(operation_id, row);
-    this.host.append(line);
     button.onclick = () => {
       if (!this.active(row)) return;
       if (checkAgain) checkAgain();
@@ -176,20 +176,21 @@ export class CommandChecks {
         });
       }
     };
-    this.paint(row, true);
-    finishPageNotice(line, () => {
-      line.remove();
-      if (this.pending.get(operation_id) === row) this.pending.delete(operation_id);
-    });
+    if (!held) this.paint(row, true);
     return row;
   }
 
   paint(row, checking) {
-    if (row.receipt || row.checking === checking) return;
+    if (row.receipt || row.checking === checking || this.pending.get(row.operation_id) !== row) return;
     row.checking = checking;
+    if (!row.line.parentElement) this.host.append(row.line);
     const words = checking ? 'Theseus is checking whether it saved.' : 'Check again to see whether it saved.';
     const focused = row.line.ownerDocument.activeElement === row.button;
     showLine(row.line, [`Couldn’t confirm ${row.action}. ${words}`, row.button]);
+    finishPageNotice(row.line, () => {
+      row.line.remove();
+      if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
+    });
     if (focused) row.button.focus({ preventScroll: true });
   }
 
@@ -198,27 +199,58 @@ export class CommandChecks {
       (row.automaticRead ? row.automaticRead() : this.pending.get(row.operation_id) === row);
   }
 
-  waiting(request, options = {}) {
-    if (!request.operation_id || ['message.deal', 'performance.record'].includes(request.kind) ||
-        !this.current() || options.signal?.aborted) return null;
-    // Both reconnect and run() reach here. A sighting owns only its bounded
-    // checks, never a page notice or a pending entry awaiting a button press.
+  checksReceipt(request, options = {}) {
+    return request.operation_id && !['message.deal', 'performance.record'].includes(request.kind) &&
+      !(request.kind === 'topic.read_through' && options.automaticRead);
+  }
+
+  waiting(request, options = {}, held = false) {
+    if (!this.current() || options.signal?.aborted) return null;
+    // A sighting owns bounded checks without a page notice or retained button.
     if (request.kind === 'topic.read_through' && options.automaticRead) {
       return { automaticRead: options.automaticRead, query: lookupArgs(request) };
     }
-    return this.notice(request, options.describe?.() ?? commandAction(request), options.checkAgain);
+    if (!this.checksReceipt(request, options)) return null;
+    return this.notice(request, options.describe?.() ?? commandAction(request), options.checkAgain, held);
   }
 
   // A click during an automatic check joins it. A failed check is no
   // verdict and must not trap the caller (in particular a draft or navigation).
-  lookup(row) {
+  lookup(row, heldReceipt = false) {
     if (row.reading) return row.reading;
     const deadline = new Deadline(4000, 'Theseus couldn’t check yet.');
     row.reading = deadline.bound(row.query.then(args => args && this.current() && !this.api.signedOut
       ? this.api.view('operation', args, { readClass: row.automaticRead ? 'background' : 'foreground',
-        whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
-      .catch(() => null).finally(() => { row.reading = null; });
+        heldReceipt, whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
+      .catch(error => {
+        if (sessionRefused(error)) row.refused = true;
+        else if (heldReceipt && noAnswer(error)) row.interrupted = error;
+        return null;
+      }).finally(() => { row.reading = null; });
     return row.reading;
+  }
+
+  async afterRecovery(row, options, failure, back) {
+    try {
+      for (;;) {
+        await waitForConnection(back, options, failure);
+        if (row.receipt) return row.receipt;
+        if (!this.active(row)) throw failure;
+        // A lost operation read may start a new gap. Keep the same hidden
+        // row and only restart the lookup, never the original command.
+        row.interrupted = null;
+        const answer = await this.lookup(row, true);
+        if (row.receipt || !row.interrupted) return row.receipt ?? answer;
+        // Another response may already have restored contact. Without
+        // a new gap or a verdict, leave recovery to the original owner.
+        const next = row.interrupted.reconnect || this.api.connectionGate?.();
+        if (!next || next === back) throw failure;
+        back = next;
+      }
+    } catch (error) {
+      if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
+      throw error;
+    }
   }
 
   async run(request, send, options = {}) {
@@ -229,15 +261,16 @@ export class CommandChecks {
       this.observe(operation_id, answer, request);
       return answer;
     } catch (error) {
-      if (!(error instanceof AttemptError) || !unconfirmed(error)) throw error;
+      if (!(error instanceof AttemptError) || error.beforeDispatch || !unconfirmed(error)) throw error;
       failure = error;
     }
-    const row = this.waiting(request, options);
+    const back = noAnswer(failure) && (failure.reconnect || this.api.connectionGate?.());
+    const row = this.waiting(request, options, !!back);
     if (!row) throw failure;
     failure.checking = true;
-    if (options.checkAgain || row.automaticRead && !this.active(row)) throw failure;
-    let answer = await this.lookup(row);
-    if (!answer && this.active(row) && !options.signal?.aborted) {
+    if (!back && (options.checkAgain || row.automaticRead && !this.active(row))) throw failure;
+    let answer = back ? await this.afterRecovery(row, options, failure, back) : await this.lookup(row);
+    if (!back && !answer && this.active(row) && !options.signal?.aborted) {
       // Give a briefly unavailable service one more chance while the
       // original caller can still consume the receipt. A press checks now.
       await new Promise(resolve => {
@@ -250,11 +283,20 @@ export class CommandChecks {
     if (row.receipt) return row.receipt;
     // Dismissing the line shouldn't lose an answer already in flight.
     if (matches(request, answer)) return answer;
-    if (retryUnknown.has(kind) && this.active(row) && !options.signal?.aborted &&
-        answer?.instance_id === instance_id && answer.operation_id === operation_id &&
-        answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4) {
+    const unknown = answer?.instance_id === instance_id && answer.operation_id === operation_id &&
+      answer.status === 'unknown' && answer.recorded === false && Object.keys(answer).length === 4;
+    if (retryUnknown.has(kind) && this.active(row) && !options.signal?.aborted && unknown) {
       // send closes over the immutable snapshot in Api.command.
-      const retry = await send().catch(() => null);
+      let retry;
+      try { retry = await send(); }
+      catch (error) {
+        if (back && sessionRefused(error)) row.refused = true;
+        if (back && error?.reconnect) {
+          // A second interruption still owns the line, but never earns a
+          // third delivery. Resolve this same operation once more.
+          retry = await this.afterRecovery(row, options, error, error.reconnect);
+        }
+      }
       this.observe(operation_id, retry, request);
       if (matches(request, retry)) return retry;
     }
@@ -262,6 +304,21 @@ export class CommandChecks {
     // After this point the original caller has unwound. A later button
     // press must also retire its retained request, particularly a read
     // boundary which must be captured afresh next time.
+    if (back && (row.refused || !this.active(row) || options.signal?.aborted)) {
+      if (this.pending.get(operation_id) === row) this.pending.delete(operation_id);
+      throw failure;
+    }
+    // The editor may resume its own private, fenced save after this exact
+    // unknown. It must not repeat the receipt read or replay a public act.
+    if (back && unknown && (kind === 'draft.save' || kind === 'note.save')) {
+      failure.checkedUnknown = true;
+      if (options.retryPrivateSave) {
+        // The editor still owns this attempt. A lost retry will register
+        // its own hold, and a refusal must leave only the session action.
+        this.pending.delete(operation_id);
+        throw failure;
+      }
+    }
     row.onChecked = options.onChecked;
     this.paint(row, false);
     throw failure;

@@ -125,9 +125,12 @@ async function run(width, look, touch = false) {
     log.served = await verifyPencilBuild(page, build);
     log.start = await order();
     assert.equal(await harbor.getAttribute('data-dot'), 'waiting');
-    assert.match(await harbor.getAttribute('aria-label'), /Harbor cleanup.*waiting on you/);
+    assert.equal(await harbor.getAttribute('aria-label'), 'Harbor cleanup · 1 new · 1 needs you');
     if (touch) {
       await harbor.tap();
+      // A plain tap navigates to the outcome and closes the drawer.
+      await page.waitForURL(url => url.searchParams.get('topic') !== 'school');
+      await ready();
       assert.deepEqual(await selected(), ['park-2']);
       if (engine === 'chromium') {
         const client = await page.context().newCDPSession(page);
@@ -144,6 +147,8 @@ async function run(width, look, touch = false) {
         log.hold = 'dispatched pointer events';
       }
       await frames(page);
+      assert.deepEqual(await selected(), ['park-2']);
+      await page.getByRole('menuitem', { name: 'Show in rail' }).tap();
       assert.deepEqual((await selected()).sort(), ['park-2', 'park-3']);
       assert.deepEqual(await order(), log.start);
       assert.equal(await tip.isVisible(), false);

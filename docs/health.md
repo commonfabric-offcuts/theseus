@@ -749,7 +749,13 @@ database. Core writes each line after closing its SQLite connection. A full
 file, simultaneous trace writer, or unavailable output may drop a sample.
 A request still running when the window ends may have no line.
 
-The trace records operation names and process IDs. It includes the
+The trace records operation names and process IDs. View records include
+`read_cause`, a fixed browser refresh family such as `edit`, `changes_topic`,
+`changes_actor` or `sidebar_check`. Missing, repeated or unknown
+`X-AIM-Read-Cause` values become `other`. This label describes the request
+that ran a shared read. It cannot count the callers that joined it.
+
+The trace includes the
 connection interval, time waiting to begin a write, work before COMMIT,
 time spent in COMMIT and the transaction outcome. A successful first statement
 and the end of a deferred transaction bound its possible read-lock interval.

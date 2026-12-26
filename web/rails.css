@@ -1096,6 +1096,11 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   outline-offset:-1.5px;color:var(--muted);font-size:1.05rem;font-weight:500
 }
 #rail .ol-strip>.ol-plus:is(:hover,:focus-visible)>span{outline-color:var(--ink);color:var(--ink)}
+@media(any-pointer:coarse){
+  #outcome-navigation a.nav-item[data-workspace-id],.ol-row>.ol-name{
+    -webkit-touch-callout:none;-webkit-user-select:none;user-select:none
+  }
+}
 .ol-tile[data-three]>span{font-size:.68rem;letter-spacing:0}
 .ol-tile[data-color]>span{background:color-mix(in srgb,var(--outcome-color) 18%,var(--paper));color:color-mix(in srgb,var(--outcome-color) 80%,var(--ink))}
 :root[data-look=paper] .ol-tile[data-color]>span{color:color-mix(in srgb,var(--outcome-color) 55%,var(--ink))}

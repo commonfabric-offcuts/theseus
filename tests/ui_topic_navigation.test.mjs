@@ -709,3 +709,18 @@ test('1753 Back then a topic link avoids rewriting a restored card only when its
     assert.equal(f.registry.sessionFor(editor).attempts[0], attempt, 'retain the original record');
   }
 });
+
+test('1856 only the missing send identity refuses the switch with the send-specific reason', async () => {
+  const f = switching(), item = { ...pendingItem('sending'), topicId: 'a' };
+  f.editors[0].context.topicId = 'a';
+  for (const e of f.editors) e.ackVersion = e.localVersion;
+  f.editors[0].submissions.push(item);
+  f.registry.sessions.get('inline').sends.set(item.id, Promise.resolve());
+  const id = item.sendOperationId;
+  item.sendOperationId = null;
+  await assert.rejects(f.navigation.open('b'), error => error.pendingSend === true);
+  assert.deepEqual(f.visits, []);
+  item.sendOperationId = id;
+  assert.equal(await f.navigation.open('b'), true);
+  assert.deepEqual(f.visits, ['b']);
+});

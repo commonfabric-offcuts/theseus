@@ -32,6 +32,119 @@ test('emoji search uses name and CLDR word prefixes across the nine categories',
   assert.deepEqual(emojiMatches(catalog, '❤').map(([emoji]) => emoji), ['❤️']);
 });
 
+function suggestionFixture() {
+  const storage = () => {
+    const values = new Map();
+    return { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  };
+  const win = { localStorage: storage(), sessionStorage: storage() };
+  const doc = { defaultView: win }, reads = [];
+  const api = { view(name, args, options) {
+    assert.equal(name, 'emoji_suggestions');
+    assert.equal(options.readClass, 'background');
+    const gate = Promise.withResolvers();
+    reads.push(gate);
+    return gate.promise;
+  } };
+  const owner = options => new Reactions({ viewer: 'me', instanceId: 'one', doc, api, ...options });
+  const settle = async (index, emoji, instance_id = 'one') => {
+    reads[index].resolve({ instance_id, emoji });
+    await new Promise(setImmediate);
+  };
+  return { win, reads, owner, settle };
+}
+
+test('first picker open loads suggestions once across topics and reloads, scoped to this viewer session', async () => {
+  const { win, reads, owner, settle } = suggestionFixture();
+  const first = owner(), second = owner();
+  assert.equal(reads.length, 0, 'topic loads do not read suggestions');
+  assert.deepEqual(first.suggestions(), []);
+  assert.deepEqual(second.suggestions(), []);
+  assert.equal(reads.length, 1, 'both pickers share the first read');
+  await settle(0, ['🐙', '❤', '❤️', 'bogus']);
+  const saved = [['🐙', 'octopus'], ['❤️', 'red heart']];
+  assert.deepEqual(second.suggestions(), saved);
+  assert.deepEqual(owner({ doc: { defaultView: win } }).suggestions(), saved);
+  assert.equal(reads.length, 1);
+  assert.deepEqual(owner({ session: () => 'new-login' }).suggestions(), saved);
+  assert.equal(reads.length, 2, 'another login uses the device row and refreshes once');
+  assert.deepEqual(owner({ viewer: 'someone-else' }).suggestions(), []);
+  assert.deepEqual(owner({ instanceId: 'two' }).suggestions(), []);
+  assert.equal(reads.length, 4);
+});
+
+test('a delayed suggestion answer cannot seed another login on the same page', async () => {
+  const { owner, reads, settle } = suggestionFixture();
+  let login = 'first';
+  const reader = owner({ session: () => login });
+  reader.suggestions();
+  login = 'second';
+  await settle(0, ['🐙']);
+  assert.deepEqual(reader.suggestions(), []);
+  await settle(1, ['🌻']);
+  assert.deepEqual(reader.suggestions(), [['🌻', 'sunflower']]);
+  assert.equal(reads.length, 2);
+});
+
+test('a retired picker cannot replace the new row, even with storage blocked', async () => {
+  const { win, owner, reads, settle } = suggestionFixture();
+  for (const key of ['localStorage', 'sessionStorage']) Object.defineProperty(win, key, { get() { throw Error('Blocked'); } });
+  let active = true;
+  const old = owner({ current: () => active });
+  old.suggestions();
+  active = false;
+  const next = owner();
+  assert.deepEqual(next.suggestions(), []);
+  await settle(1, ['🌻']);
+  await settle(0, ['🐙']);
+  assert.deepEqual(owner().suggestions(), [['🌻', 'sunflower']]);
+  assert.equal(reads.length, 2);
+});
+
+test('invalid or wrong-instance suggestions retry on next open, valid empty rows stay cached', async () => {
+  const { win, reads, owner, settle } = suggestionFixture();
+  win.localStorage.getItem = () => '{';
+  const reader = owner();
+  assert.deepEqual(reader.suggestions(), []);
+  await settle(0, ['🐙'], 'other');
+  assert.deepEqual(reader.suggestions(), []);
+  await settle(1, [1]);
+  assert.deepEqual(reader.suggestions(), []);
+  await settle(2, []);
+  assert.deepEqual(owner().suggestions(), []);
+  assert.equal(reads.length, 3);
+});
+
+test('only recorded changes after the first open refresh the row, with retry on failure', async () => {
+  const { owner, reads, settle, win } = suggestionFixture();
+  const item = { id: 'm', reactions: reactions({ emoji_revisions: {} }) };
+  let committed = true;
+  const client = owner({ authority: () => ({ authority_id: 'a', authority_epoch: 1 }) });
+  const view = client.api.view;
+  client.api.view = (name, ...args) => name === 'reactions' ? Promise.reject(Error('Lost confirmation read')) : view(name, ...args);
+  let revision = 0;
+  client.api.command = async request => ({ ...request, recorded: true, status: committed ? 'committed' : 'refused',
+    result: { message_id: 'm', emoji: '🌻', reacted: request.args.reacted, emoji_revision: ++revision } });
+  await client.react(item, '🌻', true);
+  assert.equal(reads.length, 0, 'an existing chip does not start a picker session');
+  assert.deepEqual(client.suggestions(), []);
+  await client.react(item, '🌻', false);
+  assert.equal(reads.length, 2);
+  await settle(1, ['🌻']);
+  await settle(0, ['🐙']);
+  assert.deepEqual(client.suggestions(), [['🌻', 'sunflower']]);
+  committed = false;
+  await assert.rejects(client.react(item, '🌻', true));
+  assert.equal(reads.length, 2, 'refused writes do not refresh');
+  committed = true;
+  await client.react(item, '🌻', true);
+  reads[2].reject(Error('Busy'));
+  await new Promise(setImmediate);
+  const reload = owner({ doc: { defaultView: win } });
+  assert.deepEqual(reload.suggestions(), [['🌻', 'sunflower']]);
+  assert.equal(reads.length, 4, 'a failed refresh retries at the next open after reload');
+});
+
 test('an acknowledged emoji stays painted through a lost confirmation read and supplies its revision to the next press', async () => {
   const authority = { authority_id: 'a', authority_epoch: 1 };
   const item = { id: 'm', reactions: reactions({ emoji: [], emoji_revisions: {} }) };
