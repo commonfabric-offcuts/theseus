@@ -36,7 +36,17 @@ function merge(ranges, [from, through, waiting = [], versions = null]) {
   result.push([from, through, waiting, versions]);
   return result.sort((a, b) => a[0] - b[0]);
 }
-const coverage = range => range[3] ? [...range[3].keys()].map(seq => [seq, seq]) : [range.slice(0, 2)];
+// After a failed edit, an older view can still be queued or in flight at
+// the same sequence. Only a matching or newer report can cover the retry.
+function coverage(range, requested) {
+  if (!range[3]) return requested ? [] : [range.slice(0, 2)];
+  const result = [];
+  for (const [seq, entry] of range[3]) {
+    const need = requested?.get(seq);
+    if (!need || (entry.id === need.id && entry.revision >= need.revision)) result.push([seq, seq]);
+  }
+  return result;
+}
 export const sightingArgs = (from, seq, versions) => ({
   from_seq: from, seq,
   seen_revisions: Object.fromEntries([...versions.values()].map(({ id, revision }) => [id, revision])),
@@ -66,8 +76,9 @@ export class ReadThrough {
       state.confirmed = withoutSequence(state.confirmed, seq);
       if (state.flight && covers(state.flight, seq, seq)) state.flightReopened.add(seq);
     }
-    const flight = [...(state.flightReopened ?? [])].reduce(withoutSequence, state.flight ? coverage(state.flight) : []);
-    const known = [...state.confirmed, ...state.wanted.flatMap(coverage), ...flight]
+    const pending = range => coverage(range, versions);
+    const flight = [...(state.flightReopened ?? [])].reduce(withoutSequence, state.flight ? pending(state.flight) : []);
+    const known = [...state.confirmed, ...state.wanted.flatMap(pending), ...flight]
       .reduce((all, range) => merge(all, range.slice(0, 2)), []);
     const already = versions ? [...versions.keys()].every(seq => known.some(range => covers(range, seq, seq)))
       : known.some(range => covers(range, from, through));
@@ -86,7 +97,10 @@ export class ReadThrough {
       .then(receipt => receipt ?? UNKNOWN, () => UNKNOWN)
       .then(receipt => {
         if (receipt?.recorded === true && receipt.status !== 'rejected') {
-          const confirmed = range[3] ? [...range[3]].filter(([, { id, revision }]) =>
+          // An older visible copy can report after a newer edit failed.
+          // Its old receipt must not suppress the edit's next sighting.
+          const confirmed = range[3] ? [...range[3]].filter(([seq, { id, revision }]) =>
+            revision >= (state.edits.get(seq) ?? 1) &&
             receipt.result?.seen_revisions?.[id] === revision).map(([seq]) => [seq, seq]) : coverage(range);
           const settled = [...reopened].reduce(withoutSequence, confirmed);
           state.confirmed = settled.reduce(merge, state.confirmed);

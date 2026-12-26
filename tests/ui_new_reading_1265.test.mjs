@@ -43,11 +43,18 @@ function appFixture(t,options={}){
  const f=fixture(t),queue=[],sent=[],ports={};
  for (const [id, item] of f.messages) adoptWordsRevision(cardIn(f.entry(id)).querySelector(':scope > .message-preview'), item.revision);
  let serial=0;const pin={authority_id:'authority',authority_epoch:1};
- const api={command:async envelope=>{sent.push(structuredClone(envelope));if(ports.refuse)return{recorded:true,operation_id:envelope.operation_id,status:'rejected'};return{recorded:true,operation_id:envelope.operation_id,status:'committed',instance_id:'isolated',result:envelope.kind==='message.mark'?{message_id:envelope.target.message_id,mark_revision:envelope.expected.mark_revision+1,topic_id:'isolated1265'}:{topic_id:'isolated1265',from_seq:envelope.args.from_seq,seq:envelope.args.seq,seen_revisions:ports.stale?{}:envelope.args.seen_revisions}};}};
+ const api={command:async envelope=>{
+   sent.push(structuredClone(envelope));
+   const receipt={recorded:true,operation_id:envelope.operation_id,kind:envelope.kind,instance_id:'isolated'};
+   if(ports.refuse)return {...receipt,status:'rejected',error:{code:'FORBIDDEN'}};
+   return {...receipt,status:'committed',result:envelope.kind==='message.mark'
+     ? {message_id:envelope.target.message_id,mark_revision:envelope.expected.mark_revision+1,topic_id:'isolated1265'}
+     : {topic_id:'isolated1265',from_seq:envelope.args.from_seq,seq:envelope.args.seq,seen_revisions:ports.stale?{}:envelope.args.seen_revisions}};
+ }};
  const marks=new Marks({api,instanceId:'isolated',authority:()=>pin,doc:f.doc,win:{}});
  const main={inert:false},readerDialog={open:false},context={views:{messages:f.messages,topicId:'isolated1265'},topic:{id:'isolated1265'},retired:false,listAccessEpoch:1,topicUnavailable:false,registry:{disposed:false,runtime:{current:pin}},pressHold:{down:false},authorityReviewPending:()=>false,
  newBelow:new Map(),paintNewBelow(){},
- visitNew:f.visit,marks,document:f.doc,bootstrap:{actor:'reader',actor_kind:'human',instance_id:'isolated'},queueMicrotask:fn=>queue.push(fn),keepListAnchor:fn=>fn(),
+ visitNew:f.visit,marks,document:f.doc,bootstrap:{actor:'reader',actor_kind:'human',instance_id:'isolated',authority:pin},queueMicrotask:fn=>queue.push(fn),keepListAnchor:fn=>fn(),
  newAbove:new Set(),newBelow:new Map(),paintNewBelow(){},
  $:id=>id==='messages'?f.list:id==='main'?main:id==='reader'?readerDialog:f.doc.byId(id),entries,cardIn,opened,reveal,stackState,stackFeed:f.feed,messageWindows:null,feedOf:()=>f.feed,feedMessages:()=>f.messages,
  paintReading,paintAwaiting,paintFold,paintOwnNoteFold,paintNoteCorner,learnAnswered,readNow,agentTalk,newestNew,readerItem:()=>null,whisperPeople:()=>({kindOf:()=> 'agent'}),goToMessage(){},run:fn=>fn(),openSource(){},
@@ -58,7 +65,8 @@ function appFixture(t,options={}){
  releaseTopArrivals(){},revealSelection(){},menu:{light(){},paintMessage(){},paint(){},},onScreen:()=>true,api,crypto:{randomUUID:()=> 'read-'+ ++serial},checkDossierNew,
  stackMessages:()=>f.feed.arrange(),paintReaderThumb$(){},...ports};
  const markStart=app.includes('const paintedMarkStates =')?'const paintedMarkStates =':'function paintMarks() {';
- const code=slice('const openedIds = new Set();','// Local pending feedback')+slice('function paintMessageUpdates(', '// Generated context')+slice('function paintCardAuthor(', '// Who the composers may whisper to')+slice(markStart,'// "Start a topic from this"')+slice('function landOn(id,','// A rail landing')+slice('const dossierNewFlights =','// A message a link on the page names')+slice('function paintThumbMessage(', '// A message the page shows');
+ const code=slice('async function sendSighting(', 'function floatingReadingPanels(')
+   +slice('const openedIds = new Set();','// Local pending feedback')+slice('function paintMessageUpdates(', '// Generated context')+slice('function paintCardAuthor(', '// Who the composers may whisper to')+slice(markStart,'// "Start a topic from this"')+slice('function landOn(id,','// A rail landing')+slice('const dossierNewFlights =','// A message a link on the page names')+slice('function paintThumbMessage(', '// A message the page shows');
  vm.createContext(context);vm.runInContext(code+';globalThis.owner={captureArchiveReading,clearVisitNew,openedHere,paintMarks,paintThumbMessage,openDossierNew,openedIds,paintReadChanges:typeof paintReadChanges===\'function\'?paintReadChanges:null};',context);
  // The real unread provider reads current page state and Marks for every call.
  f.feed.unread=item=>vm.runInContext('newOnPage',context)(item);f.feed.keep=f.feed.unread;f.feed.arrange();
@@ -97,7 +105,7 @@ for(const pointerType of ['mouse','touch'])test('1265 real dossier New '+pointer
  const f=appFixture(t);f.visit.arrive([f.messages.get('a')]);const before=f.arrangements(),row=f.section('a').querySelector('.stack-head'),mark=row.querySelector('.stack-new-action');let task;f.feed.newest=(stack,node)=>(task=f.owner.openDossierNew(stack,node));headClick(f.list,f.entry('a'),event(mark,{pointerType}));assert.ok(task);await task;f.flush();assert.equal(f.sent[0].kind,'topic.read_through');assert.equal(f.sent[0].args.seq,2);assert.equal(f.owner.openedIds.has('a2'),true);assert.equal(f.arrangements(),before);
 });
 test('1265 refused dossier New keeps the unread state and later exact writing',async t=>{
- const f=appFixture(t),writing=f.doc.createElement('textarea');writing.value='Later exact writing';f.list.append(writing);f.context.api.command=async envelope=>{f.sent.push(envelope);return{recorded:true,operation_id:envelope.operation_id,status:'rejected'};};await assert.rejects(f.owner.openDossierNew(f.state.stacks[0],f.section('a').querySelector('.stack-new-action')),/Reading this message was not confirmed/);assert.equal(f.sent.length,1);assert.equal(f.owner.openedIds.size,0);assert.equal(writing.value,'Later exact writing');assert.equal(f.section('a').querySelector('.stack-new').textContent,'New');
+ const f=appFixture(t),writing=f.doc.createElement('textarea');writing.value='Later exact writing';f.list.append(writing);f.ports.refuse=true;await assert.rejects(f.owner.openDossierNew(f.state.stacks[0],f.section('a').querySelector('.stack-new-action')),/Reading this message was not confirmed/);assert.equal(f.sent.length,1);assert.equal(f.owner.openedIds.size,0);assert.equal(writing.value,'Later exact writing');assert.equal(f.section('a').querySelector('.stack-new').textContent,'New');
 });
 test('1265 pending thumb is local, confirmed thumb updates read state, taking it back stays read',t=>{
  const f=appFixture(t),before=f.arrangements();f.owner.paintThumbMessage('a',true);assert.equal(f.arrangements(),before);f.messages.get('a').reactions={version:1,thumbs:['reader'],answers:[],thumb_revision:1,answer_revision:0};f.owner.paintThumbMessage('a',false);assert.equal(f.section('a').querySelector('.stack-new'),null);f.messages.get('a').reactions={version:2,thumbs:[],answers:[],thumb_revision:2,answer_revision:0};f.owner.paintThumbMessage('a',false);assert.equal(f.section('a').querySelector('.stack-new'),null);assert.equal(f.arrangements(),before);
@@ -128,7 +136,8 @@ test('1265 confirmed archive read projection updates only captured dossier read/
 });
 test('1265 a late New receipt after page epoch changes cannot clear or steal later writing',async t=>{
  const f=appFixture(t),writing=f.doc.createElement('textarea');writing.value='Later writing';f.list.append(writing);let release;
- f.context.api.command=envelope=>new Promise(resolve=>{f.sent.push(envelope);release=()=>resolve({recorded:true,operation_id:envelope.operation_id,status:'committed',result:{topic_id:'isolated1265',from_seq:envelope.args.from_seq,seq:envelope.args.seq}});});
+ const send=f.context.api.command;
+ f.context.api.command=envelope=>new Promise(resolve=>{const receipt=send(envelope);release=()=>resolve(receipt);});
  const pending=f.owner.openDossierNew(f.state.stacks[0],f.section('a').querySelector('.stack-new-action'));for(let n=0;n<6&&!release;n++)await Promise.resolve();assert.equal(typeof release,'function');f.context.listAccessEpoch++;writing.focus();release();await pending;f.flush();assert.equal(f.owner.openedIds.size,0);assert.equal(writing.value,'Later writing');assert.equal(f.doc.activeElement,writing);
 });
 

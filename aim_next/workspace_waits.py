@@ -17,7 +17,8 @@ from .whispers import VISIBLE
 class WorkspaceWaits:
     """Waits for one outcome, or all readable outcomes for For you, within one snapshot."""
 
-    def __init__(self, db, actor, workspace, snoozed):
+    def __init__(self, db, actor, workspace, snoozed, *, payloads=None):
+        self.payloads = payloads
         self.visibility = VisibleWaitDossiers(db, actor)
         self.roots = self.visibility.roots
         self.covers = []
