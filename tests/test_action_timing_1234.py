@@ -60,12 +60,14 @@ class ActionTimingCase(fixtures.StoreCase):
         samples = {"agents_open": "agents_grid_dom", "wiki_open": "wiki_content_dom", "fold": "fold_dom",
                    "star": "star_confirmed_dom", "choose": "choose_confirmed_dom"}
         for kind, endpoint in samples.items():
-            row = reading(kind, kind=kind, operations=[], submission=None, phases=[
+            row = reading(kind, kind=kind, phases=[
                 dict(name="server_admission", at_ms=0, duration_ms=1.25, request="request", operation=None, clock="server"),
                 dict(name="server_store", at_ms=0, duration_ms=5, request="request", operation=None, clock="server"),
                 dict(name="module_load", at_ms=1, duration_ms=2, request=None, operation=None, clock="browser"),
                 dict(name=endpoint, at_ms=15, duration_ms=None, request=None, operation=None, clock="browser"),
             ])
+            if kind in ("star", "choose"):
+                row.update(operations=[], submission=None)
             result = self.record([row, reading("idle", kind="idle")])["result"]
             self.assertEqual(result["accepted"], 2 if kind == "agents_open" else 1)
             kept = next(action for action in self.performance()["slowest"] if action["kind"] == kind)

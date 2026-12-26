@@ -956,3 +956,66 @@ test('1830 a Reader-only Star or Unstar needs the same saved message and drawn b
     }
   }
 });
+
+test('1830 a failed positions read preserves Reader recovery and leaves a saved Star to its draw', async () => {
+  for (const mode of ['immediate', 'held', 'closed']) {
+    const f = fixture(), error = Error('positions unavailable'), recovery = [];
+    const { feed, item } = actionFeed(f, { command: async request => actionReceipt(request) });
+    const button = { isConnected: true, getAttribute: name => name === 'aria-pressed' ? button.pressed : null };
+    const others = new Map([['other', { id: 'other' }]]);
+    Object.assign(feed, {
+      messages: () => others, standIns: new Map(), cardEntryFor: () => null,
+      refreshPositions: async () => { throw error; },
+      redrawn() { button.pressed = String(item.acts.starred); },
+      readerStar: () => () => ({ item, button }),
+      failed: StackFeed.prototype.failed, status: reason => recovery.push(reason), reread: () => recovery.push('reread'),
+    });
+    if (mode === 'immediate') feed.press.after = (_, draw) => draw();
+    const sent = feed.act('message.star', item, { starred: true });
+    f.advance(300);
+    await assert.rejects(sent, error);
+    assert.deepEqual(recovery, [error, 'reread']);
+    assert.equal(item.acts.star_revision, 2);
+    await f.owner.flush(); assert.deepEqual(f.sent, [], mode);
+    if (mode === 'closed') button.isConnected = false;
+    feed.draw();
+    if (mode === 'closed') {
+      assert.equal(f.frames.size, 0); await f.owner.flush();
+      const [row] = f.sent[0].records;
+      assert.equal(row.outcome, 'incomplete'); assert.equal(row.failure, 'retired');
+      assert.ok(!row.phases.some(p => p.name === 'star_confirmed_dom'));
+    } else {
+      f.frame(); await f.owner.flush(); assert.deepEqual(f.sent, []);
+      f.frame(); await f.owner.flush();
+      assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    }
+  }
+});
+
+test('1830 a refused rail Unfold cannot turn a saved Star into a refusal', async () => {
+  for (const refused of ['message.fold', 'message.star']) {
+    const f = fixture(), requests = [];
+    const item = { id: actionMessage, topic_id: 'private-topic', acts: { starred: false, star_revision: 1, folded: true } };
+    const handles = { bootstrap: { instance_id: 'instance', actor: 'private-reader', authority: actionPin },
+      beginTiming: kind => f.owner.begin(kind), api: new Api('secret', async (_, options) => {
+        const request = JSON.parse(options.body);
+        requests.push(request.kind);
+        return timingResponse(actionReceipt(request, request.kind === refused ?
+          { status: 'refused', error: { message: 'refused ' + refused }, result: null } : {}));
+      }) };
+    const menus = Object.assign(Object.create(OutlineMenus.prototype), {
+      commands: new RailMenuCommands(), outline: { handles }, notice: () => assert.fail('unexpected success'),
+    });
+    await assert.rejects(menus.dossierAction(item, 'star', 'Star', {}, handles), { message: 'refused ' + refused });
+    const saved = refused === 'message.fold';
+    assert.deepEqual(requests, saved ? ['message.star', 'message.fold'] : ['message.star']);
+    await f.owner.flush();
+    const rows = f.sent.flatMap(batch => batch.records);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome, saved ? 'incomplete' : 'failed');
+    assert.equal(rows[0].failure, saved ? 'retired' : 'refused');
+    assert.ok(!rows[0].phases.some(p => p.name === 'star_confirmed_dom'));
+    assert.equal(rows[0].counts.requests, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /private-/);
+  }
+});

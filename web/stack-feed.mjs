@@ -894,10 +894,12 @@ export class StackFeed {
       else if (folding) finishPaint(timing, 'fold_dom');
       else if (star && !star.result) timingCall(timing, 'finish', 'failed', 'unknown');
     }, error => {
-      if (star) {
+      // A positions read can reject after a matched Star receipt. Its draw
+      // still owns the timing, while failed() handles the read as usual.
+      if (star && !star.result) {
         const why = error instanceof ActFailure ? notTaken(error).kind : 'unconfirmed';
         timingCall(timing, 'finish', 'failed', timingFailure(why));
-      } else {
+      } else if (!star) {
         const unconfirmed = timing && error instanceof ActFailure && waiting(error);
         timingCall(timing, 'finish', unconfirmed ? 'incomplete' : 'failed', unconfirmed ? 'transport' : 'unknown');
       }

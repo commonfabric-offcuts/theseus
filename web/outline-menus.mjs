@@ -600,7 +600,9 @@ export class OutlineMenus {
     let restore;
     try { restore = await save(observation); }
     catch (error) {
-      timingCall(timing, 'finish', 'failed', error.receipt ? 'refused' : 'unknown');
+      // A linked Unfold can fail after Star committed, before any rail refresh.
+      if (starred && observation?.sent && observation.confirmed) timingCall(timing, 'finish', 'incomplete', 'retired');
+      else timingCall(timing, 'finish', 'failed', error.receipt ? 'refused' : 'unknown');
       throw error;
     }
     if (this.outline.handles !== handles || !starred && handles.readable?.() === false) {
