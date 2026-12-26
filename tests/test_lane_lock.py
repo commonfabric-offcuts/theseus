@@ -18,19 +18,21 @@ TOOL = ROOT / 'tools' / 'lane_lock.py'
 WAIT = 10.0
 
 
-def held_command(marker, release, code=0, *, signal_marker=None):
+def held_command(marker, release, code=0, *, signal_marker=None, log_stderr=False):
     """A child that marks that it started, then holds until the release file exists."""
-    extra = [str(signal_marker)] if signal_marker is not None else []
     return [sys.executable, '-c',
             'import os,sys,time\n'
-            'if len(sys.argv) > 4:\n'
+            'if sys.argv[4]:\n'
             '    import signal\n'
             '    def mark_signal(*_):\n'
             '        open(sys.argv[4], "w").close()\n'
             '    signal.signal(signal.SIGTERM, mark_signal)\n'
+            'if sys.argv[5] == "1":\n'
+            '    os.write(2, b"child diagnostic\\n")\n'
             'open(sys.argv[1],"w").write(str(os.getpid()))\n'
             'while not os.path.exists(sys.argv[2]): time.sleep(0.02)\n'
-            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code), *extra]
+            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code),
+            str(signal_marker or ''), str(int(log_stderr))]
 
 
 class LaneLockTest(unittest.TestCase):
@@ -164,6 +166,29 @@ class LaneLockTest(unittest.TestCase):
                 release.touch()
                 self.assertEqual(proc.wait(WAIT), 3)
                 self.assertNotIn(label, self.status())
+
+    def test_missing_stderr_does_not_reuse_a_lane_lock(self):
+        inherited = os.getpriority(os.PRIO_PROCESS, 0)
+        slot = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-0'
+        for background in (False, True):
+            for log_stderr in (False, True):
+                with self.subTest(background=background, log_stderr=log_stderr):
+                    label = f'missing stderr {int(background)}-{int(log_stderr)}'
+                    marker = self.dir / (label + '.started')
+                    release = self.dir / (label + '.release')
+                    mode = ['--background'] if background else []
+                    command = held_command(marker, release, code=3, log_stderr=log_stderr)
+                    wrapper = [sys.executable, str(TOOL), 'run', *mode, '--label', label, '--', *command]
+                    proc = subprocess.Popen(['/bin/sh', '-c', 'exec "$@" 2>&-', 'sh', *wrapper], env=self.env)
+                    self.procs.append(proc)
+                    self.until(marker.exists, 'the command starts with stderr closed at wrapper startup')
+                    self.assertIn(label, self.status())
+                    record = json.loads(slot.read_text())
+                    self.assertEqual(record['label'], label)
+                    self.assertEqual(record['nice'], max(inherited, 15) if background else inherited)
+                    release.touch()
+                    self.assertEqual(proc.wait(WAIT), 3)
+                    self.assertNotIn(label, self.status())
 
     def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
         command = [sys.executable, '-I', '-c',

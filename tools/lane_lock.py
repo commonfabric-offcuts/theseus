@@ -311,6 +311,17 @@ def main(argv=None):
     if not command:
         parser.error('a command follows --')
     if args.action == 'run':
+        # Locks are passed to the command. Keep an absent stderr from
+        # becoming a lock descriptor that either process could write to.
+        if sys.stderr is None:
+            sink = os.open(os.devnull, os.O_WRONLY)
+            if sink == 2:
+                os.set_inheritable(sink, True)
+            else:
+                try:
+                    os.dup2(sink, 2)
+                finally:
+                    os.close(sink)
         return run(args.label, command, background=args.background)
     return landing(args.label, command)
 
