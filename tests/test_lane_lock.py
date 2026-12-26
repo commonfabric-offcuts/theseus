@@ -18,13 +18,19 @@ TOOL = ROOT / 'tools' / 'lane_lock.py'
 WAIT = 10.0
 
 
-def held_command(marker, release, code=0):
+def held_command(marker, release, code=0, *, signal_marker=None):
     """A child that marks that it started, then holds until the release file exists."""
+    extra = [str(signal_marker)] if signal_marker is not None else []
     return [sys.executable, '-c',
             'import os,sys,time\n'
+            'if len(sys.argv) > 4:\n'
+            '    import signal\n'
+            '    def mark_signal(*_):\n'
+            '        open(sys.argv[4], "w").close()\n'
+            '    signal.signal(signal.SIGTERM, mark_signal)\n'
             'open(sys.argv[1],"w").write(str(os.getpid()))\n'
             'while not os.path.exists(sys.argv[2]): time.sleep(0.02)\n'
-            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code)]
+            'sys.exit(int(sys.argv[3]))', str(marker), str(release), str(code), *extra]
 
 
 class LaneLockTest(unittest.TestCase):
@@ -49,11 +55,13 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0, cwd=None, *, background=False, stderr=subprocess.PIPE):
+    def start(self, action, label, name, code=0, cwd=None, *, background=False, stderr=subprocess.PIPE,
+              signal_marker=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         mode = ['--background'] if background else []
+        command = held_command(marker, release, code, signal_marker=signal_marker)
         proc = subprocess.Popen(
-            [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *held_command(marker, release, code)],
+            [sys.executable, str(TOOL), action, *mode, '--label', label, '--', *command],
             env=self.env, cwd=cwd, stderr=stderr, text=True,
         )
         self.procs.append(proc)
@@ -139,16 +147,20 @@ class LaneLockTest(unittest.TestCase):
         for background in (False, True):
             with self.subTest(background=background):
                 label = 'closed priority log {}'.format(background)
+                signal_marker = self.dir / '{}.forwarded'.format(background)
                 reader, writer = os.pipe()
                 os.close(reader)
                 try:
                     proc, marker, release = self.start('run', label, str(background), code=3,
-                                                       background=background, stderr=writer)
+                                                       background=background, stderr=writer,
+                                                       signal_marker=signal_marker)
                 finally:
                     os.close(writer)
                 self.until(marker.exists, 'the silent command starts')
                 self.assertIsNone(proc.poll(), 'the wrapper stays with the command after logging fails')
                 self.assertIn(label, self.status())
+                proc.send_signal(signal.SIGTERM)
+                self.until(signal_marker.exists, 'the wrapper forwards SIGTERM to its child')
                 release.touch()
                 self.assertEqual(proc.wait(WAIT), 3)
                 self.assertNotIn(label, self.status())
