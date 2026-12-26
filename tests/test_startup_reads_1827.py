@@ -41,7 +41,7 @@ class StartupReads(unittest.TestCase):
             thread.start()
             self.addCleanup(self.stop, server, thread)
 
-    def read(self, payload=None, status=200):
+    def local_request(self, payload=None, status=200):
         path = "/api/view" if payload is not None else "/api/bootstrap"
         code, _, body = self.request(self.local, path, host=self.local.authority, origin=self.local.origin,
                                      payload=payload, token=False, extra=[("Authorization", "Bearer " + self.local.session_token)])
@@ -64,7 +64,7 @@ class StartupReads(unittest.TestCase):
                         return db, runtime
 
                     with patch.object(core, "_connect", observe), patch.object(core, "ToolRecords", wraps=core.ToolRecords) as tools:
-                        answer = self.read(payload)
+                        answer = self.local_request(payload)
                     self.assertEqual(answer["outline_version"], revision)
                     if payload:
                         self.assertEqual(answer, expected)
@@ -79,23 +79,23 @@ class StartupReads(unittest.TestCase):
 
     def test_agent_and_invalid_arguments_still_use_core_rules(self):
         self.launch("agent-a")
-        self.assertEqual(self.read({"name": "capabilities", "args": {}}), self.store.view("agent-a", "capabilities", {}))
-        answer = self.read()
+        self.assertEqual(self.local_request({"name": "capabilities", "args": {}}), self.store.view("agent-a", "capabilities", {}))
+        answer = self.local_request()
         self.assertEqual(answer["actor_kind"], "agent")
         for key in ("people_admin", "operator_delegation", "prose", "steady_dossier_order"):
             self.assertNotIn(key, answer)
-        invalid = self.read({"name": "capabilities", "args": {"actor": "owner"}})
+        invalid = self.local_request({"name": "capabilities", "args": {"actor": "owner"}})
         self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
         self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
-        self.assertEqual(self.read({"name": "capabilities", "args": {}})["error"]["code"], "INVALID_ACTOR")
-        self.assertEqual(self.read(status=503)["error"]["code"], "CAPABILITIES_UNAVAILABLE")
+        self.assertEqual(self.local_request({"name": "capabilities", "args": {}})["error"]["code"], "INVALID_ACTOR")
+        self.assertEqual(self.local_request(status=503)["error"]["code"], "CAPABILITIES_UNAVAILABLE")
 
     def test_opening_failures_stay_distinct_from_view_refusals(self):
         self.launch()
-        self.assertEqual(self.read()["actor"], "owner")
+        self.assertEqual(self.local_request()["actor"], "owner")
         self.sql("UPDATE metadata SET value='stale' WHERE key='authority_epoch'")
         for payload in (None, {"name": "capabilities", "args": {}}):
-            error = self.read(payload, status=409)["error"]
+            error = self.local_request(payload, status=409)["error"]
             self.assertEqual(error["code"], "AUTHORITY_CHANGED")
             self.assertFalse(error["retryable"])
 
