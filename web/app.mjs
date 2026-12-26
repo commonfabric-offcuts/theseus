@@ -60,7 +60,7 @@ import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
 import { Api, Deadline, isBusy, waitForRead, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
-import { EditorRegistry } from './app-session.mjs';
+import { DraftWarnings, EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { TopicWheelhouse, outcomeHeading } from './wheelhouse.mjs';
@@ -271,7 +271,7 @@ const node = (tag, text, className) => {
 };
 const button = (label, action) => { const element = node('button', label); element.type = 'button'; element.onclick = () => run(action); return element; };
 // Hand the original error to the connection filter before choosing a toast.
-let pageToasts;
+let pageToasts, draftWarnings;
 const status = (what, tone, owner) => {
   if (!retired) showLine($('app-status'), what, { tone, owner });
 };
@@ -1205,10 +1205,39 @@ function placeSubmittedWriting(editor, item, placed) {
   return task;
 }
 const checkedReplacedReplies = new WeakSet();
+function draftField({ key, source }) {
+  if (reader?.dialog.open) return reader.editor?.key === key ? reader.field : null;
+  if (inline?.editor?.key === key) return inline.field;
+  const card = cardReplies?.rows.get(source.id)?.ui;
+  return card?.editor?.key === key ? card.field : null;
+}
+async function openDraft(draft, opener) {
+  const { topicId, source, kind, title } = draft;
+  if (topicId !== topic?.id) {
+    return openDestination({ kind: 'topic', id: topicId, ...(source.kind === 'message' ? { message: source.id } : {}) },
+      title, opener, false, { draftKey: draft.key });
+  }
+  if (source.kind !== 'topic') return openSource(source, opener, null, kind);
+  if (reader?.dialog.open) await reader.close();
+  if (retired || reader?.dialog.open) return;
+  if (topicKnowledgeHost || topicNavigation?.current?.view === 'agents') await openFeedTab();
+  if (inline?.editor?.key === draft.key && ['search', 'dossier-reply'].includes(inline.mode))
+    inline.chooseKind(inline.kind);
+  const field = draftField(draft);
+  field?.scrollIntoView({ block: 'nearest' });
+  field?.focus();
+}
+
 function changed(editor) {
   if (retired || registry.disposed) return;
   paintSubmittedWriting();
-  if (registry.sessions.get(editor.key)?.editor !== editor) return;
+  const registered = registry.sessions.get(editor.key);
+  if (registered?.editor !== editor) return;
+  draftWarnings?.update(registered, () => {
+    const ref = editor.context.sourceRef;
+    return (ref.kind === 'message' && (stackFeed?.dossierName(ref.id) || presentationFor(editor)?.dossierName)) ||
+      knownTopicName(editor.context.topicId);
+  });
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);
@@ -11004,6 +11033,7 @@ function revisionOffer(presentation) {
   } };
 }
 function clearConnectionRows(ids) {
+  draftWarnings?.dispose();
   pageToasts?.dispose();
   api?.readNotices?.dispose();
   releaseToasts?.updates('');
@@ -11845,6 +11875,7 @@ async function initialize() {
   api.refused = error => {
     if (retired || api.signedOut || api.peopleChecking) return;
     releaseToasts?.sessionRefused(error, () => shell.leave());
+    draftWarnings?.paint();
     return run(reconnect);
   };
   const client = api;
@@ -11997,6 +12028,11 @@ async function initialize() {
   });
   api.readNotices.connect(releaseToasts);
   pageToasts = new PageToasts(document);
+  draftWarnings = new DraftWarnings(document, bindingOf(bootstrap), {
+    field: draftField, open: (draft, opener) => run(() => openDraft(draft, opener)),
+    blocked: () => retired || api.signedOut || api.peopleChecking || releaseToasts.sessionAction ||
+      releaseToasts.gap?.proven || document.body.dataset.ready !== 'true',
+  });
   for (const id of ['app-status', 'topic-navigation-status']) {
     const line = $(id);
     connectionRow(line, (text, kind) => releaseToasts.transport(line, text, undefined, kind), (text, options) => {
@@ -12013,6 +12049,11 @@ async function initialize() {
     const connectionDown = (stopped, proven = stopped) => {
       if (stopped || proven && !releaseToasts.gap?.proven) api.connectionFence = {};
       releaseToasts.start(stopped, proven);
+      if (releaseToasts.gap?.proven) {
+        api.commandChecks.hold();
+        draftWarnings.paint();
+        openDossiers?.setReconnecting(true);
+      }
     };
     api.connectionMissed = () => connectionDown(false, true);
     api.connectionAnswered = (answer, connection) => {
@@ -12831,6 +12872,7 @@ async function initialize() {
     mode: mode => {
       const cancelled = Boolean(registry.pendingOpen);
       reader.presentation = registry.setMode(mode); changed(reader.editor); retainRevisionTargets();
+      draftWarnings?.paint();
       if (cancelled) reader.notice('Stayed on this message; opening the other message was cancelled.');
     },
     // A note that could not be saved says so in the Reader, beside its writing.
@@ -12918,7 +12960,7 @@ async function initialize() {
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
     },
-    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
+    activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); draftWarnings?.paint(); },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
       cardReplies?.readerClosed(presentation); cardReplies?.paint();
@@ -13711,6 +13753,7 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
+  draftWarnings?.paint();
   if (!views.directMessages && bootstrap.actor_kind === 'human' && (topic.kind === 'topic' || topic.kind === 'conversation')) {
     const readerTopic = topic.id, pinEpoch = listAccessEpoch;
     const current = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
@@ -13893,10 +13936,11 @@ async function initialize() {
         else if (notebookReturning()) notebookSheetOf().resume();
       });
     } else if (anchored) {
+      const draftMode = draftWarnings.messageMode(shell.handles?.draftKey, topic.id, anchored);
       const entry = messageEntries.get(anchored), card = entry && cardIn(entry);
       run(async () => {
         try {
-          if (messageWindows?.canLand(anchored, anchoredSource?.dossier?.root_id)) {
+          if (!draftMode && messageWindows?.canLand(anchored, anchoredSource?.dossier?.root_id)) {
             const gesture = readingGesture;
             const current = () => still() && gesture === readingGesture;
             await linkedWriting?.();
@@ -13909,7 +13953,7 @@ async function initialize() {
             }
             if (!current()) return;
           }
-          const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true,
+          const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, draftMode ?? 'reply', null, { land: true,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
               if (!arrivingMessage) return;
@@ -14520,7 +14564,7 @@ function navigateDestination(target, still, title, started, opening, depart) {
   return true;
 }
 // from: the link pressed, which takes the focus back when the Reader closes.
-async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null } = {}) {
+async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false, popped = false, railMove = null, outcomeChoice = null, draftKey = null } = {}) {
   const landing = ++landingSerial;
   const wikiRoute = isKnowledgeRoute(target);
   if (target.kind === 'topic' && target.id === topic?.id && views) {
@@ -14667,7 +14711,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   const notice=$('topic-navigation-status');showLine(notice,'');
   // Rail recovery belongs to this attempt, never to the cloned route. A
   // monogram may open a Conversation or the legacy outcome home.
-  const opening = outcomeChoice ? { outcomeChoice } : railMove ? { railMove } : target.kind === 'topic' ? noteOpening : null;
+  const opening = draftKey ? { draftKey } : outcomeChoice ? { outcomeChoice } : railMove ? { railMove } :
+    target.kind === 'topic' ? noteOpening : null;
   const pending = topicNavigation.openTarget(target, title, opening);
   const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
@@ -14719,6 +14764,8 @@ function recoverToast() {
   if (freshness) freshness.failures = 0;
   if (reconnecting) freshness?.restartLag();
   releaseToasts.recovered();
+  draftWarnings?.paint();
+  openDossiers?.setReconnecting(false);
   if (reconnecting && !retired && !api.signedOut && !api.peopleChecking) {
     for (const { editor } of registry?.sessions.values() ?? []) {
       if (editor.dirty && !editor.authorityRecovery && !editor.conflict && !editor.unavailable &&

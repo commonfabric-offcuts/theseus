@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { DraftWarnings } from '../web/app-session.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { isKnowledgeRoute, parseRoute, routeHref, routeKey, TopicNavigation } from '../web/topic-navigation.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
@@ -40,7 +41,8 @@ function app({loaded=false, readerOpen=false}={}) {
     reveal:(_entry,opts)=>calls.push(['reveal',opts]),opened:()=>card,
     releaseTopArrivals:()=>calls.push(['releaseTopArrivals']),anchorHold:null,rememberListAnchor:()=>{},
     run:job=>Promise.resolve().then(job), closeTopicKnowledge:()=>{},
-    openSource:async ref=>{calls.push(['openSource',copy(ref)]); scope.reader.dialog.open=true;},
+    draftWarnings:new DraftWarnings(doc, {instance_id:'i',actor_id:'fixture'}, {blocked:()=>true}),
+    openSource:async (ref,opener,act,mode)=>{calls.push(['openSource',copy(ref),mode]); scope.reader.dialog.open=true;},
     openingId:null,supersededOpening:()=>false,
     notebookReturning:()=>false,notebookSheetOf:()=>({resume:()=>calls.push(['resume'])}),
     paintConversationPage:()=>calls.push(['conversation']),
@@ -254,6 +256,20 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('1864 initial Reader opens a private Note only for the matching Open draft key', async () => {
+  for (const [key, expected] of [['saved-note', 'note'], ['other', 'reply'], [undefined, 'reply']]) {
+    const f = app();
+    const editor = { key: 'saved-note', dirty: true, context: {
+      topicId: 't', kind: 'note', sourceRef: { kind: 'message', id: 'root' },
+    } };
+    f.scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) }, () => 'Lamps');
+    if (key) f.scope.shell.handles = { draftKey: key };
+    await f.initial({ kind: 'topic', id: 't', message: 'root' });
+    assert.deepEqual(f.calls.filter(([name]) => name === 'openSource'),
+      [['openSource', { kind: 'message', id: 'root' }, expected]]);
+  }
 });
 
 test('1406 a new destination clears the old dossier arrival during writing recovery', async () => {
