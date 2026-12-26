@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { fixtureControl } from './fixture_control.mjs';
 
@@ -75,7 +76,7 @@ try {
         }
         if (recoveryRefresh?.armed && name === 'workspace_topics' && args.scope === 'root') {
           recoveryRefresh.armed = false;
-          recoveryRefresh.held = true;
+          recoveryRefresh.intercepted.resolve(true);
           await recoveryRefresh.gate.promise;
         }
         if (armedRoot && delayRoot && name === 'workspace_topics' && args.scope === 'root') {
@@ -244,7 +245,7 @@ try {
         await workspace.locator('button.ol-folder-draft-status:visible').waitFor();
         assert.equal(await page.locator('.ol-selection-bar').isVisible(), false, 'a pending Add only shows its row marker');
         const operationId = unknownOperation.operation_id;
-        if (gate) recoveryRefresh = { operationId, gate };
+        if (gate) recoveryRefresh = { operationId, gate, intercepted: Promise.withResolvers() };
         unknownOperation = null;
         const reload = page.waitForEvent('domcontentloaded');
         await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
@@ -266,7 +267,8 @@ try {
       const { operationId: discardedCreation } = await recoverAdd(discardedName, releaseRecovery);
       const recoveredUndo = page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true });
       await recoveredUndo.waitFor();
-      assert.equal(recoveryRefresh.held, true, 'the recovered create refresh is held');
+      const held = await Promise.race([recoveryRefresh.intercepted.promise, delay(12000, false, { ref: false })]);
+      assert.equal(held, true, 'the recovered create refresh is held');
       const hasQueuedRename = () => page.evaluate(creationId => Object.keys(sessionStorage)
         .filter(key => key.startsWith('aim-next.folder-action.v1:'))
         .some(key => JSON.parse(sessionStorage.getItem(key)).renames?.some(rename => rename.creationId === creationId)),
