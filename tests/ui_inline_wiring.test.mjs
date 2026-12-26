@@ -9131,15 +9131,29 @@ test('923 B2 a star commit during More reads a fresh star page before settling',
   assert.equal(words(state.links.get('star-923')), '★ New star');
 });
 
-for (const conversation of [false, true]) test(`923 actual app read trace reaches topics in bounded rounds (${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
-  const { f, calls } = scopedOutcome923({ conversation }), pending = [], trace = [];
+for (const legacy of [false, true]) for (const conversation of [false, true])
+test(`923 actual app read trace reaches topics in bounded rounds (${legacy ? 'older Core, ' : ''}${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
+  const { f } = scopedOutcome923({ conversation }), pending = [], trace = [];
+  async function network(name, args) {
+    if (name !== 'workspace_opening') return f.api.view(name, args);
+    if (legacy) return { instance_id: 'fixture', error: { code: 'UNKNOWN_VIEW', message: 'Older Core' } };
+    assert.deepEqual(args, { workspace_id: 'w1' });
+    const baseline = (kind, id) => f.api.view('changes', { scope: { kind, id } });
+    const header = await f.api.view('workspace', args);
+    const topics = await f.api.view('workspace_topics', args);
+    topics.relevant_versions = { workspace: header.workspace.version };
+    topics.conversation_topic = conversation
+      ? { ...f.topic, id: 'conversation-923', kind: 'conversation', version: 1, activity_ms: 1, list_position: 1 } : null;
+    return { instance_id: 'fixture', workspace_id: 'w1', header, topics,
+      actor_changes: await baseline('actor', f.bootstrap.actor), workspace_changes: await baseline('workspace', 'w1') };
+  }
   let round = 0, active = 0, max = 0, complete = false, failed = null, painted = null;
   const actual = new RealApi('fixture', (path, options) => {
     const body = options.body ? JSON.parse(options.body) : null, foreground = options.headers['X-AIM-Read-Class'] !== 'background';
     if (foreground) max = Math.max(max, ++active);
     trace.push({ round, name: body?.name ?? 'bootstrap' });
     return new Promise(resolve => pending.push(async () => {
-      const value = path === '/api/bootstrap' ? f.bootstrap : await f.api.view(body.name, body.args);
+      const value = path === '/api/bootstrap' ? f.bootstrap : await network(body.name, body.args);
       resolve({ ok: true, json: async () => { if (foreground) active--; return value; } });
     }));
   });
@@ -9160,11 +9174,20 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   }
   await opening; await drain();
   if (failed) throw failed;
-  t.diagnostic(JSON.stringify({ conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
+  t.diagnostic(JSON.stringify({ legacy, conversation, roundsToTopics: painted, totalReads: trace.length, foregroundMaximum: max, trace }));
   assert.ok(complete);
-  assert.equal(painted, conversation ? 6 : 5, 'actual dependent rounds to first topic cards, including bootstrap and scoped baselines');
   assert.ok(max <= 4, `actual API foreground maximum ${max}`);
-  assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
+  assert.deepEqual(trace.filter(call => call.name === 'workspace_opening').map(call => call.round), [1]);
+  assert.deepEqual(outcomeCardTitles(f), conversation ? ['Fixture', 'Fixture'] : ['Fixture']);
+  if (legacy) {
+    // After one rejected probe the existing bootstrap + baseline + list budget still applies.
+    assert.equal(painted - 1, conversation ? 6 : 5);
+    assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
+  } else {
+    assert.equal(painted, 2, 'bootstrap plus one authorized opening');
+    assert.equal(trace.filter(call => call.name === 'attention').length, 1);
+    assert.deepEqual(trace.filter(call => ['workspace', 'workspace_topics', 'conversation', 'changes'].includes(call.name)), []);
+  }
 });
 
 // The actual document listeners and editor run here. The fixture supplies

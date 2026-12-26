@@ -288,6 +288,23 @@ export const healthTitles = Object.freeze({
   power: 'Power', release: 'Latest release', speed: 'Speed', 'action-timing': 'Your tab actions',
 });
 
+function slowestCall(phases) {
+  const dispatched = new Map();
+  let slowest = null;
+  for (const phase of phases ?? []) {
+    if (!phase.request || phase.clock !== 'browser' || !Number.isFinite(phase.at_ms)) continue;
+    if (phase.name === 'fetch_dispatch' && phase.call) {
+      dispatched.set(phase.request, phase);
+    } else if (phase.name === 'response_headers') {
+      const start = dispatched.get(phase.request);
+      if (!start || phase.call && start.call !== phase.call) continue;
+      const elapsed = phase.duration_ms ?? phase.at_ms - start.at_ms;
+      if (elapsed >= 0 && (slowest === null || elapsed > slowest.elapsed)) slowest = { name: start.call, elapsed };
+    }
+  }
+  return slowest;
+}
+
 // The page's lines, from one health answer: [{group, key, label, summary, details, bad}].
 export function healthLines(answer, { now, feed } = {}) {
   const lines = [];
@@ -445,11 +462,18 @@ export function healthLines(answer, { now, feed } = {}) {
   }
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
+  const timingLine = row => {
+    const call = slowestCall(row.phases);
+    const callDetail = call ? ` · slowest call ${call.name} ${ms(call.elapsed)}` : '';
+    return `${row.kind}: ${ms(row.elapsed_ms)} · ${row.outcome}${callDetail} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`;
+  };
+  const latestSends = timing?.latest_sends ?? [];
   const details = timing ? [
     `Recorded window: ${timing.window_start_ms === null ? 'no observations' : datedTime(timing.window_start_ms)} to ${datedTime(timing.window_end_ms)}. Cap ${timing.record_limit}; retained for ${timing.retention_ms / 60000} minutes after receipt.`,
     `${timing.counts.complete} complete, ${timing.counts.failed} failed, ${timing.counts.incomplete} incomplete and ${timing.counts.running} still running.`,
     `${timing.cap_dropped} cap drops; ${timing.expired} expired; at least ${timing.local_lost} local drops and ${timing.report_failures} report failures observed. A tab lost before upload is unknown.`,
-    ...timing.slowest.map(row => `${row.kind}: ${ms(row.elapsed_ms)} · ${row.outcome} · loaded build ${row.build} · ${row.burden.loaded_messages} loaded messages, ${row.burden.rendered_cards} cards; recorder ${ms(row.overhead_ms)}; ${row.dropped_phases} phases omitted.`),
+    ...timing.slowest.map(timingLine),
+    ...(latestSends.length ? ['Latest completed send per loaded build:', ...latestSends.map(timingLine)] : []),
     ...timing.unfinished.map(row => `Unfinished ${row.kind}: ${row.outcome}${row.failure ? ' (' + row.failure + ')' : ''}; last observed ${ms(row.elapsed_ms)}.`),
     'Browser and server durations use separate clocks. Frame callbacks do not prove pixels; long tasks and idle gaps do not measure renderer CPU.'
   ] : ['No timing observations are available.'];

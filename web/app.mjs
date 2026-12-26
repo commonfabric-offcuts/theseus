@@ -7784,7 +7784,7 @@ const markReads = new ChangeRefresh((openingTrigger, signal) => {
       : await registry.cleanup.list(view);
     signal?.throwIfAborted();
     return checkedView(answer, bootstrap.instance_id);
-  })
+  }, openingTrigger === 'initial')
     .then(read => { if (read) landed(); return read; });
 }, () => !retired && !topicUnavailable && !registry.disposed);
 
@@ -11916,7 +11916,8 @@ async function initialize() {
     live?.listen(event => attention.heard(event));
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh('visibility'); });
-    if (!(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
+    // The outcome opens its scoped attention once it knows where the reader is.
+    if (asked.kind !== 'workspace' && !(asked.kind === 'topic' && asked.message && !asked.land && !asked.act)) attention.refresh();
   }
   if (!healthLight) {
     // The Health link lights on every page while Core says something is red.
@@ -12003,7 +12004,8 @@ async function initialize() {
     }
   }
   if (!['topic', 'conversation'].includes(route.kind)) {
-    void refreshDirectory();
+    // A cold outcome's first refresh owns the directory after its actor checkpoint.
+    if (route.kind !== 'workspace' || shell.inPlaceRun) void refreshDirectory();
     await initializeOutcomePage(route);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
@@ -12105,6 +12107,10 @@ async function initialize() {
   if (!opening && openingBackground) { openingBackground.release(); openingBackground = null; }
   if (retired || supersededOpening()) return;
   const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
+  const openingAccess = listAccessEpoch;
+  const freshOpening = () => !retired && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending() &&
+    listAccessEpoch === openingAccess && Number.isSafeInteger(opening?.commit) &&
+    opening.commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit()) ? opening : null;
   let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
   // version. If the page moved meanwhile, its current owner still wins.
@@ -12796,6 +12802,7 @@ async function initialize() {
   // After any recorded answer to a mark, this page shows what Core now holds,
   // with or without the live stream.
   marks = new Marks({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current, cancelOpen: () => registry.cancelOpen(),
+    openingPage: () => freshOpening()?.marks,
     recorded: receipt => {
       if (receipt?.result?.changed === true) refreshOpeningUnread(receipt);
       attention?.refresh();
@@ -13264,7 +13271,7 @@ async function initialize() {
   });
   // The rail shows only this topic's outcome. A message's Add to pipeline
   // follows the Pipeline row's read.
-  const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark); pipelineRow = pipeline.row;
+  const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark, freshOpening()?.pipelineRow); pipelineRow = pipeline.row;
   outcomeScope = new OutcomeScope({ workspaceId: topic.workspace_id, kind: 'topic', rail: document.querySelector('.rail'), home: $('outcomes-home'),
     attention, deferAttention: openingMessageLink, open: openDestination, sections: partner ? [] : [pipeline,
       { name: 'topics', node: $('topic-navigation'), load: openingTrigger => {
@@ -14121,12 +14128,14 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
   const returns = outline && changes.enabled && live && 'seq' in live
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
+    // The first pass can consume a snapshot already in flight. A hidden
+    // commit during that wait still needs a changes pass on return.
+    const seq = returns?.sequence();
     await before;
     // A clear can notify subscribers before its receipt returns. Keep
     // those ordinary refreshes in the same frame as the landing.
     if (stackFeed?.singleDossierWorkflow?.flight) await stackFeed.singleDossierWorkflow.flight;
     if (changes && !changes.current()) return;
-    const seq = returns?.sequence();
     const outlineReturn = changes?.outlineReturn;
     if (outlineReturn) changes.outlineReturn = false;
     const readingOnly = !full && reading && !scoped && !owed && changes?.reading;
@@ -14749,7 +14758,8 @@ async function initializeOutcomePage(route) {
     outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),side,team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:colorShown,scope:route.id});
     colors??=new AgentColors({api,instanceId:bootstrap.instance_id,authority:()=>bootstrap.authority});
     outcomePageLayout.unlisten=colors.listen(()=>{if(!retired){topicCards.repaint();outcomePageLayout.paint();teamPanel?.paint();}});
-    run(()=>colors.load('foreground'));
+    const cold = !shell.inPlaceRun;
+    if (!cold) run(()=>colors.load('foreground'));
     const topicPencil = $('new-message').querySelector('svg')?.cloneNode(true);
     if (topicPencil) $('new-topic').replaceChildren(topicPencil);
     $('new-topic').classList.add('notebook-create');
@@ -14767,7 +14777,7 @@ async function initializeOutcomePage(route) {
     const rail=document.querySelector('.rail');rail.hidden=false;
     here={workspaceId:route.id,title:route.id,view:null,conversation:false};
     placeBrand(rail);
-    const scope=outcomeScope=new OutcomeScope({workspaceId:route.id,kind:'workspace',rail,home:$('outcomes-home'),attention,open:openDestination});
+    const scope=outcomeScope=new OutcomeScope({workspaceId:route.id,kind:'workspace',rail,home:$('outcomes-home'),attention,deferAttention:cold,open:openDestination});
     // The list of outcomes is read, not shown, for the line naming other outcomes' questions;
     // "← Outcomes" says its words when that line names fewer outcomes than its light counts.
     const paintOutcomes = (items, error, reread) => {
@@ -14847,7 +14857,33 @@ async function initializeOutcomePage(route) {
         }
       },
     });
-    const before = changes.baseline().catch(() => false);
+    let opening = null;
+    const before = (async () => {
+      if (cold) {
+        try { opening = await changes.opening(); }
+        catch (error) { opening = { error }; }
+      } else await changes.baseline().catch(() => false);
+      if (!current()) return;
+      if (cold) {
+        run(()=>colors.load('foreground'));
+        attention?.refresh();
+      }
+      // No list using the shared cursors can start before the snapshot returns.
+      readyRails(route.id, { compose: composeFromTopic, outcomeChanges: changes, outcomeList: paintOutcomes,
+        workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted,
+        outlineActorCheckpoint: opening?.actorCheckpoint,
+        outlineWorkspaceCheckpoint: opening?.workspaceCheckpoint,
+        takeOpeningTopics: id => {
+          if (id !== route.id || !current() || !opening?.topics) return null;
+          const topics = opening.topics;
+          opening.topics = null;
+          return topics;
+        },
+        outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
+          const choice = outcomeChoices(onboarding.workspace).find(choice => choice.key === key);
+          return choice ? choice.act() !== false : false;
+        } });
+    })();
     const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
       if (!dirty) forYouWindow?.sourceChanged(null);
@@ -14857,7 +14893,9 @@ async function initializeOutcomePage(route) {
       const rails = changes.notify(dirty, outlineReturn); rails.catch(() => {});
       let workspace = onboarding.workspace;
       try {
-        if (dirty.has('workspace')) workspace = checkedView(await api.view('workspace',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id).workspace;
+        if (opening?.error) throw opening.error;
+        if (dirty.has('workspace')) workspace = opening?.workspace ??
+          checkedView(await api.view('workspace',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id).workspace;
       }
       catch(error) {
         if(serial!==refreshSerial||retired)return;
@@ -14907,18 +14945,16 @@ async function initializeOutcomePage(route) {
     // does not move down under a pointer as each lands.
     const reload=followCommits(async (dirty, outlineReturn)=>{
       const reads=await Promise.allSettled([refresh(dirty, outlineReturn)]);
+      opening = null;
       if(permitted)$('topic-navigation').hidden=false;
       for(const read of reads)if(read.status==='rejected')throw read.reason;
       return reads.every(read=>read.value!==false);
     },changes,before,true);
-    await before;
-    if (retired) return;
-    readyRails(route.id, { compose: composeFromTopic, outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
-      const choice = outcomeChoices(onboarding.workspace).find(choice => choice.key === key);
-      return choice ? choice.act() !== false : false;
-    } });
+    // Enter the reloader before awaiting the opening. Even a commit that
+    // arrives while the snapshot is in flight now queues a second pass.
     await reload();
-    if (current()) shell.outline?.menus.resumeTopicBatch(shell.handles);
+    if (!current()) return;
+    shell.outline?.menus.resumeTopicBatch(shell.handles);
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
       status('No Team entry is available for this person.');
     }
@@ -14951,8 +14987,8 @@ function pipelineSend(kind,target,args,expected={},operation_id=crypto.randomUUI
 // The rail's Pipeline row (D19), placed by the outcome's rail between the
 // topics, and read with the rail on every commit.
 // loaded hears each read (a message's Add to pipeline shows only while the pipeline is on).
-function pipelineSection(workspace,current,loaded=()=>{}) {
-  const row=new PipelineRow({section:$('pipeline-navigation'),host:$('pipeline-links'),workspace,current,read:pipelineView,reader:bootstrap.actor});
+function pipelineSection(workspace,current,loaded=()=>{},opening=null) {
+  const row=new PipelineRow({section:$('pipeline-navigation'),host:$('pipeline-links'),workspace,current,read:pipelineView,reader:bootstrap.actor,opening});
   return {name:'pipeline',node:$('pipeline-navigation'),row,load:openingTrigger=>row.load(openingTrigger).then(read=>{loaded(read);return read;})};
 }
 // The rail's Skills and tools (docs/skills-and-tools.md): the outcome's own and
