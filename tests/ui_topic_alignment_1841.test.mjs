@@ -114,6 +114,40 @@ test('leaving while a pin reopens skips the placeholder, but a completed fold is
   assert.equal(panels.pinSpace.style.height, '136px');
 });
 
+test('an opening tile and its loaded body never count as two rows on return', () => {
+  const { open, measure, doc, pins, panels } = fixture();
+  open();
+  measure(220, 730);
+  for (const leave of ['before observation', 'during fade', 'just hidden', 'settled']) {
+    open();
+    measure(220, 136); // Fold, then immediately reopen.
+    const line = doc.createElement('div');
+    line.className = 'topic-pin-line';
+    line.setAttribute('inert', '');
+    pins.append(line);
+    if (leave !== 'before observation') measure(220, 830);
+    if (leave === 'just hidden' || leave === 'settled') line.setAttribute('hidden', '');
+    if (leave === 'settled') measure(220, 750);
+    open();
+    assert.equal(panels.pinSpace.style.height, leave === 'settled' ? '750px' : '730px', leave);
+  }
+});
+
+test('removing the loading text before the next observation cannot commit its height', () => {
+  const { open, measure, doc, pins, panels } = fixture();
+  open();
+  measure(220, 730);
+  open();
+  measure(220, 136);
+  const loading = doc.createElement('p');
+  loading.className = 'topic-pin-loading';
+  pins.append(loading);
+  measure(220, 256);
+  loading.remove();
+  open();
+  assert.equal(panels.pinSpace.style.height, '730px');
+});
+
 test('topic, viewport, appearance, authority and session changes cannot reuse the wrong panel heights', () => {
   const { open, measure, doc, main, feed } = fixture();
   const fresh = () => {

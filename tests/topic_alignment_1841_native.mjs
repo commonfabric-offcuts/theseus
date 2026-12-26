@@ -104,12 +104,14 @@ async function exercise(width, view, look) {
       }
       await route.continue().catch(() => {});
     });
-    // In manual mode leave during a foreground reopen, then leave folded.
-    for (let pass = 0; pass < (manual ? 4 : 3); pass++) {
+    // Leave once with the read pending, once with just the fade pending,
+    // then once folded. Each following visit checks the previous departure.
+    for (let pass = 0; pass < (manual ? 5 : 3); pass++) {
       if (pass) {
         await visit(home);
         await ready(home);
         release(); // A manual reopen belongs to the retired page.
+        if (manual && pass === 3) await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.waitForLoadState('networkidle');
         assert.equal(await page.locator('.topic-pins-space').count(), 0);
       }
@@ -216,7 +218,7 @@ async function exercise(width, view, look) {
         if (single && add === summary) continue;
         const before = await measure();
         await add();
-        if (nested && !(add === pins && pass === 3)) {
+        if (nested && !(add === pins && pass === 4)) {
           const pin = add === pins;
           const pending = pin ? '#topic-pins .topic-pin-panel > p.muted' : '#feed-wheelhouse .wh-upcoming[hidden]';
           await page.locator(pending).first().waitFor({ state: 'attached' });
@@ -263,7 +265,7 @@ async function exercise(width, view, look) {
       assert.equal(await page.locator('#feed-wheelhouse .wheelhouse').count(), single ? 0 : 1);
       assert.equal(result.frames[0].pins, 0);
       assert.ok(!result.frames[0].summary);
-      if (manual && (pass === 1 || pass === 2)) {
+      if (manual && pass >= 1 && pass <= 3) {
         const height = () => page.locator('#topic-pins').evaluate(node => node.getBoundingClientRect().height);
         const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         const action = result.manual = { expanded: await height() };
@@ -286,13 +288,34 @@ async function exercise(width, view, look) {
           assert.ok(action.opening < action.expanded);
           assert.ok(result.held.slice(prior).includes('topic_messages'));
           await page.emulateMedia({ reducedMotion: 'reduce' });
+        } else if (pass === 2) {
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          // Pause this tile's real animation at creation so even a slow
+          // fixture can deliver the body before the old tile disappears.
+          await tile.evaluate(button => {
+            const line = button.parentElement;
+            line.animate = function (...args) {
+              delete this.animate;
+              const fade = this.animate(...args);
+              fade.pause();
+              return fade;
+            };
+            button.click();
+          });
+          await page.locator('#topic-pins .topic-pin-panel > .message-card').waitFor();
+          await painted();
+          const line = page.locator('#topic-pins .topic-pin-line[inert]:not([hidden])');
+          assert.ok(await line.evaluate(node => node.getAnimations().some(a => a.playState === 'paused')));
+          action.fading = await height();
+          assert.ok(action.fading > action.expanded);
         }
         action.scroll = await page.evaluate(() => scrollY);
         assert.equal(action.scroll, 0);
-        await shot(pass === 1 ? 'leaving-open' : 'leaving-folded');
+        await shot(pass === 1 ? 'leaving-open' : pass === 2 ? 'leaving-fade' : 'leaving-folded');
       }
       if (manual && pass >= 2 && mode === 'verify') {
-        const expected = pass === 2 ? visits[1].manual.expanded : visits[2].manual.folded;
+        const prior = visits[pass - 1].manual;
+        const expected = pass === 4 ? prior.folded : prior.expanded;
         assert.equal(result.frames[0].pinReserve, expected);
         assert.equal(result.frames.at(-1).pins, expected);
       }

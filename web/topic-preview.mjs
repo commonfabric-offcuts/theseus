@@ -5,6 +5,10 @@ const titleOf = row => row?.querySelector?.('.topic-rail-title')?.firstChild?.no
 const canRead = handles => handles?.current?.() !== false && handles?.readable?.() !== false &&
   handles?.topicReadAllowed?.() !== false && handles?.api?.token && !handles.api.signedOut;
 const key = handles => JSON.stringify(bindingOf(handles.bootstrap));
+// A fast response can replace “Opening…” before the old tile finishes
+// fading. Until it is hidden, both the tile and its panel take up space.
+const pinsPending = pins => pins.querySelector(
+  '.topic-pin-line[inert]:not([hidden]), .topic-pin-restoring, .topic-pin-loading, .topic-pin-picture[data-loading]');
 
 // Only measurements survive an in-place switch. A different writer, session,
 // width or look must not inherit another visit's private pin layout.
@@ -21,10 +25,7 @@ export class TopicPanelSpace {
       // A partial paint is not the height to reuse. An empty schedule can
       // settle without another resize, so check its state on departure.
       const { pins, summary, sizes, measured } = this.visit;
-      // A foreground reopen may shrink immediately, but its placeholder
-      // must not replace the saved expanded size if the reader leaves.
-      if (measured.pins && !pins.querySelector('.topic-pin-restoring, .topic-pin-loading, .topic-pin-picture[data-loading]'))
-        sizes.pins = measured.pins;
+      if (measured.pins && !pinsPending(pins)) sizes.pins = measured.pins;
       if (measured.summary && !summary.querySelector('.wh-upcoming[hidden]'))
         sizes.summary = measured.summary;
       pins.style.removeProperty('--restored-pin-height');
@@ -72,7 +73,9 @@ export class TopicPanelSpace {
       for (const { target, borderBoxSize } of entries) {
         const height = borderBoxSize?.[0]?.blockSize;
         if (!(height > 0)) continue;
-        if (target === pins) visit.measured.pins = height;
+        // The tile can disappear between this observation and departure.
+        // Discard the transient sample even if no further resize arrives.
+        if (target === pins) visit.measured.pins = pinsPending(pins) ? null : height;
         else if (summary.firstElementChild?.classList.contains('wheelhouse')) visit.measured.summary = height;
       }
     });
