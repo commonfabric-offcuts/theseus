@@ -394,21 +394,25 @@ html[data-topic-preview] #main > *,html[data-topic-preview] #things > *{visibili
 html[data-topic-preview] #main #rail-open{visibility:visible}
 html[data-topic-preview] #main #topic-switch-status{opacity:0}
 .topic-preview{
-  position:fixed;top:2.5rem;bottom:1.25rem;z-index:2;overflow:hidden;
+  position:fixed;top:var(--main-block-margin);padding-top:2rem;bottom:1.25rem;z-index:2;overflow:hidden;
   max-width:calc(100vw - 2rem);overflow-wrap:anywhere;pointer-events:none
 }
-.topic-preview .eyebrow{margin:0 0 .5rem;font-weight:500;color:var(--muted);font-size:.8rem}
-.topic-preview .preview-title{margin:0 0 1rem;font-size:1.5rem;line-height:1.25;letter-spacing:-.035em}
-.topic-preview .topic-header-tabs{display:flex;gap:1.5rem;height:2.75rem;border-bottom:1px solid var(--line);margin-bottom:3rem}
+/* Match the header's eyebrow margin, title padding and pin edge. The
+   opening cue has no interactive controls but uses the same tab height. */
+.topic-preview .eyebrow{margin:0 0 .4rem;font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topic-preview .preview-title{margin:0 0 12px;font-size:1.5rem;font-weight:680;line-height:1.25;letter-spacing:-.012em;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:clip;max-inline-size:calc(100% - 5.25rem)}
+.topic-preview .topic-header-tabs{height:var(--topic-bar-height);box-shadow:inset 0 -1px var(--line);margin-bottom:3rem}
 .topic-preview .topic-header-tab:first-child{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
 .topic-preview .preview-opening{margin:0;font-size:.8rem;font-weight:500}
 .topic-preview .preview-opening button,#topic-switch-status button{pointer-events:auto;margin-inline-start:.5rem}
 .topic-preview:has(.preview-opening button){overflow:auto;pointer-events:auto}
 @media (max-width:760px),(pointer:coarse){
   #outline .ol-folder-loading:not([hidden]){height:var(--rail-touch-row);line-height:var(--rail-touch-row)}
-  .topic-preview{top:5.2rem}
-  .topic-preview .preview-title{margin-top:1.5rem;margin-bottom:4.75rem}
-  .topic-preview .topic-header-tabs{gap:.875rem}
+  .topic-preview{padding-top:calc(1.2rem + 56px)}
+  .topic-preview .preview-title{font-size:24px;font-weight:800;max-inline-size:calc(100% - 48px);min-height:44px;margin-bottom:79px}
+  .topic-preview .topic-header-tabs{gap:8px;align-items:center;height:44px}
+  .topic-preview .topic-header-tab{min-inline-size:44px;height:44px;align-self:center;justify-content:center;gap:4px;padding-inline:2px}
 }
 html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers],
 html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers]>summary>.things-section-name{

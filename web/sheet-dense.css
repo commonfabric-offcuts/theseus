@@ -259,7 +259,7 @@ dialog.composer-home[open]:not(.notebook-mode){
 
 /* Keep a device-only save or warning below the controls, ahead of review chips. */
 #new-message-sheet:not(.notebook-mode) > #inline-composer:not([data-kind=dossier-reply], [data-searching]):has(> .compose-head >
-    .save-status > #inline-save-state[data-save-message=yes]:not([data-save=saved], [data-save=saving], [data-save=sent])) {
+    .save-status > #inline-save-state[data-save-message=yes]:not([data-save=saved], [data-save=saving], [data-save=sent], [data-opening-check])) {
   --pencil-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail save-detail";
   --pencil-stacked-save-row: "save-detail save-detail save-detail save-detail save-detail save-detail";
   --pencil-routed-save-row: "save-detail save-detail save-detail save-detail";
@@ -271,6 +271,9 @@ dialog.composer-home[open]:not(.notebook-mode){
     & > span { white-space: normal; overflow-wrap: anywhere; }
   }
 }
+
+/* The temporary check shares the normal status row, without a save dot. */
+#inline-save-state[data-opening-check]::before { content: none; }
 
 /* The modal's Design controls put Send in the footer. Keep the warning
    immediately after that row as well. */

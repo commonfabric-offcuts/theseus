@@ -61,10 +61,11 @@ export function rejectedPaste(editor) {
   const failed = editor?.rejectedPaste;
   return failed && failed.cycle === editor.clientCycleId ? failed : null;
 }
+export const openingCheck = 'Checking for interrupted sends and files.';
 export function imageBarrier(editor) {
   if (editor.context.kind === 'note') return null;
   if (rejectedPaste(editor)) return 'Remove the failed paste before sending.';
-  if (editor.openingRecovery === 'checking') return 'Checking for interrupted sends and files.';
+  if (editor.openingRecovery === 'checking') return openingCheck;
   if (editor.openingRecovery === 'retry') return 'Could not check for interrupted sends or files. Retry before sending.';
   if (editor.imageStorageError) return 'The image change is not saved on this device. Retry before sending.';
   if (editor.adopting || editor.imageReservation || editor.imageBusy) return 'Finish or cancel the image action before sending.';

@@ -3447,7 +3447,10 @@ main:has(#messages[data-notices-page]) .new-above,
   background: var(--pin-fill);
   box-shadow: inset 0 2px 5px rgb(0 0 0 / .55), inset 0 1px 1px rgb(0 0 0 / .5), inset 0 -1px 0 rgb(255 255 255 / .05);
 }
-.topic-pins { margin-block: 1.5rem 2.75rem; padding: .8rem 1rem .7rem; }
+.topic-pins, .topic-pins-space { margin-block: 1.5rem 2.75rem; }
+.topic-pins { padding: .8rem 1rem .7rem; }
+#topic-pins:not([hidden]) + .topic-pins-space,
+body:is([data-topic-agents], [data-topic-knowledge], :has(#messages[hidden])) .topic-pins-space { display: none; }
 :root[data-look=paper] :is(.topic-pins, .topic-wiki-grid, .knowledge-shelf) {
   --pin-ground: var(--look-floor);
   --pin-fill: color-mix(in srgb, var(--pin-ground) 93%, #6b6250);
