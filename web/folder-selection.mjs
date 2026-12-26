@@ -1,9 +1,10 @@
 import { FolderMoveRecovery, isMove } from './folder-move-recovery.mjs';
+import { glyph } from './glyphs.mjs';
 import { attemptOf } from './api.mjs';
 import { shortNoticeTitle, showDossierUndo, wrapRailArchive } from './dossier-undo-notice.mjs';
 import { hasPlacement } from './topic-navigation.mjs';
 import { validFolderTree } from './outline-folders.mjs';
-import { book, levelScope, orderOf } from './outline-order.mjs';
+import { book, levelScope, orderOf, rowKey } from './outline-order.mjs';
 import { onMac } from './writing-input.mjs';
 import { saveRailNameOnExit, trackRailNameWrite } from './quick-create.mjs';
 import { railRenameOverlay } from './rail-rename.mjs';
@@ -13,6 +14,7 @@ const folderSelector = 'button.ol-folder-name';
 const folderIdOf = row => row.matches(folderSelector) ? row.closest('.ol-folder')?.dataset.folderId : null;
 const aliasesForTopics = 'Aliases are for topics.';
 const UNDO_MS = 6000;
+const newFolderName = 'New folder';
 const keptKey = 'aim-next.folder-action.v1:';
 const kindOf = mode => ({
   create: 'folder.create', move: 'folder.place', 'move-folder': 'folder.move', alias: 'folder.place',
@@ -64,6 +66,9 @@ export class FolderSelection {
     this.surface = null;
     this.moves = new FolderMoveRecovery(this);
     this.deferredRenames = [];
+    this.folderDrafts = new Set();
+    this.folderAdds = [];
+    this.activeSubmissions = 0;
     this.ids = new Set();
     this.folderIds = new Set();
     this.marked = new Set();
@@ -137,7 +142,9 @@ export class FolderSelection {
       this.runDeferredRename();
     });
     this.doc.defaultView.addEventListener?.('beforeunload', event => {
-      if ((this.deferredRenames.length || this.pending?.mode === 'rename') && !this.keep()) {
+      const unkeptNames = [...this.folderDrafts].some(draft =>
+        !draft.rename && (draft.queued || draft.editing && draft.input.value.trim() !== newFolderName));
+      if (unkeptNames || (this.deferredRenames.length || this.pending?.mode === 'rename') && !this.keep()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -150,6 +157,8 @@ export class FolderSelection {
     if (this.identity !== identity) {
       this.pending?.complete?.(null);
       this.moves.reset();
+      for (const draft of this.folderDrafts) this.removeFolderDraft(draft);
+      this.folderAdds.length = 0;
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       for (const rename of this.deferredRenames.splice(0)) rename.resolve?.();
@@ -178,7 +187,11 @@ export class FolderSelection {
     const { action, answer, handles: sentFrom } = this.completed;
     this.completed = null;
     this.paint();
-    void this.finish(action, answer, !action.restored && handles === sentFrom);
+    this.activeSubmissions++;
+    void this.finish(action, answer, !action.restored && handles === sentFrom).finally(() => {
+      this.activeSubmissions--;
+      this.runDeferredRename();
+    });
   }
 
   restore({ movesOnly = false } = {}) {
@@ -573,12 +586,237 @@ export class FolderSelection {
     return !this.busy && !this.pending && this.admits(handles);
   }
 
-  createFolder(outcome, row = null) {
-    const handles = this.outline.handles, folder = row?.folder;
-    if (!outcome || !this.ready(handles) || (folder && outcome.folders.rows.get(folder.id) !== row)) return;
-    const envelope = this.envelope(handles, 'folder.create', { workspace_id: outcome.id },
-      { name: 'New folder', parent_id: folder?.id ?? null });
-    void this.submit({ outcome, envelope, mode: 'inside', name: folder?.name ?? outcome.item.title });
+  createFolder(outcome, parent = null) {
+    const handles = this.outline.handles;
+    const parentId = parent?.folder.id ?? null;
+    if (!outcome || !this.admits(handles) || (parent && outcome.folders.rows.get(parentId) !== parent)) return;
+    const rail = this.outline.folderCreationRail(outcome, parent);
+    const after = [...this.folderDrafts].reverse().filter(draft => draft.outcome === outcome && draft.parentId === parentId)
+      .map(draft => draft.row.box);
+
+    // This row is a local editor. It gets a folder id only from a receipt.
+    const row = outcome.folders.make({ name: newFolderName });
+    row.name.textContent = newFolderName;
+    row.button.prepend(glyph('dossier-closed', this.doc, 15));
+    row.button.disabled = true;
+    row.body.hidden = true;
+    row.box.dataset.folderDraft = '';
+    const form = this.doc.createElement('form'), input = this.doc.createElement('input');
+    form.className = 'ol-folder-rename rail-line';
+    input.type = 'text';
+    input.value = newFolderName;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Folder name');
+    const notice = this.doc.createElement('div');
+    notice.className = 'ol-folder-draft-error';
+    notice.hidden = true;
+    const error = this.doc.createElement('span');
+    error.setAttribute('role', 'status');
+    const retry = this.button('Try again', () => this.retryFolderDraft(draft));
+    retry.className = 'ol-folder-draft-retry';
+    notice.append(error, retry);
+    const status = this.doc.createElement('span');
+    const check = this.button('·', () => {
+      if (this.pending?.folderDraft === draft) void this.submit(this.pending);
+    });
+    check.className = 'ol-folder-draft-status muted';
+    check.setAttribute('aria-label', 'Check folder change');
+    status.textContent = '·';
+    status.className = 'ol-folder-draft-status muted';
+    status.setAttribute('aria-hidden', 'true');
+    check.hidden = true;
+    row.box.append(status, check);
+    form.append(input);
+    row.box.append(notice);
+
+    const draft = { outcome, parentId, row, rail, after, input, retry, notice, error, status, check, form, editing: true };
+    this.folderDrafts.add(draft);
+    rail.paint(true);
+    draft.overlay = railRenameOverlay(row.box, row.button, '.ol-folder-title', form);
+    const save = () => this.saveFolderDraft(draft);
+    draft.stop = saveRailNameOnExit(form, save, retry, this.outline.listen);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (draft.failed) this.retryFolderDraft(draft);
+      else save();
+    };
+    input.onkeydown = event => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || !draft.editing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (draft.failed) { draft.retry.focus({ preventScroll: true }); return; }
+      this.closeFolderDraft(draft, true);
+      this.finishFolderDraft(draft);
+    };
+    input.focus({ preventScroll: true });
+    input.select();
+    this.queueFolderAdd(draft);
+  }
+
+  placeLocalFolders(outcome, parentId, nodes) {
+    for (const draft of this.folderDrafts) {
+      if (draft.outcome !== outcome || draft.parentId !== parentId) continue;
+      const { box } = draft.row;
+      const current = nodes.indexOf(box);
+      if (current !== -1) nodes.splice(current, 1);
+      const anchor = draft.after.find(node => nodes.includes(node));
+      nodes.splice(anchor ? nodes.indexOf(anchor) + 1 : 0, 0, box);
+    }
+    return nodes;
+  }
+
+  queueFolderAdd(draft) {
+    draft.queued = true;
+    draft.status.hidden = false;
+    this.folderAdds.push(draft);
+    this.runDeferredRename();
+  }
+
+  closeFolderDraft(draft, focus = false) {
+    const { form, row, outcome } = draft;
+    const restore = focus && form.contains(this.doc.activeElement);
+    draft.editing = false;
+    draft.stop?.();
+    draft.overlay?.close();
+    if (restore) (draft.parentId ? outcome.folders.rows.get(draft.parentId)?.newFolder : outcome.newFolder)
+      ?.focus({ preventScroll: true });
+  }
+
+  removeFolderDraft(draft) {
+    if (!this.folderDrafts.delete(draft)) return;
+    this.closeFolderDraft(draft);
+    draft.notice.remove();
+    draft.check.remove();
+    draft.status.remove();
+    delete draft.row.box.dataset.folderDraft;
+    if (!draft.row.folder.id) draft.row.box.remove();
+  }
+
+  finishFolderDraft(draft) {
+    if (!draft.placed || draft.editing || draft.failed || draft.rename) return;
+    this.removeFolderDraft(draft);
+    draft.rail.paint(true);
+  }
+
+  saveFolderDraft(draft) {
+    if (!draft.editing || draft.input.readOnly || draft.failed) return;
+    const name = draft.input.value.trim();
+    if (!name || name === draft.row.folder.name) {
+      this.closeFolderDraft(draft, true);
+      this.finishFolderDraft(draft);
+      return;
+    }
+    draft.name = name;
+    draft.input.readOnly = true;
+    if (draft.row.folder.id) this.queueFolderName(draft);
+  }
+
+  queueFolderName(draft) {
+    if (!draft.name || draft.rename) return;
+    const { outcome, row: { folder } } = draft;
+    const handles = this.outline.handles;
+    if (!this.admits(handles)) return;
+    const envelope = this.envelope(handles, 'folder.rename', { workspace_id: outcome.id, folder_id: folder.id },
+      { name: draft.name }, { folder_revision: draft.namingRevision });
+    const action = { outcome, envelope, mode: 'rename', creationId: draft.creationId, folderDraft: draft,
+      settleRename: answer => {
+        draft.rename = null;
+        draft.status.hidden = draft.check.hidden = true;
+        if (answer.status !== 'committed') {
+          this.failFolderDraft(draft, answer);
+        } else {
+          this.closeFolderDraft(draft, true);
+          this.finishFolderDraft(draft);
+        }
+        return true;
+      },
+    };
+    draft.rename = action;
+    this.deferredRenames.push({ action });
+    this.keep();
+    this.runDeferredRename();
+  }
+
+  failFolderDraft(draft, answer) {
+    draft.retryName = draft.name;
+    draft.name = null;
+    draft.failed = true;
+    draft.status.hidden = true;
+    draft.check.hidden = true;
+    if (!draft.editing) {
+      draft.editing = true;
+      draft.input.value = newFolderName;
+      draft.overlay = railRenameOverlay(draft.row.box, draft.row.button, '.ol-folder-title', draft.form);
+      draft.stop = saveRailNameOnExit(draft.form, () => this.saveFolderDraft(draft), draft.retry, this.outline.listen);
+    }
+    draft.input.readOnly = false;
+    draft.input.setAttribute('aria-invalid', 'true');
+    draft.notice.hidden = false;
+    draft.error.textContent = answer.error?.message || 'The folder change was refused.';
+  }
+
+  retryFolderDraft(draft) {
+    if (!draft.failed || !this.admits(this.outline.handles)) return;
+    draft.failed = false;
+    draft.notice.hidden = true;
+    draft.input.removeAttribute('aria-invalid');
+    if (!draft.row.folder.id) {
+      if (draft.retryName) this.saveFolderDraft(draft);
+      this.queueFolderAdd(draft);
+    } else {
+      draft.namingRevision = draft.row.folder.revision;
+      this.saveFolderDraft(draft);
+    }
+  }
+
+  async finishFolderAdd(draft, answer) {
+    draft.status.hidden = draft.check.hidden = true;
+    if (answer.status !== 'committed') {
+      this.failFolderDraft(draft, answer);
+      return;
+    }
+    const { outcome, row, parentId } = draft;
+    const { folder, undo } = answer.result;
+    const known = outcome.folders.rows.get(folder.id);
+    if (known) {
+      // A Live read may see the commit before the command response arrives.
+      // Keep the real row's controls, and the same attached editor and input.
+      const old = known.box;
+      row.button.before(...old.children);
+      row.button.remove();
+      row.body.remove();
+      old.remove();
+      known.box = row.box;
+      draft.overlay?.retarget(known.button);
+      draft.row = known;
+    } else {
+      row.button.disabled = false;
+      row.button.setAttribute('aria-expanded', 'false');
+      outcome.folders.rows.set(folder.id, row);
+    }
+    outcome.folders.identify(draft.row, folder);
+    if (!known) this.outline.folderCreationActions(outcome, row);
+    draft.creationId = undo?.operation_id;
+    draft.namingRevision = folder.revision;
+    const change = { outcome, operationId: draft.creationId, folder,
+      cancelRename: () => this.removeFolderDraft(draft) };
+    const words = parentId ? `Made a folder inside “${outcome.folders.rows.get(parentId)?.folder.name ?? outcome.item.title}”`
+      : 'Made folder “New folder”';
+    this.undoNotice = { words, change, expires: Date.now() + UNDO_MS };
+    this.keep();
+    this.presentUndo();
+    const handles = this.outline.handles;
+    await this.refresh(outcome, answer.result);
+    if (!this.folderDrafts.has(draft)) return;
+    const current = this.outline.outcomes.get(outcome.id);
+    if (current && handles === this.outline.handles && !change.undone) {
+      const after = draft.after.flatMap(node => node.dataset.folderId ? [rowKey('folder', node.dataset.folderId)] : []);
+      await this.outline.placeBeside(current, parentId, 'folder', folder.id, { after, force: true });
+    }
+    if (!this.folderDrafts.has(draft)) return;
+    draft.placed = true;
+    this.queueFolderName(draft);
+    this.finishFolderDraft(draft);
   }
 
   changeFolder(mode, outcome, row) {
@@ -597,14 +835,14 @@ export class FolderSelection {
       handles.readable?.() !== false && handles.topicReadAllowed?.() !== false;
   }
 
-  async receipt(handles, envelope, { checking, automatic, move } = {}) {
+  async receipt(handles, envelope, { checking, automatic, move, local } = {}) {
     const exact = result => result?.instance_id === envelope.instance_id && result.operation_id === envelope.operation_id &&
       result.kind === envelope.kind && result.recorded === true && ['committed', 'rejected'].includes(result.status);
     if (!checking) {
       try {
         const answer = await handles.api.command(envelope, {
           whileBusy: () => this.outline.handles === handles && this.admits(handles) && (!move || move.current()),
-          ...(move ? { journaledSend: true, signal: move.signal } : {
+          ...(move || local ? { journaledSend: true, signal: move?.signal } : {
             checkAgain: () => {
               if (this.pending?.envelope === envelope) void this.submit(this.pending);
             },
@@ -625,7 +863,7 @@ export class FolderSelection {
       // Only retry if the same service explicitly disclaims this operation.
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
-          this.admits(handles) && (!move || move.current())) return this.receipt(handles, envelope, { move });
+          this.admits(handles) && (!move || move.current())) return this.receipt(handles, envelope, { move, local });
     } catch (error) {
       // The outline's checkedView throws for a recorded rejection too.
       // Retire the same operation as the page notice and release the bar.
@@ -636,15 +874,30 @@ export class FolderSelection {
   }
 
   async submit(action, options) {
+    this.activeSubmissions++;
     try { await this.send(action, options); }
-    finally { this.runDeferredRename(); }
+    finally {
+      this.activeSubmissions--;
+      this.runDeferredRename();
+    }
   }
 
   // The clicked selection or folder control gets its own gesture before a
   // rename takes this shared command slot. Keep the captured name if that
   // control started a write or switched to another topic.
   runDeferredRename() {
-    if (!this.deferredRenames.length) return;
+    if (this.activeSubmissions || this.completed) return;
+    if (!this.deferredRenames.length) {
+      const handles = this.outline.handles;
+      if (!this.folderAdds.length || !this.ready(handles)) return;
+      const draft = this.folderAdds.shift();
+      draft.queued = false;
+      const { outcome, parentId } = draft;
+      const envelope = this.envelope(handles, 'folder.create', { workspace_id: outcome.id },
+        { name: newFolderName, parent_id: parentId });
+      void this.submit({ outcome, envelope, mode: 'inside', name: outcome.item.title, folderDraft: draft });
+      return;
+    }
     if (this.pending && !this.busy) {
       const kept = this.keep();
       const words = kept ? 'The typed folder name is kept in this tab.' : 'This tab could not keep the typed folder name.';
@@ -679,9 +932,14 @@ export class FolderSelection {
     }
     this.busy = true;
     this.paint();
-    this.say(checking ? 'Checking the folder change…' : 'Saving…');
+    const draft = action.folderDraft;
+    if (draft) {
+      draft.status.hidden = false;
+      draft.check.hidden = true;
+    }
+    else this.say(checking ? 'Checking the folder change…' : 'Saving…');
     if (checking) handles.api.commandChecks?.checking(action.envelope.operation_id, true);
-    const answer = await this.receipt(handles, action.envelope, { checking, automatic });
+    const answer = await this.receipt(handles, action.envelope, { checking, automatic, local: Boolean(draft) });
     if (!answer) handles.api.commandChecks?.checking(action.envelope.operation_id, false);
     if (this.pending !== action) return;
     this.busy = false;
@@ -700,7 +958,11 @@ export class FolderSelection {
     if (!answer) {
       if (this.outline.handles !== handles && this.admits(this.outline.handles))
         return this.submit(action, { automatic: true });
-      this.say(this.unconfirmedWords());
+      if (draft) {
+        draft.status.hidden = true;
+        draft.check.hidden = false;
+      }
+      else this.say(this.unconfirmedWords());
       return;
     }
     await this.finish(action, answer, !action.restored && this.outline.handles === handles);
@@ -720,6 +982,7 @@ export class FolderSelection {
       this.undo(undoCreation);
       return;
     }
+    if (mode === 'inside' && action.folderDraft) return this.finishFolderAdd(action.folderDraft, answer);
     if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
@@ -896,6 +1159,7 @@ export class FolderSelection {
       return;
     }
     change.undone = true;
+    change.cancelRename?.();
     this.cancelRename?.();
     const envelope = this.envelope(handles, edit ? 'folder.edit_undo' : 'folder.place_undo',
       { workspace_id: outcome.id, operation_id: operationId }, {});

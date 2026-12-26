@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium', phase = 'candidate'] = process.argv.slice(2);
+const browsers = await import(pathToFileURL(process.env.AIM_PLAYWRIGHT_CORE + '/index.mjs'));
+const widths = [390, 1280];
+const report = [];
+await mkdir(output, { recursive: true });
+const browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+try {
+  for (const width of widths) {
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone,
+      colorScheme: engine === 'webkit' ? 'light' : 'dark' });
+    const page = await context.newPage();
+    const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+    const { control, exit, errors } = fixtureControl(fixture);
+    const row = { width, commands: [], faults: [] };
+    report.push(row);
+    let hold, delayRoot = false, armedRoot = false, rejectNext = false, unconfirmNext = false;
+    const reconciled = [];
+    try {
+      const { origin, actor } = await control({ method: 'ready' });
+      const initialTopic = await control({ method: 'navigation_topics', topics: [{ id: 'folder-1865', title: 'Folder test' }] });
+      assert.equal(initialTopic[0].status, 'committed');
+      const seed = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
+        args: { name: 'Parent' }, operation_id: 'folder-1865-parent' });
+      assert.equal(seed.status, 'committed');
+      const parentId = seed.result.folder.id;
+      page.on('pageerror', error => row.faults.push(error.message));
+      page.setDefaultTimeout(12000);
+      await page.addInitScript(look => localStorage.setItem('theseus-look', look),
+        engine === 'webkit' ? 'paper' : 'dark');
+      await page.goto(origin + '/?topic=folder-1865');
+      await page.locator('body[data-ready=true]').waitFor();
+      if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
+      const workspace = page.locator('#outline .ol-outcome[data-workspace-id="w1"]');
+      const press = control => phone ? control.tap() : control.click();
+      const disclosure = workspace.locator('.ol-disclosure').first();
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
+      const parent = workspace.locator(`.ol-folder[data-folder-id="${parentId}"]`);
+      const rootAdd = workspace.locator('#ol-folder-plus-w1');
+      const nestedAdd = page.locator('#ol-folder-plus-' + parentId);
+      if (!phone) await parent.locator(':scope > .ol-folder-name').hover();
+      await parent.waitFor();
+      const editor = page.getByRole('textbox', { name: 'Folder name', exact: true }).and(page.locator(':focus'));
+      const command = (kind, predicate = () => true) => page.waitForResponse(response =>
+        response.url().endsWith('/api/command') && response.request().postDataJSON().kind === kind
+          && predicate(response.request().postDataJSON()));
+      await page.route('**/api/view', async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name === 'operation') reconciled.push(args.operation_id);
+        if (armedRoot && delayRoot && name === 'workspace_topics' && args.scope === 'root') {
+          delayRoot = false;
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+        await route.continue();
+      });
+      await page.route('**/api/command', async route => {
+        const request = route.request().postDataJSON();
+        if (['folder.create', 'folder.rename', 'outline.order_set'].includes(request.kind))
+          row.commands.push({ kind: request.kind, operation: request.operation_id, target: request.target, args: request.args });
+        if (request.kind === 'folder.create' && rejectNext) {
+          rejectNext = false;
+          await new Promise(resolve => setTimeout(resolve, 600));
+          return route.fulfill({ json: { status: 'rejected', recorded: false,
+            error: { code: 'FORBIDDEN', message: 'Folder creation was refused.' } } });
+        }
+        if (request.kind === 'folder.create' && unconfirmNext) {
+          unconfirmNext = false;
+          const result = await route.fetch();
+          assert.equal((await result.json()).status, 'committed');
+          return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
+        }
+        await hold?.(request);
+        await route.continue();
+      });
+      await page.evaluate(() => {
+        document.addEventListener('click', event => {
+          if (!event.target.closest('.ol-new-folder')) return;
+          window.folderFocus = new Promise(resolve => requestAnimationFrame(() => {
+            const input = document.activeElement;
+            resolve(input?.getAttribute('aria-label') === 'Folder name');
+          }));
+        }, true);
+      });
+      const add = async button => {
+        if (!phone) {
+          const heading = button === nestedAdd ? parent.locator(':scope > .ol-folder-name') : workspace.locator('.ol-name').first();
+          await heading.hover();
+        }
+        await press(button);
+        if (!await page.evaluate(() => window.folderFocus)) return false;
+        await editor.waitFor();
+        return true;
+      };
+      const earliest = command('folder.create');
+      delayRoot = phase !== 'control';
+      hold = async ({ kind }) => {
+        if (kind === 'folder.create') {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          armedRoot = true;
+        } else if (kind === 'outline.order_set' && phase !== 'control') {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+      };
+      row.immediate = await add(rootAdd);
+      if (phase === 'control') {
+        assert.equal(row.immediate, false, 'control focused before its delayed receipt');
+        await earliest;
+        continue;
+      }
+      assert.equal(row.immediate, true, 'the first frame should contain the focused name');
+      const inline = await editor.elementHandle();
+      const position = await inline.boundingBox();
+      await page.keyboard.insertText('Typed while creating');
+      await page.screenshot({ path: join(output, 'pending-' + width + '.png') });
+      assert.equal(await editor.inputValue(), 'Typed while creating');
+      const created = (await (await earliest).json()).result.folder;
+      await page.waitForFunction(({ field, id }) => field.closest('.ol-folder')?.dataset.folderId === id, { field: inline, id: created.id });
+      assert.equal(await editor.evaluate((input, original) => input === original, inline), true);
+      const adopted = await inline.boundingBox();
+      assert.ok(Math.abs(adopted.y - position.y) < 1 && Math.abs(adopted.x - position.x) < 1,
+        JSON.stringify({ position, adopted }));
+      const renamed = command('folder.rename');
+      await page.keyboard.press('Enter');
+      assert.equal((await (await renamed).json()).result.folder.name, 'Typed while creating');
+      await workspace.locator('.ol-folder-title').getByText('Typed while creating', { exact: true }).waitFor();
+      hold = ({ kind }) => kind === 'folder.rename' ? new Promise(resolve => setTimeout(resolve, 2000)) : null;
+      const names = Array.from({ length: 7 }, (_, n) => 'Queued folder ' + (n + 1));
+      const sixth = page.waitForRequest(request => {
+        if (!request.url().endsWith('/api/command')) return false;
+        const { kind, args } = request.postDataJSON();
+        return kind === 'folder.rename' && args.name === names[5];
+      }, { timeout: 35000 });
+      for (const [index, name] of names.entries()) {
+        if (index === 6) await sixth;
+        assert.equal(await add(nestedAdd), true, 'every Add focuses even during the previous rename');
+        await page.keyboard.insertText(name);
+        await page.keyboard.press('Enter');
+      }
+      await parent.locator('.ol-folder-title').getByText(names[6], { exact: true }).waitFor({ timeout: 35000 });
+      const folderNames = await workspace.locator('.ol-folder-title').allTextContents();
+      assert.deepEqual(folderNames.filter(name => names.includes(name)), names);
+      const nestedWrites = row.commands.filter(request => request.kind === 'folder.create' && request.args.parent_id === parentId);
+      assert.equal(nestedWrites.length, 7);
+      assert.equal(new Set(nestedWrites.map(request => request.operation)).size, 7);
+      assert.deepEqual(row.commands.filter(request => request.kind === 'folder.rename').slice(1).map(request => request.args.name), names);
+      hold = null;
+      rejectNext = true;
+      const refusedStart = row.commands.length;
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Retained after refusal');
+      await page.keyboard.press('Enter');
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Next after refusal');
+      await page.keyboard.press('Enter');
+      const retry = workspace.locator('.ol-folder-draft-retry:visible');
+      await retry.waitFor();
+      const refused = workspace.locator('[data-folder-draft]').filter({ has: page.locator('.ol-folder-draft-retry:visible') });
+      assert.equal(await refused.getByRole('textbox', { name: 'Folder name' }).inputValue(), 'Retained after refusal');
+      await workspace.getByText('Next after refusal', { exact: true }).waitFor();
+      await page.screenshot({ path: join(output, 'refused-' + width + '.png') });
+      await press(retry);
+      await workspace.getByText('Retained after refusal', { exact: true }).waitFor();
+      const retryWrites = row.commands.slice(refusedStart).filter(request => request.kind === 'folder.create');
+      assert.equal(retryWrites.length, 3);
+      assert.equal(new Set(retryWrites.map(request => request.operation)).size, 3);
+
+      unconfirmNext = true;
+      const unconfirmedStart = row.commands.length;
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Reconciled after timeout');
+      await page.keyboard.press('Enter');
+      await workspace.getByText('Reconciled after timeout', { exact: true }).waitFor();
+      const reconciledWrites = row.commands.slice(unconfirmedStart).filter(request => request.kind === 'folder.create');
+      assert.equal(reconciledWrites.length, 1);
+      assert.ok(reconciled.includes(reconciledWrites[0].operation), 'recovery checks the original operation before any resend');
+
+      const escaped = command('folder.create');
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Ignore this name');
+      await page.keyboard.press('Escape');
+      const defaultFolder = (await (await escaped).json()).result.folder;
+      const defaultLabel = workspace.locator('[data-folder-id="' + defaultFolder.id + '"] > button > .ol-folder-title');
+      await defaultLabel.waitFor();
+      assert.equal(await defaultLabel.textContent(), 'New folder');
+      assert.equal(row.commands.filter(request => request.args.name === 'Ignore this name').length, 0);
+      const source = await control({ method: 'agent_view', actor, name: 'workspace_topics',
+        args: { workspace_id: 'w1', scope: 'root', limit: 25 } });
+      assert.deepEqual(source.folders.filter(folder => names.includes(folder.name)).map(folder => folder.name).sort(), names);
+      assert.equal(delayRoot, false, 'the first Add also waited for a held root refresh');
+      assert.deepEqual(row.faults, []);
+      await page.screenshot({ path: join(output, width + '.png') });
+    } catch (error) {
+      row.error = error.message;
+      await page.screenshot({ path: join(output, 'failed-' + width + '.png') });
+      throw error;
+    } finally {
+      await context.close();
+      fixture.stdin.end();
+      assert.equal((await exit).code, 0, errors());
+    }
+  }
+} finally {
+  await browser.close();
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+}
