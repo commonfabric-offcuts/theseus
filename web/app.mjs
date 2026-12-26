@@ -3688,8 +3688,21 @@ function watchListAnchor() {
       settle();
     });
   };
-  const sizes = new ResizeObserver(() => {
+  // The device warning adds a row above the focused field. On a short
+  // page, holding the caret in place can add padding to the very list
+  // being observed. Make that adjustment outside resize notification.
+  let warningFrame = 0;
+  const settleInteraction = () => {
+    if (warningFrame) cancelAnimationFrame(warningFrame);
+    warningFrame = 0;
     interaction.settle();
+  };
+  const focusedWarning = () => inline?.field && document.activeElement === inline.field &&
+    $('inline-save-state')?.dataset.save === 'device';
+  const sizes = new ResizeObserver(() => {
+    if (focusedWarning()) {
+      if (!warningFrame) warningFrame = requestAnimationFrame(settleInteraction);
+    } else settleInteraction();
     if (anchorWatch?.interaction === interaction && anchorWatch.resume) {
       const place = anchorWatch.resume;
       anchorWatch.resume = null;
@@ -3722,7 +3735,13 @@ function watchListAnchor() {
   };
   // A mutation alone says nothing about position. Focus styling and the
   // arrival paint itself can produce records without changing geometry.
-  const mutations = new MutationObserver(observedLayout);
+  const mutations = new MutationObserver((records = []) => {
+    // Apply the new row before its first paint. A resize alone can wait.
+    if (focusedWarning() && records.some(r => r.attributeName === 'data-save' && r.target.id === 'inline-save-state')) {
+      settleInteraction();
+    }
+    observedLayout();
+  });
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
@@ -3779,6 +3798,7 @@ function watchListAnchor() {
     }
     roomy?.(); roomy = null;
     interaction.stop(); stopFlowSizes(); mutations.disconnect(); sizes.disconnect();
+    if (warningFrame) cancelAnimationFrame(warningFrame);
     cancelCenterSettle?.();
     cancelCenterSettle = null;
     if (actionFrame) cancelAnimationFrame(actionFrame);
