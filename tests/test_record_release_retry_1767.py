@@ -183,11 +183,13 @@ class RecordReleaseRetry(RetryChecks, PipelineCase):
     def check_held_lock(self, statement):
         pause = admin.sleep
         with closing(sqlite3.connect(self.path)) as holder:
+            if statement == "BEGIN EXCLUSIVE":
+                holder.execute("PRAGMA locking_mode=EXCLUSIVE")
             holder.execute(statement)
 
             def unlock(seconds):
                 pause(seconds)
-                holder.rollback()
+                holder.close()
 
             # Use a short SQLite timeout and release the lock at the first retry wait.
             with patch.object(store, "WRITE_BUSY_MS", 1), patch.object(admin, "sleep", unlock):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""One-shot CLI lock waits on disposable DELETE-journal databases."""
+"""One-shot CLI lock waits on disposable databases."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
@@ -22,11 +22,14 @@ def exclusive(path, seconds=None):
     # Start the hold synchronously. Only the timer touches this connection
     # until it has been joined, even if the reader times out early.
     with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as writer:
+        # BEGIN EXCLUSIVE alone leaves WAL readers free to use the last snapshot.
+        # Release an exclusive locking mode by closing its connection.
+        writer.execute("PRAGMA locking_mode=EXCLUSIVE")
         writer.execute("BEGIN EXCLUSIVE")
         if seconds is None:
             yield
             return
-        timer = threading.Timer(seconds, writer.rollback)
+        timer = threading.Timer(seconds, writer.close)
         timer.start()
         try:
             yield

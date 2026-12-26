@@ -24,8 +24,8 @@ class HostedSeatCore(unittest.TestCase):
     def test_empty_seat_schedule_is_read_only_and_pending_work_is_bounded(self):
         from aim_next import store as storage
         original, statements = storage._connect, []
-        def connect(path):
-            db, facts = original(path)
+        def connect(path, **kwargs):
+            db, facts = original(path, **kwargs)
             db.set_trace_callback(statements.append)
             return db, facts
         with mock.patch.object(storage, '_connect', connect):
