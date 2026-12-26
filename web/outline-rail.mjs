@@ -1638,7 +1638,7 @@ export class OutlineRail {
     const rows = [...group.rows.keys()];
     return rows.slice(0, rows.indexOf(group.key) + 1).reverse();
   }
-  async placeBeside(outcome, parent, kind, id, { after = [], before = null, alreadyRead = false, current } = {}, retry = true) {
+  async placeBeside(outcome, parent, kind, id, { after = [], before = null, alreadyRead = false, current, force = false } = {}, retry = true) {
     const handles = this.handles;
     if (!handles || handles.current?.() === false) return;
     const folder = parent === null ? null : outcome.folders.rows.get(parent);
@@ -1651,20 +1651,21 @@ export class OutlineRail {
       const el = node.matches('.ol-folder') ? node.firstElementChild : node;
       return el.matches('a[data-topic-id], .ol-folder-name') ? [el] : [];
     });
-    const first = shown[0] && this.orderGroup(outcome, shown[0]);
+    const firstRow = shown.find(row => !row.closest('.ol-folder[data-folder-draft]:not([data-folder-id])'));
+    const first = firstRow && this.orderGroup(outcome, firstRow);
     if (!first?.rows.has(key)) return;
     const rows = [...first.rows.keys()];
     const next = rows.filter(entry => entry !== key);
     if (before && !next.includes(before)) return;
     const anchor = after.find(entry => next.includes(entry));
     const to = before ? next.indexOf(before) : anchor ? next.indexOf(anchor) + 1 : 0;
-    if (rows[to] === key && !rail.creating.get(id)?.needsPlacement) return;
+    if (!force && rows[to] === key && !rail.creating.get(id)?.needsPlacement) return;
     next.splice(to, 0, key);
     const result = await this.save(first.scope, next, null, { rereadOnConflict: !retry });
     if (result?.conflict && retry && handles === this.handles && current?.() !== false) {
       // The item exists already. Refresh and place only that item among the
       // new siblings, preserving the order another device just committed.
-      await this.placeBeside(outcome, parent, kind, id, { after, before, current }, false);
+      await this.placeBeside(outcome, parent, kind, id, { after, before, current, force }, false);
     }
   }
   // ⌘↑ ⌘↓: an outcome among the outcomes shown, a topic within the list that
@@ -1963,6 +1964,13 @@ export class OutlineRail {
   createFolder(workspaceId) {
     return this.folderSelection.createFolder(this.outcomes.get(workspaceId));
   }
+  folderCreationRail(outcome, parent) {
+    if (!this.isOpen(outcome.id)) this.setOpen(outcome, true, { load: false });
+    const root = this.ownRail(outcome);
+    if (!parent) return root;
+    outcome.folders.setOpen(parent, true);
+    return (parent.rail ??= this.folderRail(outcome, parent));
+  }
   folderCreationActions(outcome, row) {
     const { doc } = this, { id, name } = row.folder;
     row.newFolder = creationButton(doc, { id: `ol-folder-plus-${id}`, className: 'ol-new-folder',
@@ -2023,6 +2031,7 @@ export class OutlineRail {
         if (!folderId) outcome.folders.selectTopicHome(outcome.rail?.selected, pages.selectedHome);
         return outcome.folders.atLevel(folderId);
       },
+      placeLocalFolders: cards ? null : nodes => this.folderSelection?.placeLocalFolders?.(outcome, folderId, nodes) ?? nodes,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       canCompose: () => Boolean(this.handles?.compose),

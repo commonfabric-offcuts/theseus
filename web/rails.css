@@ -1033,6 +1033,19 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   box-sizing:border-box;min-height:0;height:var(--rail-rename-height,1.5rem);
   min-width:0;max-width:none;padding:0 0 0 1px;line-height:normal;font:inherit;border-radius:.35rem
 }
+#outline .ol-folder-draft-status {
+  position:absolute;inset-block-start:0;inset-inline-end:.15rem;z-index:4;
+  padding:0 .25rem;border:0;background:transparent;opacity:.6
+}
+#outline .ol-folder-draft-error:not([hidden]) {
+  position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:4;display:flex;align-items:center;
+  color:var(--alert);font-size:.75rem
+}
+#outline .ol-folder-draft-retry { padding-inline:.35rem;white-space:nowrap }
+#outline .ol-folder-draft-retry:hover { color:var(--ink) }
+#outline [data-folder-draft]:has(>.ol-folder-draft-error:not([hidden]))>.ol-rail-rename {
+  max-width:calc(100% - 6.5rem)
+}
 #outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
 #outline .ol-folder:has(>.ol-folder-name[data-rail-renaming])>.ol-folder-actions { visibility:hidden }
 :root[data-rail-roomy] #outline .ol-rail-rename { --rail-rename-height:2rem }

@@ -668,8 +668,8 @@ export function topicFoldIndex(rows) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, foldButton = null, retry, message, loadingRow = null, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null }) {
-    Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel });
+  constructor({ pages, host, more, foldButton = null, retry, message, loadingRow = null, read, readOwner, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, rootScope = outline, aliasOf = null, selectTopic = null, activateTopic = null, compose = null, canCompose = null, orderHost = host, levelOrder = false, foldersAtLevel = null, placeLocalFolders = null }) {
+    Object.assign(this, { pages, host, more, retry, message, loadingRow, read, readOwner, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, rootScope, aliasOf, selectTopic, activateTopic, compose, canCompose, levelOrder, foldersAtLevel, placeLocalFolders });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -1073,6 +1073,7 @@ export class TopicRail {
         }
         // The outline's star rows belong to their topic. Keep their elements
         // in place when the refreshed topic page confirms the same parent.
+        if (!index && !this.denied && this.placeLocalFolders) nodes = this.placeLocalFolders(nodes);
         const children = nodes.flatMap(node => {
           const group = [node];
           if (!node.dataset.topicId) return group;
@@ -1088,7 +1089,8 @@ export class TopicRail {
           children.splice(topicFoldIndex(children), 0, list.foldButton);
         }
         const focusedStars = focused?.closest?.('.ol-dossiers');
-        const fixedFolder = focused && folders.find(({ box }) => box.contains(focused))?.box;
+        const localFolder = !index && this.placeLocalFolders && focused?.closest?.('[data-folder-draft]');
+        const fixedFolder = focused && (folders.find(({ box }) => box.contains(focused))?.box || localFolder);
         let fixed = focusedStars && children.includes(focusedStars) ? focusedStars : focused;
         if (fixedFolder) fixed = fixedFolder;
         arrange(list.host, children, fixed);
