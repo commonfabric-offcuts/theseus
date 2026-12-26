@@ -309,6 +309,25 @@ else:
             deploy.admit(self.config, stray)
         self.assertEqual(report['refusal'], str(actual.exception))
 
+    def test_busy_admission_retries_identical_binding_and_view_then_caches_each(self):
+        from unittest.mock import patch
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        run = deploy.run
+        calls = {}
+
+        def busy_once(argv, **kwargs):
+            if 'binding' in argv or 'view' in argv:
+                key = (tuple(argv), kwargs.get('input'))
+                calls[key] = calls.get(key, 0) + 1
+                if calls[key] == 1:
+                    return subprocess.CompletedProcess(argv, 75, '', 'DATABASE_BUSY: unavailable')
+            return run(argv, **kwargs)
+
+        with patch.object(deploy, 'run', side_effect=busy_once), patch('time.sleep'):
+            report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(report['status'], 'ready for early checks', report)
+        self.assertEqual(list(calls.values()), [2, 2])
+
     def test_315_approved_waiter_and_refusal_come_from_the_guard(self):
         candidate = self.proposed_merge(self.base, self.head, 987)
         self.pages({0: self.page(approved=[42], cursor=20), 20: self.page([self.piece(42)], [42])})

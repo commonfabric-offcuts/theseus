@@ -120,6 +120,10 @@ def get(key):
 
 
 def cli(values=None):
+    return cli_and_instance(values)[0]
+
+
+def cli_and_instance(values=None):
     """The board's CLI after checking the profile's database against the selected instance."""
     if values is None:
         values = load()
@@ -141,7 +145,8 @@ def cli(values=None):
             raise ValueError('the landing profile does not bind to the selected seat')
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit('REFUSED: cannot use the landing profile: %s' % error) from error
-    return ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
+    argv = ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
+    return argv, profile.get('instance_id')
 
 
 def _open_profile(path, flags):
