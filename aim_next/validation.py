@@ -669,13 +669,6 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
-    if name == "health":
-        if "capacity" in args and type(args["capacity"]) is not bool:
-            raise Refusal("INVALID_ARGUMENT", "Capacity must be true or false")
-        if "topic_id" in args:
-            _identifier(args["topic_id"], "topic_id")
-            if not args.get("capacity"):
-                raise Refusal("INVALID_ARGUMENT", "Request capacity to name a Health topic")
     if name == "for_you" and "workspace_ids" in args:
         ids = args["workspace_ids"]
         if args.keys() & {"workspace_id", "exclude_workspace_id"}:

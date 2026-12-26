@@ -53,7 +53,7 @@ import os
 import re
 import uuid
 
-from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, _prefix
+from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, _identifier, _prefix
 from .database_contention import longest_write
 from .query_links import query_link
 from .removal import unsent
@@ -1270,6 +1270,14 @@ class Health:
         from .team_activity import READABLE_ACK
         from . import wake_diagnostics
         from . import action_performance, agent_prose, agent_tldr, ask_guidance, topic_open_timing
+        capacity = args.get("capacity", False)
+        if type(capacity) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Capacity must be true or false")
+        capacity_topic = None
+        if "topic_id" in args:
+            if not capacity:
+                raise Refusal("INVALID_ARGUMENT", "Request capacity to name a Health topic")
+            capacity_topic = _identifier(args["topic_id"], "topic_id")
         now = _now_ms()
         state = self._runner_state(db)
         quota_homes = {}
@@ -1375,9 +1383,9 @@ class Health:
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db),
                 "agent_prose_override": agent_prose.read_count(db, agent_prose.OVERRIDES)}
-        if args.get("capacity"):
+        if capacity:
             from . import core_capacity
-            capacity_workspace, capacity_topic = workspace_id, args.get("topic_id")
+            capacity_workspace = workspace_id
             topic = None
             if capacity_topic is not None:
                 topic = self._topic(db, actor, capacity_topic)
