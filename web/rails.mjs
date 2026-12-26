@@ -42,7 +42,9 @@ shell.extend((doc, win) => {
   }
   const outline = doc.getElementById('outline'), things = doc.getElementById('things');
   if (outline) {
-    const rail = new OutlineRail({ host: outline, listen, open: (target, title, restore) => shell.open(target, title, restore), read: (name, args, readClass, current, openingTrigger) => shell.view(name, args, readClass, current, openingTrigger), storage: storage(win),
+    const rail = new OutlineRail({ host: outline, listen, open: (target, title, restore) => shell.open(target, title, restore),
+      read: (name, args, readClass, current, openingTrigger, openingRetry) =>
+        shell.view(name, args, readClass, current, openingTrigger, openingRetry), storage: storage(win),
       tabStorage: tabStorage(win), sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
     shell.follow(rail);
     listen(doc, 'visibilitychange', () => {

@@ -890,7 +890,8 @@ export class OutlineRail {
   // one still waiting for its turn when the run goes is never sent.
   own(handles) {
     return (name, args) => displayRead(handles.api, name, args,
-      () => handles.view(name, args, 'foreground'), { whileBusy: () => handles === this.handles });
+      (_, openingRetry) => handles.view(name, args, 'foreground', undefined, undefined, undefined, openingRetry),
+      { whileBusy: () => handles === this.handles });
   }
   followedItems() {
     const items = this.pages?.items ?? [];
@@ -2051,8 +2052,9 @@ export class OutlineRail {
           }
           const background = openingTrigger === 'folder-sync';
           const answer = await displayRead(() => (handles ??= this.handles)?.api, name, query,
-            () => this.read(name, query, background ? 'background' : 'foreground', current, background ? undefined : openingTrigger),
-            { whileBusy: () => handles === this.handles && current() });
+            (_, openingRetry) => this.read(name, query, background ? 'background' : 'foreground', current,
+              background ? undefined : openingTrigger, openingRetry),
+            { whileBusy: () => handles === this.handles && current(), foreground: () => !background });
           if (!current()) throw new Superseded();
           return answer;
         };
@@ -2152,7 +2154,8 @@ export class OutlineRail {
       const read = workspace_ids => {
         const args = { workspace_ids, folder_counts: true };
         return displayRead(handles.api, 'workspace_counts', args,
-          () => handles.view('workspace_counts', args, 'background'), { whileBusy: current });
+          (_, openingRetry) => handles.view('workspace_counts', args, 'background', undefined, undefined, undefined, openingRetry),
+          { whileBusy: current, foreground: () => false });
       };
       if (countable.length) this.peopleRail?.refresh(handles);
       try {

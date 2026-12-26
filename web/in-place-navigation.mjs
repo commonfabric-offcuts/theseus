@@ -394,7 +394,7 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    const view = (name, args, readClass, wanted, openingTrigger, signal) => {
+    const view = (name, args, readClass, wanted, openingTrigger, signal, openingRetry) => {
       const active = () => current() && !signal?.aborted && (!wanted || wanted());
       const turn = job => own(() => {
         if (!active()) throw new Superseded();
@@ -403,8 +403,8 @@ export class Shell {
       // The right rail can retry for the lifetime of its load. Queue each
       // attempt separately so a menu can open while the rail backs off.
       const read = wanted && signal
-        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn)
-        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal));
+        ? () => handles.view(name, args, readClass, active, openingTrigger, signal, turn, openingRetry)
+        : () => turn(() => handles.view(name, args, readClass, wanted ? active : undefined, openingTrigger, signal, undefined, openingRetry));
       return repeatBusyRead(read, active, () => new Superseded());
     };
     Object.assign(mine, handles, { route, current, inTurn: own, view });
@@ -429,7 +429,7 @@ export class Shell {
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
   // one; it goes through the newest run's reads when its turn comes.
-  async view(name, args, readClass, current = () => true, openingTrigger) {
+  async view(name, args, readClass, current = () => true, openingTrigger, openingRetry) {
     if (!this.handles) {
       if (!this.up) { let resolve; const promise = new Promise(done => { resolve = done; }); this.up = { promise, resolve }; }
       await this.up.promise;
@@ -437,7 +437,7 @@ export class Shell {
     const handles = this.handles;
     // The outline survives page changes. Keep its busy retries outside
     // the shared turn so a busy folder sync cannot block the other rail.
-    const read = () => this.read(name, args, readClass, undefined, openingTrigger);
+    const read = () => this.read(name, args, readClass, undefined, openingTrigger, undefined, undefined, openingRetry);
     if (name === 'workspace_topics' && readClass === 'foreground' && args.folder_id) {
       // The outline owns cancellation across page changes. Queued attempts
       // use the page's current reader when they reach their turn.
