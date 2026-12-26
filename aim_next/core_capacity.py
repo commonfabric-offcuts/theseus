@@ -96,9 +96,9 @@ def measure(db, actor, workspace_id, topic):
     if workspace_id is not None:
         scope = {"kind": "outcome", "id": workspace_id}
         for name, label, history, select, limit in (
-            ("_RECORD_STAGE_LIMIT", "Stage entries", outcome_asks._stage_asks(),
+            ("_RECORD_STAGE_LIMIT", "Stage entries with Asks", outcome_asks._stage_asks(),
              outcome_asks._RECORD_STAGE_ROWS, outcome_asks._RECORD_STAGE_LIMIT),
-            ("_RECORD_TARGET_LIMIT", "Target revisions",
+            ("_RECORD_TARGET_LIMIT", "Target revisions with Asks",
              "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace",
              outcome_asks._RECORD_TARGET_ROWS, outcome_asks._RECORD_TARGET_LIMIT),
         ):

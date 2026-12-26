@@ -500,6 +500,7 @@ VIEWS = {
     "folder_topic_count": {"workspace_id", "folder_id"},
     "outcome_light": {"workspace_id", "oldest_wait"},
     "coming_up": {"scope", "limit"},
+    "workspace_opening": {"workspace_id"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id",
                          "order_scope", "selected_topic_id"},
     "topic": {"topic_id"},

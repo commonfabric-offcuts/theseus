@@ -482,8 +482,8 @@ returns `core_capacity` rows with a limit name, a description, a scope,
 at capacity at 100%. Counts above the limit are reported as a lower bound
 when the indexed probe stops at limit + 1. The instance rows are aggregate
 operational counts and include no record IDs, names or message content.
-The stage and target counts apply to the readable outcome, using the
-release outcome by default. The front-page limit applies to the reader's
+The stage and target counts include only records with an Ask in the readable
+outcome, using the release outcome by default. The front-page limit applies to the reader's
 open dossier roots in one topic. Use `health --topic TOPIC` for a different
 readable topic. By default, the report uses the active topic with the most
 public messages in the readable release outcome, using its saved summary.
@@ -632,9 +632,19 @@ grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
 paint. The report includes the real existing request's browser phases and the
 server's admission and store durations when supplied. Missing timings remain
-absent. These actions use the ordinary request URLs and keep request
-identifiers in the sample. The same bounded action schema and own-tab
-Health view apply.
+absent. Each view or command dispatch can carry one fixed call name,
+without URL, parameters or payload. Other milestones use the same request ID.
+Older samples can omit the name. Health shows the slowest named call with both
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
+
+Health shows the five slowest non-idle actions and then the latest completed
+send per loaded build by action start time. Both lists use the same capped
+hour of own-tab observations. Idle observations still count in totals,
+per-kind counts and unfinished actions.
 
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.

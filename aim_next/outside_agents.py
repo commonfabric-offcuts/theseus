@@ -29,7 +29,8 @@ def records_for(db, agents):
     if not keys:
         return {}
     return {key[len(PREFIX):]: json.loads(value) for key, value in db.execute(
-        "SELECT key,value FROM metadata WHERE key IN (SELECT value FROM json_each(?))", (_json(keys),))}
+        "SELECT m.key,m.value FROM json_each(?) k CROSS JOIN metadata m INDEXED BY sqlite_autoindex_metadata_1 "
+        "ON m.key=k.value", (_json(keys),))}
 
 
 def card(record):

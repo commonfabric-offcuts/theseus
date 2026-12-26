@@ -74,13 +74,14 @@ class CoreCapacityCase(PipelineCase):
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Other outcome", "purpose": "Another scope"}))
         for workspace, total in (("w1", 4), ("w2", 9)):
             self.sql("INSERT OR IGNORE INTO outcome_targets(workspace_id,version) VALUES (?,0)", (workspace,))
-            for _ in range(total):
-                self.sql("INSERT INTO outcome_target_revisions(workspace_id,revision,text,proposed_by,proposed_ms) "
-                         "SELECT ?,coalesce(max(revision),0)+1,'Target wording','owner',1 "
-                         "FROM outcome_target_revisions WHERE workspace_id=?", (workspace, workspace))
-        for left in (None, 2):
-            self.sql("INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,entered_ms,entered_by,left_ms) "
-                     "VALUES ('fixture-piece','w1','build',1,1,'owner',?)", (left,))
+            for index in range(total + 3):
+                ask = self.opening["id"] if index < total else None
+                self.sql("INSERT INTO outcome_target_revisions(workspace_id,revision,text,proposed_by,proposed_ms,ask_message_id) "
+                         "SELECT ?,coalesce(max(revision),0)+1,'Target wording','owner',1,? "
+                         "FROM outcome_target_revisions WHERE workspace_id=?", (workspace, ask, workspace))
+        for left, ask in ((None, self.opening["id"]), (2, self.opening["id"]), (3, None)):
+            self.sql("INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,entered_ms,entered_by,left_ms,ask_message_id) "
+                     "VALUES ('fixture-piece','w1','build',1,1,'owner',?,?)", (left, ask))
         due = [{"piece_id": "p-fixture", "forecast_id": str(i), "due_ms": 1} for i in range(5)]
         self.sql("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (piece_clock.DUE, json.dumps(due)))
         with mock.patch.object(outcome_asks, "_RECORD_TARGET_LIMIT", 5), mock.patch.object(piece_clock, "QUEUE_LIMIT", 4):
