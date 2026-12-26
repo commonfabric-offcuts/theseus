@@ -1,3 +1,4 @@
+import { readCauseLabel } from './read-cause.mjs';
 import { SharedReadTiming, timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
 
@@ -578,10 +579,11 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession, reader } = {}) {
+  async attempt(path, data, { signal, readClass, readCause, timing, passiveSession, reader } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
-    const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
+    const read = path === '/api/view' || path === '/api/bootstrap';
+    const background = readClass === 'background' && read;
     const receive = operation => {
       if (!background || !signal) return operation();
       signal.throwIfAborted();
@@ -611,7 +613,8 @@ export class Api {
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
           ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
-          ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
+          ...(read ? { 'X-AIM-Read-Cause': readCauseLabel(data, readCause) } : {}),
+          ...(read && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),
       }));
@@ -701,7 +704,7 @@ export class Api {
     // Keep busy ownership, Deadline's contact tracking and other individual timings.
     const read = (timing && !observingTeam) || whileBusy || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger, timing);
+      : this.shareView(data, readClass, signal, openingTrigger, timing, options?.readCause);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
       this.commandChecks.observe(args.operation_id, answer, args);
       return answer;
@@ -709,7 +712,8 @@ export class Api {
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger, timing) {
+  shareView(data, readClass, signal, openingTrigger, timing, readCause) {
+    // The first reader labels the shared request. A different cause must still join it.
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
@@ -718,7 +722,7 @@ export class Api {
       const observation = data.name === 'workspace_team' ? new SharedReadTiming() : null;
       const next = { controller, forget, readers: 0, settled: false, observation };
       next.answer = this.request('/api/view', data, {
-        readClass, openingTrigger, signal: controller.signal, timing: observation,
+        readClass, readCause, openingTrigger, signal: controller.signal, timing: observation,
       }).finally(() => {
         next.settled = true;
         forget();

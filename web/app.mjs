@@ -211,6 +211,7 @@ import { drawnRevision, drawnText, formatWords, proseIdOffsets, placeInlineReply
 import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
+import { railView } from './sidebar-refresh.mjs';
 import { bindPendingChanges } from './pending-change.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
@@ -13826,7 +13827,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn) =>
-      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn }), bootstrap.instance_id),
+      checkedView(await railView(api, name, args, { readClass, whileBusy, openingTrigger, signal, readTurn }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),

@@ -25,7 +25,7 @@ from .authority import AuthorityError
 from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
-from . import invite
+from . import invite, request_trace
 from .live import LiveFeed, person_snapshot
 from .live_attention import LiveAttention
 from .media import INLINE_TYPES, PDF_TYPE
@@ -748,7 +748,10 @@ class Handler(BaseHTTPRequestHandler):
                 from .query_links import link_origins
                 with link_origins(self.server.link_origins):
                     return self._session_answer(callback(self._scope_store(store)))
-            return self._session_answer(callback(self._scope_store(store, read=not command)))
+            # Only the request that runs the shared read labels the SQLite work.
+            # A follower with a different label still shares the same admission slot.
+            with request_trace.read_cause(self.headers.get_all("X-AIM-Read-Cause", [])):
+                return self._session_answer(callback(self._scope_store(store, read=True)))
         finally:
             try:
                 if store is not None:

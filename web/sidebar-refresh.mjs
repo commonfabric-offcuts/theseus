@@ -71,6 +71,11 @@ export function sidebarInvalidation(windows, context) {
   return dirty;
 }
 
+// Both rails use this adapter, including the outline's actor, topic and workspace checks.
+export function railView(api, name, args, options) {
+  return api.view(name, args, { ...options, readCause: name === 'changes' ? 'sidebar_check' : 'rail_view' });
+}
+
 export class SidebarChanges {
   constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, onMemoryStars = null }) {
     Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, onMemoryStars });
