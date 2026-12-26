@@ -319,6 +319,52 @@ const NAMING = {
 const namedIn = (p, at) => p.evaluate(s => [...document.querySelector(s).querySelectorAll('[data-name]')].map(el => el.dataset.name), at.named);
 
 async function run() {
+  await check('item 1736 phone Pencil keeps Design and Send clear of the draft warning', async () => {
+    const p = await pencilPage('phone', 'light', '/?topic=t1');
+    await pencilOpen(p);
+    const words = 'A draft for the Design preview.';
+    await p.keyboard.insertText(words);
+    await until(p, () => window.pencil.registry.saveSign(window.pencil.inline.editor).state === 'saved', 'initial writing saved');
+    await press(p, '#inline-design');
+    await p.locator('#inline-design-mobile').waitFor();
+
+    let refuseServerSave = true;
+    await pencilRoute(p, '**/api/command', route => {
+      if (refuseServerSave && route.request().postDataJSON()?.kind === 'draft.save') {
+        return route.abort('internetdisconnected');
+      }
+      return route.continue();
+    });
+    await holdPencilJournal(p);
+    const draft = await appendPencilWriting(p, words, ' Keep these words.');
+    const warning = p.locator('#inline-save-state[data-save=attention]').filter({ hasText: 'Recovery copy unavailable' });
+    await warning.waitFor();
+    assert.ok(await p.evaluate(body => window.pencilJournalTrace.some(event => event.event === 'put-refused' &&
+      event.body === body), draft), 'the device journal refused the exact draft');
+    const boxes = await p.evaluate(() => {
+      const ids = ['inline-writing-body', 'inline-design-mobile', 'inline-design-options', 'inline-send', 'inline-save-state'];
+      return ids.map(id => {
+        const { top, bottom, height } = document.getElementById(id).getBoundingClientRect();
+        return { id, top, bottom, height };
+      });
+    });
+    for (const [index, box] of boxes.entries()) {
+      assert.ok(box.height > 0, `${box.id} is visible`);
+      if (!index) continue;
+      const previous = boxes[index - 1];
+      assert.ok(previous.bottom <= box.top + 1, `${previous.id} ends above ${box.id}: ${JSON.stringify(boxes)}`);
+    }
+    await warning.scrollIntoViewIfNeeded();
+    await picture(p, 'item-1736-phone-design-warning');
+    await p.locator('#inline-send').tap({ trial: true });
+
+    refuseServerSave = false;
+    await p.evaluate(() => window.releasePencilJournal());
+    await until(p, () => window.pencil.registry.saveSign(window.pencil.inline.editor).state === 'saved', 'recovered writing saved');
+    assert.equal(await p.locator('#inline-writing-body').inputValue(), draft);
+    await close(p);
+  });
+
   await whisperOutlineCompose({ check, control, facts, engine, page, until, press, picture, close });
   if (!filter || filter.includes('item 653')) await imageButtons653({ check, page, press, picture, close, control, facts, root, engine, evidence });
   await cardEditor652({ check, page, until, press, picture, control, facts, engine, evidence, root });
@@ -2877,6 +2923,8 @@ async function pencilBranch(p,state,words,tolerance) {
     if(state==='server saving'){assert.equal(m.sign.state,'saving');assert.equal(m.sign.text,'Saved on this device — saving to Theseus…');}
     if(state==='saved')assert.equal(m.sign.state,'saved');
     if(state==='device-only')assert.equal(m.sign.state,'device');
+    if(state==='cleanup attention')assert.doesNotMatch(m.sign.text,/Device cleanup needs attention/);
+
     if(['journal attention','authority recovery','version conflict'].includes(state))assert.equal(m.sign.state,'attention');
     if(['adopting','inactive'].includes(state))assert.equal(m.readOnly,true);
     if(state==='recovery discovery'){assert.equal(m.readOnly,false);assert.equal(await p.locator('#inline-send').isEnabled(),true,'advisory discovery admits current Send');assert.equal(await p.locator('#inline-choose-image').isDisabled(),false);}

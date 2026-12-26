@@ -3,22 +3,24 @@ import assert from 'node:assert/strict';
 import { Attention, paintSent } from '../web/attention.mjs';
 import { paintUnread } from '../web/topic-navigation.mjs';
 
-function fixture({ permission = 'granted', hidden = true, focused = false, after } = {}) {
+function fixture({ permission = 'granted', hidden = true, focused = false, after, clock } = {}) {
   const shown = [], answers = [], opened = [];
   class Notice { constructor(title, options) { Object.assign(this, { title, options }); shown.push(this); } close() { this.closed = true; } }
   Notice.permission = permission;
   Notice.requestPermission = async () => { Notice.permission = 'granted'; return 'granted'; };
   const doc = { title: 'Theseus', hidden, hasFocus: () => focused };
-  let reads = 0;
+  const starts = [];
   const api = { view: async (name, args, options) => {
-    reads++; assert.equal(name, 'attention'); assert.deepEqual(args, {}); assert.equal(options.readClass, 'foreground');
+    starts.push([options.readClass, options.openingTrigger]);
+    assert.equal(name, 'attention'); assert.deepEqual(args, {});
+    if (!clock) assert.equal(options.readClass, 'foreground');
     const next = answers.shift(); if (next instanceof Error) throw next; return next;
   } };
-  const attention = new Attention({ api, instanceId: 'i1', after, doc, notifications: Notice, open: item => opened.push(item.topic.id), focus: () => {} });
+  const attention = new Attention({ api, instanceId: 'i1', after, clock, doc, notifications: Notice, open: item => opened.push(item.topic.id), focus: () => {} });
   // A delivery's number follows its id: d3 arrived after d2.
   const item = (id, body, topic = 't1') => ({ id, seq: Number(id.slice(1)), message: { author_id: 'agent-a', body }, topic: { id: topic, title: 'Plans', title_truncated: false }, reasons: ['addressed'], topic_readable: true });
   const answer = (unread, latest) => ({ instance_id: 'i1', unread, addressed: latest.length, latest_addressed: latest });
-  return { attention, doc, shown, answers, opened, Notice, item, answer, reads: () => reads };
+  return { attention, doc, shown, answers, opened, Notice, item, answer, starts, reads: () => starts.length };
 }
 
 test('the tab title carries the unread count and returns to its name at zero', async () => {
@@ -469,4 +471,93 @@ test('a whole message read where it is listed is read again once it is edited, a
   assert.equal(reads, 2, 'the edited message is read again');
   assert.match(closed().text, /at six, after the review/);
   assert.doesNotMatch(closed().text, /at five/);
+});
+
+// Live invalidations use the one-second background timer, even on a retry.
+function liveFixture(after) {
+  let at = 0;
+  const jobs = new Map();
+  const clock = { now: () => at, timers: {
+    setTimeout(fn, delay) { jobs.set(fn, at + delay); return fn; },
+    clearTimeout(fn) { jobs.delete(fn); },
+  } };
+  const f = fixture({ after, clock });
+  return { ...f, jobs, async advance(ms) {
+    at += ms;
+    for (const [fn, when] of [...jobs]) if (when <= at) { jobs.delete(fn); fn(); }
+    await f.attention.running;
+  } };
+}
+
+test('1744 unchanged commits stay quiet, same-count replacements refresh, and reconnect does not re-notify', async () => {
+  const f = liveFixture(21);
+  const event = (seq, after, marker = 'a') => ({ kind: 'commit', seq,
+    attention: { unread: 1, addressed: 1, waiting_on_me: 1, waiting_outcomes: 1, after, addressed_marker: 'sent', waiting_marker: marker } });
+  const replacement = f.answer(1, [f.item('d22', 'Replaced')]);
+  f.answers.push(f.answer(1, [f.item('d21', 'Old')]), replacement, replacement, replacement);
+  await f.attention.refresh();
+  await f.attention.heard({ ...event(10, 21), initial: true, contentChanged: false });
+  await f.attention.heard(event(11, 21));
+  await f.attention.heard({ ...event(12, 21), readingChanged: true, contentChanged: false });
+  assert.equal(f.reads(), 1);
+  await f.attention.heard(event(13, 22));
+  await f.attention.heard(event(14, 22));
+  assert.equal(f.reads(), 2);
+  assert.equal(f.shown.length, 1);
+  await f.attention.heard(event(15, 22, 'b'));
+  await f.advance(999);
+  assert.equal(f.reads(), 2);
+  await f.advance(1);
+  assert.equal(f.reads(), 3);
+  await f.attention.heard({ ...event(16, 22, 'b'), kind: 'state', state: 'live' });
+  await f.attention.heard(event(16, 22, 'b'));
+  assert.equal(f.reads(), 4);
+  assert.deepEqual(f.starts, [['foreground', 'initial'], ['background', 'commit'],
+    ['background', 'commit'], ['foreground', 'reconnect']]);
+  assert.equal(f.shown.length, 1);
+  assert.equal(f.shown[0].options.tag, 'd22');
+});
+
+test('1744 missing or malformed attention data cannot suppress a legacy refresh', async () => {
+  const f = liveFixture();
+  f.answers.push(f.answer(1, []), f.answer(0, []));
+  await f.attention.heard({ kind: 'commit', seq: 10 });
+  await f.attention.heard({ kind: 'commit', seq: 11, attention: { unread: 0 }, contentChanged: false, readingChanged: true });
+  assert.equal(f.reads(), 1);
+  await f.advance(1000);
+  assert.equal(f.reads(), 2);
+  assert.deepEqual(f.starts, [['background', 'commit'], ['background', 'reading']]);
+  assert.equal(f.doc.title, 'Theseus');
+});
+
+test('1744 a failed attention read leaves the pending delivery eligible to retry', async () => {
+  const f = liveFixture(21);
+  f.answers.push(new Error('busy'), f.answer(1, [f.item('d22', 'Retry')]));
+  const attention = { unread: 1, addressed: 1, waiting_on_me: 0, waiting_outcomes: 0, after: 22, addressed_marker: 'sent', waiting_marker: 'a' };
+  for (const seq of [14, 15, 16]) await f.attention.heard({ kind: 'commit', seq, attention });
+  assert.equal(f.reads(), 1);
+  assert.equal(f.jobs.size, 1);
+  await f.advance(1000);
+  assert.equal(f.reads(), 2);
+  assert.equal(f.jobs.size, 0);
+  assert.deepEqual(f.shown.map(n => n.options.tag), ['d22']);
+});
+
+test('1744 a failed opening read recovers on the first matching hint and Sent updates without a second alert', async () => {
+  const f = liveFixture(21);
+  const sent = f.item('d22', 'Original');
+  const renamed = { ...sent, topic: { ...sent.topic, title: 'Renamed' } };
+  f.answers.push(new Error('busy'), f.answer(1, [sent]), f.answer(1, [renamed]));
+  await f.attention.refresh();
+  const event = (seq, marker) => ({ kind: 'commit', seq, attention: { unread: 1, addressed: 1, after: 22,
+    waiting_on_me: 0, waiting_outcomes: 0, waiting_marker: 'a', addressed_marker: marker } });
+  await f.attention.heard({ ...event(1, 'first'), initial: true, contentChanged: false });
+  assert.equal(f.attention.last.latest_addressed[0].topic.title, 'Plans');
+  await f.attention.heard(event(2, 'next'));
+  await f.attention.heard(event(3, 'next'));
+  assert.equal(f.reads(), 2);
+  await f.advance(1000);
+  assert.equal(f.attention.last.latest_addressed[0].topic.title, 'Renamed');
+  assert.equal(f.reads(), 3);
+  assert.deepEqual(f.shown.map(n => n.options.tag), ['d22']);
 });

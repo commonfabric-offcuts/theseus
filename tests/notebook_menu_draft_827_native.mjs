@@ -1,3 +1,4 @@
+import { pageAction } from './notebook_view_native.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
@@ -20,15 +21,34 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at.x,y:at.y}]});
     await p.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    };
-   const openMenu=async draft=>{
+   const openMenu=async (draft,initial=false)=>{
     await until(()=>p.evaluate(`(b=>b&&!b.disabled&&b.getClientRects().length)(document.querySelector(${JSON.stringify(more)}))`),'page menu available');
-    await press(more);await until(()=>p.evaluate('Boolean(document.querySelector(".message-menu-list"))'),'actual menu opens');
-    const rows=await p.evaluate('[...document.querySelectorAll(".message-menu-list > button")].map(b=>({label:b.textContent.trim(),checked:b.getAttribute("aria-checked")}))');
-    assert.equal(rows.find(r=>r.label==='Private Draft')?.checked,String(draft),'menu check matches actual Draft state');
+    await press(more);
+    await until(()=>p.evaluate(`document.querySelector('${pageAction('draft')}')?.getClientRects().length`),'page menu opens');
+    const [text,cards]=await p.evaluate(`['.notebook-text','.deck-card'].map(s=>Boolean(document.querySelector('${host} '+s)?.checkVisibility({visibilityProperty:true,opacityProperty:true})))`);
+    assert.notEqual(text,cards,'exactly one Notebook view is visible');
+    const selected=text?'text':'cards';
+    if(!initial)assert.equal(selected,mode,'menu actions preserve the chosen view');
+    const controls=await p.evaluate(`['draft','text','cards'].map(key=>{
+      const b=document.querySelector('.message-menu-list.notebook-palette [data-notebook-action='+key+']');
+      return [b.getAttribute('aria-label')??b.textContent.trim(),b.getAttribute(key==='draft'?'aria-pressed':'aria-checked'),b.disabled,b.checkVisibility({visibilityProperty:true,opacityProperty:true})];
+    })`);
+    assert.deepEqual(controls,[['Private draft',String(draft),false,true],['Text',String(selected==='text'),false,true],['Cards',String(selected==='cards'),false,true]],'menu matches the visible view and actual Draft state');
    };
-   const choose=async label=>{
-    const index=await p.evaluate(`[...document.querySelectorAll('.message-menu-list > button')].findIndex(b=>b.textContent.trim()===${JSON.stringify(label)})`);
-    assert.ok(index>=0,'menu offers '+label);await press(`.message-menu-list > button:nth-child(${index+1})`);
+   const closeMenu=async()=>{
+    await p.key('Escape');
+    await until(()=>p.evaluate("!document.querySelector('.message-menu-list.notebook-palette')"),'Escape closes the page menu');
+   };
+   const choose=async (key,label)=>{
+    const selector=pageAction(key);
+    assert.equal(await p.evaluate(`(b=>b&&!b.disabled&&(b.getAttribute('aria-label')??b.textContent.trim()))(document.querySelector(${JSON.stringify(selector)}))`),label,'menu offers '+label);
+    await press(selector);
+    await until(()=>p.evaluate("!document.querySelector('.message-menu-list.notebook-palette')"),'page menu closes');
+   };
+   const rename=async draft=>{
+    // On sheets Rename moved to the heading (the title itself on a phone).
+    if(surface==='sheet')await press(phone?'#notebook-sheet-dialog .notebook-title-edit':'#notebook-sheet-dialog .notebook-sheet-heading [aria-label="Rename"]');
+    else {await openMenu(draft);await choose('rename','Rename');}
    };
    const exact=async draft=>{
     const s=await current();assert.deepEqual(fields(s),{title,body,attachments:[],references:[],draft},'exact page content and Draft survive menu action');
@@ -44,25 +64,26 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     }});
     await until(()=>p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector(${JSON.stringify(more)})?.getClientRects().length`),'Notebook surface opens');
     await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(host+' .notebook-text')})?.value.includes('Exact private words')`),'saved Notebook content finishes loading before the first menu tap');
-    await openMenu(false);await choose(mode==='text'?'Show as text':'Show as cards');phase='initial-view';await exact(false);
+    await openMenu(false,true);await choose(mode,mode==='text'?'Text':'Cards');
+    await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(host+(mode==='text'?' .notebook-text':' .deck-card'))})?.getClientRects().length`),'chosen view is visible');phase='initial-view';await exact(false);
     for(const draft of [false,true]) {
-     phase='open-close-'+draft;await openMenu(draft);await p.key('Escape');await exact(draft);
+     phase='open-close-'+draft;await openMenu(draft);await closeMenu();await exact(draft);
      for(const starred of [true,false]) {
-      phase=(starred?'star-':'unstar-')+draft;const before=await current();await openMenu(draft);await choose(starred?'Star':'Unstar');
+      phase=(starred?'star-':'unstar-')+draft;const before=await current();await openMenu(draft);await choose('star',starred?'Star':'Unstar');
       await until(async()=>(await current()).starred===starred,'native star commits');
       assert.equal((await exact(draft)).source_ref.revision,before.source_ref.revision,'personal star writes no content revision');
      }
      const field=(surface==='sheet'?'#notebook-sheet-dialog':'#topic-title')+' .notebook-rename:not([hidden])',before=await current();phase='rename-escape-save-'+draft;
-     await openMenu(draft);await choose('Rename');await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(field)})?.getClientRects().length)`),'actual title field opens');
+     await rename(draft);await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(field)})?.getClientRects().length)`),'actual title field opens');
      const escaped=title+' saved by Escape';await press(field);await p.key('a',4);await p.send('Input.insertText',{text:escaped});await p.key('Escape');
      await until(async()=>(await current()).title===escaped,'Escape saves the page title');title=escaped;
      assert.equal((await exact(draft)).source_ref.revision,before.source_ref.revision+1,'Escape appends one complete title revision');
-     phase='rename-save-'+draft;await openMenu(draft);await choose('Rename');
+     phase='rename-save-'+draft;await rename(draft);
      await until(()=>p.evaluate(`Boolean(document.querySelector(${JSON.stringify(field)})?.getClientRects().length)`),'title field returns');
      const renamed=title+' renamed';await press(field);await p.key('a',4);await p.send('Input.insertText',{text:renamed});await p.key('Enter');
      await until(async()=>(await current()).title===renamed,'native rename commits');title=renamed;
      assert.equal((await exact(draft)).source_ref.revision,before.source_ref.revision+2,'Return appends the next complete revision');
-     phase='explicit-draft-'+draft;await openMenu(draft);await choose('Private Draft');
+     phase='explicit-draft-'+draft;await openMenu(draft);await choose('draft','Private draft');
      await until(async()=>(await current()).draft===!draft,'explicit Private Draft changes the flag');await exact(!draft);
     }
     phase='reload';await p.evaluate('window.nb827BeforeReload=true');await p.send('Page.reload');
@@ -71,7 +92,7 @@ export async function notebookDraft827Checks({check,page,until,control,view,fact
     // that exact saved page through its real link after reloading the feed.
     if(surface==='sheet')await p.send('Page.navigate',{url});
     await until(()=>p.evaluate(`document.querySelector(${JSON.stringify(host+' .notebook-text')})?.value.includes('Exact private words')`),'saved content returns on its actual surface');
-    await openMenu(false);await p.key('Escape');await exact(false);await shot(p,'notebook-827-'+label);assert.deepEqual(p.errors,[]);
+    await openMenu(false);await closeMenu();await exact(false);await shot(p,'notebook-827-'+label);assert.deepEqual(p.errors,[]);
     observations.push({name,engine,physicalPhone:false,input:phone?'native taps at390px and keyboard':'native pointer and keyboard',allPhases:'passed'});
    }catch(error){observations.push({name,phase,error:error.stack});if(p)await shot(p,'notebook-827-'+label+'-failure').catch(()=>{});throw error;}
    finally{if(p)await p.close();}

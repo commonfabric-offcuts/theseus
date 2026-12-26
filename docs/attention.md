@@ -375,7 +375,7 @@ is theirs alone, durable, and counted as one unread message; it changes no
 delivery, schedule or wake, so it never sends a notification or wakes anyone.
 
 Core keeps one row per person and message in `message_marks`: the message's
-topic and sequence, copied from the message (which never changes), and a
+topic and sequence, which follow the message when its dossier moves, and a
 `revision`. The revision is the whole state: an odd revision means marked, an
 even one means not marked, and no row means revision 0. Every change adds to
 it and rows are never deleted, so a revision is never reused. Schema version
@@ -704,15 +704,31 @@ top in the same way; the next hold gives it back and keeps only what it needs.
 
 ## In the browser
 
-The page reads `attention` in the foreground on opening, on reconnect and
-when it becomes visible again. Changes to content or reading request a
-background read. Each page keeps at most one read in progress and one
-pending refresh for attention, and independently for the open topic's
-personal `marks`. Background refreshes for each start at least one second
-apart. A busy or failed attempt keeps the last result and retries on the
-same timer. A foreground request can interrupt the background read and
-takes the next turn immediately. A pending change still counts even when
-the totals stay the same, since the people or messages can change.
+The page reads `attention` in the foreground on opening, reconnect and
+return to visibility. Each live commit carries the reader's unread,
+addressed, waiting topic and waiting outcome counts, the newest pending
+direct delivery number (`after`) and two opaque markers. One covers visible
+waits and the first five blocking asks. The other covers the five visible
+Sent rows, including topic access, title and message revision. A change to
+any of these requests a background read, even if a replacement leaves the
+count unchanged. Older feeds without usable hints still refresh on content
+or reading changes. Only the authorized view can raise a notification or
+advance the page's delivery number.
+
+Each page keeps at most one read in progress and one pending refresh for
+attention, and independently for the open topic's personal `marks`.
+Background refreshes for each start at least one second apart. A busy or
+failed attempt keeps the last result and retries on the same timer. A
+foreground request can interrupt a background read and takes the next
+turn immediately.
+
+In an open topic, private mark changes identify their topic while the reader
+can open it. A move of a marked dossier invalidates both lists for the owner
+of the mark. If a clear and move arrive together, the original topic also
+checks the changed message against its local marks. That lets it drop the
+mark even if the change now names a different topic or hides the destination.
+Unrelated message actions and delivery changes leave marks alone.
+Full reads still recover missing baselines and interrupted change windows.
 
 The tab title carries the unread total, and each topic and
 outcome row shows its count, marked when part of it names the reader; the open

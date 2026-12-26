@@ -89,7 +89,8 @@ def main():
             at(today + timedelta(minutes=3), "Also, the bulbs arrived. 120 tulips and 60 daffodils.", "other-reader")
             at(today + timedelta(minutes=4), "Great. Send me a photo when you can?")
             at(today + timedelta(minutes=5), "Let’s sort the **garden** budget here. See `Pier 7` and https://example.org")
-            at(today + timedelta(minutes=6), "I'll add the receipts tonight. Seed order was $84.", "other-reader")
+            last_bubble = today + timedelta(minutes=6)
+            at(last_bubble, "I'll add the receipts tonight. Seed order was $84.", "other-reader")
             if "--emoji" in sys.argv:
                 at(today + timedelta(minutes=7), "🌷🌼🌷", "other-reader")
                 at(today + timedelta(minutes=8), "That's a lot of bulbs 😅🌱", "other-reader")
@@ -167,6 +168,12 @@ def main():
                     answer = case.committed(case.command("message.edit", {
                         "body": f"Can we use blue for the signs at {hour} AM?",
                     }, {"message_id": shared}, {"message_revision": 1 if first else 2}, actor="other-reader"))
+                elif request["method"] == "bubble_send_clock":
+                    # Give the confirmed message the same send time as the pending bubble.
+                    answer = int(last_bubble.timestamp() * 1000) + request["gap_minutes"] * 60_000
+                    clock = patch("aim_next.conversation._now_ms", return_value=answer)
+                    clock.start()
+                    case.addCleanup(clock.stop)
                 elif request["method"] == "reach":
                     # The only shared outcome leaves the active rail. Both private topics remain.
                     case.sql("INSERT INTO outcome_reached VALUES ('w1','Garden ready','[]','owner',1)")

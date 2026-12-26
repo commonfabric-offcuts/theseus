@@ -8,6 +8,7 @@ import threading
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_browser_light
+from .live_attention import LiveAttention
 from . import delivery, request_trace
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
@@ -18,11 +19,12 @@ from .store import StoreOpenError, _connect
 LOCK_WAIT_MS = 2 ** 31 - 1
 
 
-def person_snapshot(store, person):
-    """Read this session and its actor's outcome stamp in one bound snapshot."""
+def person_snapshot(store, person, attention):
+    """Authorize the session and read its private counters in one snapshot."""
     def read(db):
         session = require_person_session(db, store.binding, person.cookie, delivery._now_ms())
-        if (session['person_id'], session['id']) != (person.person_id, person.session_id):
+        if ((session['person_id'], session['id']) != (person.person_id, person.session_id)
+                or attention.actor != session['person_id']):
             raise session_refusal()
         outcome_key = 'outcome_list:' + person.person_id
         read_key = 'browser_read_seq:' + person.person_id
@@ -32,7 +34,7 @@ def person_snapshot(store, person):
         last_used = session['last_used_ms'] if session['last_used_ms'] is not None else session['created_ms']
         expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
         light, browser_versions = _light(values.get('health_light'), seq, values.get(read_key, '0'))
-        return seq, light, values.get(outcome_key, '0'), browser_versions, expires
+        return seq, light, values.get(outcome_key, '0'), browser_versions, attention.read(db), expires
 
     try:
         return store._passkey_read(read)
@@ -49,11 +51,10 @@ class LiveFeed:
     mode, so every commit writes that file under the writer's exclusive lock;
     after each write the thread reads commit_seq, which it can read only once
     that lock is released, and wakes every stream when the number moved. A
-    stream carries only that number, and with it what is red at that commit
-    (docs/health.md): what changed is read through the usual views, so the
-    feed adds no new way to see records. Core keeps what is red with every
-    commit, in the same transaction (metadata health_light, {red, seq}); the
-    thread reads it in the same statement as the number, and the stream sends
+    stream carries that number with the committed light, private reader
+    counters and invalidation hints. Records still come from authorized views.
+    Core keeps what is red with every commit (metadata health_light). The
+    thread reads it in the same transaction as the number, and the stream sends
     it only when its seq is that number, so it is never an answer from an
     older commit. Every page can read what is red (the health_light view), so
     this shows nobody anything new either.
@@ -105,6 +106,8 @@ class LiveFeed:
         self.seq = None  # until the thread's first read
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
+        self.reader = LiveAttention(actor) if actor else None
+        self.attention = None
         self.outcomes = '0'
         self.browser_versions = None
         self.ended = None
@@ -142,12 +145,15 @@ class LiveFeed:
         db, _ = request_trace.connect(_connect, 'live/commit_sequence', self.db_path, LOCK_WAIT_MS)
         try:
             db.execute("PRAGMA query_only=ON")
-            # One statement, so the number and what is red with it are one snapshot.
+            # Keep the number, the light and the reader's counters in one
+            # read transaction, including when a CLI commits during the read.
+            db.execute("BEGIN")
             outcome_key = 'outcome_list:' + (self.actor or '')
             read_key = 'browser_read_seq:' + (self.actor or '')
             values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
                                      "('commit_seq','health_due','health_light',?,?,?,?)",
                                      (outcome_key, read_key, owner_wait_due_key, DONE_NOTICE_DUE)))
+            attention = self.reader.read(db) if self.reader else None
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
@@ -160,7 +166,7 @@ class LiveFeed:
         seq = int(row)
         light, browser_versions = _light(values.get("health_light"), seq, values.get(read_key, '0'))
         return (seq, runner[0] if runner else None, due,
-                light, values.get(outcome_key, '0'), browser_versions)
+                light, values.get(outcome_key, '0'), browser_versions, attention)
 
     def _settled_seq(self):
         """The commit number, the running runner's pid and Core's next health moment once no writer holds the lock, or None if the feed is stopping.
@@ -190,10 +196,11 @@ class LiveFeed:
                     read = self._settled_seq()
                     if read is None:
                         break
-                    seq, runner, due, light, outcomes, browser_versions = read
+                    seq, runner, due, light, outcomes, browser_versions, attention = read
                     with self.lock:
                         if seq != self.seq:
                             self.seq, self.light, self.outcomes, self.browser_versions = seq, light, outcomes, browser_versions
+                            self.attention = attention
                             self._wake_all()
                     if not self._watch_runner(runner):
                         break
@@ -325,7 +332,7 @@ class LiveFeed:
     def commit_snapshot(self):
         """The same commit's light, reader's outline key and browser refresh numbers."""
         with self.lock:
-            return self.seq, self.light, self.outcomes, self.browser_versions, self.ended
+            return self.seq, self.light, self.outcomes, self.browser_versions, self.attention, self.ended
 
     def subscribe(self):
         """A descriptor that becomes readable on each new commit and when the feed ends,

@@ -1,3 +1,4 @@
+import { chooseSheetAction } from './notebook_view_native.mjs';
 import assert from 'node:assert/strict';
 
 // One selected Chromium cell, real pointer/Tab/key events and scratch Core.
@@ -12,7 +13,7 @@ export async function notebookPageTitle1159Checks({ check, page, until, control,
         const root = surface === 'sheet' ? '#notebook-sheet-dialog' : '#deck-page';
         const title = surface === 'sheet' ? '#notebook-sheet-dialog .notebook-title-edit' : '#topic-title .notebook-title-edit';
         const input = surface === 'sheet' ? '#notebook-sheet-dialog .notebook-rename' : '#topic-title .notebook-rename';
-        const more = root + ' .notebook-menu', text = root + ' .notebook-text', cards = root + ' .deck-writing textarea';
+        const more = root + ' .notebook-menu', text = root + ' .notebook-text', cards = root + ' .deck-writing .deck-editor';
         const url = facts.origin + (surface === 'sheet' ? `/?topic=t1&page=${id}` : `/?cards=${id}&view=${mode}`);
         let p;
         try {
@@ -21,12 +22,7 @@ export async function notebookPageTitle1159Checks({ check, page, until, control,
             await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
           } });
           await until(() => p.evaluate(`document.body.dataset.ready==='true'&&document.querySelector(${JSON.stringify(title)})?.getClientRects().length`), '1159 current page title is drawn');
-          if (surface === 'sheet' && mode === 'text') {
-            await p.point(more);
-            const selector = '.message-menu-list>button';
-            const index = await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].findIndex(b=>b.textContent.trim()==='Show as text')`);
-            assert.ok(index >= 0); await p.point(selector + `:nth-child(${index + 1})`);
-          }
+          if (surface === 'sheet') await chooseSheetAction(p, until, mode);
           const current = () => view('memory_current', { item_id: id });
           const viewChoice = () => p.evaluate("JSON.stringify(Object.entries(localStorage).filter(([key])=>key.startsWith('aim-next.notebook-view.')).sort())");
           const rememberedBefore = await viewChoice();
