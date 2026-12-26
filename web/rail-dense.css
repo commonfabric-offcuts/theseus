@@ -368,3 +368,56 @@
 .topic-clock-tip > span { display: flex; }
 .topic-clock-tip > span::before { content: attr(data-what); overflow: hidden; text-overflow: ellipsis; }
 .topic-clock-tip > span::after { content: attr(data-when); flex: none; }
+
+/* While a destination is being admitted the source still owns the route,
+   read cursor and draft. Only the visual selection moves. */
+html[data-topic-preview] #outline a.nav-item[aria-current=page]:not([aria-selected=true],[data-topic-opening]),
+html[data-topic-preview] #outline .ol-folder-name[data-current-topic]:not([aria-selected=true]),
+html[data-topic-preview] #outline .ol-row:has([aria-current=page]){
+  background:transparent!important;color:var(--ink)!important
+}
+html[data-topic-preview] #outline a[aria-current=page]:not([data-topic-opening]) .topic-rail-title,
+html[data-topic-preview] #outline .ol-folder-name[data-current-topic] .ol-folder-title{color:var(--ink)!important}
+html[data-topic-preview] #outline a.nav-item[data-topic-opening]{
+  background:var(--highlight)!important;color:var(--highlight-ink)!important;border-color:transparent
+}
+html[data-topic-preview] #outline a[data-topic-opening] .topic-rail-title{color:var(--highlight-ink)!important}
+#outline .ol-folder-loading:not([hidden]){
+  display:block;min-height:0;height:2rem;line-height:2rem;padding:0 1.05rem;
+  margin:0;font-size:.85rem;color:var(--muted);pointer-events:none
+}
+#outline .ol-dossier[data-star-pending]{
+  display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--muted);pointer-events:none;background:none
+}
+html[data-topic-preview] #main > *,html[data-topic-preview] #things > *{visibility:hidden}
+html[data-topic-preview] #main #rail-open{visibility:visible}
+html[data-topic-preview] #main #topic-switch-status{opacity:0}
+.topic-preview{
+  position:fixed;top:2.5rem;bottom:1.25rem;z-index:2;overflow:hidden;
+  max-width:calc(100vw - 2rem);overflow-wrap:anywhere;pointer-events:none
+}
+.topic-preview .eyebrow{margin:0 0 .5rem;font-weight:500;color:var(--muted);font-size:.8rem}
+.topic-preview .preview-title{margin:0 0 1rem;font-size:1.5rem;line-height:1.25;letter-spacing:-.035em}
+.topic-preview .topic-header-tabs{display:flex;gap:1.5rem;height:2.75rem;border-bottom:1px solid var(--line);margin-bottom:3rem}
+.topic-preview .topic-header-tab:first-child{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
+.topic-preview .preview-opening{margin:0;font-size:.8rem;font-weight:500}
+.topic-preview .preview-opening button,#topic-switch-status button{pointer-events:auto;margin-inline-start:.5rem}
+.topic-preview:has(.preview-opening button){overflow:auto;pointer-events:auto}
+@media (max-width:760px),(pointer:coarse){
+  #outline .ol-folder-loading:not([hidden]){height:var(--rail-touch-row);line-height:var(--rail-touch-row)}
+  .topic-preview{top:5.2rem}
+  .topic-preview .preview-title{margin-top:1.5rem;margin-bottom:4.75rem}
+  .topic-preview .topic-header-tabs{gap:.875rem}
+}
+html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers],
+html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers]>summary>.things-section-name{
+  visibility:visible;pointer-events:none
+}
+html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers]>:not(summary){display:none}
+html[data-topic-preview] #things[data-topic-dock] .things-sec[data-key=dossiers]>summary>*{visibility:hidden}
+/* A slow switch still permits returning to the source draft. */
+html[data-topic-preview] #main #topic-switch-status{visibility:visible;pointer-events:none}
+html[data-topic-preview]:has(#topic-switch-status:not([hidden])) #things[data-topic-dock] .things-sec[data-key=dossiers]>summary>#new-message{
+  visibility:visible;pointer-events:auto
+}

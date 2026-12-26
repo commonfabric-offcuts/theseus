@@ -16,8 +16,9 @@ from .dossier_attachment_titles import NAME_BYTES, sender_label, sender_name, ti
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
-from .outside_agents import records_for as outside_records
 from .message_edit import held_ids, mark, revision, withheld, words
+from .outside_agents import records_for as outside_records
+from .removal import VISIBLE as NOT_UNSENT
 from .stacks import (
     ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
     dossier_members, dossier_unread_for_roots, dossier_unread_rows, human_reader, topic_stars,
@@ -41,6 +42,8 @@ _FRONT_PAGE_ROOT_LIMIT = 2048
 NOTICE_OPENING = ("m.private_to IS NULL AND m.intent IS NOT 'ask' AND r.kind IS NULL AND "
                   "EXISTS (SELECT 1 FROM actors a WHERE a.id=m.author_id AND a.kind='agent')")
 NOTICE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
+_EFFECTIVE_PARENT = ("coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
+                     "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)")
 
 
 def lone_notice_roots(db, actor, topic, roots, waits):
@@ -180,11 +183,8 @@ def _archive_window(db, actor, topic, context):
     return context["archive_window"]
 
 
-def _archived(db, actor, topic, root, through, context):
-    if through is None:
-        return False
-    human = human_reader(db, actor, context)
-    window = _archive_window(db, actor, topic, context) if human else None
+def _archived_in_window(db, actor, topic, root, through, context):
+    window = _archive_window(db, actor, topic, context)
     if window is not None:
         floor, latest_by_root, returns_by_root = window
         returned = returns_by_root.get(root, 0)
@@ -192,10 +192,63 @@ def _archived(db, actor, topic, root, through, context):
             if root in latest_by_root:
                 context.setdefault("dossiers", {})[root] = (latest_by_root[root], returned or None)
             return returned <= through
+    return None
+
+
+def _archived(db, actor, topic, root, through, context, *, pending=None):
+    if through is None:
+        return False
+    human = human_reader(db, actor, context)
+    if human and "visible_sequences" not in context:
+        recent = _archived_in_window(db, actor, topic, root, through, context)
+        if recent is not None:
+            return recent
+    if pending is not None:
+        pending[root] = through
+        return None
     latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
     if human:
         context.setdefault("dossiers", {})[root] = (latest, newest_other)
     return newest_other is None or newest_other <= through
+
+
+def _returned_roots(db, actor, archived, context):
+    """Carry each root's own return boundary through a single visible member walk."""
+    if not archived:
+        return set()
+    params = {"actor": actor, "archived": json.dumps(archived)}
+    members = dossier_members("SELECT key,key,value FROM json_each(:archived)", carried=("root", "boundary"))
+    if "visible_sequences" in context:
+        # Health already admitted one topic's visible rows. Follow edges only
+        # within that set, even if an archived root has many invisible replies.
+        params["visible_sequences"] = context["visible_sequences"]
+        members = (
+            "WITH RECURSIVE visible_edges(id,parent) AS MATERIALIZED (SELECT m.id," + _EFFECTIVE_PARENT +
+            " FROM json_each(:visible_sequences) visible CROSS JOIN messages m ON m.seq=visible.value),"
+            " members(id,root,boundary) AS (SELECT key,key,value FROM json_each(:archived)"
+            " UNION SELECT e.id,p.root,p.boundary FROM members p JOIN visible_edges e ON e.parent=p.id)"
+        )
+    returns = ARCHIVE_RETURN if human_reader(db, actor, context) else "m.seq>:through AND m.author_id<>:actor"
+    return {row[0] for row in db.execute(
+        members + " SELECT DISTINCT d.root FROM members d CROSS JOIN messages m ON m.id=d.id WHERE "
+        + returns.replace(":through", "d.boundary"), params)}
+
+
+def _page_placements(db, actor, topic, rows, count_trashed, context, *, batch_size=128):
+    # Most roots are open or decided by the recent window. Batch only the
+    # rest, retaining display order and bounding memory on long histories.
+    while batch := list(islice(rows, batch_size)):
+        pending, placements = {}, []
+        for row in batch:
+            if count_trashed and row["trashed"]:
+                placements.append((row, None, None))
+                continue
+            aside = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
+            archived = _archived(db, actor, topic, row["id"], aside[0], context, pending=pending)
+            placements.append((row, aside, archived))
+        returned = _returned_roots(db, actor, pending, context)
+        for row, aside, archived in placements:
+            yield row, aside, (row["id"] in returned if archived is None else not archived)
 
 
 class VisibleWaitDossiers:
@@ -237,15 +290,22 @@ class VisibleWaitDossiers:
             self.visible[root] = through is None and not trashed
             if through is not None and not trashed:
                 archived[root] = through
-        if archived:
-            # The same exact return test as _dossier_totals, carrying each
-            # root's own boundary through the shared member walk.
-            members = dossier_members("SELECT key,key,value FROM json_each(:archived)", carried=("root", "boundary"))
-            returns = (ARCHIVE_RETURN if human_reader(self.db, self.actor, {}) else "m.seq>:through AND m.author_id<>:actor")
-            for (root,) in self.db.execute(
-                    members + " SELECT DISTINCT d.root FROM members d CROSS JOIN messages m ON m.id=d.id WHERE "
-                    + returns.replace(":through", "d.boundary"), {"actor": self.actor, "archived": json.dumps(archived)}):
-                self.visible[root] = True
+        if not archived:
+            return
+        human = human_reader(self.db, self.actor, {})
+        if human:
+            # Preserve the same 64-message shortcut as the scalar read.
+            # Even one archived thread may have thousands of older replies.
+            for root, topic in self.db.execute(
+                    "SELECT r.id,r.topic_id FROM json_each(?) a CROSS JOIN messages r ON r.id=a.key",
+                    (json.dumps(archived),)):
+                context = self.topics.setdefault(topic, {"roots": self.roots})
+                recent = _archived_in_window(self.db, self.actor, topic, root, archived[root], context)
+                if recent is not None:
+                    self.visible[root] = not recent
+                    del archived[root]
+        for root in _returned_roots(self.db, self.actor, archived, {}):
+            self.visible[root] = True
 
     def includes(self, topic_id, message_id):
         return not self._has_placements() or self.includes_root(topic_id, self.roots.root(message_id))
@@ -270,12 +330,16 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None, count_trashed=False,
+                     visible_sequences=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
     params = {"actor": actor, "topic": topic["id"], "now": _now_ms()}
     source, narrowed = "messages m INDEXED BY topic_messages", ""
+    if visible_sequences is not None:
+        source = "json_each(:visible_sequences) visible CROSS JOIN messages m ON m.seq=visible.value"
+        params["visible_sequences"] = visible_sequences
     if tag is not None:
         source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
         params["workspace"], params["tag"] = tag
@@ -304,11 +368,38 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
         " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
         " AND NOT EXISTS (SELECT 1 FROM messages parent"
-        "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
-        "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
+        "  WHERE parent.id=" + _EFFECTIVE_PARENT +
         "  AND parent.topic_id=:topic AND " + parent_visible + ")" +
         ("" if count_trashed else " AND coalesce(" + trash + ",0)=0") +
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
+
+
+def front_page_root_count(db, actor, topic):
+    # Budget and walk the same reader-visible history. Private messages for
+    # other readers and unsent messages cannot change this reading.
+    message_budget = 4 * _FRONT_PAGE_ROOT_LIMIT
+    # No order is needed here. The topic leads the public partial index.
+    # Use the current author and addressee indexes for private rows. Change
+    # records retain the topic where a whisper was originally sent.
+    # The whisper shape makes the two private arms disjoint.
+    sequences = [seq for seq, in db.execute(
+        "SELECT m.seq FROM messages m INDEXED BY public_actor_writing "
+        "WHERE m.topic_id=:topic AND m.private_to IS NULL AND " + NOT_UNSENT
+        + " UNION ALL SELECT m.seq FROM messages m INDEXED BY author_messages "
+        "WHERE m.author_id=:actor AND m.topic_id=:topic AND m.private_to IS NOT NULL AND " + NOT_UNSENT
+        + " UNION ALL SELECT m.seq FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
+        "WHERE a.topic_id=:topic AND a.actor_id=:actor AND m.topic_id=:topic AND m.private_to=:actor AND " + NOT_UNSENT
+        + " LIMIT :limit",
+        {"topic": topic["id"], "actor": actor, "limit": message_budget + 1},
+    )]
+    if len(sequences) > message_budget:
+        return None
+    visible_sequences = json.dumps(sequences)
+    rows = _topic_root_rows(db, actor, topic, count_trashed=True, visible_sequences=visible_sequences)
+    placements = _page_placements(db, actor, topic["id"], rows, True, {"visible_sequences": visible_sequences},
+                                  batch_size=message_budget)
+    open_roots = (row for row, _, in_feed in placements if in_feed)
+    return sum(1 for _ in islice(open_roots, _FRONT_PAGE_ROOT_LIMIT + 1))
 
 
 def _open_roots(db, actor, topic, rows):
@@ -359,14 +450,11 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     open_ids = collect_open if collect_open is not None else ([] if cache_key is not None else None)
     stars = None
     gaps, anchor, gap = [], None, None
-    for row in rows:
-        if tag is None and row["trashed"]:
+    for row, aside, in_feed in _page_placements(db, actor, topic["id"], rows, tag is None, context):
+        if aside is None:
             trashed += 1
             continue
-        boundary, keep, choice_done, done, until, revision = (
-            json.loads(row["aside"]) if row["aside"] is not None else (None, False, False, False, None, 0)
-        )
-        in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
+        boundary, keep, choice_done, done, until, revision = aside
         if in_feed:
             open_count += 1
             if open_ids is not None and (collect_open is not None or len(open_ids) <= _FRONT_PAGE_ROOT_LIMIT):

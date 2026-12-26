@@ -60,6 +60,53 @@ function luminance(pixel) {
   return .2126 * r + .7152 * g + .0722 * b;
 }
 
+// These probes run in the fixture page, alongside the real journal and Reader.
+function refuseDeviceWrites(draftId) {
+  const put = IDBObjectStore.prototype.put;
+  let failed = 0;
+  IDBObjectStore.prototype.put = function (value, ...args) {
+    if (this.name === 'editors' && this.transaction.db.name === 'aim-next-pending' &&
+        (value.pending ?? [value]).some(row => row.snapshot?.draft?.id === draftId)) {
+      failed++;
+      throw new DOMException('No device space', 'QuotaExceededError');
+    }
+    return put.call(this, value, ...args);
+  };
+  window.item715Restore = () => {
+    IDBObjectStore.prototype.put = put;
+    return failed;
+  };
+}
+
+function localReplies(writing) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('aim-next-pending');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const rows = db.transaction('editors').objectStore('editors').getAll();
+      rows.onerror = () => reject(rows.error);
+      rows.onsuccess = () => resolve(rows.result.flatMap(row => row.pending ?? [row])
+        .map(row => row.snapshot).filter(snapshot => snapshot?.draft?.body === writing)
+        .map(({draft, context}) => ({id:draft.id, context, body:draft.body})));
+      db.close();
+    };
+  });
+}
+
+// A fresh landing can still reposition the feed. Wait for one native press, never retry it.
+async function reachableTarget(selector) {
+  const link = document.querySelector(selector);
+  if (!link || document.body.dataset.ready !== 'true' ||
+      document.documentElement.hasAttribute('data-rails-reading')) return false;
+  link.scrollIntoView({block:'center',behavior:'instant'});
+  const box = link.getBoundingClientRect();
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const settled = link.getBoundingClientRect();
+  return link.isConnected && Math.abs(settled.top - box.top) < 1 && Math.abs(settled.left - box.left) < 1 &&
+    link.contains(document.elementFromPoint(box.left + box.width/2, box.top + box.height/2));
+}
+
 export async function item715Checks({check, page, until, control, view, facts, shot, observations, evidencePath}) {
   const press = async (p, selector, width) => {
     const target = JSON.stringify(selector);
@@ -141,8 +188,11 @@ export async function item715Checks({check, page, until, control, view, facts, s
   };
   for(const width of WIDTHS) for(const theme of ['light','dark']) {
     for(const state of ['available','empty','updates','busy','error','refused','keyboard','read-only','folded','unloaded','guarded','actor-isolation']) {
-      await check(`rail item 715 ${state} at ${width} ${theme}, geometry tolerance 2px and touch tolerance 0.75px`,async()=>{
-        const label=`item715-${state}-${width}-${theme}`, prefix=label+'-'+randomUUID();
+      // Independent fixtures keep a failed device write from contaminating the reload probe.
+      // Report contrast once per viewport after exercising both kinds of departure.
+      const contrastFailures = [];
+      const exercise = async scenario => {
+        const label=`item715-${scenario}-${width}-${theme}`, prefix=label+'-'+randomUUID();
         const seed=await control({method:'item715_seed',operation_id:prefix,empty:state==='empty',read_only:state==='read-only',unloaded:state==='unloaded',cross_topic:state==='guarded'});
         let sourceLinks;
         if (state === 'guarded') {
@@ -177,7 +227,6 @@ export async function item715Checks({check, page, until, control, view, facts, s
           })})`);
           await writeFile(path.join(evidencePath,label+'-geometry.json'),JSON.stringify({geometry,GEOMETRY_TOLERANCE_PX,TOUCH_TARGET_TOLERANCE_PX,CONTRAST_MINIMUM},null,2));
           assert.deepEqual(geometry.map(entry => entry.root), ids, 'geometry covers every scoped dossier');
-          const contrastFailures = [];
           for (const g of geometry) {
             assert.ok(g.left>=12-GEOMETRY_TOLERANCE_PX,'children are visibly tucked under their parent, tolerance 2px');
             assert.ok(g.right<=GEOMETRY_TOLERANCE_PX,'long titles stay within the parent width, tolerance 2px');
@@ -235,9 +284,14 @@ export async function item715Checks({check, page, until, control, view, facts, s
             assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(row(seed.unloaded.root))}).closest('.ol-dossiers').previousElementSibling.dataset.topicId`),seed.unloaded.topic,'the title belongs to that loaded parent');
           }
           if(state==='guarded') {
+            const pressStable = async selector => {
+              await until(() => p.evaluate(`(${reachableTarget})(${JSON.stringify(selector)})`),
+                'the intended target is stable and reachable before the native press');
+              await press(p,selector,width);
+            };
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-original');
-            await press(p,sourceLinks[0],width);
+            await pressStable(sourceLinks[0]);
             await opened(p,seed.roots[0],seed.topic,label+'-original-reader');
             await p.point('#writing-body');
             const fault=await control({method:'item715_save_fault',enabled:true});
@@ -250,7 +304,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             const sameLanding=await landed(p,seed.roots[3],seed.topic,label+'-same-topic');
             assert.equal(sameLanding.notices.some(words => words.includes('not confirmed saved')),false,
               'same-topic landing does not invoke the leave-topic guard');
-            await press(p,sourceLinks[1],width);
+            await pressStable(sourceLinks[1]);
             const same=await opened(p,seed.roots[3],seed.topic,label+'-same-topic-reader');
             assert.equal(same.writing,'','another source does not inherit the original reply');
             await p.key('Escape');
@@ -258,14 +312,22 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-returned');
-            await press(p,sourceLinks[0],width);
+            await pressStable(sourceLinks[0]);
             const returned=await opened(p,seed.roots[0],seed.topic,label+'-returned-reader');
             assert.equal(returned.writing,writing,'returning to the original source retains exact writing and destination');
             await p.key('Escape');
             await until(()=>p.evaluate('!document.getElementById("reader").open'),'close before leaving the topic');
             if(width!==1280) await press(p,'#rail-open',width);
-            // Observe the navigation result for this exact destination as
-            // well as the refusal shown to the person.
+            // Both paths must exercise a real refused Core save, even when leaving succeeds.
+            const remoteFailure = await until(async () => {
+              const status = await control({method:'item715_save_fault',enabled:true});
+              return status.refused > fault.refused && status;
+            }, 'Core refused a save before the cross-topic press');
+            // Escape already kept this Reader reply. Fail only its device writes on departure.
+            const draftId=await p.evaluate('window.item715Reader.sessions.reply.draft.id');
+            assert.ok(draftId);
+            if (scenario === 'guarded') await p.evaluate(`(${refuseDeviceWrites})(${JSON.stringify(draftId)})`);
+            // Observe the navigation result for the exact destination.
             await p.evaluate(`(async expected => {
               const entry = document.querySelector('script[type="module"][src]').src;
               const {TopicNavigation} = await import(new URL('topic-navigation.mjs', entry).href);
@@ -280,11 +342,49 @@ export async function item715Checks({check, page, until, control, view, facts, s
               };
             })(${JSON.stringify(seed.unloaded.topic)})`);
             await press(p,row(seed.unloaded.root),width);
-            // Departure waits behind the queued save and its busy retries.
+            // Distinguish a refused remote save from a failed local transaction.
             const departure = await until(() => p.evaluate('window.item715Departure'),
               'the native cross-topic press settles its departure guard', 20000);
             assert.equal(departure.destination.message, seed.unloaded.root, 'the press asked for the exact other dossier');
-            assert.match(departure.error ?? '', /not confirmed saved/, 'the real writing guard refuses a move after the failed save');
+            const editor = (topic, id) => view('editor_state',{source_ref:{kind:'message',id},topic_id:topic,limit:10,unsent:true});
+            const originView = () => editor(seed.topic, seed.roots[0]);
+            const otherView = () => editor(seed.unloaded.topic, seed.unloaded.root);
+            if (scenario === 'guarded-local') {
+              // The server still refuses every save. Return through the outline from a fresh document.
+              assert.equal(departure.result,true,'a successful local keep permits the exact requested move');
+              const allowed = await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-local-only');
+              assert.deepEqual(allowed.notices, [], 'a successful local keep shows no false refusal before reload');
+              assert.ok(!(await otherView()).draft?.body,'the other topic receives no draft');
+              await p.evaluate('window.item715OldDocument=true');
+              await p.send('Page.reload');
+              await until(()=>p.evaluate(`!window.item715OldDocument && document.body?.dataset.ready === 'true'`).catch(()=>false),
+                'the destination reloads in a fresh document');
+              assert.equal(await p.evaluate("new URL(location.href).searchParams.get('topic')"),seed.unloaded.topic);
+              const journal = await p.evaluate(`(${localReplies})(${JSON.stringify(writing)})`);
+              assert.deepEqual(journal,[{id:draftId,context:returned.context,body:writing}]);
+              await p.evaluate(observeReader);
+              if(width!==1280) await pressStable('#rail-open');
+              await loaded(p,seed);
+              await pressStable(row(seed.roots[0]));
+              await landed(p,seed.roots[0],seed.topic,label+'-local-return');
+              await pressStable(sourceLinks[0]);
+              const recovered=await opened(p,seed.roots[0],seed.topic,label+'-local-recovery');
+              assert.equal(recovered.writing,writing,'fresh Reader recovers the exact local text');
+              assert.equal(await p.evaluate('window.item715Reader.sessions.reply.draft.id'),draftId);
+              assert.deepEqual(recovered.context,returned.context);
+              const core=await originView();
+              assert.ok(!core.draft?.body,'Core did not supply the recovered text');
+              assert.ok(!(await otherView()).draft?.body);
+              assert.equal(p.calls.some(c=>c.payload?.kind==='message.send'),false);
+              assert.equal(p.calls.some(c=>c.payload?.kind==='draft.save' && c.payload.args?.body===writing &&
+                (c.payload.args.topic_id!==seed.topic || c.payload.args.source_ref?.id!==seed.roots[0])),false);
+              observations.push({name:'item715 local recovery',label,departure,draftId,writing,fault,remoteFailure,core,journal,recovered});
+              assert.deepEqual(p.errors,[]);
+              return;
+            }
+            const failedWrites=await p.evaluate('window.item715Restore()');
+            assert.ok(failedWrites>0,'the original editor write actually failed');
+            assert.match(departure.error ?? '', /could not be saved on this device.*Free space and try again/, 'the local failure stops the move with a recovery action');
             await until(() => p.evaluate(`(expected => [...document.querySelectorAll('.toast-tray .page-toast[data-tone="trouble"] > span')]
               .some(notice => notice.textContent === expected && notice.getClientRects().length &&
                 getComputedStyle(notice).visibility === 'visible'))(${JSON.stringify(departure.error)})`),
@@ -355,7 +455,7 @@ export async function item715Checks({check, page, until, control, view, facts, s
             await captureOriginalRow('original-row-ready', readiness);
             await press(p,row(seed.roots[0]),width);
             await landed(p,seed.roots[0],seed.topic,label+'-original-after-refusal');
-            await press(p,sourceLinks[0],width);
+            await pressStable(sourceLinks[0]);
             const kept=await opened(p,seed.roots[0],seed.topic,label+'-writing-kept');
             assert.equal(kept.writing,writing,'the original reply remains readable after the guard');
             await p.key('Escape');
@@ -363,14 +463,20 @@ export async function item715Checks({check, page, until, control, view, facts, s
             if(width!==1280) await press(p,'#rail-open',width);
             await press(p,row(seed.unloaded.root),width);
             await until(()=>p.evaluate(`new URL(location.href).searchParams.get('topic')===${JSON.stringify(seed.unloaded.topic)} && document.body.dataset.ready==='true'`),'the restored save allows the actual destination');
-            await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
-            const destination = await view('editor_state', {source_ref:{kind:'message',id:seed.unloaded.root},topic_id:seed.unloaded.topic,limit:10,unsent:true});
+            const retried = await landed(p,seed.unloaded.root,seed.unloaded.topic,label+'-cross-topic-restored');
+            assert.deepEqual(retried.notices, [], 'the successful retry leaves no refusal on the destination');
+            const destination = await otherView();
             assert.ok(!destination.draft?.body,'the new topic inherits no original writing');
-            const saved=await view('editor_state',{source_ref:{kind:'message',id:seed.roots[0]},topic_id:seed.topic,limit:10,unsent:true});
+            const saved = await until(async () => {
+              const original = await originView();
+              return original.draft?.body === writing && original;
+            }, 'Core eventually saves the original writing after retry', 20000);
+            assert.equal(p.calls.some(c=>c.payload?.kind==='message.send'),false);
             assert.equal(saved.draft.body,writing,'Core holds the exact original writing after the allowed move');
+            assert.equal(saved.draft.id,draftId,'the committed draft belongs to the same editor');
             assert.deepEqual(saved.source_ref,{kind:'message',id:seed.roots[0]});
             assert.deepEqual(saved.destination,{topic_id:seed.topic});
-            observations.push({name:'item715 same-topic and cross-topic writing',label,fault,restored,writing,saved});
+            observations.push({name:'item715 same-topic and cross-topic writing',label,fault,remoteFailure,restored,failedWrites,departure,draftId,writing,saved});
           }
           if(state==='actor-isolation') {
             assert.deepEqual(p.errors,[]);
@@ -461,6 +567,10 @@ export async function item715Checks({check, page, until, control, view, facts, s
           if(state==='guarded') await control({method:'item715_save_fault',enabled:false});
           if(!closed) await p.close();
         }
+      };
+      await check(`rail item 715 ${state} at ${width} ${theme}, geometry tolerance 2px and touch tolerance 0.75px`,async()=>{
+        if (state === 'guarded') await exercise('guarded-local');
+        await exercise(state);
       });
     }
   }

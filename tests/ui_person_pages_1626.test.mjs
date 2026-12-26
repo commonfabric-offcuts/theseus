@@ -525,3 +525,83 @@ test('only a successful private count can be reused for an uninterrupted live ve
   assert.equal(rail.dmWaiting, 6);
   assert.equal(paints, 4);
 });
+
+test('private waits share one pending read with the latest directory job, but never across versions or readers', async () => {
+  const pending = [], totals = [], live = { forYouVersion: {} };
+  const rail = Object.assign(Object.create(PeopleRail.prototype), {
+    dmWaiting: 0, outline: { paintWaitingCount() { totals.push(rail.dmWaiting); } }
+  });
+  const handles = { live, bootstrap: { instance_id: 'one' }, view(_name, _args, _priority, owns) {
+    return new Promise(resolve => pending.push({ owns, finish: count => resolve({ instance_id: 'one', count }) }));
+  } };
+  const current = () => true;
+  let first = true;
+  const started = rail.refreshPrivateWaiting(handles, () => first);
+  first = false;
+  const joined = rail.refreshPrivateWaiting(handles, current);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].owns(), true);
+  pending[0].finish(5);
+  await Promise.all([started, joined]);
+  assert.deepEqual(totals, [5]);
+  live.forYouVersion = {};
+  const stale = rail.refreshPrivateWaiting(handles, current);
+  live.forYouVersion = {};
+  assert.equal(pending[1].owns(), false, 'the new stamp invalidates the old result before the next directory paints');
+  const newest = rail.refreshPrivateWaiting(handles, current);
+  assert.equal(pending[1].owns(), false);
+  pending[2].finish(3);
+  pending[1].finish(4);
+  await Promise.all([stale, newest]);
+  const other = rail.refreshPrivateWaiting({ ...handles }, current);
+  assert.equal(pending.length, 4);
+  pending[3].finish(1);
+  await other;
+  assert.deepEqual(totals, [5, 3, 1]);
+});
+
+test('a private count resolving just before the next matching directory response is not lost', async () => {
+  const win = { requestAnimationFrame: fn => { win.frame = fn; }, setTimeout: fn => { win.after = fn; } };
+  const doc = miniDocument();
+  doc.defaultView = win;
+  const pending = [], totals = [];
+  const handles = {
+    bootstrap: { actor_kind: 'human', instance_id: 'i' }, live: { forYouVersion: {} },
+    view(name) { return new Promise(resolve => pending.push({ name, resolve })); },
+  };
+  const directory = { instance_id: 'i', items: [{ id: 'maya', dm_topic_id: 'dm', asks_waiting: 2 }] };
+  const rail = new PeopleRail({ doc, handles, paint() {}, paintWaitingCount() { totals.push(rail.dmWaiting); } });
+  const load = () => { rail.refresh(handles); win.frame(); win.after(); };
+  load();
+  pending[0].resolve(directory);
+  await Promise.resolve();
+  load();
+  pending[1].resolve({ instance_id: 'i', count: 2 });
+  pending[2].resolve(directory);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(pending.map(p => p.name), ['people', 'for_you', 'people']);
+  assert.deepEqual(totals, [2]);
+});
+
+test('a changed live stamp retries a pending private total even without a second directory refresh', async () => {
+  const pending = [], totals = [];
+  const rail = Object.assign(Object.create(PeopleRail.prototype), {
+    dmWaiting: 0, outline: { paintWaitingCount() { totals.push(rail.dmWaiting); } }
+  });
+  const handles = { bootstrap: { instance_id: 'one' }, live: { forYouVersion: {} },
+    view() { return new Promise(resolve => pending.push(count => resolve({ instance_id: 'one', count }))); }
+  };
+  const request = rail.refreshPrivateWaiting(handles, () => true);
+  handles.live.forYouVersion = {};
+  handles.live.forYouVersion = {};
+  pending[0](1);
+  await Promise.resolve();
+  assert.equal(pending.length, 2, 'one replacement for the newest stamp');
+  assert.deepEqual(totals, []);
+  pending[1](2);
+  await request;
+  await rail.refreshPrivateWaiting(handles, () => true);
+  assert.deepEqual(totals, [2]);
+  assert.equal(pending.length, 2);
+});

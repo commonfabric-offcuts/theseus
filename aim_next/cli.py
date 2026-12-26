@@ -554,7 +554,9 @@ def _parser(verbs_out=None):
     verb("retry").add_argument("operation")
     verb("reconcile").add_argument("operation")
     verb("releases").add_argument("--limit", type=int)
-    verb("health")
+    health = verb("health")
+    health.add_argument("--capacity", action="store_true")
+    health.add_argument("--topic", metavar="TOPIC")
     attention = verb("attention").add_mutually_exclusive_group(required=True)
     attention.add_argument("text", nargs="?")
     attention.add_argument("--clear", action="store_true")
@@ -1608,7 +1610,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_health(self):
         """What is healthy and what is not, from Core's facts, in the Health page's words (docs/health.md)."""
-        answer = self.view("health", {})
+        args = {"capacity": True} if self.options.capacity or self.options.topic is not None else {}
+        if self.options.topic is not None:
+            args["topic_id"] = self.options.topic
+        answer = self.view("health", args)
         for line in report_lines(answer, lambda ms: time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0))):
             self.out.plain(line)
 
@@ -1634,13 +1639,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
 
         rows = [("Time", "Browser", "Kind", "Messages", "Card after reads", "Ready after card",
-                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped")]
+                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped",
+                 "Burst", "First card", "Ready", "Last read end", "Missing ends")]
         for item in answer["items"]:
             at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["started_ms"] / 1000.0))
             rows.append((at, item["browser"], item["opening"], str(item["messages"]),
                          duration(item["card_after_reads_ms"]), duration(item["ready_after_card_ms"]),
                          *(duration(item["waits_ms"][key]) for key in topic_open_timing.WAIT_LABELS),
-                         str(item["reads"]), str(item["dropped_reads"])))
+                         str(item["reads"]), str(item["dropped_reads"]),
+                         duration(item["burst_ms"]), duration(item["first_card_ms"]), duration(item["ready_ms"]),
+                         duration(item["last_read_end_ms"]), str(item["missing_read_ends"])))
         self.out.plain("Opening times in ms. — means unavailable.")
         widths = [max(map(len, column)) for column in zip(*rows)]
         for row in rows:

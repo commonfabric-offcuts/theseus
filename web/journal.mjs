@@ -169,13 +169,21 @@ export class RecoveryJournal {
   close() { return this.backend.close?.(); }
 }
 
-export async function openJournal({ instanceId, actor, person = false, win = globalThis, timing = null } = {}) {
+export async function openJournal({ instanceId, actor, topicId = null, person = false, win = globalThis, timing = null } = {}) {
   if (!instanceId || !actor) throw Error('Recovery needs the confirmed instance and actor.');
   if (!navigator.locks?.request) throw Error('Recovery ownership is unavailable in this browser. Keep this page open.');
   const scope = JSON.stringify([instanceId, actor]);
   const personReturnKey = 'aim-next-recovery-person-return:' + scope;
   let returning = null;
   try { if (person) returning = win.sessionStorage.getItem(personReturnKey); } catch { /* Recovery versions still work. */ }
+  // A switch can outlive the old document and more than one intervening
+  // topic. Keep only a writer ID in this tab, scoped to the confirmed
+  // account and the page that held the editors. Its Web Lock is mandatory.
+  const switchKey = topicId && 'aim-next-return-writing:' + JSON.stringify([instanceId, actor, topicId]);
+  let switched = null;
+  try { if (switchKey) switched = win.sessionStorage.getItem(switchKey); } catch { /* optional until departure */ }
+  // A topic-specific handoff may be newer than this tab's sign-in hint.
+  if (/^[0-9a-f-]{36}$/.test(switched ?? '')) returning = switched;
   if (!/^[0-9a-f-]{36}$/.test(returning ?? '')) returning = null;
   let writerId = returning ?? crypto.randomUUID();
   const held = new Map(), leases = new Map(), releasing = new Map();
@@ -699,6 +707,15 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     },
     close: () => { database.close(); release(); },
   }, writerId);
+  if (switchKey) {
+    // Opening a topic need not open all its card replies. Leave the ID in
+    // this tab so a later visit can still acquire the writer for those cards.
+    journal.keepForTopicSwitch = () => {
+      if (closed || !held.has(writerId)) throw Error('Writing recovery is no longer open.');
+      win.sessionStorage.setItem(switchKey, writerId);
+      if (win.sessionStorage.getItem(switchKey) !== writerId) throw Error('Writing recovery is unavailable.');
+    };
+  }
   journal.previousWriter = previousWriter;
   const reloadWriter = win.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload' &&
     previousWriter !== writerId && /^[0-9a-f-]{36}$/.test(previousWriter ?? '') ? previousWriter : null;

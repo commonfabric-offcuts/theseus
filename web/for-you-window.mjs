@@ -243,7 +243,13 @@ export class ForYouWindow {
         }
         if (this.refreshPending) {
           this.refreshPending = false;
-          await this.load();
+          const read = this.activeRefresh = { version: live?.forYouVersion };
+          try {
+            if (!await this.load(null, false, null, read) && read.joined && this.refreshTimer == null && !this.refreshPending && !this.fenced)
+              this.refresh();
+          } finally {
+            this.activeRefresh = null;
+          }
         }
         if (this.wantsCheckingMore) {
           this.wantsCheckingMore = false;
@@ -294,7 +300,19 @@ export class ForYouWindow {
       // one outside the current scope or in a page still loading.
       const maySettle = this.count || this.elsewhere || this.readingList || this.answerCount || this.hasActionNotices;
       if ((refreshesContent(event) && (event.forYouChanged !== false || this.readFailed || !this.loaded)) ||
-          (maySettle && refreshesReading(event))) this.refresh();
+          (maySettle && refreshesReading(event))) {
+        // While the first page is loading even an unrelated commit can
+        // request a refresh. Keep its retry only if this same read fails.
+        const read = this.activeRefresh;
+        if (read?.version && read.version === live.forYouVersion && read.serial === this.serial) {
+          read.joined = true;
+          return;
+        }
+        // A burst must not push back the first refresh or an immediate
+        // local action. The pending read will use the latest scope.
+        if (this.refreshTimer != null || this.refreshPending) ++this.contentEpoch;
+        else this.refresh();
+      }
     });
   }
 
@@ -745,10 +763,11 @@ export class ForYouWindow {
     return opened;
   }
 
-  async load(cursor = null, foreground = false, openingRail = null) {
+  async load(cursor = null, foreground = false, openingRail = null, refresh = null) {
     const available = () => (!openingRail || openingRail()) && this.available({ railAction: Boolean(openingRail) });
     if (!available()) return;
     const serial = ++this.serial, startedEpoch = this.actionEpoch, contentEpoch = this.contentEpoch;
+    if (refresh) refresh.serial = serial;
     const workspace = this.readWorkspace(), answerTopic = this.answerTopic();
     const items = [], refreshing = cursor === null;
     let answer, checking, after = cursor, pages = 0;

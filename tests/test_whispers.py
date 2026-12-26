@@ -1101,7 +1101,7 @@ VIEW_PATHS = {
     "reactions": "visible() on the message before its reactions",
     "emoji_suggestions": "counts only active public reactions on readable, available messages",
     "message_acts": "only acts on messages the reader may see: the whisper rule on each row's message in the query, and in its version",
-    "stack_positions": "each message named through _acted_message, which applies visible(); its dossier's root, members, newest message and the "
+    "stack_positions": "named IDs in the readable topic under VISIBLE, with _acted_message for refusals. Each root, member, newest message and the "
                        "topic's newest act under the whisper rule, so a whisper never moves a position anyone outside it reads; its name and cover "
                        "(item 624) are the root's, which the reader can see, so a whispered first message's cover never reaches a reader "
                        "outside it",
@@ -1152,6 +1152,12 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/ask_choice_views.py": ("a batch starts from admitted covers and limits answered links to each current root and topic. "
+                                     "The reply join orders candidates only. _public_message checks the ask and reply for the "
+                                     "reader before any answer or action is shown", 6),
+    "aim_next/dossier_move.py": ("batched move permissions and revisions use already admitted roots. Full membership is internal "
+                                 "to checking the first agent and validating atomic moves. Reader projections check visibility "
+                                 "and source or destination access before returning a pointer", 14),
     "aim_next/reminder_proposals.py": ("due index limited to public roots in the bound topic, then rechecked "
                                        "by _action_context for the original human setter", 1),
     "aim_next/action_schedules.py": ("internal sequence cursor only. The bounded poll ignores whispers, "
@@ -1196,7 +1202,11 @@ MESSAGE_READS = {
                                 "uses canonical _message_access (visible plus topic/delivered reach), checks its author "
                                 "and open outcome; private messages are then refused as NOT_A_QUESTION, no words read "
                                 "and no hidden identity returned; wait and change recipients derive from this guarded row", 1),
-    "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 10),
+    "aim_next/dossier_feed.py": ("Feed candidates, ancestry and waits are scoped to visible messages or admitted roots. "
+                                 "The aside lookup groups admitted roots by topic and tests the recent visible window "
+                                 "before the full visible member walk. Health admits public rows and the reader's own "
+                                 "whispers, then uses the same visible sequences for root and archive walks.", 16),
+    "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 14),
     "aim_next/source_item_covers.py": ("projection starts from indexed source candidates, filters their message visibility, then verifies canonical ancestry and destination membership; actor-scoped change candidates use the same visibility/ancestry admission; the already-admitted root topic lookup returns no content; the root owner lookup follows that admitted root; notify reads sources, including the bounded incoming-ID query, only to send opaque keys to _message_readers and retains all addressed-only recipients in bulk, additionally filtered by destination membership (or the affected membership-change reader), never to expose message text", 7),
     "aim_next/hosted_control.py": ("waiting and pending work filtered by VISIBLE and topic/addressed access before LIMIT, then _message_access checks the link again", 2),
     "aim_next/answer_delivery.py": ("receipt insertion guard binds an agent's public question and recipient; admission reads only the actor's "
@@ -1266,7 +1276,9 @@ MESSAGE_READS = {
                            "whisper never makes its author a namer; and the members a fold through folds, under the same VISIBLE, "
                            "so it never folds a whisper the reader is outside; the reader's own starred messages of a topic, under "
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
-                           "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate", 38),
+                           "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate. "
+                           "Named position IDs, paged acts and both recent and fallback clock queries apply VISIBLE. "
+                           "Batched parent chains check VISIBLE_STACK_PARENT, and only admitted roots supply sequence numbers", 60),
     "aim_next/message_design.py": ("the opening's reply link, after _editable checks visibility, "
                                      "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "
@@ -1281,14 +1293,16 @@ MESSAGE_READS = {
                            "VISIBLE as its writer reads it, refused as DONE_BY_OWNER otherwise, so no refusal names a whisper; and a "
                            "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
                            "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
-                           "the reader's Feed sample to active public roots before projecting cover metadata. The scoped payload "
-                           "fallback seeks opening sequences only in owned topics, then admits active public roots.", 19),
+                           "the reader's Feed sample to active public roots before projecting cover metadata. Rail and For You "
+                           "payloads admit only active public roots in owned topics. Overflow intersects owned openings "
+                           "and joins with authored cover keys before checking the current act.", 22),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
     "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
                                     "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
-                                    "The reply probe checks only the reader's own active reply, without returning its words", 4),
+                                    "The reply probe checks only the reader's own active reply, without returning its words. "
+                                    "The conversation boundary uses only the sequence of the reader's waiting Ask.", 5),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),

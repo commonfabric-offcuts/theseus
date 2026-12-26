@@ -480,6 +480,7 @@ export class EditorRegistry {
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
       changed: current => {
+        if (this.disposed) return;
         const pending = current.dossierSendPending;
         if (dossierWasPending && !pending && current.dirty && current.restoredVersion !== current.localVersion &&
             !current.conflict && !current.unavailable && !current.authorityRecovery) this.schedule(current);
@@ -487,7 +488,7 @@ export class EditorRegistry {
         scheduleRetry();
         this.scheduleRecovery(session); this.changed(current);
       },
-      published: (current, item, timing) => this.published(current, item, timing),
+      published: (current, item, timing, placed) => { if (!this.disposed) this.published(current, item, timing, placed); },
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };
@@ -748,16 +749,23 @@ export class EditorRegistry {
     this.scheduled.delete(editor.key);
   }
 
-  flush(editor) {
+  flush(editor, options) {
     this.cancelSave(editor);
     if (editor.unavailable || this.peopleSignedOut) return this.persistLocal(editor).then(() => null);
     // Saves to Theseus under way, for the saving sign.
-    const saved = this.sessionFor(editor).save();
+    const saved = this.sessionFor(editor).save(options);
     this.serverSaves.set(editor.key, (this.serverSaves.get(editor.key) ?? 0) + 1); this.changed(editor);
     saved.then(receipt => { if (receipt?.status === 'committed') this.savedAt(editor).theseus = this.timers.now(); }, () => {});
     const settled = () => {
       const left = this.serverSaves.get(editor.key) - 1;
-      if (left) this.serverSaves.set(editor.key, left); else this.serverSaves.delete(editor.key);
+      if (left) this.serverSaves.set(editor.key, left);
+      else {
+        this.serverSaves.delete(editor.key);
+        // A failed lookup can outlast reconnect. Its journal notification
+        // ran while this save was busy, possibly under a previous owner.
+        const owner = this.sessions.get(editor.key);
+        if (owner?.unsettledSave?.()) this.scheduleRecovery(owner);
+      }
       this.changed(editor);
     };
     saved.then(settled, settled);
@@ -974,7 +982,13 @@ export class EditorRegistry {
     const reply = () => editor.submissions.map(item => this.confirmationWork(session, item)).find(Boolean);
     const saving = () => {
       const entry = session.unsettledSave();
-      return !editor.conflict && entry && isBusy(entry.error) && !this.serverSaves.has(editor.key);
+      if (!entry || editor.conflict || this.peopleSignedOut || this.serverSaves.has(editor.key)) return false;
+      // A retired editor can leave only the dispatched ticket. The new owner
+      // checks that operation before retrying. Journal errors are plain data.
+      const { error } = entry;
+      if (!error) return entry.dispatched && !entry.receipt;
+      if (isBusy(error)) return true;
+      return error.retryable !== false && (error.code === 'CONNECTION_UNKNOWN' || error.code === 'REQUEST_UNCONFIRMED');
     };
     if (!reply() && !saving()) return;
     const timer = this.timers.setTimeout(async () => {
@@ -1288,8 +1302,9 @@ export class EditorRegistry {
     return { ids, items, unread, count: ids.size + Number(!localOnly && unread) };
   }
   get hasInFlightSend() { return [...this.sessions.values()].some(session => session.sends.size > 0); }
-  get hasUnprotectedWriting() {
-    return this.hasInFlightSend || [...this.sessions.values()].some(({ editor }) => this.localWrites.get(editor.key)?.pending ||
+  get hasUnprotectedWriting() { return this.hasInFlightSend || this.hasUnprotectedLocalWriting; }
+  get hasUnprotectedLocalWriting() {
+    return [...this.sessions.values()].some(({ editor }) => this.localWrites.get(editor.key)?.pending ||
       editor.imageBusy || editor.imageReservation || editor.imageStorageError || editor.uploadState?.entries.some(e => e.selected && ['memory-only', 'capturing'].includes(e.bytes_state)) ||
       (editor.journalError && (uploadWork(editor) || editor.dirty || editor.submissions.some(item => item.status !== 'confirmed'))));
   }
