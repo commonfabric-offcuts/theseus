@@ -127,6 +127,20 @@ independent. Reading a linked Tell on another device can settle a manual
 wait. The window checks reading changes even when a later star shares the
 frame and the For you stamp stays fixed. A missing stamp or a new connection
 restores broad refresh.
+
+A browser can opt into `X-AIM-Draft-Echo: 1` for a private message reply
+save. Only the fresh response can include a top-level `reply_commit_seq`.
+It identifies an edit of the same nonempty text draft, in the same generation
+at the expected revision, with only the draft and its existing writing
+indicator affected. The number stays out of operation history and the
+browser journal. Only the writing tab can match the very next Live commit
+against that response on an uninterrupted connection. Reading and For you
+must both be unchanged. An unmatched announcement waits at most 150 ms
+for the response. Later edits, another tab, a gap, an intervening notice
+or a reconnect follow normal refresh rules. Saving and the Saved indicator
+still use the receipt. During continuous typing the device keeps its
+recovery copy until a pause allows the usual cleanup checks to finish.
+
 The drawer preview and private question total can reuse a successful read
 within the same live version and reader. The directory still reads its own
 badges, and only the open drawer reads previews.
