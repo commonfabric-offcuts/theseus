@@ -578,7 +578,7 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing, passiveSession, reader } = {}) {
+  async attempt(path, data, { signal, readClass, timing, passiveSession, reader, placeSent, journaledSend } = {}) {
     const view = path === '/api/view' && data.name !== 'operation' ? data.name : null;
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const background = readClass === 'background' && (path === '/api/view' || path === '/api/bootstrap');
@@ -596,12 +596,13 @@ export class Api {
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
+    const call = path === '/api/view' ? data.name : path === '/api/command' ? data.kind : undefined;
     const fields = { request: request ?? null, operation };
     // Only this opaque identity may match a ResourceTiming entry. No URL is recorded.
     const tagged = request && timingCall(timing, 'wantsResourceTag') !== false;
     const url = tagged ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
-    timingCall(timing, 'mark', 'fetch_dispatch', fields);
+    timingCall(timing, 'mark', 'fetch_dispatch', { ...fields, call });
     if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
@@ -609,6 +610,8 @@ export class Api {
         method: data === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(path === '/api/command' && placeSent && journaledSend && data.kind === 'message.send' && !('for_actor' in data)
+            ? { 'X-AIM-Send-Placement': '1' } : {}),
           ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
           ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),

@@ -1132,7 +1132,7 @@ function captureDossierSend(card, field) {
   };
 }
 
-function placeSubmittedWriting(editor, item) {
+function placeSubmittedWriting(editor, item, placed) {
   if (!item.presentPending || item.detached || item.status !== 'confirmed' || item.topicId !== topic?.id) return Promise.resolve(false);
   if (submittedPlacements.has(item.id)) return submittedPlacements.get(item.id);
   const timing = registry.sessionFor?.(editor)?.timingFor?.(item);
@@ -1161,20 +1161,22 @@ function placeSubmittedWriting(editor, item) {
       return kept || grouped;
     };
     if (!views.messages.has(id)) {
-      const placement = await foregroundRead(registry.cleanup, async options => {
-        let seq = item.receipt.result.seq;
-        if (!Number.isSafeInteger(seq) || seq < 1) {
-          const source = checkedView(await api.view('source', { kind: 'message', id }, { ...options, timing }), bootstrap.instance_id);
-          if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return null;
-          seq = source.seq;
-        }
-        if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Show the sent reply to try again.');
-        const cursor = seq + 1;
-        const page = checkedView(await api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), bootstrap.instance_id);
-        return { page, cursor };
-      }, current);
-      if (!placement || !current()) return false;
-      if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
+      if (!placed || !views.placeSentMessage(placed, item.receipt.result)) {
+        const placement = await foregroundRead(registry.cleanup, async options => {
+          let seq = item.receipt.result.seq;
+          if (!Number.isSafeInteger(seq) || seq < 1) {
+            const source = checkedView(await api.view('source', { kind: 'message', id }, { ...options, timing }), bootstrap.instance_id);
+            if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return null;
+            seq = source.seq;
+          }
+          if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Show the sent reply to try again.');
+          const cursor = seq + 1;
+          const page = checkedView(await api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), bootstrap.instance_id);
+          return { page, cursor };
+        }, current);
+        if (!placement || !current()) return false;
+        if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
+      }
       if (views.messages.has(id)) regroup();
       views.paintMessages();
     } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
@@ -12716,13 +12718,13 @@ async function initialize() {
   reader.narrow.addEventListener('change', paintReaderMark);
   registry = new EditorRegistry({ api, bootstrap, journal, present, changed,
     observedReplyCommit: () => live?.state === 'live' ? live.seq : null,
-    published: (editor, item, timing) => {
+    published: (editor, item, timing, placed) => {
       sendHistory.confirmed(item);
       const answered = writtenCoverWaits.get(item);
       writtenCoverWaits.delete(item);
       answered?.(item.receipt?.result);
-      placeSubmittedWriting(editor, item).then(placed => {
-        if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
+      placeSubmittedWriting(editor, item, placed).then(drawn => {
+        if (drawn) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
         else timingCall(timing, 'finish', 'incomplete', 'retired');
         forYouWindow?.syncPoppedOut();
       });
@@ -13611,7 +13613,7 @@ async function initialize() {
     if (!openTiming) return;
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
-    openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
+    openTiming.finish({ topicId, messageCount: result.summary.message_count, build, actions: actionTimings,
       current: () => !shell.peopleFenced && !openApi.signedOut,
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),

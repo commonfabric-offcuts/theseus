@@ -442,6 +442,12 @@ export class EditorSession {
   }
 
   async apply(entry, receipt, timing = actionContexts.get(entry)) {
+    // Only the current page may use this projection. Neither the recovery
+    // journal nor any later reconciliation should retain its private data.
+    let placed;
+    if (entry.envelope.kind === 'message.send' && receipt && Object.hasOwn(receipt, 'placed')) {
+      ({ placed, ...receipt } = receipt);
+    }
     if (!this.editor.matches(receipt, entry.envelope.operation_id, entry.envelope.kind) ||
         !['committed', 'rejected'].includes(receipt.status)) return false;
     // Restored histories can reuse IDs, generations and revisions. Only the
@@ -500,7 +506,7 @@ export class EditorSession {
     if (entry.envelope.kind === 'message.send' && receipt.status === 'committed' && !this.recovery &&
         same(authorityPair(this.authority), authorityPair(this.runtime.current))) {
       const item = this.editor.submissions.find(item => item.sendOperationId === entry.envelope.operation_id);
-      if (item && !item.detached) this.published(this.editor, item, timing);
+      if (item && !item.detached) this.published(this.editor, item, timing, placed);
     }
     return true;
   }
@@ -540,8 +546,11 @@ export class EditorSession {
       return null;
     }
     let receipt;
-    try { receipt = await this.api.command(copy(entry.envelope), { timing, journaledSend: !entry.ticket }); }
-    catch (error) {
+    try {
+      receipt = await this.api.command(copy(entry.envelope), {
+        timing, journaledSend: !entry.ticket, placeSent: entry.envelope.kind === 'message.send',
+      });
+    } catch (error) {
       entry.error = attemptError(error);
       if (sessionRefused(error)) {
         // A refused session is refused before Core reads the request, so the

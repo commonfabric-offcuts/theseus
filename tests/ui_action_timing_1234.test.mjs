@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ActionTimings, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
+import { ActionTimings, TopicOpeningTiming, actionReporter, finishPaint, timingCall } from '../web/action-timing.mjs';
 import { Api } from '../web/api.mjs';
 import { RecoveryJournal, openJournal } from '../web/journal.mjs';
 import { Editor } from '../web/editor.mjs';
@@ -51,6 +51,97 @@ test('a synchronous report failure retries immutable payload and operation; late
   assert.equal(f.owner.dirty.size, 1, 'newer sequence is still owed');
   await f.owner.flush(); assert.notEqual(calls[2].operation_id, calls[0].operation_id);
   assert.deepEqual(calls[2].records[0].operations, ['later-operation']); assert.equal(calls[2].records[0].report_failures, 1);
+});
+
+
+function timingTransport(fetcher) {
+  const api = new Api('fixture-token', fetcher, async () => {});
+  return actionReporter({
+    instanceId: 'instance',
+    send: envelope => api.command(envelope),
+    authority: () => ({ authority_id: 'authority', authority_epoch: 'epoch' }),
+  });
+}
+
+function timingReceipt(envelope) {
+  return Response.json({ instance_id: 'instance', operation_id: envelope.operation_id,
+    kind: 'performance.record', recorded: true, status: 'committed' });
+}
+
+for (const [status, code] of [[503, 'SERVER_BUSY'], [200, 'DATABASE_BUSY']]) {
+  test('topic opening counts one lost upload after four ' + code + ' attempts and reports it on the next batch', async () => {
+    const attempts = [], jobs = [];
+    let refuseOpening = true;
+    const report = timingTransport(async (_url, options) => {
+      const envelope = JSON.parse(options.body);
+      attempts.push(envelope);
+      if (envelope.args.records[0].kind === 'topic_open' && refuseOpening) {
+        return Response.json({ recorded: false, status: 'retryable', error: { code, retryable: true } }, { status });
+      }
+      return timingReceipt(envelope);
+    });
+    const f = fixture({ report });
+    const open = new TopicOpeningTiming('switch', { clock: () => 25, perf: null, Observer: null,
+      later: job => jobs.push(job) });
+    const openingSettled = deferred();
+    const options = { topicId: 'fixture-topic', messageCount: 4, build: 'loaded-build', actions: f.owner,
+      current: () => true, send: row => {
+        const attempt = report([row], row.id);
+        void attempt.then(openingSettled.resolve, openingSettled.resolve);
+        return attempt;
+      } };
+
+    open.finish(options);
+    open.finish(options);
+    assert.equal(jobs.length, 1);
+    await jobs.shift()();
+    await openingSettled.promise;
+    await flush();
+    assert.equal(attempts.length, 4);
+    assert.ok(attempts.every(attempt => attempt.operation_id === attempts[0].operation_id));
+    assert.deepEqual(attempts[3], attempts[0]);
+    assert.equal(f.owner.failedReports, 1);
+    assert.equal(f.owner.flight, null);
+
+    refuseOpening = false;
+    const next = new TopicOpeningTiming('switch', { clock: () => 30, perf: null, Observer: null,
+      later: job => jobs.push(job) });
+    next.finish(options);
+    await jobs.shift()();
+    assert.equal(attempts.length, 5);
+    assert.equal(f.owner.failedReports, 1);
+
+    f.owner.begin('send');
+    assert.equal(await f.owner.flush(), true);
+    assert.equal(attempts.length, 6);
+    const [row] = attempts[5].args.records;
+    assert.equal(row.kind, 'send');
+    assert.equal(row.report_failures, 1);
+  });
+}
+
+test('an action batch survives four refused attempts and confirms on its next flush', async () => {
+  const attempts = [];
+  const report = timingTransport(async (_url, options) => {
+    const envelope = JSON.parse(options.body);
+    attempts.push(envelope);
+    if (attempts.length <= 4) {
+      return Response.json({ recorded: false, error: { code: 'SERVER_BUSY', retryable: true } }, { status: 503 });
+    }
+    return timingReceipt(envelope);
+  });
+  const f = fixture({ report });
+  const action = f.owner.begin('send');
+
+  assert.equal(await f.owner.flush(), false);
+  assert.equal(attempts.length, 4);
+  assert.equal(f.owner.failedReports, 1);
+  assert.ok(f.owner.dirty.has(action.row.id));
+  assert.equal(await f.owner.flush(), true);
+  assert.equal(attempts.length, 5);
+  for (const attempt of attempts) assert.deepEqual(attempt, attempts[0]);
+  assert.equal(f.owner.flight, null);
+  assert.equal(f.owner.dirty.size, 0);
 });
 
 test('mismatched receipt is not reporting success and concurrent flush shares one flight', async () => {
@@ -212,7 +303,9 @@ for (const steps of [
     for (const name of required) {
       assert.deepEqual(record.phases.filter(phase => phase.name === name).map(phase => phase.request), requests, name);
     }
-    for (const phase of record.phases.filter(phase => phase.name === 'fetch_dispatch')) {
+    const dispatches = record.phases.filter(phase => phase.name === 'fetch_dispatch');
+    assert.deepEqual(dispatches.map(phase => phase.call), steps.map(step => step === 'read' ? 'topic' : step));
+    for (const phase of dispatches) {
       assert.equal(phase.operation, operations.get(phase.request), 'the dispatch keeps the request-to-operation link');
     }
     for (const phase of record.phases.filter(phase => operations.has(phase.request) && phase.operation !== null)) {
@@ -316,6 +409,71 @@ test('Health exposes incomplete and drop limits alongside own slowest observatio
   assert.match(line.details.join(' '), /Frame callbacks do not prove pixels/); assert.match(line.details.join(' '), /loaded build loaded-build/);
 });
 
+test('a crowded reply open spends bytes on one call name per request and keeps its phases', async () => {
+  let id = 0;
+  const f = fixture({ uuid: () => String(++id).padStart(36, 'a') });
+  const trace = f.owner.begin('reply_open');
+  const names = ['topic_messages', 'message_acts', 'stack_positions'];
+  const api = new Api('fixture-token', async () => {
+    f.advance(120);
+    return new Response(JSON.stringify({ instance_id: 'instance' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  for (const name of names) {
+    for (let n = 0; n < 2; n++) trace.mark('api_queue');
+    await api.attempt('/api/view', { name }, { timing: trace });
+  }
+  trace.finish();
+
+  const original = JSON.stringify(trace.row);
+  const withoutCalls = JSON.stringify(trace.row, (key, value) => key === 'call' ? undefined : value);
+  const addedBytes = names.reduce((total, name) => total + Buffer.byteLength(`,"call":"${name}"`), 0);
+  assert.equal(Buffer.byteLength(original) - Buffer.byteLength(withoutCalls), addedBytes);
+  assert.deepEqual(trace.row.phases.filter(phase => phase.call).map(phase => [phase.name, phase.call]),
+    names.map(name => ['fetch_dispatch', name]));
+  const bytes = Buffer.byteLength(original);
+  assert.ok(bytes > 3700 && bytes <= 4096, `crowded trace is ${bytes} bytes`);
+  assert.equal(trace.snapshot().phases.length, trace.row.phases.length);
+  assert.equal(trace.snapshot().dropped_phases, 0);
+});
+
+test('Health shows the slowest named request and latest sends without guessing old or unfinished calls', async () => {
+  const f = fixture(), trace = f.owner.begin('send');
+  const api = new Api('fixture-token', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    f.advance(body.name === 'topic_messages' ? 80 : 12);
+    return new Response(JSON.stringify({ instance_id: 'instance', recorded: true, status: 'committed' }),
+      { headers: { 'Server-Timing': 'aim_admission;dur=2, aim_store;dur=8' } });
+  });
+  await api.view('topic_messages', { topic_id: 'private-topic' }, { timing: trace });
+  await api.command({ operation_id: 'send-op', kind: 'message.send', args: { body: 'private writing' } }, { timing: trace });
+  trace.mark('fetch_dispatch', { request: 'unfinished', call: 'workspace_team' });
+  trace.mark('api_queue', { call: 'should_not_be_kept' });
+  trace.finish();
+  const row = trace.snapshot();
+  assert.equal(row.phases.find(phase => phase.name === 'api_queue').call, undefined);
+  assert.deepEqual(row.phases.filter(phase => phase.call).map(({ name, call }) => [name, call]),
+    ['topic_messages', 'message.send', 'workspace_team'].map(call => ['fetch_dispatch', call]));
+  for (const phase of row.phases.filter(phase => phase.call)) assert.ok(phase.request);
+  assert.doesNotMatch(JSON.stringify(row), /private-topic|private writing|should_not_be_kept/);
+  assert.ok(Buffer.byteLength(JSON.stringify(row)) < 3900);
+  assert.ok(row.phases.length < 32);
+
+  const oldTab = f.owner.begin('send').snapshot();
+  oldTab.outcome = 'complete'; oldTab.build = 'earlier-build';
+  const now = 1000000;
+  const line = healthLines({ runner: {}, agents: [], tab_performance: {
+    retained: 2, record_limit: 256, retention_ms: 3600000, window_start_ms: now, window_end_ms: now,
+    counts: { complete: 2, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0, local_lost: 0,
+    report_failures: 0, slowest: [{ ...row, kind: 'reply_open' }], latest_sends: [row, oldTab], unfinished: [],
+  } }, { now }).find(line => line.key === 'action-timing');
+  const details = line.details.slice(3, 7);
+  assert.match(details[0], /^reply_open: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.equal(details[1], 'Latest completed send per loaded build:');
+  assert.match(details[2], /^send: 92 ms · complete · slowest call topic_messages 80 ms · loaded build loaded-build/);
+  assert.match(details[3], /^send: 0 ms · complete · loaded build earlier-build/);
+});
+
 test('evicting an already confirmed local observation does not invent an upload loss', async () => {
   const f = fixture();
   for (let n = 0; n < 129; n++) { f.owner.begin('thumb').finish('failed', 'refused'); await f.owner.flush(); }
@@ -390,34 +548,83 @@ for (const mode of ['complete', 'failed', 'incomplete', 'frame-settle']) {
   });
 }
 
-test('Team opening times a shared read even when diagnostics arrive after it started', async () => {
-  const f = fixture(), context = deferred(), calls = [];
-  const api = new Api('secret', async (url, options) => {
-    calls.push(JSON.parse(options.body));
-    if (url.startsWith('/api/command')) return new Response('{}');
-    return context.promise;
+for (const mode of ['fresh', 'joined', 'retried']) {
+  test(`Team opening names the ${mode} shared Agents read in Health without tagging the URL`, async t => {
+    let now = 100;
+    t.mock.method(performance, 'now', () => now);
+    const f = fixture({ now: () => now }), calls = [], urls = [];
+    const attempts = mode === 'retried' ? 2 : 1;
+    const reached = Array.from({ length: attempts }, deferred);
+    const responses = Array.from({ length: attempts }, deferred);
+    const headers = { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' };
+    const api = new Api('secret', async (url, options) => {
+      calls.push(JSON.parse(options.body));
+      if (url === '/api/command') return new Response('{}');
+      const attempt = urls.push(url) - 1;
+      reached[attempt].resolve();
+      return responses[attempt].promise;
+    }, async () => { now += 29; });
+    const args = { workspace_id: 'room', directory_count: true };
+    const preexisting = mode === 'joined' ? api.view('workspace_team', args) : null;
+    if (preexisting) {
+      await reached[0].promise;
+      now += 50;
+    }
+
+    const timing = f.owner.begin('agents_open');
+    const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+    const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
+    page.grid.contains = page.additions.grid.contains = () => false;
+    const open = page.load(timing);
+    await reached[0].promise;
+
+    if (preexisting) await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
+    const likewise = preexisting ? api.view('workspace_team', args) : null;
+    if (mode === 'retried') {
+      now += 13;
+      responses[0].resolve(Response.json({ recorded: false, error: { code: 'SERVER_BUSY' } }, { status: 503, headers }));
+      await reached[1].promise;
+    }
+    now = mode === 'retried' ? now + 191 : 291;
+    responses.at(-1).resolve(Response.json({
+      workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
+      hosted_seats: { in_use: 0, limit: 8 },
+    }, { headers }));
+    await Promise.all([preexisting, likewise]);
+    assert.equal(await open, true, page.note.textContent);
+    assert.deepEqual(calls.map(call => call.name ?? call.kind), mode === 'joined'
+      ? ['workspace_team', 'performance.record'] : Array(attempts).fill('workspace_team'));
+    assert.deepEqual(urls, Array(attempts).fill('/api/view'));
+    now += 9; f.frame();
+    now += 9; f.frame();
+    await f.owner.flush();
+    assertObservation(f, 'agents_open', 'agents_grid_dom', attempts);
+
+    const [row] = f.sent[0].records;
+    const dispatches = row.phases.filter(phase => phase.name === 'fetch_dispatch');
+    const replies = row.phases.filter(phase => phase.name === 'response_headers');
+    assert.equal(dispatches.length, attempts);
+    assert.equal(new Set(dispatches.map(phase => phase.request)).size, attempts);
+    assert.deepEqual(dispatches.map(phase => phase.request), replies.map(phase => phase.request));
+    for (const phase of dispatches) {
+      assert.match(phase.request, /^[a-f0-9-]{36}$/);
+      assert.equal(phase.call, 'workspace_team');
+    }
+    assert.ok(replies.every(phase => !Object.hasOwn(phase, 'call')));
+    if (mode === 'joined') {
+      assert.equal(dispatches[0].at_ms, 0, 'a late observer clips the dispatch offset at its own start');
+      assert.equal(replies[0].at_ms, 141);
+    }
+    assert.deepEqual(replies.map(phase => phase.duration_ms), attempts === 1 ? [191] : [13, 191]);
+    assert.ok(Buffer.byteLength(JSON.stringify(row)) <= 4096 && row.phases.length <= 32);
+    const line = healthLines({ runner: {}, agents: [], tab_performance: {
+      retained: 1, window_start_ms: now, window_end_ms: now, record_limit: 256, retention_ms: 3600000,
+      counts: { complete: 1, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0,
+      local_lost: 0, report_failures: 0, slowest: [row], unfinished: [],
+    } }, { now }).find(line => line.key === 'action-timing');
+    assert.match(line.details[3], /agents_open: .* · complete · slowest call workspace_team 191 ms · loaded build/);
   });
-  const started = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  await flush();
-  assert.equal(calls.length, 1, 'the pre-existing view has reached the transport');
-  const timing = f.owner.begin('agents_open');
-  const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
-  const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
-  page.grid.contains = page.additions.grid.contains = () => false;
-  const open = page.load(timing);
-  await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
-  const likewise = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  context.resolve(new Response(JSON.stringify({
-    workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
-    hosted_seats: { in_use: 0, limit: 8 },
-  }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } }));
-  await Promise.all([started, likewise]);
-  assert.equal(await open, true, page.note.textContent);
-  assert.deepEqual(calls.map(call => call.name ?? call.kind), ['workspace_team', 'performance.record']);
-  f.advance(18); f.frame(); f.frame();
-  await f.owner.flush();
-  assertObservation(f, 'agents_open', 'agents_grid_dom', 1);
-});
+}
 
 test('a Wiki page switch times one existing pinned-facts read before painting the empty section', async () => {
   const f = fixture(), reads = [], urls = [];

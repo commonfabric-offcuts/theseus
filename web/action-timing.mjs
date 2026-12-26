@@ -9,6 +9,7 @@ const id = () => crypto.randomUUID();
 const endpointPhase = name => name.endsWith('_dom') || ['input', 'reply_focused', 'composer_settled', 'action_end', 'frame1', 'frame2'].includes(name);
 const admissionPriority = 5;
 const requestPriority = 6;
+const callIdentifier = /^[a-z][a-z0-9_.-]{0,63}$/;
 
 // Journal and queue detail can fill a trace before its final request starts.
 // Keep request milestones and paint while either limit still has room for them.
@@ -87,8 +88,19 @@ export function loadTimedModule(timing, load) {
 export class SharedReadTiming {
   constructor() { this.phases = []; this.counts = new Map(); }
 
+  requestId() { return id(); }
+  wantsResourceTag() { return false; }
+
   mark(name, fields) {
-    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+    if (this.phases.length >= 32) return;
+    const at = performance.now();
+    if (name === 'response_headers' && fields?.request) {
+      // A later reader can join after dispatch. Keep the transport's full duration
+      // even when that reader's action-relative offsets begin at zero.
+      const dispatch = this.phases.find(phase => phase.name === 'fetch_dispatch' && phase.fields.request === fields.request);
+      if (dispatch) fields = { ...fields, duration_ms: at - dispatch.at };
+    }
+    this.phases.push({ name, fields, at });
   }
 
   count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }
@@ -111,6 +123,11 @@ export function actionReporter({ instanceId, send, authority }) {
     }
     return send(copy(saved));
   };
+}
+
+function confirmedActionReport(answer, instanceId, operation) {
+  return answer?.instance_id === instanceId && answer.operation_id === operation && answer.kind === 'performance.record' &&
+    answer.recorded === true && answer.status === 'committed';
 }
 
 export class ActionTimings {
@@ -183,8 +200,7 @@ export class ActionTimings {
     const work = async () => {
       try {
         const answer = await this.report(copy(batch.records), batch.id);
-        if (answer?.instance_id !== this.instanceId || answer.operation_id !== batch.id || answer.kind !== 'performance.record' ||
-            answer.recorded !== true || answer.status !== 'committed') throw Error('Observation not confirmed');
+        if (!confirmedActionReport(answer, this.instanceId, batch.id)) throw Error('Observation not confirmed');
         for (const row of batch.records) {
           if (this.records.get(row.id)?.row.sequence === row.sequence) this.dirty.delete(row.id);
           if ((this.pendingActions.get(row.id) ?? Infinity) <= row.sequence) this.pendingActions.delete(row.id);
@@ -197,6 +213,16 @@ export class ActionTimings {
     };
     this.reporting = Promise.resolve().then(work);
     return this.reporting;
+  }
+
+  async reportOpening(row, send) {
+    try {
+      if (confirmedActionReport(await send(row), this.instanceId, row.id)) return true;
+    } catch {
+      // Transport retries are complete by the time the upload rejects.
+    }
+    this.failedReports++;
+    return false;
   }
 
   observe() {
@@ -252,7 +278,7 @@ class ActionTrace {
     try { work(); this.row.sequence++; this.row.elapsed_ms = finite((this.terminalAt ?? this.owner.now()) - this.start); this.owner.dirty.add(this.row.id); this.owner.schedule(); }
     finally { this.row.overhead_ms = finite(this.row.overhead_ms + finite(this.owner.now() - began)); }
   }
-  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser' } = {}) {
+  mark(name, { at_ms = finite(this.owner.now() - this.start), duration_ms = null, request = null, operation = null, clock = 'browser', call } = {}) {
     if (this.terminalAt !== undefined) return;
     this.change(() => {
       if (this.row.phases.length >= 32) {
@@ -261,7 +287,9 @@ class ActionTrace {
         if (index < 0) return;
         this.row.phases.splice(index, 1);
       }
-      this.row.phases.push({ name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock });
+      const phase = { name, at_ms: finite(at_ms), duration_ms: duration_ms === null ? null : finite(duration_ms), request, operation, clock };
+      if (name === 'fetch_dispatch' && request && typeof call === 'string' && callIdentifier.test(call)) phase.call = call;
+      this.row.phases.push(phase);
     });
   }
   span(name, fields = {}) {
@@ -500,7 +528,7 @@ export class TopicOpeningTiming {
     };
   }
 
-  finish({ topicId, messageCount, build, send, current, starsStarted, starsCurrent = current }) {
+  finish({ topicId, messageCount, build, send, actions, current, starsStarted, starsCurrent = current }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
@@ -519,7 +547,7 @@ export class TopicOpeningTiming {
       }) : null;
       const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
-      await send({
+      const row = {
         v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
         messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
         started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
@@ -529,8 +557,10 @@ export class TopicOpeningTiming {
         burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
         reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
         star_reads: starReads,
-      });
+      };
+      if (actions) await actions.reportOpening(row, send);
+      else await send(row);
     };
-    this.later(() => { void publish().catch(() => {}); });
+    this.later(() => publish().catch(() => {}));
   }
 }
