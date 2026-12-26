@@ -1038,8 +1038,13 @@ body:is([data-topic-agents],[data-topic-knowledge],:has(#messages[hidden])) .pin
   padding:0 .25rem;border:0;background:transparent;opacity:.6
 }
 #outline .ol-folder-draft-error:not([hidden]) {
-  display:flex;align-items:center;justify-content:space-between;gap:.35rem;
-  padding-inline-start:1.4rem;color:var(--alert);font-size:.75rem
+  position:absolute;inset-block:0;inset-inline-end:.15rem;z-index:4;display:flex;align-items:center;
+  color:var(--alert);font-size:.75rem
+}
+#outline .ol-folder-draft-retry { padding-inline:.35rem;white-space:nowrap }
+#outline .ol-folder-draft-retry:hover { color:var(--ink) }
+#outline [data-folder-draft]:has(>.ol-folder-draft-error:not([hidden]))>.ol-rail-rename {
+  max-width:calc(100% - 6.5rem)
 }
 #outline [data-rail-renaming] > :is(.ol-folder-title,.topic-rail-title) { visibility:hidden }
 #outline .ol-folder:has(>.ol-folder-name[data-rail-renaming])>.ol-folder-actions { visibility:hidden }

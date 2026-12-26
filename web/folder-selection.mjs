@@ -132,7 +132,10 @@ export class FolderSelection {
         this.pending?.dismissForm?.();
         for (const { action } of this.deferredRenames) action.dismissForm?.();
       }
-      this.restore({ movesOnly: this.busy });
+      // A cached page still owns its attached inputs and queued envelopes.
+      const local = this.folderDrafts.size > 0;
+      this.restore({ movesOnly: this.busy || local });
+      if (local && this.pending?.folderDraft) this.recovering = true;
       this.moves.bind(this.outline.handles);
       if (this.busy) return;
       this.mountCurrent();
@@ -157,8 +160,8 @@ export class FolderSelection {
     if (this.identity !== identity) {
       this.pending?.complete?.(null);
       this.moves.reset();
-      for (const draft of this.folderDrafts) this.removeFolderDraft(draft);
-      this.folderAdds.length = 0;
+      this.folderDrafts?.forEach(draft => this.removeFolderDraft(draft));
+      if (this.folderAdds) this.folderAdds.length = 0;
       this.identity = identity;
       this.pending = this.completed = this.undoNotice = null;
       for (const rename of this.deferredRenames.splice(0)) rename.resolve?.();
@@ -174,7 +177,7 @@ export class FolderSelection {
     this.presentUndo();
     this.resumeCompleted();
     if (this.pending) {
-      this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
+      if (!this.pending.folderDraft) this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
       this.recover();
     }
     this.runDeferredRename();
@@ -187,7 +190,7 @@ export class FolderSelection {
     const { action, answer, handles: sentFrom } = this.completed;
     this.completed = null;
     this.paint();
-    this.activeSubmissions++;
+    this.activeSubmissions = (this.activeSubmissions ?? 0) + 1;
     void this.finish(action, answer, !action.restored && handles === sentFrom).finally(() => {
       this.activeSubmissions--;
       this.runDeferredRename();
@@ -415,7 +418,8 @@ export class FolderSelection {
         this.marked.add(row);
       }
     }
-    this.bar.hidden = !this.size && !this.pending && !this.inlineRename;
+    const sharedPending = this.pending && !this.pending.folderDraft;
+    this.bar.hidden = !this.size && !sharedPending && !this.inlineRename;
     this.bar.setAttribute('aria-label', this.folderIds.size ? 'Folder and topic selection' : 'Topic selection');
     this.count.textContent = `${this.size} selected`;
     this.summary.hidden = this.actions.hidden = !this.size;
@@ -425,7 +429,7 @@ export class FolderSelection {
     this.alias.disabled = this.move.disabled || this.folderIds.size > 0 || !this.surface && !this.outcome?.folders.rows.size;
     if (this.folderIds.size) this.alias.setAttribute('aria-description', aliasesForTopics);
     else this.alias.removeAttribute('aria-description');
-    this.retry.hidden = !this.pending || this.busy;
+    this.retry.hidden = !sharedPending || this.busy;
   }
 
   foldersChanged(outcome) {
@@ -611,6 +615,7 @@ export class FolderSelection {
     notice.className = 'ol-folder-draft-error';
     notice.hidden = true;
     const error = this.doc.createElement('span');
+    error.className = 'sr-only';
     error.setAttribute('role', 'status');
     const retry = this.button('Try again', () => this.retryFolderDraft(draft));
     retry.className = 'ol-folder-draft-retry';
@@ -685,6 +690,13 @@ export class FolderSelection {
   removeFolderDraft(draft) {
     if (!this.folderDrafts.delete(draft)) return;
     this.closeFolderDraft(draft);
+    if (draft.rename) {
+      const pending = this.deferredRenames.findIndex(({ action }) => action === draft.rename);
+      if (pending !== -1) {
+        this.deferredRenames.splice(pending, 1)[0].resolve?.();
+        this.keep();
+      }
+    }
     draft.notice.remove();
     draft.check.remove();
     draft.status.remove();
@@ -738,7 +750,6 @@ export class FolderSelection {
   }
 
   failFolderDraft(draft, answer) {
-    draft.retryName = draft.name;
     draft.name = null;
     draft.failed = true;
     draft.status.hidden = true;
@@ -752,7 +763,10 @@ export class FolderSelection {
     draft.input.readOnly = false;
     draft.input.setAttribute('aria-invalid', 'true');
     draft.notice.hidden = false;
-    draft.error.textContent = answer.error?.message || 'The folder change was refused.';
+    const message = answer.error?.message || 'The folder change was refused.';
+    draft.retry.title = message;
+    draft.retry.setAttribute('aria-description', message);
+    draft.error.textContent = message;
   }
 
   retryFolderDraft(draft) {
@@ -761,7 +775,7 @@ export class FolderSelection {
     draft.notice.hidden = true;
     draft.input.removeAttribute('aria-invalid');
     if (!draft.row.folder.id) {
-      if (draft.retryName) this.saveFolderDraft(draft);
+      this.saveFolderDraft(draft);
       this.queueFolderAdd(draft);
     } else {
       draft.namingRevision = draft.row.folder.revision;
@@ -874,7 +888,7 @@ export class FolderSelection {
   }
 
   async submit(action, options) {
-    this.activeSubmissions++;
+    this.activeSubmissions = (this.activeSubmissions ?? 0) + 1;
     try { await this.send(action, options); }
     finally {
       this.activeSubmissions--;
@@ -889,7 +903,7 @@ export class FolderSelection {
     if (this.activeSubmissions || this.completed) return;
     if (!this.deferredRenames.length) {
       const handles = this.outline.handles;
-      if (!this.folderAdds.length || !this.ready(handles)) return;
+      if (!this.folderAdds?.length || !this.ready(handles)) return;
       const draft = this.folderAdds.shift();
       draft.queued = false;
       const { outcome, parentId } = draft;
@@ -901,7 +915,7 @@ export class FolderSelection {
     if (this.pending && !this.busy) {
       const kept = this.keep();
       const words = kept ? 'The typed folder name is kept in this tab.' : 'This tab could not keep the typed folder name.';
-      this.say(`${this.unconfirmedWords()} ${words}`);
+      if (!this.pending.folderDraft) this.say(`${this.unconfirmedWords()} ${words}`);
       for (const rename of this.deferredRenames) {
         rename.resolve?.();
         rename.resolve = null;

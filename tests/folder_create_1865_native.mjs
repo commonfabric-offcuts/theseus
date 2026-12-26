@@ -21,8 +21,9 @@ try {
     const { control, exit, errors } = fixtureControl(fixture);
     const row = { width, commands: [], faults: [] };
     report.push(row);
-    let hold, delayRoot = false, armedRoot = false, rejectNext = false, unconfirmNext = false;
-    const reconciled = [];
+    let hold, delayRoot = false, armedRoot = false, refusalGate, unconfirmNext = false;
+    const reconciled = [], gates = [];
+    let unknownOperation;
     try {
       const { origin, actor } = await control({ method: 'ready' });
       const initialTopic = await control({ method: 'navigation_topics', topics: [{ id: 'folder-1865', title: 'Folder test' }] });
@@ -53,7 +54,12 @@ try {
           && predicate(response.request().postDataJSON()));
       await page.route('**/api/view', async route => {
         const { name, args } = route.request().postDataJSON();
-        if (name === 'operation') reconciled.push(args.operation_id);
+        if (name === 'operation') {
+          reconciled.push(args.operation_id);
+          if (args.operation_id === unknownOperation?.operation_id) {
+            return route.fulfill({ json: unknownOperation });
+          }
+        }
         if (armedRoot && delayRoot && name === 'workspace_topics' && args.scope === 'root') {
           delayRoot = false;
           await new Promise(resolve => setTimeout(resolve, 2000));
@@ -64,14 +70,17 @@ try {
         const request = route.request().postDataJSON();
         if (['folder.create', 'folder.rename', 'outline.order_set'].includes(request.kind))
           row.commands.push({ kind: request.kind, operation: request.operation_id, target: request.target, args: request.args });
-        if (request.kind === 'folder.create' && rejectNext) {
-          rejectNext = false;
-          await new Promise(resolve => setTimeout(resolve, 600));
+        if (request.kind === 'folder.create' && refusalGate) {
+          const gate = refusalGate;
+          refusalGate = null;
+          await gate.promise;
           return route.fulfill({ json: { status: 'rejected', recorded: false,
             error: { code: 'FORBIDDEN', message: 'Folder creation was refused.' } } });
         }
         if (request.kind === 'folder.create' && unconfirmNext) {
           unconfirmNext = false;
+          unknownOperation = { instance_id: request.instance_id, operation_id: request.operation_id,
+            status: 'unknown', recorded: false };
           const result = await route.fetch();
           assert.equal((await result.json()).status, 'committed');
           return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
@@ -151,18 +160,39 @@ try {
       assert.equal(new Set(nestedWrites.map(request => request.operation)).size, 7);
       assert.deepEqual(row.commands.filter(request => request.kind === 'folder.rename').slice(1).map(request => request.args.name), names);
       hold = null;
-      rejectNext = true;
+      const retry = workspace.locator('.ol-folder-draft-retry:visible');
+      const early = Promise.withResolvers();
+      refusalGate = early;
+      gates.push(early);
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Willow after early refusal');
+      early.resolve();
+      await retry.waitFor();
+      assert.equal(await editor.inputValue(), 'Willow after early refusal');
+      await page.keyboard.press('Enter');
+      await workspace.getByText('Willow after early refusal', { exact: true }).waitFor();
+
+      const deferred = Promise.withResolvers();
+      refusalGate = deferred;
+      gates.push(deferred);
       const refusedStart = row.commands.length;
+      const failingWrite = page.waitForRequest(request =>
+        request.url().endsWith('/api/command') && request.postDataJSON().kind === 'folder.create');
       assert.equal(await add(rootAdd), true);
       await page.keyboard.insertText('Retained after refusal');
-      await page.keyboard.press('Enter');
+      await failingWrite;
       assert.equal(await add(rootAdd), true);
       await page.keyboard.insertText('Next after refusal');
-      await page.keyboard.press('Enter');
-      const retry = workspace.locator('.ol-folder-draft-retry:visible');
+      const nextEditor = await editor.elementHandle();
+      const beforeRefusal = await editor.boundingBox();
+      deferred.resolve();
       await retry.waitFor();
+      const afterRefusal = await editor.boundingBox();
+      assert.equal(await editor.evaluate((input, original) => input === original, nextEditor), true);
+      assert.ok(Math.abs(beforeRefusal.y - afterRefusal.y) < 1, JSON.stringify({ beforeRefusal, afterRefusal }));
       const refused = workspace.locator('[data-folder-draft]').filter({ has: page.locator('.ol-folder-draft-retry:visible') });
       assert.equal(await refused.getByRole('textbox', { name: 'Folder name' }).inputValue(), 'Retained after refusal');
+      await page.keyboard.press('Enter');
       await workspace.getByText('Next after refusal', { exact: true }).waitFor();
       await page.screenshot({ path: join(output, 'refused-' + width + '.png') });
       await press(retry);
@@ -171,11 +201,40 @@ try {
       assert.equal(retryWrites.length, 3);
       assert.equal(new Set(retryWrites.map(request => request.operation)).size, 3);
 
+      const placing = page.waitForRequest(request =>
+        request.url().endsWith('/api/command') && request.postDataJSON().kind === 'outline.order_set');
+      const releasePlacement = Promise.withResolvers();
+      gates.push(releasePlacement);
+      hold = async ({ kind }) => {
+        if (kind !== 'outline.order_set') return;
+        hold = null;
+        await releasePlacement.promise;
+      };
+      const undoneFolder = command('folder.create');
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Undone before rename');
+      const undoneId = (await (await undoneFolder).json()).result.folder.id;
+      await placing;
+      assert.equal(await add(rootAdd), true);
+      await page.keyboard.insertText('Kept after Undo');
+      await page.keyboard.press('Enter');
+      const undo = command('folder.place_undo');
+      await press(page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo', exact: true }));
+      assert.equal((await (await undo).json()).status, 'committed');
+      releasePlacement.resolve();
+      await workspace.getByText('Kept after Undo', { exact: true }).waitFor();
+      assert.equal(row.commands.filter(request => request.kind === 'folder.rename' && request.target.folder_id === undoneId).length, 0);
+      assert.equal(await workspace.locator(`[data-folder-id="${undoneId}"]`).count(), 0);
+
       unconfirmNext = true;
       const unconfirmedStart = row.commands.length;
       assert.equal(await add(rootAdd), true);
       await page.keyboard.insertText('Reconciled after timeout');
       await page.keyboard.press('Enter');
+      await workspace.locator('button.ol-folder-draft-status:visible').waitFor();
+      assert.equal(await page.locator('.ol-selection-bar').isVisible(), false, 'a pending Add only shows its row marker');
+      unknownOperation = null;
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
       await workspace.getByText('Reconciled after timeout', { exact: true }).waitFor();
       const reconciledWrites = row.commands.slice(unconfirmedStart).filter(request => request.kind === 'folder.create');
       assert.equal(reconciledWrites.length, 1);
@@ -201,6 +260,7 @@ try {
       await page.screenshot({ path: join(output, 'failed-' + width + '.png') });
       throw error;
     } finally {
+      for (const gate of gates) gate.resolve();
       await context.close();
       fixture.stdin.end();
       assert.equal((await exit).code, 0, errors());

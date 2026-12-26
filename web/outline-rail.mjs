@@ -2031,7 +2031,7 @@ export class OutlineRail {
         if (!folderId) outcome.folders.selectTopicHome(outcome.rail?.selected, pages.selectedHome);
         return outcome.folders.atLevel(folderId);
       },
-      placeLocalFolders: cards ? null : nodes => this.folderSelection.placeLocalFolders(outcome, folderId, nodes),
+      placeLocalFolders: cards ? null : nodes => this.folderSelection?.placeLocalFolders?.(outcome, folderId, nodes) ?? nodes,
       orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       canCompose: () => Boolean(this.handles?.compose),

@@ -1089,7 +1089,8 @@ export class TopicRail {
           children.splice(topicFoldIndex(children), 0, list.foldButton);
         }
         const focusedStars = focused?.closest?.('.ol-dossiers');
-        const fixedFolder = focused && children.find(node => node.matches('.ol-folder') && node.contains(focused));
+        const localFolder = !index && this.placeLocalFolders && focused?.closest?.('[data-folder-draft]');
+        const fixedFolder = focused && (folders.find(({ box }) => box.contains(focused))?.box || localFolder);
         let fixed = focusedStars && children.includes(focusedStars) ? focusedStars : focused;
         if (fixedFolder) fixed = fixedFolder;
         arrange(list.host, children, fixed);
