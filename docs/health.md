@@ -626,6 +626,13 @@ send per loaded build by action start time. Both lists use the same capped
 hour of own-tab observations. Idle observations still count in totals,
 per-kind counts and unfinished actions.
 
+When an observation includes a failure code, Health shows it beside the
+outcome in both the slowest and unfinished lists. It displays `unknown`
+as “unconfirmed”. For thumbs and send preparation, that means the browser
+could not confirm the outcome. A refusal is shown as `refused` and a lost
+connection as `transport`. These labels leave receipt checks and retries
+unchanged.
+
 These observations join the existing view reads and neither refresh the page
 nor clear an in-flight view. One terminal observation is queued per action.
 Sending the batch does not hold the user action. A retry uses the same batch
