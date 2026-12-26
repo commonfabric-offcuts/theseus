@@ -103,6 +103,10 @@ class WalkthroughTest(unittest.TestCase):
                                     expected=dict(authority=pin, topic_revision=revision)))
             self.assertEqual(receipt["status"], "committed")
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version) "
+                           "VALUES('topic_knowledge',?,'topic_knowledge',?,1)", (plan["filed"], plan["filed"]))
+                db.commit()
             other, count = project(path)
             self.assertGreater(count, 0)
             with closing(sqlite3.connect(other)) as db:
@@ -111,7 +115,7 @@ class WalkthroughTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE topic_id=?", (plan["home"],)).fetchone(), (5,))
                 for table in ("submissions", "drafts"):
                     self.assertIsNone(db.execute(f"SELECT 1 FROM {table} WHERE topic_id=?", (plan["filed"],)).fetchone())
-                self.assertIsNone(db.execute("SELECT 1 FROM changes WHERE scope_kind='topic' AND scope_id=?",
+                self.assertIsNone(db.execute("SELECT 1 FROM changes WHERE scope_kind IN ('topic','topic_knowledge') AND scope_id=?",
                                              (plan["filed"],)).fetchone())
                 self.assertGreater(db.execute("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").fetchone()[0], 0)
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
@@ -157,6 +161,10 @@ class WalkthroughTest(unittest.TestCase):
                       first_card_ms=100, settled_ms=390, sample_ms=121) for n in
                       ("switch_0", "return_from_switches", *walk.MOVES)], requests=[])
         before["moves"][0].update(messages=3, linked_count=1, visible_count=2)
+        after = json.loads(json.dumps(before))
+        before["moves"][0]["cover_first_count"] = 1
+        self.assertIn("cover → message", markdown(comparison(before, after)))
+        self.assertIn("message → cover", markdown(comparison(after, before)))
         for name in ("messages", "linked_count", "visible_count"):
             after = json.loads(json.dumps(before))
             after["moves"][0][name] += 1

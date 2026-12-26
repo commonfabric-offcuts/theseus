@@ -88,8 +88,9 @@ def markdown(data):
         if "messages" in b:
             name += f" ({b['messages']} messages)"
             counts = f"{b['linked_count']} / {b['visible_count']} + {b['cover_count']}"
-            if b['cover_first_count']:
-                counts += " (cover first)"
+            left = "cover" if a["cover_first_count"] else "message"
+            right = "cover" if b["cover_first_count"] else "message"
+            counts += f" ({left} → {right})" if paired else f" ({left} first)"
         def pair(key):
             return f"{a[key]:.0f} → {b[key]:.0f}" if paired else f"{a[key]:.0f}"
         top = ", ".join(f"{op['name']} ×{op['count']} ({op['total_ms']:.0f} ms)" for op in b["ranked"][:3])

@@ -68,8 +68,8 @@ def project(source):
             where = {"topics": "id NOT IN omitted", "messages": "id NOT IN omitted_messages",
                      "drafts": "topic_id IS NULL OR topic_id NOT IN omitted",
                      "submissions": "topic_id IS NULL OR topic_id NOT IN omitted",
-                     "changes": "NOT (scope_kind='topic' AND scope_id IN omitted)",
-                     "search_documents": "NOT (scope_kind='topic' AND scope_id IN omitted)"}.get(name, "1")
+                     "changes": "NOT (scope_kind IN ('topic','topic_knowledge') AND scope_id IN omitted)",
+                     "search_documents": "NOT (scope_kind IN ('topic','topic_knowledge') AND scope_id IN omitted)"}.get(name, "1")
             columns = ", ".join(ident(r[1]) for r in db.execute("PRAGMA main.table_info(" + ident(name) + ")"))
             db.execute(f"INSERT INTO main.{ident(name)} ({columns}) SELECT {columns} FROM baseline.{ident(name)} WHERE {where}")
         for kind, _, sql in schema:
