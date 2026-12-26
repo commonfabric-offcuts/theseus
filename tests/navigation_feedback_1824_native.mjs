@@ -106,7 +106,8 @@ try {
       await page.locator('.topic-preview .preview-title').filter({hasText:target.title}).waitFor();
       assert.equal(await row(target).getAttribute('data-topic-opening'), '');
       const text = await page.locator('.topic-preview').innerText();
-      assert.match(text, target === home ? /Morning survey notes/ : /Opening…/);
+      assert.match(text, /Opening…/);
+      assert.doesNotMatch(text, /Morning survey notes|Short reply/);
       assert.equal(await page.locator('.topic-preview :is(button, a, textarea, input)').count(), 0);
     }
     await page.waitForTimeout(phone ? 300 : 100);
@@ -124,6 +125,7 @@ try {
   const pending = page.locator('#outline [data-star-pending="' + root + '"]');
   await header.waitFor();
   await page.waitForLoadState('networkidle');
+  await shot('landed');
   let write, reject;
   await page.route('**/api/command', async route => {
     const body = route.request().postDataJSON();

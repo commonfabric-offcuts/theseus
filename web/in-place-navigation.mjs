@@ -665,7 +665,6 @@ export class Shell {
     for (const row of rows) row.setAttribute('data-topic-opening', '');
     root.setAttribute('data-topic-switch-pending', '');
     const source = this.page;
-    this.topicPreview?.remember(this.handles);
     // The timer, send guard and reconnect warning share one revocable title.
     const opening = this.openingNotice = {
       line, shown: false,
@@ -1297,7 +1296,6 @@ export class Shell {
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.
   move(cached) {
-    if (!this.openingNotice) this.topicPreview?.remember(this.handles);
     this.moving = true;
     this.peopleChanged = null;
     const page = this.page, scope = this.scope;

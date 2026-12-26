@@ -35,39 +35,42 @@ function fixture() {
   const handles = { api:{token:'here'}, topic:{id:'t',title:'Authorized title'},
     bootstrap:{actor:'reader',instance_id:'i', authority:{authority_epoch:1,authority_id:'a'}} };
   const preview = new TopicPreview(doc);
-  return {preview, handles, card, row, title, redraw:() => redraw()};
+  return {preview, handles, row, title, redraw:() => redraw()};
 }
 
-test('1824 only visible committed card text returns, without live controls, draft or history', () => {
-  const {preview, handles, row, card} = fixture();
-  preview.show(handles,row);
-  assert.match(preview.panel.text, /Opening…/);
-  preview.close();
-  preview.remember(handles);
-  preview.show(handles,row);
-  assert.match(preview.panel.text, /Previously rendered/);
-  assert.doesNotMatch(preview.panel.text, /Opening…/);
-  assert.equal(preview.panel.querySelector('a, button, input, textarea'), null);
-  card.querySelector = () => ({innerText:'unsent'});
-  preview.remember(handles);
-  preview.show(handles,row);
-  assert.doesNotMatch(preview.panel.text,/unsent|Previously rendered/);
-  preview.close();
+test('1824 first visit and return show the same opening cue without copying message or quote text', () => {
+  const {shell, preview, row, title, way} = switching();
+  const source = shell.handles.topic;
+  const finish = shell.showOpening(way);
+  try {
+    assert.match(preview.panel.text, /Opening…/);
+  } finally {
+    finish();
+  }
+  shell.handles.topic = {id:way.target.id, title:way.title};
+  row.dataset.topicId = source.id;
+  title.firstChild.nodeValue = source.title;
+  const back = shell.showOpening({target:{kind:'topic',id:source.id}, title:source.title});
+  try {
+    assert.doesNotMatch(preview.panel.text, /Previously rendered/);
+    assert.match(preview.panel.text, /Origin/);
+    assert.match(preview.panel.text, /Opening…/);
+    assert.equal(preview.panel.querySelector('a, button, input, textarea'), null);
+  } finally {
+    back();
+  }
   assert.equal(preview.panel, null);
 });
 
-test('1824 a new token, reader or authority cannot reuse a prior feed, and withdrawal removes the provisional title', () => {
+test('1824 changing token, reader or authority while opening withdraws the provisional title', () => {
   for (const change of [h => h.api.token = 'elsewhere', h => h.bootstrap.actor = 'other',
     h => h.bootstrap.authority.authority_epoch++]) {
-    const {preview, handles, row, redraw, title} = fixture();
-    preview.remember(handles);
-    change(handles);
+    const {preview, handles, row, redraw} = fixture();
     preview.show(handles, row);
-    assert.doesNotMatch(preview.panel.text, /Previously rendered/);
-    title.firstChild.nodeValue = 'Renamed';
+    assert.match(preview.panel.text, /Authorized title/);
+    change(handles);
     redraw();
     assert.equal(preview.panel, null);
-    assert.equal(preview.feeds.size, 0);
     handles.topicReadAllowed = () => false;
     preview.show(handles, row);
     assert.equal(preview.panel, null);
@@ -76,7 +79,6 @@ test('1824 a new token, reader or authority cannot reuse a prior feed, and withd
 
 test('1824 the latest press owns the preview, and a fenced reader loses it immediately', () => {
   const {preview, handles, row, title, redraw} = fixture();
-  preview.remember(handles);
   preview.show(handles, row);
   const previous = preview.panel;
   title.firstChild.nodeValue = 'Another topic';
