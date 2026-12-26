@@ -11699,7 +11699,7 @@ function holdOpeningReads(reads) {
   return { waiting: hold.waiting, release, cancel };
 }
 
-const checkingReader = new DOMException('Checking the reader.', 'AbortError');
+const checkingReader = Object.assign(new Error('Checking the reader.'), { name: 'AbortError' });
 
 async function waitForTopicRetry(signal) {
   const preview = shell.topicPreview.panel;
