@@ -89,8 +89,16 @@ try {
           // laid-out field and retain its identity when the Reader opens.
           const field = document.querySelector('#reader[open] #writing-body') ?? document.getElementById('inline-writing-body');
           const box = field?.getBoundingClientRect();
+          const composer = document.getElementById('inline-composer')?.getBoundingClientRect();
+          const tile = first?.querySelector('.card-image'), image = tile?.querySelector('img');
+          const pending = tile && !image?.naturalWidth;
           if (first) sample.frames.push({
             time, first: first.dataset.id, top: first.getBoundingClientRect().top,
+            composer: composer?.height ? composer.top : null,
+            fieldOffset: box?.height && composer?.height ? box.top - composer.top : null,
+            rawAddress: first.querySelector('.message-preview')?.textContent.includes(location.origin + '/?topic='),
+            tile: tile && { pending, height: tile.getBoundingClientRect().height,
+              background: getComputedStyle(tile).backgroundColor, border: getComputedStyle(tile).borderColor },
             field: box?.height ? field.id : null, writing: box?.height ? box.top : null,
             summary: !!document.getElementById('feed-wheelhouse')?.offsetHeight,
             notice: [...document.querySelectorAll('#page-notices .read-notice,#page-notices [role="alert"]')].some(visible),
@@ -154,6 +162,18 @@ try {
     if (trial.step === 'ordinary') for (const name of ['id_links', 'topic', '/api/media/read'])
       assert.ok(trial.requests.some(read => read.name === name && read.at >= trial.paint), name);
     assert.ok(trial.first && trial.readyFrame && trial.writingFrame);
+    if (trial.step === 'ordinary') {
+      const tiles = trial.frames.map(f => f.tile).filter(Boolean);
+      assert.ok(tiles.length);
+      assert.equal(trial.frames.some(f => f.rawAddress), false);
+      for (const tile of tiles) {
+        assert.equal(tile.height, tiles[0].height);
+        if (tile.pending) {
+          assert.equal(tile.background, 'rgba(0, 0, 0, 0)');
+          assert.equal(tile.border, 'rgba(0, 0, 0, 0)');
+        }
+      }
+    }
     if (summary === 'hold') {
       assert.ok(trial.held);
       assert.equal(trial.frames.some(f => f.summary), false);
