@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 import json
 import os
@@ -163,6 +165,27 @@ SCHEMA = [
 
 READ_BUSY_MS = 250
 WRITE_BUSY_MS = 5000
+_one_shot_cli = ContextVar("one_shot_cli", default=False)
+
+
+@contextmanager
+def cli_read_wait(*, one_shot=True):
+    """Scope the longer wait to this invocation, including profile checks and readbacks."""
+    token = _one_shot_cli.set(one_shot)
+    try:
+        yield
+    finally:
+        _one_shot_cli.reset(token)
+
+
+def cli_direct_read(read, *args):
+    """Give reads outside Store.view the same retryable SQLite busy result."""
+    try:
+        return read(*args)
+    except sqlite3.OperationalError as error:
+        if not runner_faults.busy(error):
+            raise
+        raise StoreOpenError("DATABASE_BUSY", "Read is temporarily unavailable", retryable=True) from error
 
 
 def _write_wait(db):
@@ -172,11 +195,13 @@ def _write_wait(db):
         raise StoreError("The selected write lock wait is not active")
 
 
-def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
+def _connect(path, busy_ms=None, *, write=False):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
         busy_ms = WRITE_BUSY_MS
+    elif busy_ms is None:
+        busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
     uri = Path(path).absolute().as_uri() + "?mode=rw"
     trace = request_trace.configuration.get()
     if trace is None:
