@@ -412,7 +412,7 @@ html[data-topic-preview] #main #topic-switch-status{opacity:0}
   .topic-preview{padding-top:calc(1.2rem + 56px)}
   /* Match the landed title beside the open-dossier count. A single line
      sits at the bottom of the touch target. Two lines fill it naturally. */
-  .topic-preview .preview-title{font-size:24px;font-weight:800;max-inline-size:calc(100% - 48px);min-height:44px;
+  .topic-preview .preview-title{max-inline-size:calc(100% - 48px);min-height:44px;
     -webkit-box-pack:end;align-content:end;margin-bottom:79px}
   .topic-preview .topic-header-tabs{gap:8px;align-items:center;height:44px}
   .topic-preview .topic-header-tab{min-inline-size:44px;height:44px;align-self:center;justify-content:center;gap:4px;padding-inline:2px}

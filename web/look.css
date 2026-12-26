@@ -564,13 +564,13 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   line-height: 1.45;
 }
 
-:root[data-type=editorial] :is(#topic-title, .stack-name, .notebook-sheet-title, [data-cover-stands-title]) {
+:root[data-type=editorial] :is(#topic-title, .topic-preview .preview-title, .stack-name, .notebook-sheet-title, [data-cover-stands-title]) {
   font-family: var(--editorial-type);
   font-weight: 500;
   letter-spacing: normal;
 }
 
-:root[data-type=editorial] #topic-title {
+:root[data-type=editorial] :is(#topic-title, .topic-preview .preview-title) {
   font-size: 26px;
 }
 
