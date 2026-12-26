@@ -1438,6 +1438,16 @@ class Conversation:
             return self._topic_opening(db, actor, args)
 
     def _topic_opening(self, db, actor, args):
+        landing = None
+        if "message_id" in args:
+            # A message can be readable by address alone. Require its own
+            # visibility (including whispers and unsends) AND topic access below.
+            message = self._message_access(db, actor, args["message_id"])
+            if message["topic_id"] != args.get("topic_id"):
+                # Let the ordinary source lookup follow a moved message.
+                raise Refusal("INVALID_ARGUMENT", "The message does not belong to this topic")
+            args = {key: value for key, value in args.items() if key != "message_id"}
+            landing = message["id"]
         header = self._view_topic(db, actor, args)
         topic_id = header["topic"]["id"]
         answer = {
@@ -1450,6 +1460,15 @@ class Conversation:
             "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
             "editor": None,
         }
+        if landing is not None:
+            # Reserve only the position used by the existing landing code.
+            # The Reader still obtains its own authorized words when needed.
+            answer["landing"] = {
+                "instance_id": self.instance_id, "topic_id": topic_id,
+                "source_ref": {"kind": "message", "id": landing},
+                "seq": db.execute("SELECT seq FROM messages WHERE id=?", (landing,)).fetchone()[0],
+                "dossier": {"root_id": StackRoots(db, actor).root(landing)},
+            }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
         attention_bytes = {}
         feed = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget, opening_attention=attention_bytes)

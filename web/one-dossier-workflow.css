@@ -217,6 +217,7 @@
   [data-center-put-away] { min-inline-size: 44px; min-block-size: 44px; }
 }
 
+.one-dossier-unavailable,
 .one-dossier-loading {
   position: relative;
   margin-block: calc(var(--stack-gap) + var(--stack-tab-h)) var(--stack-gap);
@@ -227,6 +228,7 @@
   padding: 1.25rem;
   min-block-size: 9rem;
 }
+.one-dossier-unavailable::before,
 .one-dossier-loading::before {
   content: "";
   position: absolute;

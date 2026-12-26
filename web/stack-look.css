@@ -355,8 +355,15 @@
    the parts that give way, so short of room who began it, the marks and who replied give way first; only a name too
    long for the tab is shortened by its ellipsis. New and the star keep theirs. */
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
-.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
-.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-closed,.stack-meta){margin-left:calc(.3em - .5rem)}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-closed,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
+.stack-closed{flex:none;color:var(--stack-meta-ink)}
+/* Preserve the closed state in a narrow tab. The reply details remain accessible. */
+@media(max-width:480px){
+  .stack-tab-details>.stack-closed+.stack-meta>:is(.stack-count,.stack-repliers){
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .stack-tab-details>.stack-closed::before{display:none}
+}
 .stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
 .discussion-unread {
   flex: none;
