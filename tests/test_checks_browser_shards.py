@@ -40,11 +40,12 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_full_plan_deals_whole_modes_and_each_browser_half_across_twenty_five_jobs(self):
+    def test_full_plan_deals_whole_modes_and_each_browser_half_with_configured_python_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
-        self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), 7)
-        self.assertEqual(len(plan), 25)
+        python_jobs = json.loads((ROOT / '.github/check-weights.json').read_text())['units']['python_shards']
+        self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), python_jobs)
+        self.assertEqual(len(plan), 15 + python_jobs + 3)  # Browser, Python, Node, deploy refusals and replay.
         self.assertEqual(sorted(['python-units'] + ordinary), sorted([*release_check.REQUIRED, *browser_parts.MODES]))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
         self.assertEqual(len(browser), 15)

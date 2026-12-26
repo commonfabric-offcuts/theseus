@@ -52,7 +52,8 @@ class Plan(unittest.TestCase):
     def test_only_computed_readers_run_and_all_omissions_have_proof(self):
         result = self.plan()
         self.assertCountEqual(names(result), ci_input_reads.MANDATORY)
-        self.assertEqual(len(result['shards']), 10)
+        python_jobs = json.loads(self.weights)['units']['python_shards']
+        self.assertEqual(len(result['shards']), python_jobs + len(ci_input_reads.MANDATORY) - 1)
         scope = result['scoped']; self.assertEqual(scope['version'], 2)
         self.assertEqual(scope, ci_input_reads.pr_record(self.root, self.base, self.head))
         for step in scope['not_run']:
