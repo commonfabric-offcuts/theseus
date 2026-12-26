@@ -554,7 +554,7 @@ VIEWS = {
     "colors": {"cursor", "limit"},
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
-    "health": set(),
+    "health": {"capacity", "topic_id"},
     "topic_open_timings": {"workspace_id", "reader"},
     "health_light": set(),
     "releases": {"cursor", "limit", "order", "before_deployed_ms"},
