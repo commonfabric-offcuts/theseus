@@ -129,15 +129,29 @@ class BackupSnapshotCase(unittest.TestCase):
 
     def test_lost_pin_cannot_publish_a_different_commit(self):
         self.assertEqual(self.writer.execute('PRAGMA journal_mode=WAL').fetchone(), ('wal',))
+        commit(self.writer, 'before')
+        before = boundary(self.writer)
         copy = backup._CopyProgress.copy
+        metadata = backup.io.metadata
+        inspected = []
 
         def lose_pin(progress, source, snapshot):
+            self.assertTrue(source.in_transaction)
             source.rollback()
             commit(self.writer, 'later')
             copy(progress, source, snapshot)
 
-        with mock.patch.object(backup._CopyProgress, 'copy', lose_pin):
+        def observe(db, code):
+            result = metadata(db, code)
+            inspected.append({k: result[k] for k in before})
+            return result
+
+        with mock.patch.object(backup._CopyProgress, 'copy', lose_pin), \
+                mock.patch.object(backup.io, 'metadata', observe):
             self.fx.refused(lambda: self.fx.backup(bounded_copy=True), 'BACKUP_UNCONFIRMED')
+        after = boundary(self.writer)
+        self.assertNotEqual(before['commit_id'], after['commit_id'])
+        self.assertEqual(inspected, [before, after])
         self.assertFalse((self.fx.root / 'bundle').exists())
 
     def test_wal_deadline_releases_reader_and_discards_bundle(self):
