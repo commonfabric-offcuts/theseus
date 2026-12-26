@@ -84,7 +84,14 @@ try {
       await page.locator('#rail-close').waitFor();
     }
   };
-  const settle = () => page.waitForFunction(() => {
+  const until = async (check, arg) => {
+    const end = Date.now() + 12000;
+    while (!await page.evaluate(check, arg)) {
+      assert.ok(Date.now() < end, String(check));
+      await page.waitForTimeout(30);
+    }
+  };
+  const settle = () => until(() => {
     const {reads, start, first, at120} = window.traceSwitch;
     return (!start || at120 && first != null) && reads.length && reads.every(r => r.end && performance.now() - r.end > 320);
   });
@@ -95,10 +102,10 @@ try {
     if (phone) await row(target).tap();
     else await row(target).click();
     if (change) {
-      await page.waitForFunction(() => window.traceSwitch.release);
+      await until(() => Boolean(window.traceSwitch.release));
       await commit({method:'agent_state',topic_id:change.topic.id,sender:agent,args:{title:'Extended hours'}});
       await page.evaluate(() => window.traceSwitch.release());
-      await page.waitForFunction(id => document.querySelector('#outline a[data-topic-id="' + id + '"]')?.textContent.includes('Extended hours'), change.topic.id);
+      await until(id => document.querySelector('#outline a[data-topic-id="' + id + '"]')?.textContent.includes('Extended hours'), change.topic.id);
     }
     await ready(target);
     await settle();
