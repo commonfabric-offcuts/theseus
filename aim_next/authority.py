@@ -152,8 +152,8 @@ class Authority:
     def shared(self):
         return AuthorityFence(self)
 
-    def runner_guard(self, runner_id):
-        return RunnerGuard(self, runner_id)
+    def runner_guard(self, runner_id, *, exclusive=False):
+        return RunnerGuard(self, runner_id, exclusive=exclusive)
 
     def wait_for_runner_guard(self):
         """Wait for the runner guard without opening SQLite or holding the authority fence while waiting."""
@@ -197,11 +197,17 @@ class Authority:
                 or record.get("instance_id") != self.instance_id or record.get("state") != "active"
                 or record.get("db_path") != str(self.db_path)):
             raise _changed()
-        info = os.stat(str(self.db_path), follow_symlinks=False)
+        self._verify_database(record)
+        return record
+
+    def _verify_database(self, record):
+        try:
+            info = os.stat(str(self.db_path), follow_symlinks=False)
+        except OSError as error:
+            raise _changed() from error
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
                 or (info.st_dev, info.st_ino) != (record.get("db_device"), record.get("db_inode"))):
             raise _changed()
-        return record
 
 
 class AuthorityFence:
@@ -237,6 +243,11 @@ class AuthorityFence:
             # Never LOCK_UN: a child may hold this same open-file description.
             os.close(fd)
 
+    def verify_database(self, path):
+        if self._fd is None or path != self.authority.db_path:
+            raise _changed()
+        self.authority._verify_database(self.record)
+
     def verify(self):
         if self._fd is None:
             raise AuthorityError("INVALID_BINDING", "The authority fence is not held")
@@ -250,8 +261,9 @@ class AuthorityFence:
 
 
 class RunnerGuard(AuthorityFence):
-    def __init__(self, authority, runner_id):
+    def __init__(self, authority, runner_id, *, exclusive=False):
         super().__init__(authority)
+        self._exclusive = exclusive
         self.runner_id = _identifier(runner_id, "runner_id")
         self._runner_fd = None
         self._generation = None
@@ -265,6 +277,15 @@ class RunnerGuard(AuthorityFence):
             except BlockingIOError:
                 raise GuardBusy()
             self.authority._verify_lock(self._runner_fd, ".runner.lock", "runner_lock", self.record)
+            if self._exclusive:
+                # Take the runner guard first so a running host still gets
+                # its specific refusal. flock upgrades can drop the shared
+                # lock briefly, so validate both locks again before SQLite.
+                try:
+                    fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise AuthorityError("AUTHORITY_BUSY", "Stop readers before changing journal mode", retryable=True)
+                self.verify()
             self._generation = "g-" + uuid.uuid4().hex
             return self
         except OSError as error:
@@ -287,6 +308,11 @@ class RunnerGuard(AuthorityFence):
     def generation(self):
         self.verify()
         return self._generation
+
+    def verify_database(self, path):
+        if self._runner_fd is None:
+            raise AuthorityError("INVALID_BINDING", "The runner guard is not held")
+        super().verify_database(path)
 
     def verify(self):
         if self._fd is None or self._runner_fd is None:

@@ -56,6 +56,15 @@ deadline. Idle operation has no periodic claim/write polling. Database
 replacement, deletion, revocation or watcher failure refuses further work.
 There is no generic-open or polling fallback.
 
+In WAL mode, the CLI, runner and live feed also watch the database directory
+for WAL creation and attach an event descriptor to the current WAL. A
+checkpoint can remove that file, so the watch follows its replacement while
+retaining the original database descriptor. The watch never opens the shared
+memory file. A WAL write can precede publication of the commit. Core also
+updates the WAL timestamp after the commit attempt so a reader that saw the
+previous snapshot gets another hint. An empty WAL created by a read needs
+no new read. Only SQLite confirms which work is visible.
+
 The bounded storage retry uses at most six attempts, with backoffs of 100,
 200, 400, 800 and 1,000 ms. Its monotonic retry deadline is the five-second
 SQLite write timeout plus the 2.5 seconds of backoff. A write can therefore

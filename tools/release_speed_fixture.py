@@ -10,7 +10,6 @@ from io import BytesIO
 import json
 from pathlib import Path
 from random import Random
-import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -86,6 +85,8 @@ def hosted_history(seed, topics, activity):
 
 
 def agent_activity(path, plan):
+    import sqlite3  # run_fixture selected the checkout before loading the fixture.
+
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         commands = {actor: (total, posts) for actor, total, posts in db.execute(
             "SELECT actor_id,count(*),sum(kind='message.post') FROM operations "

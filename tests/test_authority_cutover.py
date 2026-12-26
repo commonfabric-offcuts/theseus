@@ -99,7 +99,7 @@ class CutoverCase(unittest.TestCase):
     def start_child(self, fx, request, mode):
         tag = uuid.uuid4().hex; path = fx.root/('request-'+tag+'.json'); io.write_record(path, request)
         prefix = str(Path(sys.pycache_prefix or fx.root)/('child-'+tag))
-        argv = ['/usr/bin/python3', '-I', '-X', 'pycache_prefix='+prefix, '-c', CHILD,
+        argv = [sys.executable, '-I', '-X', 'pycache_prefix='+prefix, '-c', CHILD,
                 str(Path(cutover.__file__).parent.parent), str(path), mode]
         child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, close_fds=False)
@@ -129,7 +129,7 @@ class CutoverCase(unittest.TestCase):
         self.assertEqual(self.request, request_before)
         self.assertEqual(fx.db.read_bytes(), before_db); self.assertEqual(fx.targets()[0].read_bytes(), before_target)
         self.assertEqual(before, {name: fx.bytes(fx.root/name) for name in before})
-        self.assertEqual(fx.tables(fx.db), fx.tables(fx.targets()[0]))
+        self.assertEqual(fx.tables(fx.db, policy='live'), fx.tables(fx.targets()[0], policy='live'))
         self.assertEqual(io.read_record(fx.anchor)[0]['state'], 'retired')
         for suffix, pair in pairs.items(): self.assertEqual(io.identity(Path(str(fx.anchor)+suffix).stat()), pair)
         with self.assertRaises(AuthorityError): Store(fx.db, fx.store.instance_id, expected_binding=fx.binding)
@@ -149,7 +149,7 @@ class CutoverCase(unittest.TestCase):
     def test_published_retry_permits_new_commits_and_needs_no_inactive_stage_or_original_db(self):
         first = cutover.publish_relocation(self.request)
         self.assertEqual(self.writers(self.fx, self.staged), [False, True])
-        current = io.read_metadata(self.fx.targets()[0]); self.assertNotEqual(current['commit_id'], self.fx.preparation['commit']['id'])
+        current = io.read_metadata(self.fx.targets()[0], policy='live'); self.assertNotEqual(current['commit_id'], self.fx.preparation['commit']['id'])
         for name in ('original', 'bundle', 'staging', 'intents', self.fx.journals.name):
             (self.fx.root/name).rename(self.fx.root/('retained-'+name))
         with mock.patch.object(stage, '_completion', side_effect=AssertionError('active payload oracle')), \
@@ -157,7 +157,7 @@ class CutoverCase(unittest.TestCase):
             result = cutover.publish_relocation(self.request)
         self.assertEqual(result['binding'], first['binding'])
         self.assertEqual(result['observed_commit'], dict(seq=current['commit_seq'], id=current['commit_id']))
-        self.assertEqual(io.read_metadata(self.fx.targets()[0]), current)
+        self.assertEqual(io.read_metadata(self.fx.targets()[0], policy='live'), current)
 
     def test_published_retry_with_live_destination_runner_uses_shared_fences(self):
         cutover.publish_relocation(self.request)
@@ -236,7 +236,7 @@ class CutoverCase(unittest.TestCase):
         script = "import json,os,sys;print(json.dumps([list((os.fstat(int(x)).st_dev,os.fstat(int(x)).st_ino)) for x in sys.argv[1:]]),flush=True);sys.stdin.readline()"
         with self.fx.store.runner_guard('source-fixture-runner') as guard:
             fds = guard.pass_fds
-            argv = ['/usr/bin/python3', '-I', '-X', 'pycache_prefix='+str(Path(sys.pycache_prefix)/'guard-child'), '-c', script]+list(map(str, fds))
+            argv = [sys.executable, '-I', '-X', 'pycache_prefix='+str(Path(sys.pycache_prefix)/'guard-child'), '-c', script]+list(map(str, fds))
             child = subprocess.Popen(argv, pass_fds=fds, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             ready = ''
             def cleanup_guard():

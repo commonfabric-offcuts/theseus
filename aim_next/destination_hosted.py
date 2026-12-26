@@ -111,7 +111,7 @@ def _pins(store, fence, request):
     lineage = fence.record['recovery']['relocation']; predecessor = lineage['predecessor']
     db = None
     try:
-        db, _ = _connect(store.path); db.execute('BEGIN'); fence.verify(); store._check_instance(db)
+        db, _ = _connect(store.path, fence=fence); db.execute('BEGIN'); fence.verify(); store._check_instance(db)
         result = {}
         for row in request['actors']:
             actor = row['actor_id']; store._pin_actor(db, actor)

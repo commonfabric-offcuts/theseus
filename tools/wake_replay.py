@@ -36,7 +36,6 @@ from pathlib import Path
 import select
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -277,6 +276,7 @@ def serve(code, plan_path):
     sys.path.insert(0, str(Path(code).resolve()))
     from aim_next import Store, initialize  # noqa: E402 (the checkout under test, not this one)
     from aim_next import codex_broker
+    import sqlite3
     from aim_next.profile import write_profile
     plan = json.loads(Path(plan_path).read_text())
     root = Path(plan["dir"])
@@ -424,6 +424,8 @@ def _ms(text):
 
 def capture(db_path, start, end, out, limit=None):
     """The traffic to agents in [start, end) from a backup, with no words (D33)."""
+    sys.path.insert(0, str(REPO))
+    from aim_next.sqlite_runtime import sqlite3
     db = sqlite3.connect("file:%s?mode=ro" % Path(db_path).resolve(), uri=True)
     kinds = dict(db.execute("SELECT id,kind FROM actors").fetchall())
     rows = db.execute("SELECT m.id,m.topic_id,m.author_id,m.addressees,m.sent_ms FROM messages m WHERE m.sent_ms>=? AND m.sent_ms<? "

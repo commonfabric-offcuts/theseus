@@ -16,6 +16,7 @@ from typing import Any
 
 from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, manages_topic, organises, topic_management_roles, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .data_subjects import register_answer_words
+from . import journal
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -196,7 +197,7 @@ def _write_wait(db):
         raise StoreError("The selected write lock wait is not active")
 
 
-def _connect(path, busy_ms=None, *, write=False):
+def _connect(path, busy_ms=None, *, write=False, initializing=False, migrating=False, fence=None):
     # Explicit rw prevents a typo from silently creating a second authority.
     # Connection owners choose the wait. The live feed has its own read wait.
     if write:
@@ -204,6 +205,12 @@ def _connect(path, busy_ms=None, *, write=False):
     elif busy_ms is None:
         busy_ms = WRITE_BUSY_MS if _one_shot_cli.get() else READ_BUSY_MS
     uri = Path(path).absolute().as_uri() + "?mode=rw"
+    # A view can upgrade to a writer. Check the bound pathname around open
+    # and setup, including the PRAGMAs that can create WAL sidecars. These
+    # are pathname checks, not an fstat of SQLite's private handle. The
+    # caller still verifies the full binding inside the transaction.
+    if fence is not None:
+        fence.verify_database(path)
     trace = request_trace.configuration.get()
     if trace is None:
         db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0)
@@ -212,8 +219,11 @@ def _connect(path, busy_ms=None, *, write=False):
         opened = time_ns()
         db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=busy_ms / 1000.0,
                              factory=request_trace.Connection)
-        db.start_trace(destination, operation, opened)
     try:
+        if trace is not None:
+            db.start_trace(destination, operation, opened)
+        if fence is not None:
+            fence.verify_database(path)
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
@@ -226,11 +236,20 @@ def _connect(path, busy_ms=None, *, write=False):
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=%d" % busy_ms)
+        mode = journal.preferred()
+        if initializing and mode == "wal":
+            journal.select(db, mode)
         actual = {key: db.execute("PRAGMA " + key).fetchone()[0] for key in (
             "journal_mode", "synchronous", "fullfsync", "foreign_keys", "busy_timeout")}
-        if actual != {"journal_mode": "delete", "synchronous": 3, "fullfsync": 1,
+        # Only the operator can inspect an older DELETE database on the
+        # way to WAL. Normal opens check the file without changing it.
+        if migrating and actual["journal_mode"] == "delete":
+            mode = "delete"
+        if actual != {"journal_mode": mode, "synchronous": 3, "fullfsync": 1,
                       "foreign_keys": 1, "busy_timeout": busy_ms}:
             raise StoreError("The selected durability settings are not active")
+        if fence is not None:
+            fence.verify_database(path)
         return db, actual
     except BaseException as error:
         # The caller never received this handle. Close it even on interruption;
@@ -257,7 +276,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         binding, anchor = prepare_authority(authority_path, path, instance_id)
-        db, _ = _connect(path, write=True)
+        db, _ = _connect(path, write=True, initializing=True)
         try:
             db.execute("BEGIN IMMEDIATE")
             for statement in SCHEMA + DRAFT_SCHEMA + DELIVERY_SCHEMA + CONVERSATION_SCHEMA + RUNNER_SCHEMA + MEMORY_SCHEMA + MEDIA_SCHEMA + OPENING_SCHEMA + HOSTED_SCHEMA + TOPIC_STATE_SCHEMA + MESSAGE_TIME_SCHEMA + WAITING_ORDER_SCHEMA + MARK_SCHEMA + MESSAGE_INTENT_SCHEMA + ASK_WAIT_SCHEMA + WORK_SCHEMA + WRITTEN_SCHEMA + COLOR_SCHEMA + DELIVERY_TOPIC_FRESH + ACTIVITY_SCHEMA + MEMORY_READ_SCHEMA + RESPONSIBILITY_SCHEMA + SOURCE_SCHEMA + WAKE_HEALTH_SCHEMA + RELEASE_SCHEMA + OTHERS_SCHEMA + TURN_ACTIVITY_BACKFILL + WHISPER_SCHEMA + STANDING_SCHEMA + PIPELINE_SCHEMA + CHECKS_SCHEMA + PROBLEMS_SCHEMA + KINDS_SCHEMA + list(PIPELINE_DECIDED_AGAIN_UP) + PIPELINE_FACTS_SCHEMA + HEALTH_SCHEMA + REACTION_SCHEMA + ORDER_SCHEMA + BLOCKS_SCHEMA + MEMORY_DRAFT_SCHEMA + MESSAGE_EDIT_UP + EDIT_SESSION_UP + JUDGMENT_SCHEMA + INVITATIONS_SCHEMA + TOOLS_SCHEMA + ENDS_SCHEMA + TOPIC_POSITION_SCHEMA + WRITER_SCHEMA + COVER_WAIT_SCHEMA + MEMORY_ACTION_SCHEMA + MOVE_SCHEMA + ASK_COVER_SCHEMA + DOSSIER_ORDER_SCHEMA + WITHDRAWAL_SCHEMA + REQUEST_UP + QUESTION_SCHEMA + ANSWER_UP + REMOVAL_UP + OUTCOME_COLOR_SCHEMA + FREEZE_SCHEMA + SOURCE_COVER_SCHEMA + DIM_SCHEMA + SEAT_SCHEMA + END_SCHEMA + LINK_SCHEMA + ACT_TRASH + EXCHANGE_UP + TEMPLATE_SCHEMA + MEMORY_TRANSFER_SCHEMA + SETTINGS_SCHEMA + EDIT_ECHO_UP + SCHEDULE_UP:
@@ -352,9 +371,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             with self._authority.shared() as fence:
                 try:
                     if capabilities is None:
-                        db, runtime = _connect(self.path)
+                        db, runtime = _connect(self.path, fence=fence)
                     else:
-                        db, runtime = request_trace.connect(_connect, "view/capabilities", self.path)
+                        db, runtime = request_trace.connect(_connect, "view/capabilities", self.path, fence=fence)
                     try:
                         db.execute("BEGIN")
                         fence.verify()
@@ -494,7 +513,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         with self._authority.shared() as fence:
             db = None
             try:
-                db, _ = _connect(self.path, write=True)
+                db, _ = _connect(self.path, write=True, fence=fence)
                 db.execute("BEGIN IMMEDIATE")
                 fence.verify()
                 self._check_instance(db)
@@ -502,7 +521,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 if changed:
                     # Every commit keeps what is red with it (health.py).
                     self._health_commit(db, _delivery._now_ms())
-                db.commit()
+                journal.commit(db, self.path)
                 return changed
             except sqlite3.Error as error:
                 if runner_faults.busy(error):
@@ -518,7 +537,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         with self._authority.shared() as fence:
             db = None
             try:
-                db, _ = _connect(self.path)
+                db, _ = _connect(self.path, fence=fence)
                 db.execute("BEGIN")
                 fence.verify()
                 self._check_instance(db)
@@ -701,7 +720,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
             fence = self._authority.shared()
             fence.__enter__()
             operation = 'command/' + kind if kind in COMMANDS else 'command/unknown'
-            db, _ = request_trace.connect(_connect, operation, self.path, write=True)
+            db, _ = request_trace.connect(_connect, operation, self.path, write=True, fence=fence)
             # All command checks, including the deduplication lookup, share the
             # write transaction. Python's implicit DML BEGIN is insufficient.
             if preflight is None:
@@ -769,7 +788,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 # Only trial bookkeeping survives. The reply remains unrecorded
                 # and keeps the writer's saved operation available to reconcile.
                 cover_check_stopped(db, exc, stored_op)
-                db.commit()
+                journal.commit(db, self.path)
                 hold.released()
                 return self._refusal(envelope, exc)
             except Refusal as exc:
@@ -808,7 +827,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                                  and self._for_you_unchanged(db, envelope, identity["kind"], affected, since))
             self._health_commit(db, now, always=not completion_sample, for_you_unchanged=for_you_unchanged,
                                 content_unchanged=opening_sample or completion_sample, read_through=reading)
-            db.commit()
+            journal.commit(db, self.path)
             hold.released()
         except Refusal as exc:
             return self._refusal(envelope, exc)
@@ -870,7 +889,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
                 fence = self._authority.shared()
                 fence.__enter__()
                 connect = partial(_connect, busy_ms=0) if sent_placement else _connect
-                db, runtime = request_trace.connect(connect, 'view/' + view_name, self.path)
+                db, runtime = request_trace.connect(connect, 'view/' + view_name, self.path, fence=fence)
                 db.execute("BEGIN")
                 fence.verify()
                 self._check_instance(db)
@@ -1038,7 +1057,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, People, PeopleAdmin, Outs
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
         self._health_commit(db, now, content_unchanged=True)
-        db.commit()
+        journal.commit(db, self.path)
         hold.released()
         hold.publish(self.path, 'read_exposure')
         return answer

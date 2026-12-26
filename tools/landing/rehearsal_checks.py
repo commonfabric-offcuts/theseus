@@ -5,7 +5,20 @@ from __future__ import annotations
 from contextlib import closing
 import hashlib
 from pathlib import Path
-import sqlite3
+
+
+def check_runtime(checkout):
+    """The old schema's checkout may predate selection. The candidate must match the kit."""
+    from aim_next import sqlite_runtime
+
+    checkout = checkout.resolve()
+    if (sqlite_runtime.installed(checkout.parent) is None) != (sqlite_runtime.BINARY is None):
+        raise RuntimeError("The rehearsal and candidate must use the same SQLite runtime")
+    if sqlite_runtime.BINARY is not None:
+        # A sibling extension alone cannot prove this revision actually loads it.
+        from tools.sqlite_build import verify
+        return verify(checkout)
+    return None
 
 
 def identifier(name):
@@ -30,6 +43,8 @@ def digest_rows(db, table, columns):
 
 def snapshot(path, original=None):
     """Hash original values. Added tables still get a count."""
+    import sqlite3  # The selected checkout has loaded its runtime.
+
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         names = [row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")]
         entries = {}
@@ -135,3 +150,14 @@ def migrate(db_path, instance_id, binding, target, original_tables):
     finally:
         store._connect = connect
     return result, sorted(written), sorted(replaced)
+
+
+if __name__ == "__main__":
+    # Match the isolated rehearsal launchers without importing the kit's
+    # Core into land.py, which must load the verified deploy guard.
+    import sys
+
+    worktree, guard = sys.argv[1:]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    check_runtime(Path(worktree))
+    check_runtime(Path(guard))

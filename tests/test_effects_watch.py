@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import closing
 import importlib
+import sqlite3
 import importlib.util
 import os
 import json
@@ -12,7 +14,7 @@ import signal
 import tempfile
 import unittest
 
-from aim_next import initialize, Store
+from aim_next import initialize, journal, Store
 
 
 class EffectsWatchCase(unittest.TestCase):
@@ -49,6 +51,35 @@ class EffectsWatchCase(unittest.TestCase):
             self.assertEqual(watch.fd, fd, 'descriptor is retained rather than reopened')
         with self.assertRaises(OSError):
             os.fstat(fd)
+
+    @unittest.skipUnless(journal.preferred() == 'wal', 'needs SQLite with the WAL reset fix')
+    def test_wal_recreated_and_post_commit_hint_survives_earlier_event_drain(self):
+        api = self.api()
+        with api.NativeWatch(self.path, signals=False) as watch:
+            class Drain(sqlite3.Connection):
+                def commit(db):
+                    super().commit()
+                    # Consume every SQLite write hint. A watcher could have
+                    # handled them before the final flush made work visible.
+                    self.assertTrue(watch.wait(1)['dirty'])
+                    self.assertFalse(watch.wait(0)['dirty'])
+
+            for i in range(2):
+                with closing(sqlite3.connect(self.path, isolation_level=None)) as pin:
+                    pin.execute('BEGIN')
+                    pin.execute('SELECT * FROM metadata').fetchall()
+                    watch.wait(0)
+                    with closing(sqlite3.connect(self.path, factory=Drain)) as db:
+                        db.execute('INSERT INTO actors VALUES (?,?,?,1)', ('extra'+str(i), 'agent', 'Extra'))
+                        journal.commit(db, self.path)
+                        self.assertTrue(watch.wait(1)['dirty'])
+                        self.assertFalse(watch.companion_moved)
+                        previous = pin.execute("SELECT count(*) FROM actors WHERE id=?", ('extra'+str(i),)).fetchone()
+                        self.assertEqual(previous, (0,))
+                self.assertFalse(Path(str(self.path)+'-wal').exists())
+                self.assertTrue(watch.wait(1)['dirty'])
+                self.assertFalse(watch.companion_moved)
+                watch.verify()
 
     def test_sigint_and_sigterm_use_the_same_wait_and_restore_handlers(self):
         api = self.api()

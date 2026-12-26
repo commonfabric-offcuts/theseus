@@ -1,9 +1,10 @@
 from __future__ import annotations
-import sys, json, os, sqlite3, subprocess, select, time, signal, argparse
+import sys, json, os, subprocess, select, time, signal, argparse
 from pathlib import Path
 REPO=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO))
 from aim_next import Store, initialize
+from aim_next.sqlite_runtime import sqlite3
 from aim_next.profile import write_profile
 from aim_next.codex_host import provision
 parser=argparse.ArgumentParser(description='Opt-in real Codex/Theseus lifecycle proof on a NEW isolated database. Uses signed-in model capacity.')
