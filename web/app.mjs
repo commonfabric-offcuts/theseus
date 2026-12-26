@@ -12849,6 +12849,7 @@ async function initialize() {
     if (commitReload) run(commitReload);
   };
   reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
+    session: () => bootstrap.outline_session,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
     learned: (answer, kind, timing) => {

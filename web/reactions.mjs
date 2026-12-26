@@ -1,3 +1,4 @@
+import { suggestedEmoji } from './emoji-suggestions.mjs';
 import { actorName, nameForId } from './actor-names.mjs';
 import { timingCall, timingFailure } from './action-timing.mjs';
 import { questionOf, terminalQuestion } from './question-state.mjs';
@@ -305,8 +306,8 @@ export function learnReactions(messages, answer) {
 // reading(id): a read of the message's reactions begins; the function it
 // returns is called once it has landed (stack-feed.mjs reading).
 export class Reactions {
-  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, resolved = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
-    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
+  constructor({ api, instanceId, viewer, authority, session = () => null, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, resolved = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
+    Object.assign(this, { api, instanceId, viewer, authority, session, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
     this.emojiPending = new Map();
   }
@@ -342,6 +343,8 @@ export class Reactions {
       if (current() && result?.message_id === item.id && Number.isSafeInteger(result.mark_revision)) this.cleared(result, kind);
       if (committed && receipt.recorded === true && receipt.instance_id === this.instanceId &&
           receipt.operation_id === operation && receipt.kind === kind && current() && result?.message_id === item.id) {
+        // Thumbs and answers have separate storage and never enter emoji_suggestions.
+        if (kind === 'message.react') suggestedEmoji(this, { committed: true });
         this.committed(receipt, item);
       }
       if (!failure && !committed) failure = { receipt };
@@ -421,9 +424,8 @@ export class Reactions {
       if (stillHere()) this.changed(item.id);
     }
   }
-  async suggestions() {
-    const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
-    return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
+  suggestions() {
+    return suggestedEmoji(this);
   }
   answer(item, answer, said = null, authorize = null, origin = null, writing = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
