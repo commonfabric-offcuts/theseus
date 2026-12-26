@@ -427,7 +427,10 @@ export class OutlineRail {
     if (outcome?.rail !== rail || !topic) return false;
     // An alias alone cannot establish which row should own the highlight.
     // Let the normal root read confirm missing or truncated placement.
-    if (!rail.pages.loaded.has(topic) && ![...outcome.folders.rows].some(([id, row]) => {
+    const root = rail.pages.loaded.get(topic), placement = rail.pages.selectedHome;
+    const knownRoot = root && (rail.pages.outlineScope !== 'root' ||
+      (placement?.topic_id === topic ? placement.home === null : hasPlacement(root) && root.home === null));
+    if (!knownRoot && ![...outcome.folders.rows].some(([id, row]) => {
       const item = row.rail?.pages.loaded.get(topic);
       return !row.body.hidden && !row.rail?.denied && hasPlacement(item) && item.home === id;
     })) return false;

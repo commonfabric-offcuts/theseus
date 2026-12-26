@@ -265,6 +265,22 @@ test('only an already projected selection can defer its initial read to the side
   assert.equal(reads,1);
 });
 
+test('a paged root row with omitted placement needs an exact home confirmation', async () => {
+  const f = await openedFixture();
+  const {topicRail} = f.begin('b');
+  const pages = topicRail.pages;
+  pages.outlineScope = 'root';
+  pages.selectedHome = {topic_id:'earlier',home:null};
+  assert.equal(f.subject.resumeTopicList(topicRail,bootstrap),false);
+  pages.selectedHome = {topic_id:'tb',home:'folder'};
+  assert.equal(f.subject.resumeTopicList(topicRail,bootstrap),false);
+  pages.selectedHome = {topic_id:'tb',home:null};
+  assert.equal(f.subject.resumeTopicList(topicRail,bootstrap),true);
+  pages.selectedHome = null;
+  pages.loaded.set('tb',{home:null,aliases:[]});
+  assert.equal(f.subject.resumeTopicList(topicRail,bootstrap),true);
+});
+
 test('a failed scoped projection leaves its change available for the next owner', async () => {
   const f = await openedFixture();
   const gate = f.holdLoad();
