@@ -1886,7 +1886,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.out.plain("  " + line)
         for attachment in item["attachments"]:
             self.out.plain(_attachment_line(attachment))
-        if item.get("imessage_wake") and item.get("imessage_sender"):
+        if item.get("imessage_wake") and item.get("imessage_mixed"):
+            from .imessage_reply import mixed_wake
+            self.out.plain("  (" + mixed_wake(item["body"]) + ")")
+        elif item.get("imessage_wake") and item.get("imessage_sender"):
             from .imessage_reply import guidance
             self.out.plain("  (" + guidance(item["imessage_sender"], item["body"]) + ")")
         elif item.get("imessage_wake"):

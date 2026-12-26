@@ -214,6 +214,14 @@ record without a number on an instance with none is refused with
   60 seconds of elapsed time. An in-progress transaction may finish later.
   Exhaustion returns the busy error and exit 75. Other errors stop immediately.
   An identical record already committed counts as success (`recorded: false`).
+  Each invocation reports three top-level fields in its success or error JSON.
+  `record_attempts` counts attempts to open the store and write the record.
+  `busy_results` counts retryable `DATABASE_BUSY` results, including the last
+  one on exhaustion. `retry_waits_ms` lists the requested sleeps rounded to
+  the nearest millisecond, including a shortened final wait that uses up the
+  budget. A clean write reports `1`, `0` and `[]` respectively. Deploy saves
+  this output in each write's `stdout` in `11-release.json`.
+
   Writing the record of the next
   release also ships the outcome's release, in the same transaction; a record
   of an older release takes only the items it names out of it. The record is a

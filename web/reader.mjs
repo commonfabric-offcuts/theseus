@@ -1844,7 +1844,7 @@ export class Reader {
         doc.activeElement === focused && doc.getSelection?.()?.isCollapsed !== false);
       const item = editor.submissions.find(item => item.status === 'preparing' && !item.detached);
       let handed = false;
-      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, returning); }
+      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, returning, this.card ? null : this.dialog); }
       catch (error) { this.callbacks.error?.(error); }
       const result = await publication;
       if (!handed && returnToCard && result?.status === 'confirmed' && !result.detached &&
