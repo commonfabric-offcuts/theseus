@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
@@ -30,10 +30,14 @@ try {
   const command = (kind, target, args, expected) => api.command({ v: 1, instance_id, operation_id: crypto.randomUUID(),
     kind, target, args, expected: { authority: { authority_id, authority_epoch }, ...expected } }).then(must);
   await command('dossier_order.set', {}, { enabled: true }, { order_revision: 0 });
-  for (const file of ['app.mjs', 'single-dossier.mjs', 'person-pages.mjs', 'reader.mjs']) {
+  report.served = {};
+  for (const file of ['app.mjs', 'app-session.mjs', 'single-dossier.mjs', 'stack-feed.mjs', 'person-pages.mjs', 'reader.mjs']) {
     const served = await fetch(new URL('/' + file, origin));
     assert.ok(served.ok, file);
-    assert.ok(Buffer.from(await served.arrayBuffer()).equals(await readFile('web/' + file)), file);
+    const expected = execFileSync('git', ['rev-parse', report.head + ':web/' + file], { encoding: 'utf8' }).trim();
+    const input = Buffer.from(await served.arrayBuffer());
+    report.served[file] = execFileSync('git', ['hash-object', '--stdin'], { input, encoding: 'utf8' }).trim();
+    assert.equal(report.served[file], expected, file);
   }
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME,
     args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] });
@@ -105,7 +109,7 @@ try {
       if (deny) await page.route('**/api/view', route => {
         const { name, args } = route.request().postDataJSON();
         const linked = name === 'topic_opening' && args.message_id === middle.id;
-        const source = name === 'source' && args.source_ref?.id === middle.id;
+        const source = name === 'source' && args.id === middle.id;
         if (!linked && !source) return route.fallback();
         return route.fulfill({ json: { instance_id, error: { code: deny, message: 'Fixture stale link', retryable: false } } });
       });
