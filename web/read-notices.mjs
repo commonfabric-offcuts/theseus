@@ -165,7 +165,6 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
     let row = notices.rows.get(key);
     if (!row) {
       const waiting = new Set();
-      let failedAt = observeRetry ? performance.now() : undefined;
       const settle = (value, failure) => {
         if (notices.rows.get(key) === row) notices.clear(key);
         for (const owner of waiting) owner.finish(value, failure);
@@ -188,14 +187,16 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
         const owner = [...waiting].at(-1);
         if (!owner) return;
         try {
-          const value = await owner.read(true, failedAt === undefined ? undefined : performance.now() - failedAt);
+          // The most recent reader may have joined a notice opened by a background read.
+          const waitMs = owner.failedAt === undefined ? undefined : performance.now() - owner.failedAt;
+          const value = await owner.read(true, waitMs);
           if (owner.current()) settle(value);
           else owner.finish(null, cancelled());
         } catch (failure) {
           if (!owner.current()) owner.finish(null, cancelled());
           else if (!failedRead(failure)) settle(null, failure);
           else {
-            if (failedAt !== undefined) failedAt = performance.now();
+            if (owner.failedAt !== undefined) owner.failedAt = performance.now();
             row.failed();
           }
         }
@@ -207,7 +208,7 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
     }
     return new Promise((resolve, reject) => {
       const abort = () => owner.finish(null, cancelled());
-      const owner = { read, current, finish(value, failure) {
+      const owner = { read, current, failedAt: observeRetry ? performance.now() : undefined, finish(value, failure) {
         if (!row.waiting.delete(owner)) return;
         signal?.removeEventListener('abort', abort);
         if (!row.waiting.size && notices.rows.get(key) === row) notices.clear(key);

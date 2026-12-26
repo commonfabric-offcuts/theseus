@@ -111,3 +111,17 @@ test('a forbidden opening produces one private terminal observation with no read
   assert.equal(row.reads[0].transport.refused, 1);
   assert.doesNotMatch(JSON.stringify(row), new RegExp(topic + '|private diagnostic text'));
 });
+
+test('a foreground retry keeps its wait when the background reader registered first', async () => {
+  const { api, recorder, calls } = fixture(count => count <= 2 ? answer(500, 'REQUEST_UNCONFIRMED') : answer());
+  let enrolled;
+  const joined = new Promise(resolve => { enrolled = resolve; });
+  const background = displayView(api, 'topic', args, { readClass: 'background', onRetry: enrolled });
+  await joined;
+  const foreground = displayView(api, 'topic', args);
+  await Promise.all([background, foreground]);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(recorder.reads.map(read => read.transport.tries), [1, 1]);
+  assert.equal(recorder.reads[0].transport.failed, 1);
+  assert.ok(recorder.reads[1].transport.display_retry_ms >= 0);
+});
