@@ -122,7 +122,7 @@ def capture(http, database):
             token = _current.set(counters)
             self.operation = None
             self.wire = 0
-            self.refused = False
+            self.refused = self.database_busy = self.server_busy = False
             cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
             try:
                 return super().do_POST()
@@ -132,6 +132,7 @@ def capture(http, database):
                 if self.operation:
                     kind, name = self.operation
                     rows[int(seq)] = dict(kind=kind, name=name, response_bytes=self.wire, refused_count=int(self.refused),
+                                          database_busy_count=int(self.database_busy), server_busy_count=int(self.server_busy),
                                           server_ms=ms(elapsed), admission_ms=self._action_timing.get("aim_admission", 0),
                                           sqlite_ms=ms(counters["sql_wall"]), sqlite_cpu_ms=ms(counters["sql_cpu"]),
                                           python_cpu_ms=ms(used - counters["sql_cpu"]), sql_count=counters["queries"])
@@ -146,6 +147,9 @@ def capture(http, database):
 
         def _json_response(self, status, value):
             self.refused = isinstance(value, dict) and (bool(value.get("error")) or value.get("status") == "refused")
+            if self.refused and isinstance(value.get("error"), dict):
+                self.database_busy = value["error"].get("code") == "DATABASE_BUSY"
+                self.server_busy = value["error"].get("code") == "SERVER_BUSY"
             return super()._json_response(status, value)
 
         def _send(self, status, body, *args, **kw):
@@ -168,7 +172,9 @@ def ranked(reads):
     ranking = []
     for (kind, name), group in groups.items():
         wall = sum(row["elapsed_ms"] for row in group)
+        totals = {k: round(sum(r.get(k, 0) for r in group), 3) for k in (
+            "response_bytes", "sql_count", "admission_ms", "sqlite_ms", "sqlite_cpu_ms", "python_cpu_ms",
+            "server_busy_count", "database_busy_count", "aborted_count", "failed_count")}
         ranking.append(dict(kind=kind, name=name, count=len(group), total_ms=round(wall, 3),
-                            mean_ms=round(wall / len(group), 3), response_bytes=sum(r["response_bytes"] for r in group),
-                            sql_count=sum(r["sql_count"] for r in group)))
+                            mean_ms=round(wall / len(group), 3), **totals))
     return sorted(ranking, key=lambda row: -row["total_ms"])

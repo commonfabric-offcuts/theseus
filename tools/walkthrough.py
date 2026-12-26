@@ -52,9 +52,10 @@ def combine(browser, server, topics, digest):
             sample = topics[index]
             slots, covers = raw["slots"], raw["covers"]
             require((slots or covers) and all(type(i) is int and 0 <= i < sample["count"] for i in slots + covers))
-            digest.update(json.dumps([sorted(slots), sorted(covers)]).encode())
+            departed = numeric(raw["departed_count"])
+            digest.update(json.dumps([sorted(slots), sorted(covers), departed]).encode())
             row.update(messages=sample["count"], visible_count=len(slots), cover_count=len(covers),
-                       cover_first_count=numeric(raw["cover_first_count"]),
+                       cover_first_count=numeric(raw["cover_first_count"]), departed_count=departed,
                        linked_count=sum(sample["cards"][i] in sample["linked"] for i in slots))
         if name == "typing":
             row["typing_ms"] = numeric(raw["typing_ms"])

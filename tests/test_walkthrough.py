@@ -104,6 +104,12 @@ class WalkthroughTest(unittest.TestCase):
             self.assertEqual(receipt["status"], "committed")
             self.assertEqual(store.view(actor, "topic", target)["topic"]["state"], "done")
             with closing(sqlite3.connect(path)) as db:
+                for name in ("filed", "home"):
+                    db.execute("INSERT INTO memory_notebooks VALUES ('topic',?,1)", (plan[name],))
+                    db.execute("INSERT INTO memory_items(id,scope_kind,scope_id,creator_id,current_revision) "
+                               "VALUES(?,'topic',?,?,1)", (name, plan[name], actor))
+                    db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs) "
+                               "VALUES(?,1,?,?,'Page','Sample','[]','[]')", (name, actor, name))
                 db.execute("INSERT INTO changes(scope_kind,scope_id,resource_kind,resource_id,version) "
                            "VALUES('topic_knowledge',?,'topic_knowledge',?,1)", (plan["filed"], plan["filed"]))
                 db.commit()
@@ -111,6 +117,9 @@ class WalkthroughTest(unittest.TestCase):
             self.assertGreater(count, 0)
             with closing(sqlite3.connect(other)) as db:
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(db.execute("SELECT scope_id FROM memory_notebooks").fetchall(), [(plan["home"],)])
+                self.assertEqual(db.execute("SELECT id FROM memory_items").fetchall(), [("home",)])
+                self.assertEqual(db.execute("SELECT item_id FROM memory_revisions").fetchall(), [("home",)])
                 self.assertEqual(db.execute("SELECT count(*) FROM topics WHERE id=?", (plan["filed"],)).fetchone(), (0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE topic_id=?", (plan["home"],)).fetchone(), (5,))
                 for table in ("submissions", "drafts"):
@@ -139,7 +148,7 @@ class WalkthroughTest(unittest.TestCase):
         after = json.loads(json.dumps(before))
         after["requests"].append(dict(move="fold", kind="command", name="stack.level", elapsed_ms=12,
                                  response_bytes=25, sql_count=6, admission_ms=1, sqlite_ms=5, sqlite_cpu_ms=2,
-                                 python_cpu_ms=3, failed_count=0, secret="confidential"))
+                                 python_cpu_ms=3, failed_count=1, server_busy_count=1, secret="confidential"))
         after["moves"][walk.MOVES.index("fold")]["first_card_ms"] += 5
         single = comparison(before)
         self.assertIn("Baseline timings", markdown(single))
@@ -147,6 +156,10 @@ class WalkthroughTest(unittest.TestCase):
         result = comparison(before, after)
         self.assertEqual(result["ranked_moves"][0]["delta_ms"], 5)
         self.assertIn("stack.level", markdown(result))
+        ranked = result["ranked_moves"][0]["after"]["ranked"][0]
+        self.assertEqual(ranked["python_cpu_ms"], 3)
+        self.assertEqual(ranked["server_busy_count"], 1)
+        self.assertIn("| Failed |", markdown(result))
         self.assertNotIn("confidential", json.dumps(result))
         after["moves"].pop()
         with self.assertRaises(ValueError):
@@ -160,12 +173,12 @@ class WalkthroughTest(unittest.TestCase):
         before = dict(server_cpu_ms=10, moves=[dict(move=n, frame="blank", first_frame_ms=16,
                       first_card_ms=100, settled_ms=390, sample_ms=121) for n in
                       ("switch_0", "return_from_switches", *walk.MOVES)], requests=[])
-        before["moves"][0].update(messages=3, linked_count=1, visible_count=2)
+        before["moves"][0].update(messages=3, linked_count=1, visible_count=2, departed_count=0)
         after = json.loads(json.dumps(before))
         before["moves"][0]["cover_first_count"] = 1
         self.assertIn("cover → message", markdown(comparison(before, after)))
         self.assertIn("message → cover", markdown(comparison(after, before)))
-        for name in ("messages", "linked_count", "visible_count"):
+        for name in ("messages", "linked_count", "visible_count", "departed_count"):
             after = json.loads(json.dumps(before))
             after["moves"][0][name] += 1
             with self.assertRaises(ValueError):

@@ -38,7 +38,8 @@ function observe(hook) {
   const old = () => shown('#messages .message-card, #messages .dossier-cover, .for-you-list-row, .topic-agents-list, .topic-knowledge-home');
   function cardsFor(a) {
     const cards = [...document.querySelectorAll('#messages .message-card[data-id]')].filter(el =>
-      a.ids.has(el.dataset.id) && visible(el) && (!a.focus || document.activeElement === el)).map(el => el.dataset.id);
+      a.ids.has(el.dataset.id) && visible(el) &&
+      !el.matches('.reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card') && (!a.focus || document.activeElement === el)).map(el => el.dataset.id);
     // A folded dossier can draw its cover with no message body. Report those
     // separately, never attributing an obscured source message to a cover.
     const covers = a.focus ? [] : [...document.querySelectorAll('#messages .dossier-cover')].filter(visible)
@@ -67,7 +68,7 @@ function observe(hook) {
       a.first_frame_ms ??= now - a.start;
       if (matches(a)) {
         a.first_card_ms = now - a.start;
-        if (a.topic) a.coverFirst = !cardsFor(a).cards.length;
+        if (a.topic) a.first = cardsFor(a);
       }
       if (a.first_card_ms == null) requestAnimationFrame(frame);
     };
@@ -89,7 +90,11 @@ async function quiet(active = false) {
     const until = performance.now() + 24000;
     const settled = () => {
       const { current: a, requests, commits, matches } = walk;
-      if (active && (a.start == null || !a.frame || a.first_card_ms == null || (!a.sent && !matches(a)) ||
+      // Topic layout can later push every drawn card below the viewport.
+      // Preserve that outcome rather than timing out or scrolling it away.
+      const switched = active && a.topic && !a.focus;
+      if (active && (a.start == null || !a.frame || a.first_card_ms == null ||
+          (switched ? new URLSearchParams(location.search).get('topic') !== a.topic : !a.sent && !matches(a)) ||
           a.command && !commits.some(c => c.start >= a.start && c.operation === a.command &&
             (!a.typing || c.finalDraft)))) return false;
       const last = Math.max(active ? a.start + a.first_card_ms : 0, ...requests.map(r => r.end ?? Infinity));
@@ -126,10 +131,12 @@ async function move(name, locator, target, action) {
     const result = { start: a.start, stop: performance.now(), first_frame_ms: a.first_frame_ms,
       first_card_ms: a.first_card_ms, frame: a.frame, sample_ms: a.sample_ms, settled_ms: finish - a.start };
     if (a.topic && !a.focus) {
-      const { cards, covers } = walk.cardsFor(a);
+      const final = walk.cardsFor(a);
+      result.departed_count = Number(!final.cards.length && !final.covers.length);
+      const { cards, covers } = result.departed_count ? a.first : final;
       result.slots = cards.map(id => a.cards.indexOf(id));
       result.covers = covers.map(id => a.cards.indexOf(id));
-      result.cover_first_count = Number(a.coverFirst);
+      result.cover_first_count = Number(!a.first.cards.length);
     }
     if (a.typing) result.typing_ms = a.typed - a.start;
     walk.current = null;
@@ -284,28 +291,17 @@ try {
   const requests = await page.evaluate(() => walk.requests);
   process.stdout.write(JSON.stringify({ moves, requests }));
 } catch {
-  const diagnostics = page && await page.evaluate(route => {
+  // Counts and booleans only. Never return snippets from the DOM or errors.
+  const diagnostics = page && await page.evaluate(() => {
     const a = window.walk?.current;
     const cards = [...document.querySelectorAll('#messages .message-card[data-id]')];
-    const link = cards.find(el => el.dataset.id === route)?.querySelector('a[href*="topic="]');
-    const group = link?.closest('.reply-stack');
-    const flags = [link, link?.closest('.message-card'), group, document.querySelector('#messages')].flatMap(el => el
-      ? [!!el.closest('[hidden]'), el.checkVisibility(), el.clientHeight, Math.round(el.getBoundingClientRect().top)] : [-1]);
-    const geometry = cards.filter(el => !el.closest('[hidden]')).slice(0, 3).flatMap(el =>
-      [el.checkVisibility(), el.offsetHeight, Math.round(el.getBoundingClientRect().top), walk.visible(el)]);
-    return [document.querySelectorAll('.dock-view-button[data-view=feed][aria-pressed=true]').length,
-      [...document.querySelectorAll('#messages .dossier-cover')].filter(walk.visible).length, ...geometry,
-      document.querySelectorAll('button[data-open-dossier]').length,
-      [...document.querySelectorAll('button[data-open-dossier]')].filter(el => el.dataset.openDossier === route && el.checkVisibility()).length,
-      group?.hidden === true, !!group?.parentElement?.closest('[hidden]'), ...flags, group?.dataset.headOpen === 'false', !!group?.querySelector('.stack-toggle'),
-      walk.requests.length, walk.requests.filter(r => !r.end).length, a?.topic === new URLSearchParams(location.search).get('topic'),
+    return [walk.requests.length, walk.requests.filter(r => !r.end).length, !!a,
+      a?.start != null, a?.first_card_ms != null, !!a?.frame,
+      a?.topic === new URLSearchParams(location.search).get('topic'),
       cards.filter(el => a?.ids?.has(el.dataset.id)).length, cards.filter(walk.visible).length,
-      cards.filter(el => a?.ids?.has(el.dataset.id) && walk.visible(el)).length, !!a, a?.start != null, a?.first_card_ms != null, !!a?.frame,
-      !!a?.command && walk.commits.some(c => c.operation === a.command && c.start >= a.start),
-      ...['#reader[open]', '#writing-body:focus', '.topic-header-wait','#messages .message-card', '#outline a[data-topic-id]', '.stack-star', 'button.reaction-first',
-        '.card-reply-composer', 'button[data-option]', '.ol-for-you', '.for-you-window', '.for-you-window[data-folded=false]', 'dialog[open]',
-        '#messages:not([hidden])', '#messages .message-card:not([hidden])', '#messages a[href*="topic="]', '#messages .message-preview a[href*="topic="]', '#messages a[href*="topic="]:not([hidden])'].map(s => document.querySelectorAll(s).length)];
-  }, plan.route).catch(() => []);
+      [...document.querySelectorAll('#messages .dossier-cover')].filter(walk.visible).length,
+      !!a?.command && walk.commits.some(c => c.operation === a.command && c.start >= a.start)];
+  }).catch(() => []);
   process.stdout.write(JSON.stringify({ failed: phase, diagnostics }));
   process.exitCode = 1;
 } finally {

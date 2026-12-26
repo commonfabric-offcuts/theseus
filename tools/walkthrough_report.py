@@ -31,7 +31,7 @@ def summary(report):
         if name.startswith("switch_"):
             for k in ("messages", "linked_count", "visible_count"):
                 public[k] = numeric(row[k])
-            for k in ("cover_count", "cover_first_count"):
+            for k in ("cover_count", "cover_first_count", "departed_count"):
                 public[k] = numeric(row.get(k, 0))
         requests = []
         for item in report["requests"]:
@@ -40,12 +40,14 @@ def summary(report):
             kind, op = item["kind"], item["name"]
             require(kind in KINDS and op in KINDS[kind])
             requests.append(dict(kind=kind, name=op, aborted_count=numeric(item.get("aborted_count", 0)),
+                                 database_busy_count=numeric(item.get("database_busy_count", 0)),
+                                 server_busy_count=numeric(item.get("server_busy_count", 0)),
                                  **{k: numeric(item[k]) for k in (
                 "elapsed_ms", "sql_count", "response_bytes", "admission_ms", "sqlite_ms",
                 "sqlite_cpu_ms", "python_cpu_ms", "failed_count")}))
         public["request_count"] = len(requests)
         for k in ("sql_count", "response_bytes", "admission_ms", "sqlite_ms", "sqlite_cpu_ms",
-                  "python_cpu_ms", "elapsed_ms", "failed_count", "aborted_count"):
+                  "python_cpu_ms", "elapsed_ms", "failed_count", "aborted_count", "database_busy_count", "server_busy_count"):
             public[k] = round(sum(item[k] for item in requests), 3)
         public["ranked"] = ranked(requests)
         result.append(public)
@@ -60,7 +62,7 @@ def comparison(before, after=None):
     right = summary(after)
     require(len(left) == len(right))
     for a, b in zip(left, right):
-        require(all(a.get(key) == b.get(key) for key in ("move", "messages", "visible_count", "linked_count", "cover_count")))
+        require(all(a.get(key) == b.get(key) for key in ("move", "messages", "visible_count", "linked_count", "cover_count", "departed_count")))
     rows = sorted(zip(left, right), key=lambda pair: -pair[1]["elapsed_ms"])
     return dict(before_cpu_ms=numeric(before["server_cpu_ms"]), after_cpu_ms=numeric(after["server_cpu_ms"]),
                 ranked_moves=[dict(before=a, after=b, delta_ms=round(b["first_card_ms"] - a["first_card_ms"], 3))
@@ -80,8 +82,8 @@ def markdown(data):
              "Rows rank by summed request time on the " + ("second run." if paired else "baseline.")
              + " Overlapping requests count separately. The last column ranks operations by mean elapsed time × count "
              "within each move.", "", f"Server CPU was {cpu} ms.", "",
-             "| Move | Linked / visible messages + covers | First frame | First result | Settled | At 120 ms | Requests | Total ms | Costliest operations |",
-             "|---|---:|---:|---:|---:|---|---:|---:|---|"]
+             "| Move | Linked / visible messages + covers | First frame | First result | Settled | At 120 ms | Requests | Failed | Total ms | Costliest operations |",
+             "|---|---:|---:|---:|---:|---|---:|---:|---:|---|"]
     for row in data["ranked_moves"]:
         a, b = row["before"], row.get("after", row["before"])
         name, counts = b["move"].replace("_", " "), "—"
@@ -91,11 +93,13 @@ def markdown(data):
             left = "cover" if a["cover_first_count"] else "message"
             right = "cover" if b["cover_first_count"] else "message"
             counts += f" ({left} → {right})" if paired else f" ({left} first)"
+            if b["departed_count"]:
+                counts += " (first draw only, out of view at settle)"
         def pair(key):
             return f"{a[key]:.0f} → {b[key]:.0f}" if paired else f"{a[key]:.0f}"
         top = ", ".join(f"{op['name']} ×{op['count']} ({op['total_ms']:.0f} ms)" for op in b["ranked"][:3])
         cells = [name, counts, pair("first_frame_ms"), pair("first_card_ms"), pair("settled_ms"),
-                 a["frame"] + " → " + b["frame"] if paired else a["frame"], pair("request_count"), pair("elapsed_ms"), top or "—"]
+                 a["frame"] + " → " + b["frame"] if paired else a["frame"], pair("request_count"), pair("failed_count"), pair("elapsed_ms"), top or "—"]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 

@@ -48,7 +48,7 @@ def clone(path, pruned):
     require(pin["db_path"] == str(SEED))
     require(Path(pin["binding"]["authority_path"]).resolve(strict=True).is_relative_to(manifest.parent))
     require(path.parent.parent == SCRATCH and path.resolve() == path and not os.path.lexists(path))
-    subprocess.run(["/bin/cp", "-c", SEED, path], check=True)
+    subprocess.run(["/bin/cp", "-c", SEED, path], check=True, stderr=subprocess.DEVNULL)
     require(not path.samefile(SEED) and path.stat().st_size == source[-1] and source == _closed_seed())
     digest = sha256()
     with path.open("rb") as copied:
@@ -70,7 +70,7 @@ def clone(path, pruned):
     require(media.resolve(strict=True) == media and media.is_dir())
     with os.scandir(media) as entries:
         require(all(e.is_file(follow_symlinks=False) for e in entries))
-    subprocess.run(["/bin/cp", "-cR", media, target], check=True)
+    subprocess.run(["/bin/cp", "-cR", media, target], check=True, stderr=subprocess.DEVNULL)
     require(target.is_dir() and not target.samefile(media) and source == _closed_seed())
     return path, pin["instance_id"], binding, digest, removed
 

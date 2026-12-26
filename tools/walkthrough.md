@@ -70,7 +70,10 @@ The gesture clock starts at the native click or first keydown. First frame
 is the first animation callback. First result is the first frame containing
 the requested visible card, control or local echo. A folded dossier may
 show only a cover. The report counts it separately and counts linked messages
-only when their message cards are visible. The 120 ms sample uses
+only when their message cards are visible. Compact title bars do not count.
+Visible counts are taken at settlement. If later layout pushes all cards
+offscreen, the report labels the first draw and the local signature checks
+that the same cards appeared and left the viewport. The 120 ms sample uses
 DOM visibility without screenshots. The actual sample time records timer
 slip. Settled excludes the final 320 ms quiet interval and includes the last
 observed request finish, first result and any typing duration. The probe
