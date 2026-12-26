@@ -724,10 +724,10 @@ For individual delivery the app sends to each recipient separately, text first
 and then images in order. For group delivery, omit `recipients` and specify
 `group` as a single operator-approved local alias (1–48 lowercase letters,
 digits or hyphens, starting with a letter). Exactly one destination form
-is required. The local Messages operator must first register the two other
-participants of a new iMessage conversation using the
-[group setup instructions](../tools/dedicated-sender/README.md#register-a-group).
-The private mapping is rechecked against approved-recipients for every send.
+is required. The sender needs a private mapping for that exact pair, either from
+[group registration](../tools/dedicated-sender/README.md#register-a-group)
+or an applied chat approval. The sender rereads the mapping on each dispatch.
+A group grant never adds either member to the direct recipient list.
 The signed app needs a unique exact pair on the sending iMessage account.
 It checks the selected chat again before each send. Nothing creates a chat,
 reads message bodies or falls back to individual sends. An interruption

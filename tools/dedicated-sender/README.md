@@ -53,18 +53,19 @@ validation and expiry rules.
    The numbered list appears only there. Do not share the screen or transcript.
    Pick the two exact addresses used by the other participants. Verify both
    and confirm by typing the alias. Registration requires a local terminal,
-   does not contact Messages, and refuses to overwrite any mapping. For a
-   change, pause submissions and the worker, check the queue is empty and
-   have the operator securely archive the old mapping before re-registering.
+   does not contact Messages, and adds a new alias without overwriting
+   existing mappings. To change a manual mapping, pause submissions and the
+   worker, check the queue is empty and have the operator securely archive
+   the old mapping before re-registering.
 4. With explicit authorization submit a single request with group set to
    `old-well`, no recipients, and a fresh ID. Confirm a single conversation
    received the picture and caption. Check both devices. A sent receipt
    alone only means Messages accepted the commands. Never repeat a live
    test under a fresh ID to resolve uncertainty.
 
-The sender reads the private owner-only approved-groups.json, checks the
-approved pair against approved-recipients and requires one matching chat
-on its iMessage account. No match, duplicate matches, missing access or an
+The sender reads the exact pair in the private owner-only approved-groups.json
+and requires one matching chat on its iMessage account. No match, duplicate
+matches, missing access or an
 unexpected member stop the operation. Phone and email handles must match
 exactly, including case. A chat title alone never selects a destination.
 The signed script rechecks the account, chat ID and member handles before
@@ -72,6 +73,41 @@ each command. Messages cannot lock membership between a check and a send.
 Changes during dispatch can lead to partial or uncertain delivery. Each
 request has one durable receipt. No group error triggers individual sends.
 The group mapping remains private during upgrades and rollback.
+
+## Apply a chat approval
+
+The optional, separately installed `apply_groups.py` runs one pass. It needs
+the multi-chat reader and the matching hosted Core commands. It never starts
+Messages or the reader. The operator supplies `--once HOST CLI PROFILE` to
+the installed copy under `/Library/TheseusMessages`, using the isolated
+system interpreter with `-I -B -S`. HOST is the hosted login, CLI is the
+absolute path of the hosted `tools/imessage_replies.py` and PROFILE is its
+absolute operator profile. Keep the launcher, `group_policy.py`, helper and
+spool module together in the administrator-owned directory. Never run a
+checkout as root. Installation, operator configuration, migration of any
+old single-chat policy and activation are separate operations.
+
+The launcher only runs the CLI as HOST. It reads a JSON list from
+`--profile PROFILE chats pending`, oldest first. The other login in
+`theseusmessages` runs the file worker, which checks the approving person,
+the private policy and the exact candidate in the shared candidates
+directory. Chat IDs use SHA-256 of the GUID and byte-sorted handles joined
+by single LF bytes, without a trailing LF. Only the first 12 hex digits
+appear in a group alias, so the worker verifies the full identity.
+
+The worker locks sender state and then the reader directory. It stages the
+new private sender pair before changing the policy and drops any old pair
+afterward. A private change marker prevents dispatch to either affected
+alias during recovery. Each new or replaced entry gets its own
+`since_ms` start time, independent of the digest and retained on replay.
+The policy rename commits the change. A retry
+reconciles the registry from that policy before looking for a candidate,
+which the reader may already have removed. Direct grants stay independent.
+The launcher calls `chats settle ALIAS SEQ RESULT` as HOST with `applied SINCE_MS`,
+`stopped` or `failed:CODE`. Core settles a replacement and its predecessor
+together. A false `settled` result means to read pending records again.
+An interrupted write or uncertain CLI result needs another pass. No
+diagnostics include chat data.
 
 ## Image handoff
 

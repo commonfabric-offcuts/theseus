@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 """One-time private configuration by the Messages operator. No Messages access."""
+import json
 import os
 import pwd
 import stat
@@ -11,7 +12,7 @@ from pathlib import Path
 # Installed beside the helper. A reviewed checkout has the helper one level up.
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE if HERE == Path("/Library/TheseusMessages") else HERE.parent))
-from imessage_helper import approved
+from imessage_helper import CHANGE, GROUP_LIMIT, REGISTRY, approved, group_pairs, state_lock
 import imessage_spool as wire
 from imessage_spool import Refused, publish, read_file, require
 
@@ -22,8 +23,6 @@ def register(state, alias, ask, display):
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
             and stat.S_IMODE(info.st_mode) == 0o700)
     require(group_pattern is not None and group_pattern.fullmatch(alias))
-    target = state / "approved-groups.json"
-    require(not target.exists() and not target.is_symlink())
     raw = read_file(state / "approved-recipients", 65536, private=True)
     choices = approved(state, [v for v in raw.decode("utf-8").splitlines() if v])
     require(len(choices) >= 2)
@@ -36,8 +35,13 @@ def register(state, alias, ask, display):
     chosen = [choices[int(x)-1] for x in indices]
     display(f"Approve only this pair for {alias}: " + " and ".join(chosen))
     require(ask("Type the group alias to confirm: ") == alias)
-    require(approved(state, chosen) == chosen)
-    publish(target, {alias: chosen}, private=True)
+    with state_lock(state):
+        require(approved(state, chosen) == chosen)
+        groups = group_pairs(state)
+        require(alias not in groups and alias not in group_pairs(state, CHANGE))
+        groups[alias] = chosen
+        require(len(json.dumps(groups, separators=(",", ":"))) <= GROUP_LIMIT)
+        publish(state / REGISTRY, groups, replace=True, private=True)
 
 
 def main():
