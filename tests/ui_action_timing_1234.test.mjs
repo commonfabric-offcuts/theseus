@@ -1019,3 +1019,50 @@ test('1830 a refused rail Unfold cannot turn a saved Star into a refusal', async
     assert.doesNotMatch(JSON.stringify(rows), /private-/);
   }
 });
+
+test('1830 only a fully saved dossier Unstar with a matching draw survives a positions failure', async () => {
+  for (const mode of ['cleared', 'unchanged', 'partial', 'all', 'changed', 'pending']) {
+    const f = fixture(), requests = [], error = Error('positions unavailable');
+    const { feed, item, card } = actionFeed(f, { command: async request => {
+      requests.push(request.target.message_id);
+      const receipt = actionReceipt(request);
+      receipt.result.message_id = request.target.message_id;
+      return receipt;
+    } });
+    const other = { id: 'private-off-page', acts: { starred: true, star_revision: 1 } };
+    const members = mode === 'partial' ? [other, item] : mode === 'all' ? [item, other] : [other];
+    item.acts.starred = members.includes(item);
+    const position = { root_id: item.id, starred: members.map(member => member.id), at: { messages: 2, acts: 2 } };
+    for (const member of [item, other]) Object.assign(member, { topic_id: 'private-topic', stack_position: position });
+    const header = { isConnected: true, dataset: { starred: 'true' } };
+    card.closest = () => ({ dataset: { stack: item.id }, querySelector: () => header });
+    const starredMembers = new Map([[item.id, { ids: position.starred }]]);
+    Object.defineProperty(feed, 'state', { value: { starredMembers } });
+    let recovery = 0;
+    Object.assign(feed, {
+      standIns: new Map(), redrawn() {}, readNamed: async () => ({ instance_id: 'instance', items: members }),
+      refreshPositions: async () => { throw error; }, failed: StackFeed.prototype.failed,
+      status: reason => assert.equal(reason, error), reread: () => ++recovery,
+    });
+    const sent = feed.unstarDossier(item, { head: item, replies: [] });
+    f.advance(250); await sent;
+    assert.equal(recovery, 1);
+    assert.deepEqual(requests, mode === 'all' ? [item.id, other.id] : [other.id]);
+    assert.deepEqual(other.acts, { starred: false, star_revision: 2 });
+    if (mode !== 'unchanged') { header.dataset.starred = 'false'; starredMembers.clear(); }
+    if (mode === 'changed') feed.standIns.set(other.id, { ...other, acts: { starred: true, star_revision: 3 } });
+    if (mode === 'pending') feed.pending.set(other.id, [{ starred: true }]);
+    feed.draw();
+    if (mode === 'all' || mode === 'cleared') {
+      f.frame(); await f.owner.flush(); assert.deepEqual(f.sent, []);
+      f.frame(); await f.owner.flush(); assertObservation(f, 'star', 'star_confirmed_dom', 0);
+    } else {
+      assert.equal(f.frames.size, 0, mode); await f.owner.flush();
+      const rows = f.sent.flatMap(batch => batch.records);
+      assert.equal(rows.length, 1, mode);
+      assert.equal(rows[0].outcome, 'incomplete', mode);
+      assert.equal(rows[0].failure, 'retired', mode);
+      assert.ok(!rows[0].phases.some(p => p.name === 'star_confirmed_dom'));
+    }
+  }
+});

@@ -67,16 +67,11 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, plac
 }
 // One Unstar may remove several member stars. Include the named reads and
 // every write in one sample. An early member cannot confirm the gesture.
-async function timeDossierUnstar(feed, root, anchor, current, remove) {
+async function timeDossierUnstar(feed, source, anchor, current, remove) {
   const timing = timingCall(feed, 'beginTiming', 'star');
   if (!timing) return remove(null);
   const group = { timing, saved: new Map() }, authority = feed.authority();
-  let result;
-  try { result = await remove(group); }
-  catch (error) {
-    timingCall(timing, 'finish', 'failed', error instanceof ActFailure ? timingFailure(notTaken(error).kind) : 'unknown');
-    throw error;
-  }
+  const root = source.id, targets = source.stack_position?.starred ?? [];
   const observe = () => {
     const entry = feed.cardEntryFor(anchor), section = entry?.closest?.('.reply-stack');
     const header = section?.querySelector('.stack-star');
@@ -91,7 +86,19 @@ async function timeDossierUnstar(feed, root, anchor, current, remove) {
       finishPaint(timing, 'star_confirmed_dom');
     else timingCall(timing, 'finish', 'incomplete', 'retired');
   };
-  feed.press.after(observe, () => timingCall(observe, 'call'));
+  const afterDraw = () => feed.press.after(observe, () => timingCall(observe, 'call'));
+  let result;
+  try { result = await remove(group); }
+  catch (error) {
+    // An off-page member can commit before its positions read fails. Only
+    // a receipt for every target lets the header confirm the whole removal.
+    if (error instanceof ActFailure || !group.saved.size)
+      timingCall(timing, 'finish', 'failed', error instanceof ActFailure ? timingFailure(notTaken(error).kind) : 'unknown');
+    else if (targets.every(id => group.saved.has(id))) afterDraw();
+    else timingCall(timing, 'finish', 'incomplete', 'retired');
+    throw error;
+  }
+  afterDraw();
   return result;
 }
 
@@ -895,7 +902,7 @@ export class StackFeed {
       else if (star && !star.result) timingCall(timing, 'finish', 'failed', 'unknown');
     }, error => {
       // A positions read can reject after a matched Star receipt. Its draw
-      // still owns the timing, while failed() handles the read as usual.
+      // still owns the timing. Keep the existing read recovery below.
       if (star && !star.result) {
         const why = error instanceof ActFailure ? notTaken(error).kind : 'unconfirmed';
         timingCall(timing, 'finish', 'failed', timingFailure(why));
@@ -1347,14 +1354,14 @@ export class StackFeed {
       const position = positionOf(stack), source = { ...item, id: position.root_id, stack_position: position };
       const current = () => !this.gone;
       if (this.keepArchivedStarred && position.below) {
-        const restore = await timeDossierUnstar(this, source.id, stack.head.id, current,
+        const restore = await timeDossierUnstar(this, source, stack.head.id, current,
           group => this.removeDossierStars(source, current, group));
         if (restore && !this.gone && this.rootOf(stack)?.position.below &&
             !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
           this.showUnstarUndo(this.dossierName(position.root_id) || dossierPreview(stack.head) || 'Dossier', position.root_id, restore);
         }
       } else {
-        await timeDossierUnstar(this, source.id, stack.head.id, current, starGroup =>
+        await timeDossierUnstar(this, source, stack.head.id, current, starGroup =>
           unstarDossier(source, { instanceId: this.instanceId, read: this.readNamed, current,
             send: member => this.act('message.star', member, { starred: false }, [], { starGroup }) }));
       }
@@ -1362,7 +1369,7 @@ export class StackFeed {
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
   }
   async unstarKeptDossier(item, current) {
-    const restore = await timeDossierUnstar(this, item.id, item.id, current, group => this.removeDossierStars(item, current, group));
+    const restore = await timeDossierUnstar(this, item, item.id, current, group => this.removeDossierStars(item, current, group));
     return restore && this.remember(restore, { kind: 'kept-dossier' });
   }
   async removeDossierStars(item, current, starGroup) {
