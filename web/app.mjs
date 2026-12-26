@@ -5410,18 +5410,22 @@ function registerOneDossierWorkflow(view) {
           if (needsSelection && !view.pendingJump) run(() => startSingleDossier());
         });
       }
-      const waiting = choices && !view.root && !feed.noticePage && view.waitingForCenter;
-      if (!waiting) {
+      const showStatus = choices && !view.root && !feed.noticePage && (view.addressRefused || view.waitingForCenter);
+      if (!showStatus) {
         loading?.remove();
         loading = null;
-      } else if (!loading?.isConnected) {
-        loading = document.createElement('section');
-        loading.className = 'one-dossier-loading';
-        loading.setAttribute('role', 'status');
-        loading.textContent = 'Loading dossier…';
-        $('messages').insertBefore(loading, $('new-message-sheet'));
+      } else {
+        const style = view.addressRefused ? 'one-dossier-unavailable' : 'one-dossier-loading';
+        if (!loading?.isConnected || loading.className !== style) {
+          loading?.remove();
+          loading = document.createElement('section');
+          loading.className = style;
+          loading.setAttribute('role', 'status');
+          loading.textContent = view.addressRefused ? 'This dossier is no longer available.' : 'Loading dossier…';
+          $('messages').insertBefore(loading, $('new-message-sheet'));
+        }
       }
-      if (!choices || view.root || feed.noticePage || waiting) {
+      if (!choices || view.root || feed.noticePage || showStatus) {
         if (view.feedHost && !view.enabled && !feed.noticePage) view.wheelhouse.showFeed(view.feedHost);
         else view.wheelhouse.clear();
         caught?.remove();
@@ -5926,7 +5930,21 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
   } finally { foreground.release(); }
 }
 
-async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+async function landOnMessage(id, options = {}) {
+  // A fresh member page can retire the old center while this address
+  // is loading. The automatic queue must not supersede the reader's click.
+  if ((options.dossier || options.starRoot) && singleDossier?.enabled) {
+    if (options.serial !== undefined && options.serial !== landingSerial) return false;
+    return followDossierJump(() => landMessageTarget(id, options));
+  }
+  return landMessageTarget(id, options);
+}
+
+function refusedDossierRead(error) {
+  return ['FORBIDDEN', 'NOT_FOUND'].includes(readFailure(error).code);
+}
+
+async function landMessageTarget(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
   waiting = false, question = false, foldCover = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   if (views.directMessages && !windowOnly) {
     if (!current() || serial !== landingSerial) return false;
@@ -5935,9 +5953,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   }
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
-  const stillLanding = () => !retired && !registry.disposed && !topicUnavailable &&
+  const sameNavigation = () => !retired && !registry.disposed && !topicUnavailable &&
     topic?.id === landingTopic && views === landingViews && accessEpoch === listAccessEpoch && serial === landingSerial &&
-    windowRequest === windowReadSerial && current();
+    windowRequest === windowReadSerial;
+  const stillLanding = () => sameNavigation() && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
   const openExact = (withdrawn = false) => {
@@ -5949,20 +5968,38 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
     return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
   }
+  const addressed = (dossier || starRoot) && singleDossier?.enabled ? singleDossier : null;
+  const refuse = error => {
+    if (error && (!addressed || !refusedDossierRead(error))) throw error;
+    if (!addressed || singleDossier !== addressed || !addressed.enabled ||
+        !sameNavigation() || generation !== registry.generation) return false;
+    // A member read that learns of Trash removes the root from the star
+    // index. Only that refusal can still belong to a vanished star.
+    const trashed = addressed.trashed(starRoot || id);
+    if (!error && !trashed) return false;
+    if (!current() && !(starRoot && trashed && !stackFeed.gone)) return false;
+    if (shell.drawer?.isOpen()) shell.drawer.close();
+    if (stackFeed?.noticePage) leaveDockNotices();
+    addressed.refuseAddress();
+    return false;
+  };
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
   const resident = views.messages.get(id);
   const root = resident?.stack_position?.root_id;
   const missingRoot = root && root !== id && !views.messages.has(root) && !messageWindows?.isMoved(id);
   if ((dossier && !reuseDrawn) || missingRoot || !(resident || local && stackFeed.entryFor(id))) {
-    if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return false;
+    try {
+      if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return refuse();
+    } catch (error) { return refuse(error); }
   }
   const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
-  if (!mine() || !inStarDossier()) return false;
+  if (!mine() || !inStarDossier()) return refuse();
   if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
-  if (!mine() || !inStarDossier()) return false;
+  if (!mine() || !inStarDossier()) return refuse();
   if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (addressed?.trashed(starRoot || id)) return refuse();
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
   // before its bubbling click closes the drawer and removes main's inertness.
@@ -5984,20 +6021,25 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (singleDossier?.enabled) {
     const position = feedMessages().get(id)?.stack_position;
     const root = position?.root_id;
-    // Inspect a snoozed Ask outside the open rail without waking its dossier.
     const snoozed = question && Boolean(position?.aside_until_ms);
-    // An address such as "latest" can own the initial landing instead of
-    // the saved place. Its resident message may also be from a prefetch.
-    if (!singleDossier.root && !starRoot && !cardOnly && !snoozed) {
-      await startSingleDossier({ serial, explicit: root, current: mine });
-      if (!mine()) return false;
-      if (!root || singleDossier.root !== root) return !dossier && exact && Boolean(await openExact());
-    } else {
-      const prepared = root && prepareSingleDossier(root, mine);
-      if (!(prepared === true || await prepared) || !mine()) return false;
-      if (!await ensureSingleDossier(root, mine, prepared === true, snoozed))
-        return !dossier && Boolean(await openExact());
-    }
+    const allowKept = snoozed || dossier || Boolean(starRoot);
+    // The queue skips closed roots by design. Inspect those directly,
+    // leaving ordinary openings and unaddressed saved places alone.
+    const inspect = allowKept && root && !singleDossier.canCenter(root);
+    try {
+      if (!singleDossier.root && !starRoot && !cardOnly && !snoozed && !inspect) {
+        await startSingleDossier({ serial, explicit: root, current: mine });
+        if (!mine()) return false;
+        if (!root || singleDossier.root !== root) return !dossier && exact && Boolean(await openExact());
+      } else {
+        const prepared = root && prepareSingleDossier(root, mine);
+        if (!(prepared === true || await prepared) || !mine()) return refuse();
+        if (!await ensureSingleDossier(root, mine, prepared === true, allowKept)) {
+          if (addressed?.trashed(root)) return refuse();
+          return !dossier && Boolean(await openExact());
+        }
+      }
+    } catch (error) { return refuse(error); }
     if (!mine()) return false;
   }
   // A dossier address can name the very Ask that its cover already
@@ -9772,7 +9814,11 @@ function selectSingleDossier(root, allowKept) {
   const previous = place ? view.root : null;
   const inspectingKept = view.inspectingKept;
   if (root !== view.root) view.select(root, place, allowKept && !view.canCenter(root));
-  else if (!place) paintSingleDossier();
+  else {
+    // A fresh address can learn that the current root closed elsewhere.
+    if (allowKept) view.inspectingKept = !view.canCenter(root);
+    if (!place) paintSingleDossier();
+  }
   const section = view.section();
   if (!section) view.select(previous === root ? null : previous, undefined, inspectingKept);
   else {
@@ -12072,6 +12118,7 @@ async function initialize() {
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
   const addressedDossier = anchored && (anchoredDossier || anchoredLand === 'question' || anchoredLand === 'cover');
   const addressGesture = addressedDossier ? readingGesture : null;
+  let addressRefusal;
   const menuArrival = route.act ? { ...route } : null;
   const openingMessageLink = Boolean(anchored && !anchoredLand && !menuArrival);
   const openingPeopleLink = Boolean(bootstrap.person && openingMessageLink);
@@ -12091,7 +12138,10 @@ async function initialize() {
       topicId = anchoredSource.topic_id;
     } catch (error) {
       if (openingMessageLink) attention.refresh();
-      throw error;
+      // A stale dossier link can still name a readable topic. Let the
+      // normal topic access check finish before showing the refusal there.
+      if (!anchoredDossier || !bootstrap.steady_dossier_order?.enabled || !refusedDossierRead(error)) throw error;
+      addressRefusal = error;
     }
   }
   if (anchored || pageAnchor || atUnread || atLatest || atWaiting) {
@@ -13421,6 +13471,7 @@ async function initialize() {
       const fresh = () => Number.isSafeInteger(commit) && commit >= Math.max(bootstrap.transport?.live?.seq ?? 0, latestContentCommit());
       if (atUnread || atLatest || atWaiting || addressedDossier) {
         if (!atLatest || result.summary.latest_message_id) singleDossier.arriving = still;
+        if (addressRefusal) return;
         // An explicit address takes precedence over the saved reading place.
         // Draw its folder now. The normal landing still owns focus, read
         // marks, and scrolling to the exact card after writing recovers.
@@ -13738,6 +13789,11 @@ async function initialize() {
           try {
             await firstReading;
             if (!current()) return;
+            if (addressRefusal) {
+              if (!singleDossier?.enabled) throw addressRefusal;
+              singleDossier.refuseAddress();
+              return;
+            }
             const question = anchoredLand === 'question' || anchoredLand === 'cover';
             const landed = atWaiting ? await landOnTopicWait(anchored, arrivalNavigation, { preview: anchoredLand === 'preview' }) :
               await landOnMessage(anchored, { serial: arrivalNavigation, current, dossier: anchoredDossier,
