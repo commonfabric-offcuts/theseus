@@ -37,11 +37,48 @@ export class Live {
   // listener({ kind: 'refused' }) when a socket ends before its first number.
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(event) { for (const listener of [...this.listeners]) listener(event); }
+  // A save and its socket announcement can arrive in either order. Only
+  // this tab has the opt-in response. A second write, gap or reconnect
+  // discards the match and delivers any waiting announcement normally.
+  beginDraft() {
+    this.cancelDraft();
+    if (!this.connected || !this.forYouVersion || !Number.isSafeInteger(this.seq)) return;
+    const pending = this.draftEcho = { seq: this.seq + 1 };
+    return seq => {
+      if (this.draftEcho !== pending) return;
+      if (seq !== pending.seq) this.cancelDraft();
+      else {
+        pending.confirmed = true;
+        if (pending.event) this.finishDraft();
+      }
+    };
+  }
+  cancelDraft() { this.finishDraft(false); }
+  finishDraft(confirmed = true) {
+    const pending = this.draftEcho;
+    this.draftEcho = null;
+    if (!pending?.event) return;
+    if (pending.timer !== undefined) this.timers.clearTimeout(pending.timer);
+    this.emit(confirmed && pending.confirmed ? { ...pending.event, contentChanged: false } : pending.event);
+  }
+  announce(event) {
+    const pending = this.draftEcho;
+    if (!pending || pending.seq !== event.seq || this.browserVersions?.content !== event.seq ||
+        !event.contentChanged || event.readingChanged !== false || event.forYouChanged !== false) {
+      this.cancelDraft();
+      this.emit(event);
+      return;
+    }
+    pending.event = event;
+    if (pending.confirmed) this.finishDraft();
+    else pending.timer = this.timers.setTimeout(() => this.cancelDraft(), 150);
+  }
   contentCurrentAt(seq) {
     return this.connected && Number.isSafeInteger(seq) && seq <= this.seq &&
       (this.browserVersions?.content ?? this.seq) <= seq;
   }
   setState(state, detail = {}) {
+    if (state !== 'live') this.cancelDraft();
     this.connected = state === 'live';
     if (!this.connected) this.forYouVersion = null;
     if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }
@@ -80,6 +117,7 @@ export class Live {
       let message = null;
       try { message = typeof event.data === 'string' ? JSON.parse(event.data) : null; } catch { /* unreadable: below */ }
       if (Number.isSafeInteger(message?.seq) && message.seq >= 0) {
+        if (this.draftEcho?.event) this.cancelDraft();
         // A socket that went on to announce a commit has worked, so a later
         // ending backs off from one second again. One that ends after only its
         // first number keeps counting, so a broken feed is not asked in a loop.
@@ -114,7 +152,7 @@ export class Live {
           if (first && through === message.seq) Object.assign(said, { initial: true, contentChanged: false });
         }
         this.setState('live', said);
-        if (message.seq !== this.seq) { this.seq = message.seq; this.emit({ kind: 'commit', ...said }); }
+        if (message.seq !== this.seq) { this.seq = message.seq; this.announce({ kind: 'commit', ...said }); }
       } else {
         attempt.clean = attempt.serverStopped = attempt.lines > 0 && message?.end === 'stopped';
         finish();

@@ -347,10 +347,18 @@ export class EditorRegistry {
     const noteUpdated = note && this.sessionFor(note).acceptSharedSave(state.note);
     const updated = { updated: true, presentation: p, reader: Boolean(reader) };
     if (!fence || !state.destination_available || !state.draft) return noteUpdated ? updated : true;
-    // An edit while reading either box still needs this confirmation.
-    // Let freshness retry against the new writing while it is on screen.
-    if (!same(session.sharedReplyFence({ forSave: true }), fence)) {
+    const next = session.sharedReplyFence({ forSave: true });
+    if (!same(next, fence)) {
       if (noteUpdated) { session.sharedRefreshDue = editor.visibleReply; return updated; }
+      // A keystroke during a card read must not restart the whole read
+      // when Core confirms the exact version already acknowledged here.
+      // Never adopt the fetched body over newer typing. A different
+      // writer's save or a new send cycle still needs another read.
+      const draft = editor.draft;
+      if (!reader && !composer && editor.visibleReply && next && next.cycle === fence.cycle &&
+          same(next.authority, fence.authority) && draft.revision > 0 && state.draft.id === draft.id &&
+          state.draft.generation === draft.generation && state.draft.revision === draft.revision &&
+          Number.isSafeInteger(draft.reply_through) && state.submissions.reply_through === draft.reply_through) return true;
       return !editor.visibleReply;
     }
     const previous = fence.snapshot.draft.reply_through;
@@ -492,7 +500,17 @@ export class EditorRegistry {
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
           active: 1, scope: JSON.stringify([context.instanceId, context.actor]), editorKey: editor.key, snapshot };
-        if (eligible(row, context) || snapshot.format === 2) this.cleanup.request(saved);
+        if (snapshot.format === 2) return this.cleanup.request(saved);
+        if (!eligible(row, context)) return;
+        const writing = this.localWrites.get(editor.key);
+        if (!writing?.continuous || writing.version !== snapshot.localVersion) return this.cleanup.request(saved);
+        // The maximum-delay save fired while keys were still arriving.
+        // Keep the recovery copy and run its usual proof only if this
+        // version survives a pause. The next edit gets its own proof.
+        this.timers.setTimeout(() => {
+          if (!this.disposed && this.sessions.get(editor.key) === saved &&
+              this.localWrites.get(editor.key) === writing) this.cleanup.request(saved);
+        }, this.saveDelayMs)?.unref?.();
       },
       prepared: (_editor, _item, options) => {
         if (editor.dirty && editor.draft.generation && !editor.conflict && !editor.authorityRecovery) this.schedule(editor);
@@ -713,11 +731,11 @@ export class EditorRegistry {
     ++this.generation; this.pendingOpen = null; this.activity(); return true;
   }
 
-  persistLocal(editor) {
+  persistLocal(editor, typing = false) {
     const session = this.sessionFor(editor), marker = { version: editor.localVersion, pending: true };
     this.localWrites.set(editor.key, marker);
     // persist captures now; it does not wait behind a command or session queue.
-    const saved = session.persist();
+    const saved = session.persist(undefined, typing);
     this.changed(editor);
     const settled = () => { marker.pending = false; this.changed(editor); };
     saved.then(() => { this.savedAt(editor).device = this.timers.now(); settled(); }, settled);
@@ -725,7 +743,7 @@ export class EditorRegistry {
   }
 
   edited(editor) {
-    const saved = this.persistLocal(editor);
+    const saved = this.persistLocal(editor, editor.visibleReply && editor.sourceRef.kind === 'message');
     if (!editor.authorityRecovery && !editor.conflict && !editor.unavailable) this.schedule(editor);
     return saved;
   }
@@ -735,7 +753,11 @@ export class EditorRegistry {
     let pending = this.scheduled.get(editor.key);
     const save = () => { this.flush(editor).catch(error => { editor.journalError = error.message; this.changed(editor); }); };
     if (!pending) {
-      pending = { maximum: this.timers.setTimeout(save, this.maxSaveDelayMs) };
+      pending = { maximum: this.timers.setTimeout(() => {
+        const writing = this.localWrites.get(editor.key);
+        if (writing && editor.visibleReply && editor.sourceRef.kind === 'message') writing.continuous = true;
+        save();
+      }, this.maxSaveDelayMs) };
       this.scheduled.set(editor.key, pending);
     }
     if (pending.idle !== undefined) this.timers.clearTimeout(pending.idle);

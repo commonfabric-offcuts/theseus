@@ -235,7 +235,7 @@ class Drafts:
             raise Refusal("INVALID_ARGUMENT", "A message asks or tells")
         return result
 
-    def _command_draft_save(self, db, actor, envelope):
+    def _command_draft_save(self, db, actor, envelope, *, echo=None):
         args, target = envelope.get("args", {}), envelope.get("target", {})
         draft_id = _identifier(target.get("draft_id"), "draft_id")
         ref = args.get("source_ref")
@@ -263,8 +263,9 @@ class Drafts:
                     raise Refusal("REVISION_CONFLICT", "The reply has already moved to another send cycle")
                 draft_id, generation = row["id"], row["generation"]
         revision = row["revision"] if row else 0
+        prior = json.loads(row["payload"]) if row else None
         if row and (row["source_key"] != source_key or row["topic_id"] != topic_id or row["generation"] != generation or
-                    not self._keeps_source(db, actor, json.loads(row["payload"]), ref)):
+                    not self._keeps_source(db, actor, prior, ref)):
             raise Refusal("REVISION_CONFLICT", "The draft source or generation has changed")
         payload = self._writing(args)
         destination = args.get("pencil_destination")
@@ -298,6 +299,14 @@ class Drafts:
         self._tell_writing(db, actor, ref)
         if topic_composition:
             self._change(db, "actor", actor, "dossier_draft", topic_id, self._commit_seq(db) + 1)
+        # Only a repeat edit of this same private reply leaves the message's
+        # saved-reply indicator intact. First saves, clears and joins must be
+        # read normally. This hint belongs to the caller, never the receipt.
+        if (echo is not None and ref["kind"] == "message" and prior and
+                revision == envelope["expected"]["draft_revision"] and
+                prior.get("body", "").strip() and payload["body"].strip() and
+                not prior.get("attachments") and not payload["attachments"]):
+            echo["reply_commit_seq"] = self._commit_seq(db) + 1
         return {"draft_id": draft_id, "draft_revision": revision + 1, "generation": generation}, [
             {"kind": "draft", "id": draft_id, "version": revision + 1}]
 

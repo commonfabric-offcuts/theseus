@@ -72,6 +72,110 @@ test('1072 never-sent shared writing stays in both sessions with no submission s
   assert.equal(f.reads.some(r => r.name === 'submissions'), false);
 });
 
+test('1860 a key during a card read only settles an already acknowledged save', async t => {
+  const f = await fixture(t);
+  let key = 0;
+  const typing = async (name, args) => {
+    const state = await f.reader(name, args);
+    if (name === 'editor_state') f.b.editor.edit({ body: 'new local ' + ++key });
+    return state;
+  };
+  assert.equal(await f.refresh(typing), true);
+  assert.equal(f.b.editor.draft.body, 'new local 1');
+  assert.equal(f.b.editor.dirty, true);
+  f.a.editor.edit({ body: 'other tab' });
+  await f.a.registry.flush(f.a.editor);
+  assert.equal(await f.refresh(typing), false);
+  assert.equal(f.b.editor.draft.body, 'new local 2');
+  assert.equal(f.b.editor.dirty, true);
+  await f.send();
+  assert.equal(await f.refresh(typing), false);
+  assert.equal(f.b.editor.draft.body, 'new local 3');
+});
+
+test('1860 queued reply extensions wait for one durable copy without crossing a read or a selection change', async t => {
+  const { b: { registry, journal, editor, storage }, state } = await fixture(t);
+  const written = [], settled = [];
+  let start, release;
+  const started = new Promise(resolve => { start = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  storage.beforePut = async row => {
+    written.push(row.snapshot.draft.body);
+    if (written.length === 1) { start(); await hold; }
+  };
+  const type = body => {
+    editor.edit({ body, caret: { start: body.length, end: body.length } });
+    return registry.edited(editor).then(stamp => { settled.push(body); return stamp; });
+  };
+  const first = type('a');
+  await started;
+  const second = type('ab'), third = type('abc'), read = journal.own(editor.key);
+  const fourth = type('abcd'), replaced = type('x');
+  editor.edit({ body: 'xy', addressees: ['different'] });
+  const changed = registry.edited(editor);
+  assert.deepEqual(settled, []);
+  assert.deepEqual(written, ['a']);
+  release();
+  const [a, b, c, kept] = await Promise.all([first, second, third, read, fourth, replaced, changed]);
+  assert.notEqual(a, b);
+  assert.equal(b, c);
+  assert.equal(kept.stamp, c);
+  assert.equal(kept.snapshot.draft.body, 'abc');
+  assert.deepEqual(kept.snapshot.draft.caret, { start: 3, end: 3 });
+  assert.deepEqual(written, ['a', 'abc', 'abcd', 'x', 'xy']);
+  assert.deepEqual((await journal.own(editor.key)).snapshot.draft, editor.draft);
+  assert.notEqual((await state()).draft.body, editor.draft.body);
+});
+
+test('1860 a refused queued copy leaves the last durable reply and retries the complete writing', async t => {
+  const { b: { registry, journal, editor, storage }, state } = await fixture(t);
+  const type = body => {
+    editor.edit({ body, caret: { start: body.length, end: body.length } });
+    return registry.edited(editor);
+  };
+  await type('a');
+  let puts = 0;
+  storage.beforePut = () => { puts++; throw Error('disk full'); };
+  const results = await Promise.allSettled([type('ab'), type('abc')]);
+  assert.equal(puts, 1);
+  assert.deepEqual(results.map(row => row.reason.message), ['disk full', 'disk full']);
+  assert.equal(registry.saveSign(editor).state, 'attention');
+  assert.equal((await journal.own(editor.key)).snapshot.draft.body, 'a');
+  assert.equal(editor.draft.body, 'abc');
+  storage.beforePut = null;
+  await registry.flush(editor);
+  assert.equal((await state()).draft.body, 'abc');
+  assert.equal(registry.saveSign(editor).state, 'saved');
+});
+
+test('1860 maximum-delay autosaves keep the journal until typing pauses and normal proof runs', async t => {
+  const { b: { registry, editor, journal }, state } = await fixture(t);
+  const tasks = new Map(), run = ms => {
+    const [id, task] = [...tasks].find(([, job]) => job.ms === ms);
+    tasks.delete(id);
+    task.fn();
+  };
+  let serial = 0, saving;
+  registry.timers = { now: Date.now, setTimeout(fn, ms) { tasks.set(++serial, { fn, ms }); return serial; },
+    clearTimeout(id) { tasks.delete(id); } };
+  const flush = registry.flush.bind(registry);
+  registry.flush = (...args) => saving = flush(...args);
+  for (const body of ['first pause', 'more typing']) {
+    editor.edit({ body });
+    await registry.edited(editor);
+    if (saving) run(registry.saveDelayMs); // Previous proof lost its version.
+    run(registry.maxSaveDelayMs);
+    assert.equal((await saving).status, 'committed');
+    await registry.cleanup.idle(editor.key);
+    assert.equal((await state()).draft.body, body);
+    assert.equal((await journal.own(editor.key)).snapshot.draft.body, body);
+    assert.equal(editor.dirty, false);
+  }
+  run(registry.saveDelayMs);
+  await registry.cleanup.idle(editor.key);
+  assert.ok(!await journal.own(editor.key));
+});
+
 test('409 the send receipt binds the next draft without clearing or acknowledging new typing', async t => {
   const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
   const peer = await f.tab('dossier-peer', topic), sender = await f.tab('dossier-sender', topic);
