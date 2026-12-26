@@ -439,7 +439,7 @@ test('1856 a lost draft answer waits silently then checks the original operation
     if (mode === 'saved') assert.deepEqual(await save, receipt(change));
     else await assert.rejects(save);
     const checked = !['closed', 'retired'].includes(mode);
-    const warned = checked && mode !== 'saved';
+    const warned = mode === 'unknown';
     assert.equal(f.host.children.length, Number(warned), mode);
     assert.equal(f.api.commandChecks.pending.size, Number(warned), mode);
     if (warned) assert.match(f.host.children[0].textContent, /Couldn’t confirm saving your draft/);
@@ -503,7 +503,7 @@ test('1856 an interrupted idempotent retry checks the second gap once without a 
   assert.equal(f.host.children.length, 0);
 });
 
-for (const mode of ['recover', 'refuse', 'cancel', 'unknown']) {
+for (const mode of ['recover', 'refuse', 'cancel', 'unknown', 'confirmed elsewhere']) {
   test(`1856 a second gap during a held receipt lookup stays quiet through ${mode}`, async t => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
     const change = request('draft.save'), abort = new AbortController();
@@ -543,6 +543,12 @@ for (const mode of ['recover', 'refuse', 'cancel', 'unknown']) {
     }
     assert.equal(settled, false);
     assert.equal(f.api.commandChecks.pending.size, 1);
+    if (mode === 'confirmed elsewhere') {
+      // The editor can learn the committed receipt through its own recovery.
+      await f.api.view('operation', read.args, { readClass: 'background' });
+      assert.equal(f.api.commandChecks.pending.size, 0);
+      assert.equal(f.host.children.length, 0);
+    }
     resume(true);
     if (mode === 'unknown') await assert.rejects(saving);
     else assert.deepEqual(await saving, receipt(change));

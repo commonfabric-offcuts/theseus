@@ -224,7 +224,7 @@ export class CommandChecks {
         heldReceipt, whileBusy: row.automaticRead, retryBusy: !row.automaticRead, signal: deadline.signal }) : null))
       .catch(error => {
         if (sessionRefused(error)) row.refused = true;
-        else if (heldReceipt && noAnswer(error)) row.nextGap = error.reconnect || this.api.connectionGate?.();
+        else if (heldReceipt && noAnswer(error)) row.interrupted = error;
         return null;
       }).finally(() => { row.reading = null; });
     return row.reading;
@@ -238,10 +238,14 @@ export class CommandChecks {
         if (!this.active(row)) throw failure;
         // A lost operation read may start a new gap. Keep the same hidden
         // row and only restart the lookup, never the original command.
-        row.nextGap = null;
+        row.interrupted = null;
         const answer = await this.lookup(row, true);
-        if (!row.nextGap || row.nextGap === back) return answer;
-        back = row.nextGap;
+        if (row.receipt || !row.interrupted) return row.receipt ?? answer;
+        // Another response may already have restored contact. Without
+        // a new gap or a verdict, leave recovery to the original owner.
+        const next = row.interrupted.reconnect || this.api.connectionGate?.();
+        if (!next || next === back) throw failure;
+        back = next;
       }
     } catch (error) {
       if (this.pending.get(row.operation_id) === row) this.pending.delete(row.operation_id);
