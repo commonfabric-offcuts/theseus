@@ -153,7 +153,7 @@ try {
           if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
           if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
         };
-        const recoverRejection = async ({ kind, code, name, start, scope }) => {
+        const recoverRejection = async ({ kind, code, name, start, parentId }) => {
           const receipt = Promise.withResolvers();
           lostRejection = { kind, code, receipt };
           const first = row.commands.length;
@@ -163,15 +163,27 @@ try {
           await page.keyboard.press('Enter');
           const rejected = await Promise.race([receipt.promise, delay(12000, null, { ref: false })]);
           assert.ok(rejected, 'Core recorded the expected rejection');
+          const original = row.commands.find(request => request.operation === rejected.operation_id);
+          row[kind] = { rejected, name };
           await page.locator('button.ol-folder-draft-status:visible').waitFor();
           const checkedBeforeReload = reconciled.filter(id => id === rejected.operation_id).length;
           unknownOperation = null;
           await forceReload();
-          const retry = scope().getByRole('button', { name: 'Try again', exact: true });
+          const retryRow = workspace.locator(kind === 'folder.create'
+            ? '.ol-folder[data-folder-draft]:not([data-folder-id])'
+            : `.ol-folder[data-folder-draft][data-folder-id="${original.target.folder_id}"]`);
+          const retry = retryRow.locator(':scope > .ol-folder-draft-error:not([hidden]) > button.ol-folder-draft-retry');
           await retry.waitFor({ timeout: 6000 });
-          const retryRow = retry.locator('xpath=../..');
-          assert.equal(await retryRow.getByRole('textbox', { name: 'Folder name' }).inputValue(), name);
+          assert.equal(await retry.textContent(), 'Try again');
+          if (parentId) {
+            assert.equal(await retryRow.evaluate(row => row.parentElement.closest('[data-folder-id]')?.dataset.folderId),
+              parentId, 'recovered Create stays under the requested parent');
+          }
+          assert.equal(await retryRow.locator('input[aria-label="Folder name"]').inputValue(), name);
           assert.equal(await retry.getAttribute('aria-description'), rejected.error.message);
+          const reason = retryRow.locator(':scope > .ol-folder-draft-error [role="status"]');
+          assert.equal(await reason.count(), 1);
+          assert.equal(await reason.textContent(), rejected.error.message);
           assert.ok(reconciled.filter(id => id === rejected.operation_id).length > checkedBeforeReload,
             'reload looked up the original write');
           assert.equal(row.commands.slice(first).filter(request => request.kind === kind).length, 1, 'no automatic resend');
@@ -182,7 +194,7 @@ try {
           const answer = await (await retried).json();
           assert.equal(answer.status, kind === 'folder.create' ? 'rejected' : 'committed');
           if (kind === 'folder.rename') assert.equal(answer.result.folder.name, name);
-          row[kind] = { rejected, retryStatus: answer.status, name };
+          row[kind].retryStatus = answer.status;
         };
         for (const id of parents) {
           const heading = folderRow(id).locator(':scope > .ol-folder-name');
@@ -195,14 +207,11 @@ try {
             if (!phone) await leaf.locator(':scope > .ol-folder-name').hover();
             await press(leaf.locator(':scope > .ol-folder-actions .ol-new-folder'));
           },
-          scope: () => leaf,
+          parentId: parents.at(-1),
         });
         await recoverRejection({
           kind: 'folder.rename', code: 'REVISION_CONFLICT', name: 'Alder',
           start: async () => { assert.equal(await add(rootAdd), true); },
-          scope: () => workspace.locator('[data-folder-id][data-folder-draft]').filter({
-            has: page.getByRole('button', { name: 'Try again', exact: true }),
-          }),
         });
         assert.deepEqual(row.faults, []);
         continue;
@@ -388,6 +397,15 @@ try {
       await page.screenshot({ path: join(output, width + '.png') });
     } catch (error) {
       row.error = error.message;
+      if (phase === 'recovered-refusals') {
+        row.reconciled = reconciled;
+        row.drafts = await page.locator('.ol-folder[data-folder-draft]').evaluateAll(rows => rows.map(draft => ({
+          folder: draft.dataset.folderId ?? null,
+          parent: draft.parentElement.closest('[data-folder-id]')?.dataset.folderId ?? null,
+          name: draft.querySelector('input[aria-label="Folder name"]')?.value ?? null,
+          retry: Boolean(draft.querySelector('.ol-folder-draft-error:not([hidden]) > .ol-folder-draft-retry')),
+        })));
+      }
       await page.screenshot({ path: join(output, 'failed-' + width + '.png') });
       throw error;
     } finally {
