@@ -3,7 +3,7 @@ import { PersonPage, privatePartner } from './person-pages.mjs';
 import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { afterPaint, holdAfterPaint } from './after-paint.mjs';
+import { afterPaint, holdAfterPaint, onLayout } from './after-paint.mjs';
 import { TopicPins, picturePagePin } from './topic-pins.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, finishUnpainted, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, fileOpenActions, openAttachment, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
@@ -13608,6 +13608,14 @@ async function initialize() {
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     const beforeRead = openingBackground?.waiting;
     if (place?.atTop && !place.single) return;
+    // The incoming rail can remove the previous topic's unread banner.
+    // Measure a resident destination with the new header in place, before
+    // the first paint. A gesture or a later navigation owns the scroll.
+    const destination = hasSavedPlace && !place.single ? place.root : messageAnswer.unread_dossier_id;
+    if (destination && views.messages.has(destination) && document.visibilityState === 'visible') {
+      await new Promise(resolve => onLayout(window, resolve));
+      if (!current() || singleDossier?.enabled) return;
+    }
     if (hasSavedPlace && !place.single && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true, beforeRead })) return;
     if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)

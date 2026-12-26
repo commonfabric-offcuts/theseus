@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { mountFeedFences, pairFeedFence, feedFence, feedControl } from '../web/feed-fence-copy.mjs';
 import { OlderFeed } from '../web/older-feed.mjs';
 import * as paint from '../web/after-paint.mjs';
@@ -67,6 +69,57 @@ test('1862 the non-rendering host preserves read, write and cancellation without
   cancel();
   await Promise.resolve();
   assert.deepEqual(calls, ['read', 'write']);
+});
+
+function opening({ place = null, loaded = true, visible = true } = {}) {
+  const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const source = app.slice(app.indexOf('  const initialLanding ='), app.indexOf('  const firstReading ='));
+  const { doc, win, frame, layout, frames } = clock(), calls = [];
+  doc.visibilityState = visible ? 'visible' : 'hidden';
+  const scope = {
+    singleDossier: { enabled: false }, views: { messages: new Map(loaded ? [['root', {}], ['saved', {}]] : []) },
+    messageAnswer: { unread_dossier_id: 'root', oldest_unread: { id: 'reply' } },
+    place, hasSavedPlace: Boolean(place?.root), document: doc, window: win,
+    dossierPaging: {}, route: {}, anchored: null, pageAnchor: null, atUnread: false, atLatest: false,
+    notebookReturning: () => false, readingGesture: 0, landingSerial: 0, retired: false, topicUnavailable: false,
+    openingBackground: { waiting: Promise.resolve() }, onLayout: paint.onLayout,
+    landAtDossierHeader(root, offset, wanted, options) {
+      calls.push([root, offset, wanted, Boolean(options.keepSaved), options.beforeRead]);
+      return true;
+    },
+  };
+  const done = runInNewContext(source + '\ninitialLanding()', scope);
+  return { scope, calls, frame, layout, frames, done };
+}
+
+test('1862 an automatic feed landing measures the incoming header at layout and keeps saved places ahead of unread', async () => {
+  for (const place of [null, { root: 'saved', offset: -37 }]) {
+    const { calls, frame, layout, scope, done } = opening({ place });
+    frame();
+    assert.deepEqual(calls, [], 'the outgoing unread banner can still be visible before layout');
+    layout();
+    await done;
+    assert.deepEqual(calls, [[place?.root ?? 'root', place?.offset ?? null, place ? null : 'reply',
+      Boolean(place), scope.openingBackground.waiting]]);
+  }
+});
+
+test('1862 a delayed opening never takes a newer reading position or delays loading a missing dossier', async () => {
+  for (const change of ['landingSerial', 'readingGesture', 'retired', 'topicUnavailable', 'single']) {
+    const { calls, frame, layout, scope, done } = opening();
+    frame();
+    if (change === 'single') scope.singleDossier.enabled = true;
+    else scope[change] = 1;
+    layout();
+    await done;
+    assert.deepEqual(calls, [], change);
+  }
+  for (const options of [{ loaded: false }, { visible: false }, { place: { atTop: true } }]) {
+    const { calls, done, frames } = opening(options);
+    assert.equal(frames.size, 0);
+    await done;
+    assert.equal(calls.length, options.place ? 0 : 1);
+  }
 });
 
 test('1862 repeated inline and fenced Copy controls share clip reads and never measure after a write', () => {
