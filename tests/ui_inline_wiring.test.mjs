@@ -5832,7 +5832,7 @@ test('880 all four startup reads are already asked while messages are held, with
   assert.deepEqual(JSON.parse(JSON.stringify(one('memory_items').args)), { owner_scope: { kind: 'topic', id: 't1' }, limit: 20 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').args)), { limit: 100 });
   assert.deepEqual(JSON.parse(JSON.stringify(one('colors').options)), { readClass: 'foreground' });
-  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person' });
+  assert.deepEqual(JSON.parse(JSON.stringify(one('journal').args)), { instanceId: 'fixture', actor: 'fixture-person', topicId: 't1' });
   for (const name of ['topic_messages', 'memory_items']) assert.deepEqual(one(name).baselines, ['feed', 'actor']);
   s.unpublished();
   for (const name of ['memory_items', 'colors', 'journal']) s.release(name);

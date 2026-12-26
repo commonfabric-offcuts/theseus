@@ -1206,6 +1206,7 @@ function placeSubmittedWriting(editor, item, placed) {
 }
 const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
+  if (retired || registry.disposed) return;
   paintSubmittedWriting();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
   if (reader?.sessions && Object.values(reader.sessions).includes(editor)) {
@@ -5483,6 +5484,14 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
+    // An old message opened by link can have a Reader but no feed card.
+    // Keep the original presentation so the next Reader cannot confirm it.
+    readerStar: id => {
+      const presentation = registry.current;
+      if (!reader.dialog.open || readerMessage()?.source_ref.id !== id) return null;
+      return () => reader.dialog.open && reader.presentation === presentation && registry.isSourceCurrent(presentation) &&
+        !presentation.availabilityUnconfirmed && { item: readerFeedItem(), button: $('reader-star') };
+    },
     send: async (envelope, timing, recovery) => {
       const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
@@ -12300,6 +12309,7 @@ async function initialize() {
   // Every independent read starts in this turn after the confirmed topic.
   // Read the first window independently of per-tab writing recovery.
   const startJournal = (timing = null) => openJournal({
+    topicId: topic.id,
     instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}),
     ...(timing ? { timing } : {}),
   }).then(opened => ({ opened }), error => ({ error }));
@@ -12870,7 +12880,7 @@ async function initialize() {
       freshness?.invalidate('acts', 0, true); freshness?.request();
       refreshReactionViews();
     }, reading: id => reading('reaction:' + id) });
-  const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
+  const askChoices = new AskChoices({ api, beginTiming, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
     authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     doneFiling: addDoneFiling,
@@ -13334,7 +13344,8 @@ async function initialize() {
       } },
   });
   $('review-versions').onclick = () => run(() => showVersions(reader.editor, $('review-versions'), reader.presentation));
-  outcomeScope.load();
+  const retainedList = !partner && shell.outline?.resumeTopicList?.(topicRail, bootstrap);
+  outcomeScope.load(retainedList ? new Set(['pipeline']) : null);
   run(loadConversation);
   $('updates-retry').onclick = () => run(async () => {
     if (updateState?.kind === 'reconnect') {
@@ -13374,7 +13385,8 @@ async function initialize() {
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
-  shell.guard(() => registry.hasUnprotectedWriting || outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
+  shell.guard(still => (still && still === registry.localDeparture ? registry.hasUnprotectedLocalWriting : registry.hasUnprotectedWriting) ||
+    outcomeTitle?.hasUnprotectedWriting || coverAsks.unprotected ||
     topicKnowledge?.activeDiscussions?.unprotected || retiringWikiWriters.size > 0);
   shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
@@ -14359,9 +14371,9 @@ function topicName(id) {
 }
 nameTopicsWith(topicName);
 function navigateDestination(target, still, title, started, opening, depart) {
-  // The editor saves have settled. Check other writing before the drawer
+  // The departure guard checked the editors. Check other writing before the drawer
   // closes or the caller records a move. The shell checks again after I/O.
-  if (movesInPlace(shell.route(), target)) shell.checkWriting();
+  if (movesInPlace(shell.route(), target)) shell.checkWriting(still);
   if (opening?.confirm) {
     if (shell.go(target, still, title, started, { ...opening, depart })) return true;
     return opening.confirm(null, still).then(confirmed => {
@@ -15216,7 +15228,7 @@ function configureOutcomeAnswers(current, wheelhouseChanged) {
     api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
     committed: learnForYouThumb, recorded: refresh, resolved: refresh,
   });
-  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human', authority, current, refresh,
+  const choices = new AskChoices({ api, beginTiming, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human', authority, current, refresh,
     choiceFollowUp: wikiChoiceFollowUp });
   configureAskChoices(() => choices);
 }
