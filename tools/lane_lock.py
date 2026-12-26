@@ -6,8 +6,8 @@ Anyone reads who holds what:  python3 tools/lane_lock.py status
 
 Use run --background for discretionary builder tests while Live is active.
 The command and its descendants run at nice 15 or inherit a lower CPU priority.
-Normal runs inherit the wrapper priority. The admitted slot and run log record
-the command priority.
+Normal runs inherit the wrapper priority. The active slot and
+run-priorities.jsonl in the lock directory record the command priority.
 
 A run waits while a landing is pending or running, then takes one of the run slots.
 A landing first marks itself pending, so no new run starts, then waits for the runs
@@ -39,6 +39,7 @@ from aim_next.host_work import lock_dir, test_environment  # noqa: E402
 
 SLOTS = 3
 WAIT_LOG = 'run-slot-waits.jsonl'
+PRIORITY_LOG = 'run-priorities.jsonl'
 BACKGROUND_NICE = 15
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -150,7 +151,22 @@ def record_slot_wait(directory, waits, *, abandoned):
         say('could not record the slot wait: {}'.format(error))
 
 
-def take_slot(directory, label, slots, waits, poll=1.0, *, nice=None):
+def record_run_priority(directory, label, nice, background):
+    try:
+        record = {'label': label, 'seat': run_seat(), 'pid': os.getpid(), 'nice': nice,
+                  'background': background, 'admitted_ms': time.time_ns() // 1000000}
+        data = (json.dumps(record) + '\n').encode('utf-8')
+        fd = os.open(directory / PRIORITY_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except OSError:
+        # The active slot still carries the priority when its log is unavailable.
+        pass
+
+
+def take_slot(directory, label, slots, waits, poll=1.0):
     """Wait for a free run slot. flock cannot wait on any one of several files, so a
     run with every slot taken tries them all again each second."""
     started = None
@@ -161,7 +177,7 @@ def take_slot(directory, label, slots, waits, poll=1.0, *, nice=None):
                     slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
                 except BlockingIOError:
                     continue
-                slot.name(label, nice=nice)
+                slot.name(label)
                 return slot
             if started is None:
                 started = (time.time_ns() // 1000000, time.monotonic_ns())
@@ -173,7 +189,7 @@ def take_slot(directory, label, slots, waits, poll=1.0, *, nice=None):
             waits.append((started_ms, time.monotonic_ns() - started_ns))
 
 
-def run_child(command, held, *, env=None, descriptors=(), nice=None, set_nice=None):
+def run_child(command, held, *, env=None, descriptors=(), set_nice=None):
     # The single-threaded CLI sets priority in the child before exec. The command
     # keeps the open locks so they can outlive a killed wrapper.
     prepare = partial(os.setpriority, os.PRIO_PROCESS, 0, set_nice) if set_nice is not None else None
@@ -184,21 +200,14 @@ def run_child(command, held, *, env=None, descriptors=(), nice=None, set_nice=No
         child.send_signal(signum)
     for signum in RUN_SIGNALS:
         signal.signal(signum, forward)
-    if nice is not None:
-        # The live slot already records the priority. A failed diagnostic
-        # must leave the wrapper waiting and forwarding signals.
-        try:
-            os.write(2, f'lane-lock: command priority: nice {nice}\n'.encode())
-        except OSError:
-            pass
     return child.wait()
 
 
-def admit(directory, label, slots, waits, *, nice=None):
+def admit(directory, label, slots, waits):
     """A slot and the shared running lock, taken only while no landing is pending. A run waiting
     for capacity holds no landing lock, so it cannot keep a pending landing from draining."""
     while True:
-        slot = take_slot(directory, label, slots, waits, nice=nice)
+        slot = take_slot(directory, label, slots, waits)
         try:
             gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
         except BlockingIOError:
@@ -223,8 +232,6 @@ class AdmissionInterrupted(BaseException):
 def run(label, command, slots=SLOTS, *, background=False):
     directory = lock_dir()
     waits = []
-    inherited_nice = os.getpriority(os.PRIO_PROCESS, 0)
-    nice = max(inherited_nice, BACKGROUND_NICE) if background else inherited_nice
 
     def interrupt(signum, _frame):
         raise AdmissionInterrupted(signum)
@@ -235,7 +242,7 @@ def run(label, command, slots=SLOTS, *, background=False):
             previous[signum] = signal.signal(signum, interrupt)
     try:
         try:
-            slot, running = admit(directory, label, slots, waits, nice=nice)
+            slot, running = admit(directory, label, slots, waits)
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
@@ -248,8 +255,12 @@ def run(label, command, slots=SLOTS, *, background=False):
     try:
         record_slot_wait(directory, waits, abandoned=False)
         with test_environment() as (env, descriptors):
+            inherited_nice = os.getpriority(os.PRIO_PROCESS, 0)
+            nice = max(inherited_nice, BACKGROUND_NICE) if background else inherited_nice
+            slot.name(label, nice=nice)
+            record_run_priority(directory, label, nice, background)
             return run_child(command, [running, slot], env=env, descriptors=descriptors,
-                             nice=nice, set_nice=nice if nice != inherited_nice else None)
+                             set_nice=nice if nice != inherited_nice else None)
     finally:
         slot.release()
         running.release()

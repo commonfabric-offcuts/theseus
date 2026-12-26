@@ -107,6 +107,7 @@ class LaneLockTest(unittest.TestCase):
 
     def test_background_priority_is_inherited_and_recorded(self):
         current = os.getpriority(os.PRIO_PROCESS, 0)
+        priority_log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-priorities.jsonl'
         probe = [
             sys.executable, '-I', '-c',
             'import json, os, pathlib, subprocess, sys; '
@@ -124,6 +125,7 @@ class LaneLockTest(unittest.TestCase):
             (max(current, 17), True),
             (max(current, 15), False),
         ]
+        expected_receipts = []
         for inherited, background in cases:
             with self.subTest(inherited=inherited, background=background):
                 prefix = ['/usr/bin/nice', '-n', str(inherited - current)] if inherited != current else []
@@ -134,7 +136,9 @@ class LaneLockTest(unittest.TestCase):
                 )
                 expected = max(inherited, 15) if background else inherited
                 self.assertEqual(json.loads(result.stdout), [expected] * 3)
-                self.assertIn(f'command priority: nice {expected}', result.stderr)
+                expected_receipts.append(('priority fixture', expected, background))
+        receipts = [json.loads(line) for line in priority_log.read_text().splitlines()]
+        self.assertEqual([(row['label'], row['nice'], row['background']) for row in receipts], expected_receipts)
         self.assertEqual(os.getpriority(os.PRIO_PROCESS, 0), current)
 
     def test_background_is_only_a_run_option(self):
@@ -189,6 +193,60 @@ class LaneLockTest(unittest.TestCase):
                     release.touch()
                     self.assertEqual(proc.wait(WAIT), 3)
                     self.assertNotIn(label, self.status())
+
+    def test_full_stderr_does_not_hold_the_slot_after_the_child_exits(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                reader, writer = os.pipe()
+                try:
+                    os.set_blocking(writer, False)
+                    for chunk in (b'x' * 4096, b'x'):
+                        try:
+                            while True:
+                                os.write(writer, chunk)
+                        except BlockingIOError:
+                            pass
+                    os.set_blocking(writer, True)
+                    label = f'full stderr {background}'
+                    proc, marker, release = self.start('run', label, str(background), code=3,
+                                                       background=background, stderr=writer)
+                    self.until(marker.exists, 'the silent child starts with a full stderr pipe')
+                    release.touch()
+                    self.assertEqual(proc.wait(2), 3)
+                    self.assertIn('run-slot-0: free', self.status())
+                    subprocess.run([sys.executable, str(TOOL), 'landing', '--label', 'after full stderr',
+                                    '--', 'true'], env=self.env, capture_output=True, check=True, timeout=2)
+                finally:
+                    os.close(writer)
+                    os.close(reader)
+
+    def test_queued_run_records_the_priority_it_inherits_after_admission(self):
+        inherited = os.getpriority(os.PRIO_PROCESS, 0)
+        if inherited >= 19:
+            self.skipTest('the wrapper priority must be able to decrease')
+        queued_nice = max(inherited + 1, 17)
+        directory = Path(self.env['THESEUS_LOCK_DIR'])
+        directory.mkdir()
+        for background in (False, True):
+            with self.subTest(background=background), ExitStack() as held:
+                slots = [held.enter_context((directory / f'run-slot-{index}').open('a+')) for index in range(3)]
+                for slot in slots:
+                    fcntl.flock(slot, fcntl.LOCK_EX)
+                label = f'reniced while queued {background}'
+                proc, marker, release = self.start('run', label, f'queued-{background}', background=background)
+                self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(proc), 'the run waits')
+                os.setpriority(os.PRIO_PROCESS, proc.pid, queued_nice)
+                slots[0].close()
+                self.until(marker.exists, 'the re-prioritized run starts')
+                self.assertIn(label, self.status())
+                observed = os.getpriority(os.PRIO_PROCESS, int(marker.read_text()))
+                receipt = json.loads((directory / 'run-slot-0').read_text())
+                release.touch()
+                self.assertEqual(proc.wait(WAIT), 0)
+                self.assertEqual(observed, queued_nice)
+                self.assertEqual(receipt['nice'], observed)
+                receipts = (directory / 'run-priorities.jsonl').read_text().splitlines()
+                self.assertEqual(json.loads(receipts[-1])['nice'], observed)
 
     def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
         command = [sys.executable, '-I', '-c',
