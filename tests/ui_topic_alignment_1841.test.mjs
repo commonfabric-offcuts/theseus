@@ -97,6 +97,23 @@ test('leaving during restored pin and schedule reads keeps the last complete siz
   assert.equal(panels.summarySpace.style.height, '150px');
 });
 
+test('leaving while a pin reopens skips the placeholder, but a completed fold is remembered', () => {
+  const { open, measure, doc, pins, panels } = fixture();
+  open();
+  measure(220, 730);
+  open();
+  measure(220, 730);
+  measure(220, 136);
+  pins.append(Object.assign(doc.createElement('p'), { className: 'muted topic-pin-loading' }));
+  measure(220, 256);
+  open();
+  assert.equal(panels.pinSpace.style.height, '730px');
+  measure(220, 730);
+  measure(220, 136);
+  open();
+  assert.equal(panels.pinSpace.style.height, '136px');
+});
+
 test('topic, viewport, appearance, authority and session changes cannot reuse the wrong panel heights', () => {
   const { open, measure, doc, main, feed } = fixture();
   const fresh = () => {

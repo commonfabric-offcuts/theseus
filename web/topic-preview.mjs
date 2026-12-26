@@ -21,7 +21,9 @@ export class TopicPanelSpace {
       // A partial paint is not the height to reuse. An empty schedule can
       // settle without another resize, so check its state on departure.
       const { pins, summary, sizes, measured } = this.visit;
-      if (measured.pins && !pins.querySelector('.topic-pin-restoring, .topic-pin-picture[data-loading]'))
+      // A foreground reopen may shrink immediately, but its placeholder
+      // must not replace the saved expanded size if the reader leaves.
+      if (measured.pins && !pins.querySelector('.topic-pin-restoring, .topic-pin-loading, .topic-pin-picture[data-loading]'))
         sizes.pins = measured.pins;
       if (measured.summary && !summary.querySelector('.wh-upcoming[hidden]'))
         sizes.summary = measured.summary;

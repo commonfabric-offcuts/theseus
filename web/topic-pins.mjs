@@ -296,7 +296,7 @@ export class TopicPins {
       if (row.open && (pageChanged || pin.kind === 'picture' && pictureKey(panelPicture(pin)) !== pictureKey(panelPicture(row.pin)))) {
         row.read++;
         row.refreshPanel = true;
-        this.panelBody(row, this.node('p', 'muted', 'Opening…'));
+        this.panelBody(row, this.node('p', 'muted topic-pin-loading', 'Opening…'));
       }
       row.pin = pin;
       next.set(key, row);
@@ -794,7 +794,7 @@ export class TopicPins {
     row.button.setAttribute('aria-expanded', 'true');
     const foreground = readClass === 'foreground';
     if (row.pin.kind !== 'picture')
-      this.panelBody(row, this.node('p', foreground ? 'muted' : 'muted topic-pin-restoring', 'Opening…'));
+      this.panelBody(row, this.node('p', foreground ? 'muted topic-pin-loading' : 'muted topic-pin-restoring', 'Opening…'));
     else row.panel.append(row.head);
     if (foreground && row.line.contains(this.doc.activeElement)) this.focusPin(row);
     // Keep the tile in its original slot until it finishes fading. Fold can

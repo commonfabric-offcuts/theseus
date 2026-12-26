@@ -1,4 +1,4 @@
-// From either checkout: node /path/to/this/test OUTPUT [control|verify] [WIDTH] [feed|one] [paper|black] [--nested].
+// From either checkout: node /path/to/this/test OUTPUT [control|verify] [WIDTH] [feed|one] [paper|black] [--nested|--manual].
 // Delay real responses so each panel paints alone, in both orders. Keep one fixture open at a time.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,8 +12,9 @@ const { Api } = await here('web/api.mjs');
 const { pencilBuild, verifyPencilBuild } = await here('tests/pencil_browser_build.mjs');
 const build = pencilBuild(['topic-preview.mjs', 'outline-rail.mjs']);
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const nested = process.argv.includes('--nested');
-const [out, mode = 'verify', onlyWidth, onlyView, onlyLook] = process.argv.slice(2).filter(arg => arg !== '--nested');
+const manual = process.argv.includes('--manual');
+const nested = manual || process.argv.includes('--nested');
+const [out, mode = 'verify', onlyWidth, onlyView, onlyLook] = process.argv.slice(2).filter(arg => arg !== '--nested' && arg !== '--manual');
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME,
   args: ['--disable-background-networking', '--use-mock-keychain', '--password-store=basic'] });
@@ -103,10 +104,12 @@ async function exercise(width, view, look) {
       }
       await route.continue().catch(() => {});
     });
-    for (let pass = 0; pass < 3; pass++) {
+    // In manual mode leave during a foreground reopen, then leave folded.
+    for (let pass = 0; pass < (manual ? 4 : 3); pass++) {
       if (pass) {
         await visit(home);
         await ready(home);
+        release(); // A manual reopen belongs to the retired page.
         await page.waitForLoadState('networkidle');
         assert.equal(await page.locator('.topic-pins-space').count(), 0);
       }
@@ -213,7 +216,7 @@ async function exercise(width, view, look) {
         if (single && add === summary) continue;
         const before = await measure();
         await add();
-        if (nested) {
+        if (nested && !(add === pins && pass === 3)) {
           const pin = add === pins;
           const pending = pin ? '#topic-pins .topic-pin-panel > p.muted' : '#feed-wheelhouse .wh-upcoming[hidden]';
           await page.locator(pending).first().waitFor({ state: 'attached' });
@@ -260,6 +263,39 @@ async function exercise(width, view, look) {
       assert.equal(await page.locator('#feed-wheelhouse .wheelhouse').count(), single ? 0 : 1);
       assert.equal(result.frames[0].pins, 0);
       assert.ok(!result.frames[0].summary);
+      if (manual && (pass === 1 || pass === 2)) {
+        const height = () => page.locator('#topic-pins').evaluate(node => node.getBoundingClientRect().height);
+        const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        const action = result.manual = { expanded: await height() };
+        // Use the real buttons without scrolling them into view.
+        await page.locator('#topic-pins .topic-pin-fold').evaluate(button => button.click());
+        const tile = page.locator('#topic-pins .topic-pin-line > button[aria-expanded=false]');
+        await tile.waitFor();
+        await painted();
+        action.folded = await height();
+        assert.ok(action.folded < action.expanded);
+        if (pass === 1) {
+          const prior = result.held.length;
+          gates = { topic_messages: Promise.withResolvers() };
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await tile.evaluate(button => button.click());
+          await page.locator('#topic-pins .topic-pin-line[hidden]').waitFor({ state: 'attached' });
+          await page.locator('#topic-pins .topic-pin-panel > p.muted').waitFor();
+          await painted();
+          action.opening = await height();
+          assert.ok(action.opening < action.expanded);
+          assert.ok(result.held.slice(prior).includes('topic_messages'));
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+        }
+        action.scroll = await page.evaluate(() => scrollY);
+        assert.equal(action.scroll, 0);
+        await shot(pass === 1 ? 'leaving-open' : 'leaving-folded');
+      }
+      if (manual && pass >= 2 && mode === 'verify') {
+        const expected = pass === 2 ? visits[1].manual.expanded : visits[2].manual.folded;
+        assert.equal(result.frames[0].pinReserve, expected);
+        assert.equal(result.frames.at(-1).pins, expected);
+      }
     }
     if (!single) {
       // A refused save still needs a readable warning after the check.
