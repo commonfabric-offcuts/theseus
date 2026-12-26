@@ -335,6 +335,21 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None,
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
 
 
+def front_page_root_count(db, actor, topic):
+    # The rail can resolve archived roots through a topic's history. Bound
+    # that whole input before reusing its placement rules on a Health read.
+    message_budget = 4 * _FRONT_PAGE_ROOT_LIMIT
+    size = db.execute(
+        "SELECT count(*) FROM (SELECT 1 FROM messages INDEXED BY topic_messages WHERE topic_id=? LIMIT ?)",
+        (topic["id"], message_budget + 1),
+    ).fetchone()[0]
+    if size > message_budget:
+        return None
+    rows = _topic_root_rows(db, actor, topic, count_trashed=True)
+    open_roots = (row for row, _, in_feed in _page_placements(db, actor, topic["id"], rows, True, {}) if in_feed)
+    return sum(1 for _ in islice(open_roots, _FRONT_PAGE_ROOT_LIMIT + 1))
+
+
 def _open_roots(db, actor, topic, rows):
     context = {}
     return [row for row in rows

@@ -1375,6 +1375,26 @@ class Health:
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path), "tldr_missing": agent_tldr.health(db),
                 "agent_prose_override": agent_prose.read_count(db, agent_prose.OVERRIDES)}
+        if args.get("capacity"):
+            from . import core_capacity
+            capacity_workspace, capacity_topic = workspace_id, args.get("topic_id")
+            if capacity_topic is None and capacity_workspace is not None:
+                top = db.execute(
+                    "SELECT id FROM topics INDEXED BY workspace_topic_order "
+                    "WHERE workspace_id=? AND archived=0 AND (state='done')=0 "
+                    "ORDER BY list_position DESC,id DESC LIMIT 1", (capacity_workspace,),
+                ).fetchone()
+                capacity_topic = top[0] if top else None
+            topic = self._topic(db, actor, capacity_topic) if capacity_topic is not None else None
+            if topic is not None and topic["workspace_id"] != capacity_workspace:
+                capacity_workspace = topic["workspace_id"]
+                try:
+                    self._workspace(db, actor, capacity_workspace)
+                except Refusal as error:
+                    if error.code != "FORBIDDEN":
+                        raise
+                    capacity_workspace = None
+            answer["core_capacity"] = core_capacity.measure(db, actor, capacity_workspace, topic)
         if HOST_ATTENTION in reds:
             answer[HOST_ATTENTION] = json.loads(reds[HOST_ATTENTION]["record"])
         if "connector_sign_in" in reds:
@@ -1650,6 +1670,9 @@ def report_lines(answer, at):
     if speed:
         lines.append("Speed: " + speed["text"])
         lines.extend("  " + measure["text"] for measure in speed["measures"])
+    if answer.get("core_capacity"):
+        from .core_capacity import report_lines as capacity_lines
+        lines.extend(capacity_lines(answer["core_capacity"]))
     helper = answer.get("passkey_helper")
     if helper:
         state = "ready (webauthn %s)" % helper["version"] if helper["status"] == "ready" else helper["status"].replace("-", " ")
