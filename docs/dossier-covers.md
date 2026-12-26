@@ -213,8 +213,17 @@ wakes. In Deep dive, other readers see **Snoozed by** and the recipient’s
 name beside a clock. The question dims until it wakes. The copied cover uses
 the same status. Collapsed pills stay compact.
 
-Each question shows the author and
-time, the question, and its answers. **Reply…** opens the same composer as
+Each question shows the author, time, question and answers. When the Ask
+includes its message, the cover, **For you** and **Waiting on you** show
+the opening paragraph in bold. Long openings show three lines and an
+ellipsis. Moving keyboard focus to a link or copy button inside an opening
+reveals the rest. In **Waiting on you**, **More** expands the opening in
+place and **Less** shortens it again. The question appears beneath the
+opening only when the opening does not already say it. The remaining
+context skips a repeated question paragraph. Code stays copyable and
+different link destinations stay accessible.
+
+**Reply…** opens the same composer as
 **Other…** on the original Ask. A preview awaiting your acceptance appears
 with your questions. A dot after the closed switch indicates changes to the
 hidden details and clears when you open it. The Ask field stays

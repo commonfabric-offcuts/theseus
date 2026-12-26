@@ -4,6 +4,8 @@ import { answerFeedback, instantAnswer, watchAnswerFeedback } from './answer-fee
 import { snoozeChip, wakeWords } from './ask-snooze.mjs';
 import { snoozeOwner, choiceControls, noResponseChip } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { askPreview } from './ask-preview.mjs';
+import { replyWords } from './reply-basis.mjs';
 import { forYouWords } from './for-you-row.mjs';
 import { foldInMotion } from './fold-motion.mjs';
 import { splitInlineSentence, wireCodeWords } from './message-format.mjs';
@@ -246,15 +248,30 @@ function firstSummaryWords(data, lightScope) {
   return 'The first summary comes after new activity.';
 }
 
-export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false) {
-  const words = ask.withheld ? 'Question unavailable' : prompt || ask.excerpt || 'Question';
+export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false, preview = null, expanded = false) {
+  const words = ask.withheld ? 'Question unavailable' : preview?.caption || prompt || ask.excerpt || 'Question';
   // A bare address at the preview boundary still has no reliable end.
   // A choice or original cover prompt is complete, even at 280+ characters.
-  const partial = !prompt || [...words].length >= 280;
+  const partial = !expanded && (!prompt || [...words].length >= 280);
   const question = doc.createElement('div');
   question.className = 'wh-question';
-  const formatted = forYouWords(doc, words, { partial, partialFences: !prompt });
-  question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
+  const formatted = forYouWords(doc, words, { partial, partialFences: !expanded && !prompt });
+  if (preview && !ask.withheld) {
+    const opening = doc.createElement('span');
+    opening.className = 'ask-opening';
+    if (expanded) opening.classList.add('ask-expanded');
+    question.append(opening);
+    if (preview.opening) {
+      opening.append(...forYouWords(doc, preview.opening));
+      const caption = doc.createElement('span');
+      caption.className = 'ask-prompt';
+      caption.append(...formatted);
+      question.append(caption);
+      caption.hidden = preview.repeated;
+    } else {
+      opening.append(...formatted);
+    }
+  } else question.append(...(openingOnly && !prompt ? splitInlineSentence(doc, formatted)[0] : formatted));
   wireCodeWords(question, { doc });
   // Refresh replaces the card. Two links can share a label or destination.
   for (const [index, link] of question.querySelectorAll('a').entries())
@@ -264,23 +281,21 @@ export function waitingQuestion(doc, ask, prompt, revision, openingOnly = false)
 
 // Keep authored links and copy controls out of the dossier link, even
 // inside emphasis. The question has a single tab stop across text runs.
-function linkQuestion(question, makeLink) {
-  const label = question.textContent;
-  let count = 0;
+function linkQuestion(question, label, makeLink) {
+  const links = [];
   const wrap = parent => {
     let anchor;
     for (const child of [...parent.childNodes]) {
-      if (child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
+      if (child.hidden || child.matches?.('a, button, code, .md-fence, .linked-code-controls')) {
         anchor = null;
-      } else if (child.querySelector?.('a, button, code, .md-fence')) {
+      } else if (child.matches?.('.ask-prompt') || child.querySelector?.('a, button, code, .md-fence')) {
         anchor = null;
         wrap(child);
       } else {
         if (!anchor) {
           if (!child.textContent.trim()) continue;
-          anchor = makeLink(count++);
-          if (count === 1) anchor.setAttribute('aria-label', label);
-          else anchor.tabIndex = -1;
+          anchor = makeLink(links.length);
+          links.push(anchor);
           child.before(anchor);
         }
         anchor.append(child);
@@ -288,11 +303,17 @@ function linkQuestion(question, makeLink) {
     }
   };
   wrap(question);
-  if (!count) {
-    const link = makeLink(0);
-    link.textContent = 'Open dossier';
-    question.append(' ', link);
+  // A plain opening can sit inside the dossier link. With authored
+  // links or code, only the runs outside the clamp are safe Tab stops.
+  const opening = question.querySelector('.ask-opening');
+  let stop = links.find(link => !opening?.contains(link));
+  for (const link of links) link.tabIndex = link === stop ? 0 : -1;
+  if (!stop) {
+    stop = makeLink(links.length);
+    stop.textContent = ' Open dossier';
+    question.append(stop);
   }
+  stop.setAttribute('aria-label', label);
 }
 
 function cardFor(doc, data, context) {
@@ -363,7 +384,7 @@ function cardFor(doc, data, context) {
   // A caught-up opening can paint before the complete list. Supply
   // titles and counts together when that list arrives.
   const labels = [];
-  const link = (id, label, style, destination) => {
+  const link = (id, label, style, destination, title) => {
     const a = node('a', style, label);
     const route = destination ?? (workspaceId ? topicTarget(id) : topicTarget(topicId, id));
     a.href = routeHref(route);
@@ -371,7 +392,7 @@ function cardFor(doc, data, context) {
       if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       if (!current()) return;
-      if (workspaceId) context.openDestination(route, a.textContent);
+      if (workspaceId) context.openDestination(route, title ?? a.textContent);
       else open(id);
     };
     return a;
@@ -393,16 +414,20 @@ function cardFor(doc, data, context) {
     const prompt = choice?.text || (original && wait.text);
     const entry = node('div', 'wh-wait');
     entry.dataset.ask = ask.message_id;
-    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId);
-    const plainWords = description.textContent;
+    const projected = item?.preview && item.reply_words_preview;
+    const body = item?.body && replyWords(item.body, item.reply_basis, item.author_kind === 'agent' && !!item.reply_to);
+    const content = (body ?? '') + (projected?.tail ?? '');
+    const preview = content && askPreview(doc, { body: content, truncated: projected?.partial ?? item.preview }, prompt || null);
+    const description = waitingQuestion(doc, ask, prompt, item?.revision, !rich && !workspaceId, preview);
+    const plainWords = description.querySelector('.ask-prompt')?.textContent ?? description.textContent;
     const detail = node('div', 'wh-detail');
     detail.append(nameOf(ask.by));
     if (Number.isSafeInteger(ask.since_ms)) detail.append(' · ', timeNode(ask.since_ms, doc));
     if (workspaceId || rich) {
       detail.prepend('asked by ');
       if (outcomeWait) {
-        if (cover) linkQuestion(description, index => {
-          const title = link(root, '', 'wh-ask', cover);
+        if (cover) linkQuestion(description, plainWords, index => {
+          const title = link(root, '', 'wh-ask', cover, plainWords);
           title.dataset.whFocus = JSON.stringify([ask.message_id, item.revision, 'ask', index]);
           return title;
         });
@@ -444,7 +469,8 @@ function cardFor(doc, data, context) {
       entry.append(description, actions);
     } else {
       if (answers) actions.append(answers);
-      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context });
+      const renderPreview = preview && (full => waitingQuestion(doc, ask, prompt, item.revision, true, full || preview, !!full));
+      topicQuestion({ node, entry, detail, description, actions, item, root, link, prompt, canReply, context, renderPreview });
     }
     if (owner && canReply && !actions.querySelector('.ask-snooze')) {
       const chip = snoozeChip(doc, ask.message_id, owner, controls.current);
