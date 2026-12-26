@@ -494,3 +494,34 @@ test('Private waiting adds only the bounded For you total and ignores superseded
   assert.equal(rail.dmWaiting,0);
   assert.deepEqual(totals,[8]);
 });
+
+test('only a successful private count can be reused for an uninterrupted live version', async () => {
+  let calls = 0, paints = 0;
+  const rail = Object.assign(Object.create(PeopleRail.prototype), {
+    dmWaiting: 2, outline: { paintWaitingCount() { ++paints; } }
+  });
+  const live = { forYouVersion: {} };
+  const handles = { live, bootstrap: { instance_id: 'one' }, async view(name, args) {
+    assert.equal(name, 'for_you');
+    assert.deepEqual(args, { workspace_id: 'w-people' });
+    if (++calls === 1) throw new Error('offline');
+    return { instance_id: 'one', count: calls };
+  } };
+  const refresh = (current = true) => rail.refreshPrivateWaiting(handles, () => current);
+  await refresh();
+  await refresh(false);
+  assert.equal(rail.dmWaiting, 2);
+  assert.equal(paints, 0);
+  await refresh();
+  await refresh();
+  assert.equal(calls, 3);
+  assert.equal(rail.dmWaiting, 3);
+  live.forYouVersion = {};
+  await refresh();
+  assert.equal(rail.dmWaiting, 4);
+  live.forYouVersion = null;
+  await refresh();
+  await refresh();
+  assert.equal(rail.dmWaiting, 6);
+  assert.equal(paints, 4);
+});

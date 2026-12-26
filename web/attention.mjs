@@ -1,9 +1,19 @@
 import { ChangeRefresh } from './change-reads.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outsideMark, outsideName } from './outside-agent.mjs';
+import { refreshesContent, refreshesReading } from './live.mjs';
 import { checkedView } from './freshness.mjs';
 import { wordNodes } from './links.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
+
+// Counters are invalidation hints only. Never notify or advance the
+// delivery high-water mark until the authorized attention view arrives.
+function attentionKey(value) {
+  const markers = [value?.waiting_marker, value?.addressed_marker];
+  if (!markers.every(key => typeof key === 'string' && key.length > 0 && key.length <= 64)) return null;
+  const counts = [value.unread, value.addressed, value.waiting_on_me, value.waiting_outcomes, value.after];
+  return counts.every(n => Number.isSafeInteger(n) && n >= 0) ? JSON.stringify([...counts, ...markers]) : null;
+}
 
 // What waits for the person. The tab title carries the unread count, and a
 // message sent to them by name raises a system notification while the page is
@@ -22,6 +32,28 @@ export class Attention {
     this.unread = 0; this.addressed = 0; this.listeners = new Set();
   }
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  heard(event) {
+    if (event.kind !== 'commit' && event.state !== 'live') return;
+    const key = attentionKey(event.attention);
+    if (event.state === 'live') {
+      if (event.initial) return;
+      // A reconnect may repeat the last sequence, with no commit event.
+      this.liveKey = key;
+      return this.refresh('reconnect');
+    }
+    const previous = this.liveKey;
+    this.liveKey = key;
+    if (key !== null) {
+      // A failed startup read may finish before the first frame. Remember
+      // its failure until a view succeeds, even if the initial hint matches.
+      if (!this.retryHint && (previous === key || event.initial && !refreshesContent(event) && !refreshesReading(event))) return;
+      if (Number.isSafeInteger(this.last?.commit_seq) && this.last.commit_seq >= event.seq) return;
+      return this.refresh(refreshesReading(event) && !refreshesContent(event) ? 'reading' : 'commit');
+    }
+    // Unsupported or malformed hints leave the old invalidation path intact.
+    if (refreshesContent(event)) return this.refresh('commit');
+    if (refreshesReading(event)) return this.refresh('reading');
+  }
   get running() { return this.reads.running; }
   refresh(trigger = 'initial') { return this.reads.request(trigger); }
   async load(openingTrigger, signal) {
@@ -32,8 +64,15 @@ export class Attention {
     // one of the outcomes waiting on the reader.
     const args = typeof this.here === 'string' ? { workspace_id: this.here } : {};
     try { answer = checkedView(await this.api.view('attention', args, options), this.instanceId); }
-    catch { return false; }
-    if (signal?.aborted || !this.current() || !Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return false;
+    catch { answer = null; }
+    if (signal?.aborted || !this.current()) return false;
+    if (!Number.isSafeInteger(answer?.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) {
+      // ChangeRefresh retries a background change. A failed foreground read
+      // also needs the next hint to be eligible, even if its counts match.
+      this.retryHint = true;
+      return false;
+    }
+    this.retryHint = false;
     this.unread = answer.unread; this.addressed = answer.addressed;
     this.doc.title = answer.unread > 0 ? `(${answer.unread}) ${this.baseTitle}` : this.baseTitle;
     // Delivery numbers only grow, so a message that was already waiting, even

@@ -127,8 +127,8 @@ class FreshnessFixtureTests(FixtureCase):
 
     def test_fixture_agent_commits_are_attributed_and_reads_do_not_ack(self):
         before = self.control("counts")
-        receipt = self.control("agent_message", operation_id="fixture-new-message", body="Incoming exact body",
-                               topic_id="t1", addressees=[])
+        receipt = self.control("agent_message", operation_id="fixture-new-message", source="topic",
+                               divergence_reason="Independent arrival", body="Incoming exact body", topic_id="t1", addressees=[])
         self.assertEqual(receipt["status"], "committed")
         status, source = self.view("source", {"source_ref": {"kind": "message", "id": receipt["result"]["message_id"]}})
         self.assertEqual(status, 200)
@@ -145,8 +145,16 @@ class FreshnessFixtureTests(FixtureCase):
         self.assertEqual(after["http_commands"], 0)
         self.assertEqual(after["http_delivery_acks"], 0)
         self.assertEqual(after["acknowledged_deliveries"], before["acknowledged_deliveries"])
-        seeded = self.control("seed", messages=31, memory_items=21, unrelated_records=1000)
-        self.assertEqual(len(seeded["message_ids"]), 31)
+        # The bulk seed control cannot pass a reason for each independent arrival.
+        # Use the same agent draft and send path with an explicit topic source.
+        message_ids = set()
+        for n in range(31):
+            posted = self.control("agent_message", operation_id="fixture-arrival-%d" % n,
+                                  source="topic", divergence_reason="Independent arrival",
+                                  body="Incoming fixture message %d" % n)
+            message_ids.add(posted["result"]["message_id"])
+        self.assertEqual(len(message_ids), 31)
+        seeded = self.control("seed", memory_items=21, unrelated_records=1000)
         self.assertEqual(len(seeded["item_ids"]), 21)
         self.assertEqual(seeded["unrelated_changes"], 1000)
         self.assertEqual(self.control("counts")["messages"], after["messages"] + 31)
@@ -156,7 +164,8 @@ class FreshnessFixtureTests(FixtureCase):
         agent, participant = "fixture-planning-agent", "fixture-notebook-agent"
         refused = self.control("agent_state", operation_id="writer-early", sender=agent, args={"state": "review"})
         self.assertEqual(refused["status"], "rejected", refused)
-        posted = self.control("agent_message", operation_id="writer-posts", sender=agent, member=True, body="I will take this one.")
+        posted = self.control("agent_message", operation_id="writer-posts", sender=agent, member=True,
+                              source="topic", divergence_reason="Independent arrival", body="I will take this one.")
         self.assertNotIn("joined", posted["result"])
         said = self.control("agent_state", operation_id="writer-says", sender=agent, args={"state": "review", "note": "Ready to read"})
         self.assertEqual(said["status"], "committed", said)
@@ -172,19 +181,32 @@ class FreshnessFixtureTests(FixtureCase):
         # The control the native rail check drives, without a browser.
         _, before = self.view("attention", {"workspace_id": "w1"})
         self.assertEqual(before["waiting_outcomes"], {"count": 0, "here": False})
-        asked = self.control("elsewhere_ask", operation_id="rail-ask", body="Which deck do we send?")
+        question = "Which deck do we send?"
+        choices = {"actor_id": self.ready["actor"], "text": question, "options": ["Short", "Long"],
+                   "default": "Short", "reason": None}
+        asked = self.control("elsewhere_ask", operation_id="rail-ask", body=question,
+                             ask_wait={"root_id": None, "cover_revision": 0, "questions": [choices]})
+        status, page = self.view("topic_messages", {"topic_id": asked["topic_id"], "direction": "before", "limit": 1})
+        self.assertEqual(status, 200, page)
+        ask, = page["items"]
+        self.assertEqual((ask["intent"], ask["body"]), ("ask", question))
+        self.assertEqual(ask["question"]["choice_rows"][0]["options"], ["Short", "Long"])
         _, here = self.view("attention", {"workspace_id": "w1"})
         self.assertEqual(here["waiting_outcomes"], {"count": 1, "here": False})
         _, there = self.view("attention", {"workspace_id": asked["workspace_id"]})
         self.assertEqual(there["waiting_outcomes"], {"count": 1, "here": True})
+        self.control("agent_message", operation_id="rail-unrelated", sender="person", topic_id=asked["topic_id"],
+                     whole_topic=True, body="The room is booked.")
+        _, pending = self.view("attention", {"workspace_id": asked["workspace_id"]})
+        self.assertEqual(pending["waiting_outcomes"], {"count": 1, "here": True})
         self.control("agent_message", operation_id="rail-answer", sender="person", topic_id=asked["topic_id"],
-                     whole_topic=True, body="The short one.")
+                     whole_topic=True, post_args={"reply_to": ask["id"]}, body="The short one.")
         _, after = self.view("attention", {"workspace_id": "w1"})
         self.assertEqual(after["waiting_outcomes"], {"count": 0, "here": False})
 
     def test_command_and_ack_counters_have_a_positive_control(self):
-        self.control("agent_message", operation_id="counter-source", body="Counter control",
-                     topic_id="t1", addressees=[self.ready["actor"]])
+        self.control("agent_message", operation_id="counter-source", source="topic", divergence_reason="Independent arrival",
+                     body="Counter control", topic_id="t1", addressees=[self.ready["actor"]])
         before = self.control("counts")
         _, delivery = self.view("deliveries", {"limit": 5})
         _, capabilities = self.view("capabilities")
@@ -347,7 +369,14 @@ class PipelineFixtureTests(FixtureCase):
                                                              {"stage_id": "review", "name": "Review", "gate": {"owner": True}}]})
         number = self.pipeline("pipeline.item_add", w1, {"title": "Build me", "section": "now", "sources": [{"note": "n"}]})["result"]["number"]
         self.pipeline("pipeline.item_edit", dict(w1, number=number), {"size": "small"})
-        piece = self.pipeline("pipeline.piece_start", w1, {"numbers": [number], "topic_id": "t1", "stage_id": "build"})["result"]["piece_id"]
+        # The owner can start a piece, but it must use an agent's Build topic.
+        start = {"numbers": [number], "stage_id": "build"}
+        refused = self.pipeline("pipeline.piece_start", w1, dict(start, topic_id="t1"), refusable=True)
+        self.assertEqual(refused["error"]["code"], "PERSON_TOPIC", refused)
+        opened = self.control("source_start", operation_id="fixture-build", message_id=self.ready["sources"][0]["id"],
+                              title="Build review", body="Build the requested change.")
+        topic_id = opened["result"]["topic"]["id"]
+        piece = self.pipeline("pipeline.piece_start", w1, dict(start, topic_id=topic_id))["result"]["piece_id"]
         # An agent enters the owner-gated stage only after asking the person there.
         refused = self.pipeline("pipeline.stage_enter", {"piece_id": piece}, {"stage_id": "review", "left_outcome": "approved"}, sender="agent", refusable=True)
         self.assertEqual(refused["error"]["code"], "ASK_REQUIRED")
@@ -357,6 +386,7 @@ class PipelineFixtureTests(FixtureCase):
         status, view = self.view("pipeline", {"workspace_id": "w1", "section": "now"})
         self.assertEqual(status, 200, view)
         self.assertEqual([(p["id"], p["stage"]["stage_id"], p["stage"]["you_leave_it"]) for p in view["pieces"]], [(piece, "review", True)])
+        self.assertEqual(view["pieces"][0]["topic"]["id"], topic_id)
         self.assertEqual([(i["number"], i["size"]) for i in view["items"]], [(number, "small")])
 
 

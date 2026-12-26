@@ -71,6 +71,7 @@ function wikiMessageHasContent(editor) {
 function paintSaveStatus(node, message, sign) {
   const compact = (sign === 'saving' || sign === 'saved') && node.closest?.('#new-message-sheet');
   node.dataset.save = sign;
+  node.dataset.saveMessage = message ? 'yes' : '';
   node.ariaLabel = compact ? message : null;
   const split = compact && sign === 'saving' ? message.indexOf(' — ') : -1;
   if (split < 0) {
@@ -1823,7 +1824,10 @@ export class InlineComposer {
     // A saved current draft and a different recoverable version can coexist.
     // Keep a real warning with its action, never an unexplained link by a green dot.
     const compact = state.sign === 'saved' || state.sign === 'saving';
-    const warning = !this.cardReply && compact && !review?.hidden && review?.warning;
+    // The device sign also carries access loss. Keep that warning and any
+    // recovery action, but leave routine saves out of the DM live region.
+    const quietSave = this.direct && (compact || (state.sign === 'device' && !editor.unavailable));
+    const warning = !this.cardReply && (compact || quietSave) && !review?.hidden && review?.warning;
     const receipt = this.routedReceipt;
     if (receipt && (holdsWriting(editor.draft) || !this.destinationMode() || !active)) this.clearRoutedReceipt();
     const showingReceipt = this.routedReceipt && compact && !unconfirmed;
@@ -1838,10 +1842,11 @@ export class InlineComposer {
     else if (this.conversation?.checking || this.postingSelected) paintSaveStatus(status,
       this.conversation?.checking ? 'Checking send…' : 'Sending…', '');
     else if (warning && !unconfirmed) paintSaveStatus(status, warning, 'attention');
+    else if (quietSave && !unconfirmed) paintSaveStatus(status, '', '');
     else paintSaveStatus(status, unconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message,
       unconfirmed ? '' : state.sign);
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ||
-      warning || showingReceipt
+      this.direct || warning || showingReceipt
       ? null : this.callbacks.savedAt(editor));
     const retryRecovery = editor.openingRecovery === 'retry';
     this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
@@ -2114,13 +2119,16 @@ export class InlineComposer {
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
       if (captureSend && completion.item) captureSend(completion.item);
-      // Register the usual landing immediately, but keep a keyboard send in
-      // the sheet until this submission is confirmed.
-      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item) === true && !pencilCurrent) {
+      // The visible pending card owns this send while the journal and Core
+      // catch up. A docked DM keeps focus for the next message.
+      if (!openSent && completion.item && this.callbacks.pending?.(p, editor, completion.item, pencilCurrent) === true) {
         completion.leftPending = true;
-        this.bar.fold();
-        if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
-        this.callbacks.pendingFocus?.(completion.item);
+        if (!this.direct) {
+          this.bar.fold();
+          if (this.sheet?.open) { this.sentClosing = completion; this.sheet.close(); }
+          if (this.cardReply && pencilCurrent?.()) this.replyPencil.sheet.close();
+          this.callbacks.pendingFocus?.(completion.item);
+        }
       }
       const result = await sent;
       if (result?.status === 'refused' && !result.detached && pencilCurrent?.() &&

@@ -301,8 +301,13 @@ function createRow(doc) {
         }
       }
       if (anchor === row) anchor.tabIndex = -1;
-      anchor.scrollIntoView({ block: 'nearest' });
-      anchor.focus({ preventScroll: true });
+      if (act === 'schedule') {
+        anchor.focus({ preventScroll: true });
+        anchor.scrollIntoView({ block: 'center', behavior: 'instant' });
+      } else {
+        anchor.scrollIntoView({ block: 'nearest' });
+        anchor.focus({ preventScroll: true });
+      }
       return true;
     },
     show(next, context, runtime, version) {

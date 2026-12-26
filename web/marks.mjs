@@ -41,6 +41,10 @@ export class Marks {
     return known ? { marked: known.revision % 2 === 1, mark_revision: known.revision } : null;
   }
   busy(messageId) { return (this.sending.get(messageId) ?? 0) > 0; }
+  isMarkedIn(topicId, messageId) {
+    const known = this.known.get(messageId);
+    return known !== undefined && known.topicId === topicId && known.revision % 2 === 1;
+  }
   // The person's marked messages in a topic, oldest first.
   marked(topicId) {
     return [...this.known].filter(([, k]) => k.topicId === topicId && k.revision % 2 === 1)

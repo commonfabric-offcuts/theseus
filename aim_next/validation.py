@@ -560,6 +560,7 @@ VIEWS = {
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges", "waiting_now_limit", "chart_forecast_at_ms"},
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after", "include_move_approvals"},
+    "pipeline_similar": {"workspace_id", "text"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id", "include_design"},

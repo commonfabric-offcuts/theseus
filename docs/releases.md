@@ -207,7 +207,22 @@ record without a number on an instance with none is refused with
   writes one record from a JSON file holding the fields above (`release`,
   `previous`, `measurements` and `evidence` may be left out). It is an
   operator act on the local instance, never an HTTP route; it prints the
-  stored record and whether it was written now. Writing the record of the next
+  stored record and whether it was written now. If opening the store or
+  writing the record returns a retryable `DATABASE_BUSY`, the command waits
+  up to 250 ms between attempts. Each attempt checks the original actor and
+  binding and submits the same saved record. No new attempt starts after
+  60 seconds of elapsed time. An in-progress transaction may finish later.
+  Exhaustion returns the busy error and exit 75. Other errors stop immediately.
+  An identical record already committed counts as success (`recorded: false`).
+  Each invocation reports three top-level fields in its success or error JSON.
+  `record_attempts` counts attempts to open the store and write the record.
+  `busy_results` counts retryable `DATABASE_BUSY` results, including the last
+  one on exhaustion. `retry_waits_ms` lists the requested sleeps rounded to
+  the nearest millisecond, including a shortened final wait that uses up the
+  budget. A clean write reports `1`, `0` and `[]` respectively. Deploy saves
+  this output in each write's `stdout` in `11-release.json`.
+
+  Writing the record of the next
   release also ships the outcome's release, in the same transaction; a record
   of an older release takes only the items it names out of it. The record is a
   fact of every outcome's pipeline, and what each piece holding them has become,
@@ -216,7 +231,14 @@ record without a number on an instance with none is refused with
 - `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
   attaches the landing cleanup's `disk-freed` measurement beside a verified
   deployment. The receipt names `workspace_id`, `release`, `commit`,
-  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
+  `before_bytes`, and `after_bytes`. The command validates these fields before
+  opening the store. It retries only a retryable `DATABASE_BUSY` while
+  opening the store or writing the reading. Every attempt rechecks the
+  original actor and binding and uses the same reading. The command waits
+  at most 250 ms between attempts and starts no new attempt after 60 seconds
+  of elapsed time. Exhaustion returns the busy error and exit 75. Other
+  errors stop immediately. An identical retry returns the first reading
+  with `recorded: false` without repeating cleanup.
 - `bin/aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json`
   attaches a release's hosted judgment, or a scoped release's full run (above), from a JSON file. Like
   `record-release` it is an operator act on the local instance, never an HTTP

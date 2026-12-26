@@ -182,15 +182,19 @@ export class OutlineFolders {
     this.changed(open ? row : null);
   }
   async load(root = null, current = () => true, asked = false) {
-    let okay = true;
-    for (const row of this.rows.values()) {
+    const reads = [];
+    // Start the selected topic's home first. The API bounds concurrency.
+    const rows = [...this.rows.values()];
+    const active = rows.findIndex(row => row.folder.id === this.selectedHome?.home);
+    if (active > 0) rows.unshift(...rows.splice(active, 1));
+    for (const row of rows) {
       if (!current()) break;
       if (root && !root.box.contains(row.box)) continue;
       if (row.box.closest('[hidden]') || row.body.hidden || this.rows.get(row.folder.id) !== row) continue;
       row.rail ??= this.makeRail(row);
-      if (!await row.rail.load(false, asked, root ? 'initial' : 'folder-sync')) okay = false;
+      reads.push(row.rail.load(false, asked, root ? 'initial' : 'folder-sync'));
     }
-    return okay;
+    return (await Promise.all(reads)).every(Boolean);
   }
   invalidate() {
     for (const row of this.rows.values()) row.rail?.invalidate();

@@ -140,6 +140,15 @@ function revealWithin(body, element, control) {
 // ancestor stops the search so revealing a dialog never moves its background.
 function revealWriting(field, win, onlyUp = false) {
   if (!field?.isConnected || field.readOnly || field.disabled) return;
+  // The phone DM dock tracks the visual viewport itself. A second reveal
+  // here would pull the transcript back after each keyboard resize.
+  if (field.id === 'inline-writing-body' && field.closest('.dm-dock')) {
+    if (field.scrollHeight > field.clientHeight) {
+      if (field.selectionStart === field.value.length) field.scrollTop = field.scrollHeight;
+      else revealFieldCaret(field);
+    }
+    return;
+  }
   if (isNotebookChild(field)) {
     revealSelection(field, { viewport: win.visualViewport });
     return;

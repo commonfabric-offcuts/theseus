@@ -1,3 +1,4 @@
+import { seedMessage, seedIncoming } from './posting_seed.mjs';
 import assert from 'node:assert/strict';
 import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { teamBarChecks } from './team_bar_native.mjs';
@@ -380,7 +381,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       await until(async () => (await view('topic', { topic_id: made.topic_id })).participants.some(m => m.actor_id === id && m.active), 'topic joins original actor');
       await until(() => q.evaluate(`Boolean(document.querySelector('#participants [aria-label="Remove codex"]')) && [...document.querySelectorAll('#participants .pill-name')].some(b => b.textContent === 'codex')`), 'the topic color/name button also uses current name');
       await shot(q, 'header-renamed-topic');
-      const message = (await control({ method: 'agent_message', operation_id: 'header-renamed-message', sender: id, topic_id: made.topic_id, whole_topic: true, body: 'Same agent, current name.' })).result.message_id;
+      const message = (await seedMessage(control, { method: 'agent_message', operation_id: 'header-renamed-message', sender: id, topic_id: made.topic_id, whole_topic: true, body: 'Same agent, current name.' })).result.message_id;
       const card = `#messages .message-card[data-id="${message}"]`;
       await until(() => q.evaluate(`document.querySelector('${card} .author-name')?.textContent === 'codex'`), 'the new message badge uses current name');
       assert.equal((await view('source', { source_ref: { kind: 'message', id: message } })).author, id, 'the message remains attributed to its original actor');
@@ -556,7 +557,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     const line = p => p.evaluate(`document.querySelector('#topic-state-note').value`);
     const DROPPED = 'Connection interrupted. Confirmation is unknown; your writing is kept.';
     await setState('header-lost-done', { state: 'done', note: '' });
-    await control({ method: 'agent_message', operation_id: 'header-lost-reopen', body: 'A new message reopens it.' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'header-lost-reopen', body: 'A new message reopens it.' });
     await until(async () => (await held()).state_note === 'Reopened by a new message', 'a message reopened the topic');
     const p = await page('header-lost', null, true);
     await openByPointer(p);
@@ -1038,8 +1039,8 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header the Team is one filled pill each on the title row\'s right, under the title, and a remove button sits in its pill', async () => {
     await setState('header-people-active', { state: 'active', note: NOTE });
     // More messages than one page, all read, so More messages shows below them.
-    await control({ method: 'seed', messages: 32 });
-    await control({ method: 'agent_message', operation_id: 'header-people-read', body: 'Read up to here.', read: true });
+    await seedIncoming(control, { method: 'seed', messages: 32 });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'header-people-read', body: 'Read up to here.', read: true });
     const agent = facts.agent;
     const people = p => p.evaluate(`(()=>{const pills=[...document.querySelectorAll('#topic-people .person-pill')];return pills.map(e=>{const c=getComputedStyle(e),name=e.firstElementChild,out=e.querySelector('.pill-remove'),pb=e.getBoundingClientRect(),ob=out?.getBoundingClientRect();
       return {name:name.textContent,button:name.tagName==='BUTTON',title:name.title,fill:c.backgroundColor,border:[c.borderTopWidth,c.borderRightWidth,c.borderBottomWidth,c.borderLeftWidth],shadow:c.boxShadow,
@@ -1120,7 +1121,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     // the wakes notice's hidden attribute, and in the same turn paints the
     // people again. A record of that attribute is that repaint having run.
     await p.evaluate(`(()=>{window.wakesPainted=0;new MutationObserver(records=>{window.wakesPainted+=records.length;}).observe(document.querySelector('#wakes-status'),{attributes:true,attributeFilter:['hidden']});})()`);
-    await control({ method: 'agent_message', operation_id: 'header-people-repaint', body: 'A commit while the button is held down.', read: true });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'header-people-repaint', body: 'A commit while the button is held down.', read: true });
     await until(() => p.evaluate('window.wakesPainted > 0'), 'the commit repaints the people while the button is down');
     await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     await until(async () => !(await people(p)).some(x => x.name === agent), 'its pill leaves');
@@ -1209,7 +1210,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header a long Team wraps before the subtitle beside it has less than 6rem', async () => {
     const waiters = ['fixture-planning-agent', 'fixture-reviewing-agent', 'fixture-writing-agent'];
     await control({ method: 'navigation_topics', topics: [{ id: 'header-short-team', title: 'A short Team' }, { id: 'header-long-team', title: 'A long Team' }] });
-    await control({ method: 'agent_message', operation_id: 'header-long-team-join', topic_id: 'header-long-team', source: 'topic', join: true, body: 'The first message here.' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'header-long-team-join', topic_id: 'header-long-team', source: 'topic', join: true, body: 'The first message here.' });
     await setState('header-short-team-state', { state: 'active', note: NOTE }, 'header-short-team');
     await control({ method: 'topic_state', operation_id: 'header-long-team-state', topic_id: 'header-long-team', participants: waiters,
       args: { state: 'waiting', waiting_on: ['fixture-notebook-agent', ...waiters, 'fixture-person'] } });
@@ -1254,7 +1255,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header the Team\'s pills and "+ Add" stand apart, never touching, on a laptop and a phone, light and dark', async () => {
     const geometryTolerance = 2, gapShare = .4, standardScrollbar = 15, minimumSpare = 4; // CSS-pixel rounding; touching pills and a 16px displacement still fail.
     await control({ method: 'navigation_topics', topics: [{ id: 'header-pill-gap', title: 'Pills apart' }] });
-    await control({ method: 'agent_message', operation_id: 'header-pill-gap-join', topic_id: 'header-pill-gap', source: 'topic', join: true, body: 'Here with the person.' });
+    await seedMessage(control, { method: 'agent_message', operation_id: 'header-pill-gap-join', topic_id: 'header-pill-gap', source: 'topic', join: true, body: 'Here with the person.' });
     await setState('header-pill-gap-state', { state: 'active', note: NOTE }, 'header-pill-gap');
     // Each pill and "+ Add" in the order shown: the gap from the one before it on its row (its left less that one's
     // right), the rows they take, and whether Agents follows "+ Add" and sits flush right.

@@ -79,6 +79,7 @@ class WriterSaysCase(fixtures.ReaderCase):
     def test_a_prepared_send_counts_as_writing(self):
         source = {"kind": "message", "id": self.opening["id"]}
         self.committed(self.command("draft.save", {"source_ref": source, "topic_id": "t1", "generation": "gA", "body": "Sent",
+                                                    "reply_without_quote": "Responding to the whole opening.",
                                                    "attachments": [], "quotes": [], "addressees": []},
                                     target={"draft_id": "b-draft"}, expected={"draft_revision": 0}, actor="agent-b"))
         self.committed(self.command("submission.prepare", {"draft_id": "b-draft", "submission_id": "b-send", "send_operation_id": "b-op"},
