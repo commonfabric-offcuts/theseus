@@ -603,9 +603,10 @@ export class Api {
         read: true, current: options?.whileBusy, bounded: options?.retryBusy === 'opening', observation,
       });
     // Sharing owns the transport. A display retry can use background admission on reconnect.
-    if (read && (foreground || options?.openingRetryMs !== undefined)) {
+    const displayRetryMs = read ? options?.openingRetry?.(this.openingTiming) : undefined;
+    if (read && (foreground || displayRetryMs !== undefined)) {
       observation = this.openingTiming?.transportRead?.(path === '/api/bootstrap' ? 'bootstrap' : data.name,
-        options?.openingTrigger, options?.openingRetryMs);
+        options?.openingTrigger, displayRetryMs);
     }
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
@@ -753,7 +754,7 @@ export class Api {
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
-    const { signal, timing, whileBusy, readClass, openingTrigger, openingRetryMs, batch } = options ?? {};
+    const { signal, timing, whileBusy, readClass, openingTrigger, openingRetry, batch } = options ?? {};
     const data = { name, args: query };
     const observingTeam = name === 'workspace_team';
     const opening = options?.retryBusy === 'opening';
@@ -761,7 +762,7 @@ export class Api {
     // Only opening reads can share a bounded retry across distinct owners.
     const read = (timing && !observingTeam) || (whileBusy && !opening) || options?.retryBusy === false || options?.readTurn || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetryMs);
+      : this.shareView(data, readClass, signal, openingTrigger, timing, opening ? { current: whileBusy } : null, options?.readCause, openingRetry);
     if (name === 'operation' && this.commandChecks) return read.then(answer => {
       this.commandChecks.observe(args.operation_id, answer, args);
       return answer;
@@ -769,7 +770,7 @@ export class Api {
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal, openingTrigger, timing, owner, readCause, openingRetryMs) {
+  shareView(data, readClass, signal, openingTrigger, timing, owner, readCause, openingRetry) {
     // The first reader labels the shared request. A different cause must still join it.
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data, Boolean(owner)], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
@@ -782,7 +783,7 @@ export class Api {
       const next = { controller, forget, readers: 0, settled: false, observation, owners };
       next.answer = this.request('/api/view', data, {
         ...(owners && { retryBusy: 'opening', whileBusy: () => [...owners].some(o => !o.current || o.current()) }),
-        readClass, readCause, openingTrigger, openingRetryMs, signal: controller.signal, timing: observation,
+        readClass, readCause, openingTrigger, openingRetry, signal: controller.signal, timing: observation,
       }).finally(() => {
         next.settled = true;
         forget();

@@ -136,22 +136,22 @@ export class ReadNotices {
 export function displayView(api, name, args, options) {
   // During cold opening there may be no other background reads yet to
   // confirm HTTP recovery. Let the retry itself supply that confirmation.
-  const observeRetry = options?.readClass !== 'background' && Boolean(api.openingTiming && !api.openingTiming.finished);
-  return displayRead(api, name, args, (retry, waitMs) => {
+  return displayRead(api, name, args, (retry, openingRetry) => {
     if (!retry) return api.view(name, args, options);
     return api.view(name, args, {
       ...options,
       ...(api.connectionGate?.() && { readClass: 'background' }),
-      ...(observeRetry && { openingRetryMs: waitMs }),
+      openingRetry,
     });
-  }, options, observeRetry);
+  }, { ...options, foreground: () => options?.readClass !== 'background' });
 }
 
-export function displayRead(api, name, args, read, { signal, whileBusy, onRetry } = {}, observeRetry = false) {
+export function displayRead(api, name, args, read, { signal, whileBusy, onRetry, foreground = () => true } = {}) {
   if (!readSubject(name)) return read();
   // The outline may queue a list before the shell has a page. Resolve the
   // page owning that read when it answers, then keep that owner for retries.
-  const manager = () => (typeof api === 'function' ? api() : api)?.readNotices;
+  const reader = () => typeof api === 'function' ? api() : api;
+  const manager = () => reader()?.readNotices;
   const valid = () => !signal?.aborted && (!whileBusy || whileBusy());
   const key = JSON.stringify([name, args]);
   return read().then(value => {
@@ -184,19 +184,32 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
       const retry = async () => {
         clearTimeout(row.timer);
         for (const owner of waiting) if (!owner.current()) owner.finish(null, cancelled());
-        const owner = [...waiting].at(-1);
+        const owners = [...waiting];
+        const owner = owners.at(-1);
         if (!owner) return;
+        // Keep the existing dispatch owner. Any active foreground reader
+        // sharing the result can supply the one wait recorded for that retry.
+        const timing = reader()?.openingTiming;
+        const retryAt = performance.now();
+        let unmeasured = Boolean(timing && !timing.finished && owners.some(each => each.timing === timing));
+        // A display callback can repeat a busy read. Only its first request
+        // on this opening gets the display pause.
+        const openingRetry = unmeasured ? recorder => {
+          if (!unmeasured || recorder !== timing || timing.finished) return undefined;
+          unmeasured = false;
+          const observed = owners.findLast(each => each.timing === timing && waiting.has(each) && each.current());
+          return observed ? Math.max(0, retryAt - observed.failedAt) : undefined;
+        } : undefined;
         try {
-          // The most recent reader may have joined a notice opened by a background read.
-          const waitMs = owner.failedAt === undefined ? undefined : performance.now() - owner.failedAt;
-          const value = await owner.read(true, waitMs);
+          const value = await owner.read(true, openingRetry);
           if (owner.current()) settle(value);
           else owner.finish(null, cancelled());
         } catch (failure) {
           if (!owner.current()) owner.finish(null, cancelled());
           else if (!failedRead(failure)) settle(null, failure);
           else {
-            if (owner.failedAt !== undefined) owner.failedAt = performance.now();
+            const failedAt = performance.now();
+            for (const subscriber of owners) if (subscriber.timing) subscriber.failedAt = failedAt;
             row.failed();
           }
         }
@@ -208,7 +221,9 @@ export function displayRead(api, name, args, read, { signal, whileBusy, onRetry 
     }
     return new Promise((resolve, reject) => {
       const abort = () => owner.finish(null, cancelled());
-      const owner = { read, current, failedAt: observeRetry ? performance.now() : undefined, finish(value, failure) {
+      const timing = reader()?.openingTiming;
+      const observed = timing && !timing.finished && foreground() ? timing : undefined;
+      const owner = { read, current, timing: observed, failedAt: observed ? performance.now() : undefined, finish(value, failure) {
         if (!row.waiting.delete(owner)) return;
         signal?.removeEventListener('abort', abort);
         if (!row.waiting.size && notices.rows.get(key) === row) notices.clear(key);

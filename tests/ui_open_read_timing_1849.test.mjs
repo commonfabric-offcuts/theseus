@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Api } from '../web/api.mjs';
+import { Api, repeatBusyRead } from '../web/api.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
-import { displayView, ReadNotices } from '../web/read-notices.mjs';
+import { displayRead, displayView, ReadNotices } from '../web/read-notices.mjs';
 import { readTopicOpening, reportFailedOpening } from '../web/topic-opening.mjs';
 
 const topic = 't-' + 'a'.repeat(32);
@@ -124,4 +124,67 @@ test('a foreground retry keeps its wait when the background reader registered fi
   assert.deepEqual(recorder.reads.map(read => read.transport.tries), [1, 1]);
   assert.equal(recorder.reads[0].transport.failed, 1);
   assert.ok(recorder.reads[1].transport.display_retry_ms >= 0);
+});
+
+test('a foreground wait follows the single retry chosen by the later background reader', async () => {
+  const { api, recorder, calls } = fixture(count => count <= 2 ? answer(500, 'REQUEST_UNCONFIRMED')
+    : answer(200, null, 'aim_admission;dur=3, aim_store;dur=7'));
+  const enrolled = Promise.withResolvers();
+  const foreground = displayView(api, 'topic', args, { onRetry: enrolled.resolve });
+  await enrolled.promise;
+  const background = displayView(api, 'topic', args, { readClass: 'background' });
+  await Promise.all([foreground, background]);
+  assert.deepEqual(calls.map(call => call.options.headers['X-AIM-Read-Class']),
+    [undefined, 'background', 'background']);
+  assert.equal(recorder.reads.length, 2);
+  assert.equal(recorder.reads[0].transport.failed, 1);
+  assert.equal(recorder.reads[1].transport.tries, 1);
+  assert.equal(recorder.reads[1].transport.aim_store_ms, 7);
+  assert.ok(recorder.reads[1].transport.display_retry_ms >= 700);
+});
+
+test('a background-only display retry stays out of opening timing', async () => {
+  const { api, recorder, calls } = fixture(count => count === 1 ? answer(500, 'REQUEST_UNCONFIRMED') : answer());
+  await displayView(api, 'topic', args, { readClass: 'background' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(recorder.reads, []);
+});
+
+test('a queued background retry does not measure a foreground reader that left', async () => {
+  const { api, recorder, calls } = fixture(count => count <= 2 ? answer(500, 'REQUEST_UNCONFIRMED') : answer());
+  const scope = new AbortController();
+  const enrolled = Promise.withResolvers();
+  const queued = Promise.withResolvers();
+  const dispatch = Promise.withResolvers();
+  const foreground = displayView(api, 'topic', args, { signal: scope.signal, onRetry: enrolled.resolve });
+  const cancelled = assert.rejects(foreground, { name: 'AbortError' });
+  await enrolled.promise;
+  const background = displayRead(api, 'topic', args, async (retry, openingRetry) => {
+    if (retry) {
+      queued.resolve();
+      await dispatch.promise;
+    }
+    return api.view('topic', args, { readClass: 'background', openingRetry });
+  }, { foreground: () => false });
+  await queued.promise;
+  scope.abort();
+  dispatch.resolve();
+  await Promise.all([background, cancelled]);
+  assert.equal(calls.length, 3);
+  assert.equal(recorder.reads.length, 1);
+  assert.equal(recorder.reads[0].transport.failed, 1);
+});
+
+test('a direct display retry passes one wait through a wrapper with its own busy loop', async () => {
+  const { api, recorder, calls } = fixture(count => {
+    if (count === 1) return answer(500, 'REQUEST_UNCONFIRMED');
+    return count === 2 ? answer(503, 'SERVER_BUSY', '', true) : answer();
+  });
+  const current = () => true;
+  await displayRead(api, 'topic_messages', args, (_, openingRetry) =>
+    repeatBusyRead(() => api.view('topic_messages', args, { openingRetry }), current));
+  assert.equal(calls.length, 3);
+  assert.equal(recorder.reads.length, 3);
+  assert.ok(recorder.reads[1].transport.display_retry_ms >= 700);
+  assert.equal(recorder.reads[2].transport.display_retry_ms, undefined);
 });

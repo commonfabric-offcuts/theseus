@@ -9639,9 +9639,9 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   const cursor = gap ? gap.cursor : paging.cursor;
   const args = { topic_id: paging.topicId, ...(cursor && { cursor }), ...(gap && { through: gap.through }) };
   const loaded = focus ? new Set(views.messages.keys()) : null;
-  paging.flight = displayRead(api, 'topic_dossiers', args, async () => {
+  paging.flight = displayRead(api, 'topic_dossiers', args, async (_, openingRetry) => {
     const frontier = registry.cleanup.foreground();
-    try { return await frontier.read(options => api.view('topic_dossiers', args, options)); }
+    try { return await frontier.read(options => api.view('topic_dossiers', args, { ...options, openingRetry })); }
     finally { frontier.release(); }
   }, { whileBusy: () => openDossierPage(paging, access) });
   paintWindowGaps(); paintDossierGaps();
@@ -9670,9 +9670,9 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
       const read = options => api.view('topic_messages', args, options);
       // The Dock can succeed before the saved dossier's own page fails.
       // Give each retry a fresh deadline and release the slot between attempts.
-      if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async () => {
+      if (returning) return checkedView(await displayRead(api, 'topic_messages', args, async (_, openingRetry) => {
         const attempt = registry.cleanup.foreground();
-        try { return await attempt.read(read); }
+        try { return await attempt.read(options => read({ ...options, openingRetry })); }
         catch (error) {
           if (readCurrent()) openDossiers.releaseForMemberRetry();
           throw error;
@@ -14004,8 +14004,8 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 function railListView(name, args, openingTrigger) {
   if (!registry) return displayView(api, name, args, { readClass: 'foreground', whileBusy: railReadCurrent });
   const current = () => railReadCurrent() && !authorityReviewPending();
-  return displayRead(api, name, args, () => repeatBusyRead(() =>
-    registry.cleanup.list(options => api.view(name, args, { ...options, openingTrigger })), current), { whileBusy: current });
+  return displayRead(api, name, args, (_, openingRetry) => repeatBusyRead(() =>
+    registry.cleanup.list(options => api.view(name, args, { ...options, openingTrigger, openingRetry })), current), { whileBusy: current });
 }
 
 function composeFromTopic(target, opener) {
@@ -14022,8 +14022,8 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
-    view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn) =>
-      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn,
+    view: async (name, args, readClass = 'background', whileBusy, openingTrigger, signal, readTurn, openingRetry) =>
+      checkedView(await api.view(name, args, { readClass, whileBusy, openingTrigger, signal, readTurn, openingRetry,
         readCause: name === 'changes' ? 'sidebar_check' : 'rail_view' }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
@@ -16898,8 +16898,8 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
   if (!canStart()) return;
   if (forYouWindow) return forYouWindow;
   const layer = $('message-windows'), composer = $('new-message-sheet');
-  const read = async (name, args, signal, foreground, owns) => checkedView(await api.view(name, args, {
-    signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns,
+  const read = async (name, args, signal, foreground, owns, openingRetry) => checkedView(await api.view(name, args, {
+    signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns, openingRetry,
   }), bootstrap.instance_id);
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   const route = shell.route();
@@ -16982,7 +16982,8 @@ async function openForYouWindow({ teamWorkspace = null, rail = false } = {}) {
       if (current() && item.topic_id === topic?.id) paintHeader(topic);
     },
     read: (args, signal, foreground, owns, onRetry) => displayRead(api, 'for_you', args,
-      () => read('for_you', args, signal, foreground, owns), { signal, whileBusy: owns, onRetry }),
+      (_, openingRetry) => read('for_you', args, signal, foreground, owns, openingRetry),
+      { signal, whileBusy: owns, onRetry, foreground: () => foreground }),
     readSource: (id, signal, owns, foreground = false) =>
       read('source', { source_ref: { kind: 'message', id } }, signal, foreground, owns),
     watchSourceChanges: (changed, filesChanged) => shell.follow({ messageEdited: changed, filesChanged }),
