@@ -24,7 +24,7 @@ try {
     report.push(row);
     let hold, delayRoot = false, armedRoot = false, refusalGate, unconfirmNext = false;
     const reconciled = [], gates = [];
-    let unknownOperation, recoveryRefresh;
+    let unknownOperation, recoveryRefresh, lostRejection;
     try {
       const { origin, actor } = await control({ method: 'ready' });
       const initialTopic = await control({ method: 'navigation_topics', topics: [{ id: 'folder-1865', title: 'Folder test' }] });
@@ -33,6 +33,15 @@ try {
         args: { name: 'Parent' }, operation_id: 'folder-1865-parent' });
       assert.equal(seed.status, 'committed');
       const parentId = seed.result.folder.id;
+      const parents = [parentId];
+      if (phase === 'recovered-refusals') {
+        for (let depth = 2; depth <= 8; depth++) {
+          const nested = await control({ method: 'folder', kind: 'folder.create', target: { workspace_id: 'w1' },
+            args: { name: 'Depth ' + depth, parent_id: parents.at(-1) }, operation_id: 'folder-1865-depth-' + depth });
+          assert.equal(nested.status, 'committed');
+          parents.push(nested.result.folder.id);
+        }
+      }
       page.on('pageerror', error => row.faults.push(error.message));
       page.setDefaultTimeout(12000);
       await page.addInitScript(look => {
@@ -96,6 +105,25 @@ try {
           return route.fulfill({ json: { status: 'rejected', recorded: false,
             error: { code: 'FORBIDDEN', message: 'Folder creation was refused.' } } });
         }
+        if (lostRejection?.kind === request.kind) {
+          const rejection = lostRejection;
+          lostRejection = null;
+          if (request.kind === 'folder.rename') {
+            const other = await control({ method: 'folder', kind: request.kind, target: request.target,
+              args: { name: 'Name saved elsewhere' }, expected: { folder_revision: request.expected.folder_revision },
+              operation_id: 'folder-1865-competing-rename' });
+            assert.equal(other.status, 'committed');
+          }
+          const result = await route.fetch();
+          const receipt = await result.json();
+          assert.equal(receipt.status, 'rejected');
+          assert.equal(receipt.error.code, rejection.code);
+          assert.equal(receipt.recorded, true);
+          unknownOperation = { instance_id: request.instance_id, operation_id: request.operation_id,
+            status: 'unknown', recorded: false };
+          rejection.receipt.resolve(receipt);
+          return route.fulfill({ status: 500, json: { error: { code: 'REQUEST_UNCONFIRMED' } } });
+        }
         if (request.kind === 'folder.create' && unconfirmNext) {
           unconfirmNext = false;
           unknownOperation = { instance_id: request.instance_id, operation_id: request.operation_id,
@@ -117,6 +145,68 @@ try {
         await editor.waitFor();
         return true;
       };
+      if (phase === 'recovered-refusals') {
+        const folderRow = id => workspace.locator(`.ol-folder[data-folder-id="${id}"]`);
+        const forceReload = async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await page.locator('body[data-ready=true]').waitFor();
+          if (phone && !await page.locator('#outline').isVisible()) await page.locator('#rail-open').tap();
+          if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
+        };
+        const recoverRejection = async ({ kind, code, name, start, scope }) => {
+          const receipt = Promise.withResolvers();
+          lostRejection = { kind, code, receipt };
+          const first = row.commands.length;
+          await start();
+          await editor.waitFor();
+          await page.keyboard.insertText(name);
+          await page.keyboard.press('Enter');
+          const rejected = await Promise.race([receipt.promise, delay(12000, null, { ref: false })]);
+          assert.ok(rejected, 'Core recorded the expected rejection');
+          await page.locator('button.ol-folder-draft-status:visible').waitFor();
+          const checkedBeforeReload = reconciled.filter(id => id === rejected.operation_id).length;
+          unknownOperation = null;
+          await forceReload();
+          const retry = scope().getByRole('button', { name: 'Try again', exact: true });
+          await retry.waitFor({ timeout: 6000 });
+          const retryRow = retry.locator('xpath=../..');
+          assert.equal(await retryRow.getByRole('textbox', { name: 'Folder name' }).inputValue(), name);
+          assert.equal(await retry.getAttribute('aria-description'), rejected.error.message);
+          assert.ok(reconciled.filter(id => id === rejected.operation_id).length > checkedBeforeReload,
+            'reload looked up the original write');
+          assert.equal(row.commands.slice(first).filter(request => request.kind === kind).length, 1, 'no automatic resend');
+          assert.equal(await page.locator('.kept-dossier-toast').filter({ hasText: rejected.error.message }).count(), 0);
+          await page.screenshot({ path: join(output, kind + '-' + width + '.png') });
+          const retried = command(kind, request => request.operation_id !== rejected.operation_id);
+          await press(retry);
+          const answer = await (await retried).json();
+          assert.equal(answer.status, kind === 'folder.create' ? 'rejected' : 'committed');
+          if (kind === 'folder.rename') assert.equal(answer.result.folder.name, name);
+          row[kind] = { rejected, retryStatus: answer.status, name };
+        };
+        for (const id of parents) {
+          const heading = folderRow(id).locator(':scope > .ol-folder-name');
+          if (await heading.getAttribute('aria-expanded') === 'false') await press(heading);
+        }
+        const leaf = folderRow(parents.at(-1));
+        await recoverRejection({
+          kind: 'folder.create', code: 'FOLDER_DEPTH', name: 'Willow',
+          start: async () => {
+            if (!phone) await leaf.locator(':scope > .ol-folder-name').hover();
+            await press(leaf.locator(':scope > .ol-folder-actions .ol-new-folder'));
+          },
+          scope: () => leaf,
+        });
+        await recoverRejection({
+          kind: 'folder.rename', code: 'REVISION_CONFLICT', name: 'Alder',
+          start: async () => { assert.equal(await add(rootAdd), true); },
+          scope: () => workspace.locator('[data-folder-id][data-folder-draft]').filter({
+            has: page.getByRole('button', { name: 'Try again', exact: true }),
+          }),
+        });
+        assert.deepEqual(row.faults, []);
+        continue;
+      }
       const earliest = command('folder.create');
       delayRoot = phase !== 'control';
       hold = async ({ kind }) => {

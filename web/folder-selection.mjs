@@ -599,21 +599,33 @@ export class FolderSelection {
     const handles = this.outline.handles;
     const parentId = parent?.folder.id ?? null;
     if (!outcome || !this.admits(handles) || (parent && outcome.folders.rows.get(parentId) !== parent)) return;
+    const draft = this.makeFolderDraft(outcome, parent);
+    draft.input.focus({ preventScroll: true });
+    draft.input.select();
+    this.queueFolderAdd(draft);
+  }
+
+  makeFolderDraft(outcome, parent, existing = null) {
+    const parentId = parent?.folder.id ?? null;
     const rail = this.outline.folderCreationRail(outcome, parent);
-    const after = [...this.folderDrafts].reverse().filter(draft => draft.outcome === outcome && draft.parentId === parentId)
+    const after = existing ? null : [...this.folderDrafts].reverse()
+      .filter(draft => draft.after && draft.outcome === outcome && draft.parentId === parentId)
       .map(draft => draft.row.box);
 
-    // This row is a local editor. It gets a folder id only from a receipt.
-    const row = outcome.folders.make({ name: newFolderName });
-    row.name.textContent = newFolderName;
-    row.button.prepend(glyph('dossier-closed', this.doc, 15));
-    row.button.disabled = true;
-    row.body.hidden = true;
+    // New drafts get a folder id only from a receipt. A recovered Rename
+    // reuses the existing folder row, including the controls and order.
+    const row = existing ?? outcome.folders.make({ name: newFolderName });
+    if (!existing) {
+      row.name.textContent = newFolderName;
+      row.button.prepend(glyph('dossier-closed', this.doc, 15));
+      row.button.disabled = true;
+      row.body.hidden = true;
+    }
     row.box.dataset.folderDraft = '';
     const form = this.doc.createElement('form'), input = this.doc.createElement('input');
     form.className = 'ol-folder-rename rail-line';
     input.type = 'text';
-    input.value = newFolderName;
+    input.value = row.folder.name;
     input.autocomplete = 'off';
     input.setAttribute('aria-label', 'Folder name');
     const notice = this.doc.createElement('div');
@@ -639,7 +651,8 @@ export class FolderSelection {
     form.append(input);
     row.box.append(notice);
 
-    const draft = { outcome, parentId, row, rail, after, input, retry, notice, error, status, check, form, editing: true };
+    const draft = { outcome, parentId, row, rail, after, input, retry, notice, error, status, check, form,
+      editing: true, placed: Boolean(existing) };
     this.folderDrafts.add(draft);
     rail.paint(true);
     draft.overlay = railRenameOverlay(row.box, row.button, '.ol-folder-title', form);
@@ -658,14 +671,12 @@ export class FolderSelection {
       this.closeFolderDraft(draft, true);
       this.finishFolderDraft(draft);
     };
-    input.focus({ preventScroll: true });
-    input.select();
-    this.queueFolderAdd(draft);
+    return draft;
   }
 
   placeLocalFolders(outcome, parentId, nodes) {
     for (const draft of this.folderDrafts) {
-      if (draft.outcome !== outcome || draft.parentId !== parentId) continue;
+      if (!draft.after || draft.outcome !== outcome || draft.parentId !== parentId) continue;
       const { box } = draft.row;
       const current = nodes.indexOf(box);
       if (current !== -1) nodes.splice(current, 1);
@@ -787,6 +798,30 @@ export class FolderSelection {
       draft.namingRevision = draft.row.folder.revision;
       this.saveFolderDraft(draft);
     }
+  }
+
+  async restoreFolderRejection({ outcome: saved, mode, queuedName, envelope, creationId }, answer) {
+    const name = mode === 'inside' ? queuedName : mode === 'rename' ? envelope.args.name : null;
+    const outcome = name && this.outline.outcomes.get(saved.id);
+    if (!outcome) return false;
+    const handles = this.outline.handles;
+    const targetId = mode === 'rename' ? envelope.target.folder_id : envelope.args?.parent_id;
+    if (targetId && !outcome.folders.rows.has(targetId)) {
+      const rail = this.outline.folderCreationRail(outcome, null);
+      await rail.load(false, true);
+      if (this.outline.handles !== handles || !this.admits(handles)) return false;
+    }
+    const target = outcome.folders.rows.get(targetId);
+    if (targetId && !target) return false;
+    const row = mode === 'rename' ? target : null;
+    const parent = row ? outcome.folders.rows.get(row.folder.parent_id) : target;
+    const draft = this.makeFolderDraft(outcome, parent, row);
+    draft.creationId = creationId;
+    draft.input.value = name;
+    this.failFolderDraft(draft, answer);
+    const undo = this.undoNotice?.change;
+    if (creationId && undo?.operationId === creationId) undo.cancelRename = () => this.removeFolderDraft(draft);
+    return true;
   }
 
   async finishFolderAdd(draft, answer) {
@@ -1008,8 +1043,9 @@ export class FolderSelection {
     if (mode === 'rename' && answer.status === 'committed') this.outline.renameFolderShown?.(outcome, answer.result.folder);
     const handledByForm = settleRename?.(answer);
     if (answer.status !== 'committed') {
+      const recoveredDraft = action.restored && await this.restoreFolderRejection(action, answer);
       this.keep();
-      if (handledByForm) return;
+      if (handledByForm || recoveredDraft) return;
       const words = answer.error?.message || 'The folder change was refused.';
       if (isMove(action) || this.bar.hidden) showDossierUndo(this.doc, words, null, undefined, 'Undo', { duration: UNDO_MS });
       else this.say(words);
