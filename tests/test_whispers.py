@@ -1196,6 +1196,9 @@ MESSAGE_READS = {
                                 "uses canonical _message_access (visible plus topic/delivered reach), checks its author "
                                 "and open outcome; private messages are then refused as NOT_A_QUESTION, no words read "
                                 "and no hidden identity returned; wait and change recipients derive from this guarded row", 1),
+    "aim_next/dossier_feed.py": ("Feed candidates, ancestry and waits are scoped to visible messages or admitted roots. "
+                                 "The aside lookup groups admitted roots by topic and tests the recent visible window "
+                                 "before the full visible member walk, without returning any private words or identities.", 11),
     "aim_next/dossier_order.py": ("position reads use a canonical root already checked by visible(); publication touches only its message readers, and its numeric topic ceiling returns no message identity or words; the explicit migration enumerates readers internally, groups messages under VISIBLE and resolves only visible roots; return detection uses MEMBERS under VISIBLE; frozen48 migration alone additionally reads each reached message parent/topic, admits each parent only in that topic and under its original whisper rule, and reads only the visible canonical root sequence, never words", 10),
     "aim_next/source_item_covers.py": ("projection starts from indexed source candidates, filters their message visibility, then verifies canonical ancestry and destination membership; actor-scoped change candidates use the same visibility/ancestry admission; the already-admitted root topic lookup returns no content; the root owner lookup follows that admitted root; notify reads sources, including the bounded incoming-ID query, only to send opaque keys to _message_readers and retains all addressed-only recipients in bulk, additionally filtered by destination membership (or the affected membership-change reader), never to expose message text", 7),
     "aim_next/hosted_control.py": ("waiting and pending work filtered by VISIBLE and topic/addressed access before LIMIT, then _message_access checks the link again", 2),
@@ -1282,13 +1285,15 @@ MESSAGE_READS = {
                            "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624). "
                            "Wait, receipt and pending payload lookups resolve scoped message identities. Weekly review restricts "
                            "the reader's Feed sample to active public roots before projecting cover metadata. The scoped payload "
-                           "fallback seeks opening sequences only in owned topics, then admits active public roots.", 19),
+                           "fallback seeks opening sequences only in owned topics, then admits active public roots. "
+                           "For you probes owned acts or authored keys and admits only active public payload roots.", 25),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
     "aim_next/workspace_waits.py": ("reader-addressed Asks under READABLE, VISIBLE and ACTIVE, then their roots "
                                     "through StackRoots with visible parents only. Cover sources use VISIBLE and ACTIVE. "
-                                    "The reply probe checks only the reader's own active reply, without returning its words", 4),
+                                    "The reply probe checks only the reader's own active reply, without returning its words. "
+                                    "The conversation boundary uses only the sequence of the reader's waiting Ask.", 5),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),

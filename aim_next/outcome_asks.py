@@ -69,14 +69,14 @@ def _held_ask(db, topic_id, writer):
     return None
 
 
-def _stage_asks(filter_sql=""):
+def _stage_asks(filter_sql="", *, columns="ask_message_id", scope="workspace_id=:workspace"):
     # Both existing indexes start with the stage entry's outcome. An entry
     # keeps the piece's outcome even if the dossier moves away from its Ask.
     return (
-        "SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY open_entries "
-        "WHERE workspace_id=:workspace AND left_ms IS NULL " + filter_sql +
-        " UNION ALL SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY stage_history "
-        "WHERE workspace_id=:workspace AND left_ms IS NOT NULL " + filter_sql
+        f"SELECT {columns} FROM pipeline_stage_entries INDEXED BY open_entries "
+        f"WHERE {scope} AND left_ms IS NULL " + filter_sql +
+        f" UNION ALL SELECT {columns} FROM pipeline_stage_entries INDEXED BY stage_history "
+        f"WHERE {scope} AND left_ms IS NOT NULL " + filter_sql
     )
 
 
@@ -121,14 +121,17 @@ def record_ask_ids(db, workspaces):
     """The record_ask test for a batch of {ask ID: outcome ID}."""
     if not workspaces:
         return set()
-    if len(workspaces) > 1 and len(set(workspaces.values())) == 1:
-        # Stage history is indexed by outcome, not by Ask. Scan each of its
-        # two ranges once for an outline batch, even on a large pipeline.
+    if len(workspaces) > len(set(workspaces.values())):
+        # Stage history is indexed by outcome, not by Ask. Walk each
+        # outcome's ranges once even if the reader has several inboxes.
+        # An Ask can move between outcomes, so verify the exact pair too.
+        scope = "workspace_id IN (SELECT value FROM json_each(:asks))"
         match = "AND ask_message_id IN (SELECT key FROM json_each(:asks))"
-        return {mid for mid, in db.execute(
-            "SELECT ask_message_id FROM outcome_target_revisions WHERE workspace_id=:workspace "
-            + match + " UNION ALL " + _stage_asks(match),
-            {"workspace": next(iter(workspaces.values())), "asks": json.dumps(workspaces)})}
+        columns = "ask_message_id,workspace_id"
+        rows = db.execute(
+            f"SELECT {columns} FROM outcome_target_revisions WHERE {scope} {match} UNION ALL "
+            + _stage_asks(match, columns=columns, scope=scope), {"asks": json.dumps(workspaces)})
+        return {mid for mid, workspace in rows if workspaces.get(mid) == workspace}
     receipt = _RECORD_ASK.replace(":workspace", "candidate.value").replace(":ask", "candidate.key")
     return {mid for (mid,) in db.execute(
         "SELECT candidate.key FROM json_each(?) candidate WHERE EXISTS (" + receipt + ")",
