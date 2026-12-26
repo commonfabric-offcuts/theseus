@@ -606,7 +606,7 @@ CPU/style relief is measured separately with the same fixed input after ship.
 
 ## Action phase observations
 
-The browser reports `agents_open`, `wiki_open` and `fold` through its existing
+The browser reports `agents_open`, `wiki_open`, `fold`, `star` and `choose` through its existing
 private `performance.record` batch. Agents includes the first Topic or Outcome
 grid. Wiki includes the first Contents or page content, plus any required
 module load. Fold covers a card or dossier's saved fold and the resulting
@@ -620,6 +620,16 @@ Agents reads assign a separate opaque ID per transport attempt without
 tagging the URL. A tab joining the read sees the whole transport duration,
 even when the request started before that tab's action. The 4 KiB and
 32-phase bounds still apply.
+
+Star covers adding or removing a message or dossier star. Choose covers
+pressing an Ask option. A pending highlight cannot complete either sample.
+The tab checks the committed operation and its result before timing the
+updated card, dossier header, rail row or saved answer. If the surface
+has gone away, the observation stays incomplete. An unknown write outcome
+appears as unconfirmed in Health. These samples omit command and submission
+IDs, message IDs, answer text and options. Opaque request IDs join timing
+phases inside an observation. The command uses the normal retry path and
+receipt lookups can still share a read.
 
 Health shows the five slowest non-idle actions and then the latest completed
 send per loaded build by action start time. Both lists use the same capped

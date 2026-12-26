@@ -5483,6 +5483,14 @@ function feedOf() {
     authority: () => registry.runtime.current,
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     beginTiming,
+    // An old message opened by link can have a Reader but no feed card.
+    // Keep the original presentation so the next Reader cannot confirm it.
+    readerStar: id => {
+      const presentation = registry.current;
+      if (!reader.dialog.open || readerMessage()?.source_ref.id !== id) return null;
+      return () => reader.dialog.open && reader.presentation === presentation && registry.isSourceCurrent(presentation) &&
+        !presentation.availabilityUnconfirmed && { item: readerFeedItem(), button: $('reader-star') };
+    },
     send: async (envelope, timing, recovery) => {
       const receipt = await api.command(envelope, { timing, ...recovery });
       if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result);
@@ -12870,7 +12878,7 @@ async function initialize() {
       freshness?.invalidate('acts', 0, true); freshness?.request();
       refreshReactionViews();
     }, reading: id => reading('reaction:' + id) });
-  const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
+  const askChoices = new AskChoices({ api, beginTiming, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human',
     authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     doneFiling: addDoneFiling,
@@ -15216,7 +15224,7 @@ function configureOutcomeAnswers(current, wheelhouseChanged) {
     api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority, current,
     committed: learnForYouThumb, recorded: refresh, resolved: refresh,
   });
-  const choices = new AskChoices({ api, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human', authority, current, refresh,
+  const choices = new AskChoices({ api, beginTiming, instanceId: bootstrap.instance_id, human: bootstrap.actor_kind === 'human', authority, current, refresh,
     choiceFollowUp: wikiChoiceFollowUp });
   configureAskChoices(() => choices);
 }
