@@ -3822,6 +3822,10 @@ dialog.ask-snooze-menu .snooze-cancel { display:none; }
 .cover-reader-wait > .ask-opening {font-size:.9rem}
 .agent-card-wait-row > .ask-opening {font-size:.93rem}
 .ask-prompt[hidden] {display:none}
+/* An authored link may contain the only visible question. */
+.wh-question :is(.ask-includes-question, .ask-expanded, .ask-prompt) .for-you-link-label {
+  white-space:normal; overflow-wrap:anywhere;
+}
 .wh-question > .wh-ask:has(> .ask-opening) {display:block}
 .agent-card-wait-source.ask-prompt,
 :is(.ask-opening,.for-you-context):focus-within {overflow:visible;-webkit-line-clamp:unset}

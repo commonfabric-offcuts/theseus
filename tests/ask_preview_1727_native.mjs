@@ -16,10 +16,13 @@ const results = [], topic = 'trails';
 const code = 'survey --west\n  check "café"';
 const command = 'survey --west --check-crossings --include-bridges --show-all-trails --require-permit';
 const long = 'The north approach remains closed until the survey team finishes inspecting the upper reaches of the river. '.repeat(4).trim();
+const label = 'North trail reopening decision after the survey team finishes inspecting the river crossing — ';
+const decision = 'https://example.test/decision';
 const examples = [
   ['river', 'Both routes cross `river`.', 'Survey the `west` bank?', 'Survey the **west** bank?', '~~~sh\n' + code + '\n~~~'],
   ['bridge', 'The bridge is open. Use the east trail?', 'Use the east trail?', 'Use the east trail?', 'Check [the map](https://example.test/map).'],
   ['north', long + ' Wait until Friday?', 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
+  ['linked', long + ' [' + label + 'Wait until Friday?](' + decision + ')', 'Wait until Friday?', 'Wait until Friday?', 'Ask the park ranger.'],
   ['shore', 'The water is rising. ' + 'Check the river gauge before reopening the walking route along the shore. '.repeat(3) +
     '[Survey map](https://example.test/late).', 'Put signs by the shore?', 'Consider the tide.', 'Meet at the pier.'],
   ['command', '`' + command + '` lists safe routes.', 'Run the survey?', 'Run the survey?', 'Check the report.'],
@@ -133,7 +136,7 @@ try {
         const visible = [];
         for (let node; (node = walker.nextNode());) {
           const at = node.data.indexOf(question);
-          if (at < 0 || node.parentElement.closest('[hidden]')) continue;
+          if (at < 0 || node.parentElement.closest('[hidden], .for-you-link-strip')) continue;
           const range = new Range();
           range.setStart(node, at);
           range.setEnd(node, at + question.length);
@@ -152,25 +155,35 @@ try {
         }
         return { visible, choices: choices.length, top, left };
       }, text);
+      const tabToQuestionLink = async (host, text) => {
+        const link = host.locator('.wh-question a[href="' + decision + '"]:visible');
+        await host.evaluate(el => { el.tabIndex = -1; el.focus(); el.removeAttribute('tabindex'); });
+        await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+        assert.ok(await link.evaluate(el => document.activeElement === el && el.scrollWidth <= el.clientWidth + 1));
+        assert.equal((await bounds(host, text)).visible.length, 1);
+        await link.blur();
+      };
       const check = async (s, surface, host) => {
         await host.waitFor();
         await host.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         // The Copy affordance can put punctuation on a new innerText line.
         const words = (await host.innerText()).replace(/\s+/gu, ' ').replace(/ (?=[?.])/gu, '');
-        const count = words.split(s.text).length - 1;
+        // For you also exposes the destination in its separate resource strip.
+        const resources = await host.locator('.for-you-link-strip').allInnerTexts();
+        const count = words.split(s.text).length - 1 - resources.filter(label => label.includes(s.text)).length;
         const lines = await host.locator('.ask-opening').first().evaluateAll(nodes => nodes.map(el => ({
           text: el.innerText, height: (el.querySelector('.ask-excerpt') ?? el).getBoundingClientRect().height,
           leading: parseFloat(getComputedStyle(el).lineHeight),
         })));
         const labels = await host.locator('[role="group"][aria-label]').evaluateAll(nodes =>
           nodes.map(node => node.getAttribute('aria-label')).filter(label => label.includes('blue')));
-        const question = ['north', 'bridge'].includes(s.name) ? await bounds(host, s.text) : null;
+        const question = ['north', 'bridge', 'linked'].includes(s.name) ? await bounds(host, s.text) : null;
         results.push({ width, surface, name: s.name, words, count, lines, labels, question });
         console.log(width, surface, s.name, count, words.slice(0, 146));
         await page.screenshot({ path: join(out, [width, surface, s.name].join('-') + '.png') });
         if (side === 'control' || side === 'held') {
-          if (side === 'control' && surface !== 'outcome' && !['shore', 'blue', 'crossing'].includes(s.name)) assert.ok(count >= 2, words);
+          if (side === 'control' && surface !== 'outcome' && !['shore', 'blue', 'crossing', 'linked'].includes(s.name)) assert.ok(count >= 2, words);
           if (side === 'held' && question) console.log('Bounds', width, surface, s.name, JSON.stringify(question));
           return;
         }
@@ -180,6 +193,11 @@ try {
           assert.equal(question.choices, 2);
           if (surface !== 'outcome' || phone)
             assert.ok(question.visible[0].every(([, bottom]) => bottom <= question.top + 1));
+        }
+        if (s.name === 'linked' && ['waiting', 'outcome'].includes(surface)) {
+          await tabToQuestionLink(host, s.text);
+          if (surface === 'outcome') assert.equal(await host.locator('.wh-ask:visible').evaluateAll(links =>
+            links.filter(el => el.tabIndex === 0).length), 1);
         }
         if (s.name === 'blue' || s.name === 'crossing') {
           if (['cover', 'waiting', 'outcome'].includes(surface)) assert.deepEqual(labels, [s.text]);
@@ -254,12 +272,14 @@ try {
         await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
         await check(s, 'waiting', row);
         if (await row.locator('.wh-expanded').count()) await press(row.locator('.wh-disclosure'));
-        if (s.name === 'north' && side === 'src') {
+        if (['north', 'linked'].includes(s.name) && side === 'src') {
           const opening = row.locator('.ask-opening');
           for (let i = 0; i < 2; i++) {
             await clamped(opening.locator('.ask-excerpt').first());
             assert.equal((await bounds(row, s.text)).visible.length, 1);
-            await page.screenshot({ path: join(out, width + '-waiting-less.png') });
+            if (s.name === 'linked') await tabToQuestionLink(row, s.text);
+            const file = s.name === 'linked' ? '-linked-less.png' : '-waiting-less.png';
+            await page.screenshot({ path: join(out, width + file) });
             await press(row.locator('.wh-disclosure'));
             await row.locator('.wh-content:not([aria-busy])').waitFor({ state: 'attached' });
             assert.equal((await bounds(row, s.text)).visible.length, 1);
@@ -273,7 +293,7 @@ try {
         await press(page.locator('#rail-open'));
         await press(page.locator('#rail .ol-for-you'));
       } else await press(page.locator('.for-you-window .floating-window-title'));
-      // The seventh Ask puts the oldest example on the next page.
+      // The extra Asks put the oldest example on the next page.
       const oldest = page.locator('.for-you-list-row[data-dossier="' + subjects[0].root + '"]');
       const more = page.getByRole('button', { name: 'Show more', exact: true });
       await oldest.or(more).first().waitFor();
