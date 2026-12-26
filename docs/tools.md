@@ -8,6 +8,35 @@ Start with the [Mac install checklist](macos-install.md) and run
 `tools/check_mac_install.sh`. The checker uses macOS Bash so it can report a
 missing Xcode Python alongside the other tool results.
 
+## SQLite in the landing kit
+
+Keep the kit and its rehearsal target in separate private source parents.
+An absent `.theseus-sqlite` directory selects the system binding. A managed
+checkout verifies the native extension in its physical parent before Core
+imports SQLite. Load Core first in every fresh process, including media
+staging, migration and READ. Both the scale and real-data launchers refuse
+mixed parents. The readiness rehearsal copies the checked extension beside
+its disposable clone. A predecessor that predates the selector still uses
+its system binding until fast-forward.
+
+Keep the split kit on system SQLite until the runtime consumer changes
+for the speed fixture, speed archives, wake replay and other tools have
+also landed and passed their managed checks. Before a separately approved
+activation, provision and verify the same reviewed extension in every
+physical source parent, including the landing kit, deploy guard, Live,
+runner-sources and the carry worktrees directory (`worktrees` in the
+landing settings). Check the actual parent of each resolved SPEC worktree.
+Landing preflight checks that worktree and the guard against the kit in
+an isolated process before backup. The rehearsal launchers check the
+worktree again when they run. Neither step provisions a shared parent.
+
+Qualify each version on disposable copies before using it for a landing.
+Record the kit and target commits, the loaded module and SQLite source ID,
+the current-schema read, and an upgrade with rollback, media, integrity and
+stop-to-ready timing. Run the production-scale round trip separately.
+Keep Live and the installed kit unchanged during qualification. The selector
+alone does not activate a native extension or change the journal mode.
+
 ## Mutant helper: `tools/mutant.py`
 
 A check is load-bearing only if it fails when the behaviour it covers is broken. The helper breaks it, runs the check, and puts it back:
