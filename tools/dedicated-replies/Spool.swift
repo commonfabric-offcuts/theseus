@@ -49,7 +49,7 @@ final class Spool {
         if let failure { throw failure }
     }
 
-    func sweep(discard: Bool = false) throws {
+    func sweep(discard: Bool = false, continuing: Set<String> = []) throws {
         var files = Set<String>()
         for name in try replies.names(limit: capacity + 16) where name != "status.json" {
             let id = String(name.dropLast(5))
@@ -57,7 +57,7 @@ final class Spool {
             files.insert(id)
         }
         var finished: [String] = []
-        try db.rows("SELECT guid,hash,sent,prior_receipt FROM events WHERE pending=1 LIMIT \(capacity + 1)") { row in
+        try db.rows("SELECT guid,hash,sent,prior_receipt,group_alias FROM events WHERE pending=1 LIMIT \(capacity + 1)") { row in
             let id = String(cString: sqlite3_column_text(row, 0))
             let hash = String(cString: sqlite3_column_text(row, 1))
             let sent = sqlite3_column_int64(row, 2)
@@ -65,7 +65,8 @@ final class Spool {
             try require(validGUID(id), .invalidRecord)
             let name = id + ".json"
             let exists = files.remove(id) != nil
-            if discard {
+            let group = sqlite3_column_text(row, 4).map { String(cString: $0) } ?? ""
+            if discard || (!group.isEmpty && !continuing.contains(group)) {
                 if exists { try replies.remove(name) }
                 finished.append(id)
                 return
@@ -73,7 +74,8 @@ final class Spool {
             if exists {
                 guard let data = try replies.read(name, limit: recordLimit) else { throw Fault.invalidRecord }
                 let event = try Event.verify(data, id: id)
-                try require(hash == digest(data) && event.sent_ms == sent, .conflict)
+                try require(hash == digest(data) && event.sent_ms == sent &&
+                            (event.v == 1 ? group.isEmpty : group == event.alias), .conflict)
             }
             if let receipt = try acks.snapshot(id, limit: 36) {
                 if receipt.identity != prior && receipt.data == Data(id.utf8) {
@@ -115,8 +117,11 @@ final class Spool {
                 prior = try fileIdentity(checkFD(file, owner: acks.owner, group: acks.group, mode: acks.fileMode))
                 report = .invalidReceipt
             }
-            try db.execute("INSERT INTO events(guid,hash,sent,pending,prior_receipt) VALUES(?,?,?,1,?)",
-                           [id, hash, String(event.sent_ms), prior])
+            try db.execute("INSERT INTO events(guid,hash,sent,pending,prior_receipt,group_alias) VALUES(?,?,?,1,?,?)",
+                           [id, hash, String(event.sent_ms), prior, event.v == 2 ? event.alias : ""])
+            #if OFFLINE
+            interruptFixture("after_reservation")
+            #endif
             count += 1
         }
         if try !replies.publish(name, data) {

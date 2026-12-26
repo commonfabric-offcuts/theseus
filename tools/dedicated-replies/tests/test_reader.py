@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,10 +24,23 @@ DAY = 86_400_000
 HANDLE = "sailor@example.invalid"
 CHAT = "iMessage;-;" + HANDLE
 ANY_CHAT = "any;-;" + HANDLE
-GROUP = dict(alias="crew", chat="iMessage;+;chat123", identifier="chat123",
-             members={"sailor": HANDLE, "mate": "other@example.invalid"})
+MATE = "other@example.invalid"
 ACCOUNT = "synthetic-account"
 SECRET = "private reply content"
+
+
+def member(handle):
+    return "m-" + hashlib.sha256(handle.encode()).hexdigest()[:12]
+
+
+def approval(chat="iMessage;+;chat123", identifier="chat123", since=START, handles=(HANDLE, MATE)):
+    digest = hashlib.sha256("\n".join([chat, *sorted(handles)]).encode()).hexdigest()
+    return dict(alias="g-" + digest[:12], chat=chat, identifier=identifier, digest=digest,
+                since_ms=since, members={member(h): h for h in handles})
+
+
+GROUP = approval()
+OTHER = approval("any;+;second", "second")
 
 
 def encoded(value):
@@ -63,6 +77,7 @@ class Intake(unittest.TestCase):
         share = directory(self.root / "fake-share", 0o750)
         self.queue = directory(share / "replies", 0o2750)
         self.acks = directory(share / "reply-acks", 0o2750)
+        self.candidates = directory(share / "candidates", 0o2750)
         self.policy = dict(enabled=True, generation=1, lapse="catch-up", handle=HANDLE, chat=CHAT,
                            account=ACCOUNT, host_uid=os.getuid(), alias="sailor")
         self.configure()
@@ -177,6 +192,9 @@ class Intake(unittest.TestCase):
         finally:
             db.close()
 
+    def approve(self, *entries):
+        self.configure(groups=sorted(entries, key=lambda item: item["alias"]))
+
     def group_chat(self, members=(1, 2), chat="iMessage;+;chat123", identifier="chat123",
                    service="iMessage", style=43):
         row = self.db.execute("INSERT INTO chat VALUES(?,?,?,?)", (chat, identifier, service, style)).lastrowid
@@ -186,7 +204,7 @@ class Intake(unittest.TestCase):
 
     def test_direct_and_group_share_cursor_and_distinguish_senders(self):
         chat = self.group_chat(members=(2, 1))
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         self.append(chats=chat)
         self.activate()
         sent = self.now + 1
@@ -195,8 +213,8 @@ class Intake(unittest.TestCase):
         second = self.append(chats=chat, handle_id=2)
         self.tick("ready")
         expected = {direct: dict(v=1, guid=direct, alias="sailor", generation=1, sent_ms=sent, text=SECRET)}
-        for key, sender in [(first, "sailor"), (second, "mate")]:
-            expected[key] = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=sent,
+        for key, sender in [(first, member(HANDLE)), (second, member(MATE))]:
+            expected[key] = dict(v=2, guid=key, alias=GROUP["alias"], generation=1, sent_ms=sent,
                                  text=SECRET, **{"from": sender})
         self.assertEqual(self.records(), expected)
         for key, event in expected.items():
@@ -211,7 +229,7 @@ class Intake(unittest.TestCase):
         self.assertFalse(self.records())
 
     def test_group_guid_and_identifier_are_independent_exact_selectors(self):
-        self.configure(group=dict(GROUP, identifier="thread456"))
+        self.approve(dict(GROUP, identifier="thread456"))
         selected = self.group_chat(identifier="thread456")
         self.activate()
         self.append(chats=self.group_chat())
@@ -221,10 +239,10 @@ class Intake(unittest.TestCase):
         key = self.append(chats=selected, handle_id=2)
         self.tick("ready")
         self.assertEqual(set(self.records()), {key})
-        self.assertEqual(self.records()[key]["from"], "mate")
+        self.assertEqual(self.records()[key]["from"], member(MATE))
 
     def test_group_record_requires_sender_on_restart(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.activate()
         key = self.append(chats=chat)
@@ -235,7 +253,7 @@ class Intake(unittest.TestCase):
         self.tick("invalidRecord", metadata=True, disabled=True)
 
     def test_group_metadata_rejections_never_read_a_body(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.db.executemany("INSERT INTO handle VALUES(?,?)", [
             ("third@example.invalid", "iMessage"), (HANDLE, "iMessage"),
@@ -260,22 +278,268 @@ class Intake(unittest.TestCase):
         self.tick("ready", metadata=True)
         self.assertFalse(self.records())
 
-    def test_group_enrollment_requires_new_generation_and_never_backfills(self):
-        chat = self.group_chat(chat="any;+;chat123")
+    def test_group_discovery_is_metadata_only_and_survives_stop(self):
+        self.db.execute("ALTER TABLE chat ADD COLUMN display_name TEXT")
+        self.db.execute("INSERT INTO chat (guid,chat_identifier,service_name,style,display_name) "
+                        "VALUES(?,?,'iMessage',43,?)", (GROUP["chat"], GROUP["identifier"], 'A/⚓ "sailing"'))
+        row = self.db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        self.db.executemany("INSERT INTO chat_handle_join VALUES(?,?)", [(row, 1), (row, 2)])
+        self.db.commit()
         self.activate()
+        self.append(chats=(row,))
+        self.tick("ready", metadata=True)
+        path = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(path.read_bytes(), encoded(dict(v=1, digest=GROUP["digest"], guid=GROUP["chat"],
+                         display_name='A/⚓ "sailing"', first_seen_ms=START + 100,
+                         identifier="chat123", members=sorted([HANDLE, MATE]))))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        original = path.stat().st_ino, path.read_bytes()
+        self.approve(GROUP)
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.approve()
+        self.append(chats=(row,))
+        self.tick("ready", metadata=True)
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), original)
+        self.assertFalse(self.records())
+        self.db.execute("DELETE FROM chat WHERE ROWID=?", (row,))
+        self.db.commit()
+        self.tick("ready", metadata=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_candidate_ahead_of_clock_does_not_override_the_lease(self):
+        self.activate()
+        chat = self.group_chat()
+        # A later pass published metadata, then exited before checkpointing.
+        # The clock is corrected to a time after the last valid lease check.
+        path = self.candidates / (GROUP["digest"] + ".json")
+        contents = encoded(dict(v=1, digest=GROUP["digest"], display_name=None,
+                                first_seen_ms=self.now + 5000, guid=GROUP["chat"],
+                                identifier=GROUP["identifier"], members=sorted([HANDLE, MATE])))
+        write(path, contents)
+        original = path.stat().st_ino
         self.append(chats=chat)
         self.tick("ready", metadata=True)
-        self.configure(group=dict(GROUP, chat="any;+;chat123"))
-        self.tick("changedIdentity", metadata=True, disabled=True)
-        self.append(chats=chat)
-        self.configure(generation=2)
-        self.activate()
-        key = self.append(chats=chat, handle_id=2)
+        direct = self.append()
         self.tick("ready")
-        self.assertEqual(set(self.records()), {key})
-        self.assertEqual(self.records()[key]["from"], "mate")
-        self.configure(group=dict(self.policy["group"], alias="new-crew"))
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), (original, contents))
+        # Moving before the saved lease check still revokes the generation.
+        self.tick("staleConsent", delta=-1, metadata=True, disabled=True)
+
+    def test_candidate_with_invalid_discovery_time_still_fails_closed(self):
+        self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        write(path, encoded(dict(json.loads(path.read_bytes()), first_seen_ms=0)))
+        self.tick("invalidRecord", metadata=True, disabled=True)
+
+    def test_group_candidates_require_exact_direct_member_and_valid_joins(self):
+        self.db.executemany("INSERT INTO handle VALUES(?,?)", [
+            ("+12025550199", "iMessage"), (HANDLE.upper(), "iMessage"), ("no", "iMessage"),
+            (MATE, "SMS"), (MATE + "\x00invalid", "iMessage"), (MATE.upper(), "iMessage")])
+        for index, members in enumerate([(1, 5), (1, 2, 99), (1, 2, 2), (1, 6), (1, 7),
+                                         (1, 2, 8), (4, 2), (2, 3)]):
+            self.group_chat(members, chat="iMessage;+;bad" + str(index))
+        for fields in [dict(chat="any;-;bad"), dict(identifier="bad name"), dict(service="SMS"),
+                       dict(style=45), dict(chat="iMessage;+;bad\x00guid")]:
+            self.group_chat(**fields)
+        chat = self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(list(self.candidates.iterdir()), [path])
+        self.assertIsNone(json.loads(path.read_bytes())["display_name"])
+        self.approve(GROUP)
+        self.db.execute("INSERT INTO chat_handle_join VALUES(?,3)", chat)
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        bigger = approval(handles=(HANDLE, MATE, "+12025550199"))
+        new = self.candidates / (bigger["digest"] + ".json")
+        self.assertEqual(list(self.candidates.iterdir()), [new])
+        self.assertEqual(json.loads(new.read_bytes())["members"], sorted(bigger["members"].values()))
+        self.configure(enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_two_approvals_before_scan_have_independent_time_and_cursor(self):
+        a = self.group_chat()
+        b = self.group_chat(chat=OTHER["chat"], identifier="second")
+        self.activate()
+        self.append(chats=a, date=apple(self.now + 150))
+        self.tick("ready", metadata=True)
+        first, second = self.now + 10, self.now + 40
+        one, two = dict(GROUP, since_ms=first), dict(OTHER, since_ms=second)
+        self.approve(one)
+        self.append(chats=a, date=apple(first - 1))
+        after = self.append(chats=a, date=apple(first + 1))
+        self.append(chats=b, date=apple(second - 1))
+        self.approve(one, two)
+        at = self.append(chats=b, date=apple(second))
+        self.tick("ready")
+        self.assertEqual({k: v["alias"] for k, v in self.records().items()},
+                         {after: one["alias"], at: two["alias"]})
+        for group in [one, two]:
+            row = self.checkpoint()["groups"][group["digest"]]
+            self.assertEqual((row["activation"], row["boundary"]), (group["since_ms"], 1))
+        self.approve(one, two)
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.checkpoint()["groups"][one["digest"]]["boundary"], 1)
+
+    def test_group_changes_keep_only_continuous_approval_and_direct_queue_on_restart(self):
+        a = self.group_chat()
+        b = self.group_chat(chat=OTHER["chat"], identifier="second")
+        self.approve(GROUP)
+        self.activate()
+        direct = self.append()
+        original = self.append(chats=a)
+        self.tick("ready")
+        expected = self.records()
+        self.assertEqual(set(expected), {direct, original})
+        second = dict(OTHER, since_ms=self.now + 10)
+        self.append(chats=b)
+        self.approve(second, GROUP)
+        self.tick("ready", metadata=True)
+        added = self.append(chats=b)
+        self.tick(None, stop="after_event")
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {direct, original, added})
+        self.approve(GROUP)
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.records(), expected)
+        self.assertEqual(set(self.checkpoint()["groups"]), {GROUP["digest"]})
+        self.assertEqual({k for k, in self.ledger("SELECT guid FROM events WHERE pending=1")}, set(expected))
+        self.approve(dict(GROUP, since_ms=self.now + 30))
+        self.append(chats=a)
+        self.tick("ready", metadata=True)
+        self.assertEqual(set(self.records()), {direct})
+        self.append(chats=a)
+        self.tick("ready")
+        self.configure(lapse="skip")
         self.tick("changedIdentity", metadata=True, disabled=True)
+        self.assertFalse(self.records())
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_group_pause_generation_and_skip_lapse_clear_every_queue(self):
+        a = self.group_chat()
+        self.configure(lapse="skip", groups=[GROUP])
+        self.activate()
+        for change in ["skip", "generation", "pause"]:
+            self.append(chats=a)
+            self.append()
+            self.tick("ready")
+            self.assertEqual(len(self.records()), 2)
+            self.append(chats=a)
+            if change == "skip":
+                self.tick("lapsed", metadata=True, delta=90_000)
+            elif change == "generation":
+                self.configure(generation=2)
+                self.activate()
+            else:
+                self.configure(enabled=False)
+                self.tick("paused", metadata=True, disabled=True)
+            self.assertFalse(self.records())
+
+    def test_groups_are_sorted_unique_exact_and_policy_is_bounded(self):
+        many = sorted([approval("any;+;c" + str(n)) for n in range(20)], key=lambda g: g["alias"])
+        self.approve(*many)
+        self.assertGreater(len(encoded(self.policy)), 4096)
+        self.activate()
+        for bad in [many[::-1], [GROUP, GROUP], [dict(GROUP, since_ms=0)], [dict(GROUP, digest="a"*64)],
+                    [approval(handles=(MATE, "+12025550123"))], [dict(GROUP, members={"a": HANDLE, "b": MATE})]]:
+            self.configure(groups=bad)
+            self.tick("invalidPolicy", metadata=True, disabled=True)
+        self.approve(*(approval("any;+;c" + str(n)) for n in range(100)))
+        self.assertGreater(len(encoded(self.policy)), 16384)
+        self.tick("unsafePath", metadata=True, disabled=True)
+
+    def test_stop_clears_interrupted_reservation_without_opening_text(self):
+        chat = self.group_chat()
+        self.approve(GROUP)
+        self.activate()
+        direct = self.append()
+        self.tick("ready")
+        group = self.append(chats=chat)
+        self.tick(None, stop="after_reservation")
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual({k for k, in self.ledger("SELECT guid FROM events WHERE pending=1")}, {direct, group})
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(direct,)])
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual(self.checkpoint()["groups"], {})
+
+    def test_candidate_directory_and_files_fail_closed_without_following_links(self):
+        self.group_chat()
+        self.activate()
+        path = self.candidates / (GROUP["digest"] + ".json")
+        target = self.root / "private"
+        path.rename(target)
+        path.symlink_to(target)
+        self.tick("unsafePath", metadata=True, disabled=True)
+        self.assertTrue(path.is_symlink() and target.is_file())
+        path.unlink()
+        self.candidates.chmod(0o2770)
+        self.configure(generation=2)
+        self.tick("unsafePath", metadata=True, disabled=True)
+        self.assertFalse(list(self.candidates.iterdir()))
+
+    def test_group_metadata_only_when_alias_or_time_is_unapproved(self):
+        chat = self.group_chat()
+        self.activate()
+        since = self.now + 80
+        self.append(chats=chat, date=apple(since - 1))
+        self.approve(dict(GROUP, since_ms=since))
+        self.tick("ready", metadata=True)
+        accepted = self.append(chats=chat)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {accepted})
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertFalse(self.records())
+        self.assertTrue((self.candidates / (GROUP["digest"] + ".json")).is_file())
+        self.approve(dict(GROUP, since_ms=self.now + 2))
+        self.append(chats=chat)
+        self.tick("ready", metadata=True)
+        fresh = self.append(chats=chat)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {fresh})
+
+    def test_direct_only_upgrade_retains_lease_and_reservation(self):
+        self.candidates.rmdir()
+        self.activate()
+        direct = self.append()
+        self.tick("ready")
+        # Recreate the old direct-only private ledger schema.
+        db = sqlite3.connect(self.private / "state.sqlite3")
+        try:
+            state = self.checkpoint()
+            db.execute("ALTER TABLE events DROP COLUMN group_alias")
+            del state["groups"]
+            db.execute("UPDATE state SET value=?", (encoded(state).decode(),))
+            db.commit()
+        finally:
+            db.close()
+        self.tick("ready", metadata=True)
+        directory(self.candidates, 0o2750)
+        self.approve()
+        self.tick("ready", metadata=True)
+        self.assertEqual(set(self.records()), {direct})
+        self.assertEqual(self.ledger("SELECT guid FROM events WHERE pending=1"), [(direct,)])
+
+    def test_dedicated_account_is_excluded_from_candidates_and_cannot_send(self):
+        account = "reader@example.invalid"
+        self.configure(account=account)
+        self.db.execute("INSERT INTO handle VALUES(?, 'iMessage')", (account,))
+        chat = self.group_chat((1, 3, 2))
+        self.approve(GROUP)
+        self.activate()
+        candidate = self.candidates / (GROUP["digest"] + ".json")
+        self.assertEqual(json.loads(candidate.read_bytes())["members"], sorted([HANDLE, MATE]))
+        self.append(chats=chat, handle_id=3, account_guid=account)
+        self.tick("ready", metadata=True)
+        other = self.append(chats=chat, handle_id=2, account_guid=account)
+        self.tick("ready")
+        self.assertEqual(set(self.records()), {other})
 
     def test_bad_group_enrollment_fails_closed(self):
         for change in [dict(alias="sailor"), dict(alias="mate"), dict(alias="Bad alias"),
@@ -287,17 +551,17 @@ class Intake(unittest.TestCase):
                        dict(members={"a": HANDLE, "b": ""}), dict(members={"a": HANDLE, "b!": "+12025550100"}),
                        dict(members=dict(GROUP["members"], third="+12025550100"))]:
             with self.subTest(change=change):
-                self.configure(group=dict(GROUP, **change))
+                self.approve(dict(GROUP, **change))
                 self.tick("invalidPolicy", metadata=True, disabled=True)
                 self.assertFalse(self.records())
 
     def test_group_event_limit_includes_attribution(self):
-        self.configure(group=GROUP)
+        self.approve(GROUP)
         chat = self.group_chat()
         self.activate()
         key = guid()
-        stub = dict(v=2, guid=key, alias="crew", generation=1, sent_ms=self.now + 1,
-                    text="", **{"from": "sailor"})
+        stub = dict(v=2, guid=key, alias=GROUP["alias"], generation=1, sent_ms=self.now + 1,
+                    text="", **{"from": member(HANDLE)})
         size = 16384 - len(encoded(stub))
         self.append("x" * size, guid=key, chats=chat)
         self.append("x" * (size + 1), chats=chat)
