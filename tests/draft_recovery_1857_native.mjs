@@ -95,7 +95,7 @@ try {
         if (body.kind === 'message.send') row.sends.push(body.operation_id);
         if (body.name === 'operation' && original && body.args.operation_id === original.operation_id) {
           const failed = (phase === 'return' && row.reads.filter(r => r.phase === 'return').length < (mode === 'gap' ? 5 : mode === 'switch' ? 1 : 0))
-            || mode === 'stay' && row.reads.length < 1;
+            || mode === 'stay' && row.reads.length < 3;
           row.reads.push({ phase, at: Date.now(), failed });
           // A second transport attempt inside one API call is independent
           // of the editor timer. Return a known gap at the HTTP boundary.
@@ -138,6 +138,8 @@ try {
         }
         assert.equal(receipt.status, 'committed');
         if (switching) await release.promise;
+        if (mode === 'stay') return route.fulfill({ status: 503, json: {
+          error: { code: 'REQUEST_UNCONFIRMED', message: 'Receipt lost', retryable: true } } });
         return route.abort('connectionreset');
       };
       await page.route(url => ['/api/command', '/api/view'].includes(url.pathname), route => intercept(route).catch(error => {
@@ -198,6 +200,7 @@ try {
         await saved(mode === 'newer' ? later : words, mode === 'gap' ? 24000 : 8000);
         const checks = row.reads.filter(r => r.phase === (switching ? 'return' : 'initial'));
         assert.ok(checks.length && !checks.at(-1).failed);
+        if (mode === 'stay') assert.equal(checks.filter(r => r.failed).length, 3);
         if (mode === 'gap') {
           // Cleanup may verify a committed receipt again after recovery.
           const recovered = checks.findIndex(r => !r.failed);

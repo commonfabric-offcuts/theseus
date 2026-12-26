@@ -152,3 +152,40 @@ test('1857 a different operation cannot acknowledge the ticket or permit a retry
   assert.equal(f.editor.ackVersion, 0);
   assert.equal(f.editor.dirty, true);
 });
+
+test('1857 an interrupted active save resumes after all inline checks fail, without more typing', async t => {
+  const f = returning(t);
+  const session = f.registry.sessionFor(f.editor);
+  session.attempts = [];
+  session.id = () => 'original';
+  f.api.command = async envelope => {
+    f.writes.push(envelope);
+    throw Error('Receipt lost');
+  };
+  f.api.view = async (name, args) => {
+    if (name !== 'operation') return { instance_id: 'test', authority: session.authority };
+    f.reads.push([name, args]);
+    if (f.reads.length === 1) throw Error('Restart still in progress');
+    return f.receipt;
+  };
+  await f.registry.flush(f.editor);
+  assert.equal(f.editor.dirty, true);
+  assert.equal(f.registry.serverSaves.size, 0);
+  await f.run(350);
+  assert.equal(f.editor.dirty, false);
+  assert.deepEqual(f.reads, Array(2).fill(['operation', { operation_id: 'original' }]));
+  assert.deepEqual(f.writes, [f.envelope]);
+});
+
+test('1857 signing out while waiting stops save recovery until the editor resumes', async t => {
+  const f = returning(t);
+  f.schedule();
+  f.registry.peopleSignedOut = true;
+  await f.run(350);
+  assert.equal(f.jobs.size, 0);
+  assert.deepEqual(f.reads, []);
+  f.registry.peopleSignedOut = false;
+  f.schedule();
+  await f.run(350);
+  assert.equal(f.editor.dirty, false);
+});

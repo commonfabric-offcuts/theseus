@@ -758,7 +758,14 @@ export class EditorRegistry {
     saved.then(receipt => { if (receipt?.status === 'committed') this.savedAt(editor).theseus = this.timers.now(); }, () => {});
     const settled = () => {
       const left = this.serverSaves.get(editor.key) - 1;
-      if (left) this.serverSaves.set(editor.key, left); else this.serverSaves.delete(editor.key);
+      if (left) this.serverSaves.set(editor.key, left);
+      else {
+        this.serverSaves.delete(editor.key);
+        // A failed lookup can outlast reconnect. Its journal notification
+        // ran while this save was busy, possibly under a previous owner.
+        const owner = this.sessions.get(editor.key);
+        if (owner?.unsettledSave?.()) this.scheduleRecovery(owner);
+      }
       this.changed(editor);
     };
     saved.then(settled, settled);
@@ -975,7 +982,7 @@ export class EditorRegistry {
     const reply = () => editor.submissions.map(item => this.confirmationWork(session, item)).find(Boolean);
     const saving = () => {
       const entry = session.unsettledSave();
-      if (!entry || editor.conflict || this.serverSaves.has(editor.key)) return false;
+      if (!entry || editor.conflict || this.peopleSignedOut || this.serverSaves.has(editor.key)) return false;
       // A retired editor can leave only the dispatched ticket. The new owner
       // checks that operation before retrying. Journal errors are plain data.
       const { error } = entry;
