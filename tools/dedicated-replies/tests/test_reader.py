@@ -111,7 +111,7 @@ class Intake(unittest.TestCase):
         return fields["guid"]
 
     def tick(self, want, delta=100, metadata=False, disabled=False, expired=None,
-             stop=None, finish=0, recovered=False, offline_first=None):
+             stop=None, finish=0, recovered=False, offline_first=None, offline_scope=None):
         self.now += delta
         env = dict(os.environ)
         if metadata:
@@ -142,10 +142,13 @@ class Intake(unittest.TestCase):
                 expected["expired_ms"] = self.now
             if offline_first is not None:
                 expected["first_fault"] = offline_first
+                expected["fault_generation"] = self.policy["generation"] if offline_scope is None else offline_scope
             else:
                 state = self.ledger("SELECT value FROM state")
                 if state and "first_fault" in json.loads(state[0][0]):
-                    expected["first_fault"] = json.loads(state[0][0])["first_fault"]
+                    checkpoint = json.loads(state[0][0])
+                    expected["first_fault"] = checkpoint["first_fault"]
+                    expected["fault_generation"] = checkpoint["generation"]
             self.assertEqual(json.loads(private.read_bytes()), expected)
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
         public = self.queue / "status.json"
@@ -1038,16 +1041,112 @@ class Intake(unittest.TestCase):
         self.activate()
         self.assertNotIn("first_fault", self.checkpoint())
 
-    def interrupt_enrollment(self):
+    def interrupt_enrollment(self, *, pause=False):
         self.configure(generation=6)
         self.activate()
-        self.configure(generation=7)
+        if pause:
+            self.configure(enabled=False)
+            self.tick("paused", metadata=True, disabled=True)
+            self.assertEqual(self.checkpoint()["first_fault"], dict(code="paused", at_ms=self.now))
+        self.configure(generation=7, enabled=True)
         self.tick(None, stop="after_activation_save", metadata=True)
         self.assertEqual(self.checkpoint()["generation"], 7)
         self.assertEqual(self.grant()["generation"], 6)
         self.assertFalse(self.grant()["enabled"])
         self.append()
         return self.private / "state.sqlite3"
+
+    def check_interrupted_pause(self, *, offline=False, replaced=False):
+        ledger = self.interrupt_enrollment(pause=True)
+        activation = self.checkpoint()["activation"]
+        first = dict(code="unsafePath" if offline else "staleConsent", at_ms=self.now + 100)
+        if offline:
+            ledger.chmod(0o644)
+            for _ in range(2):
+                self.tick("unsafePath", metadata=True, disabled=True, offline_first=first)
+            ledger.chmod(0o600)
+        if replaced:
+            ledger.unlink()
+        for _ in range(3):
+            self.tick("staleConsent", metadata=True, disabled=True)
+            state = self.checkpoint()
+            self.assertEqual(state["generation"], 7)
+            self.assertEqual(self.grant()["generation"], 7)
+            self.assertFalse(state["active"])
+            self.assertEqual(state["first_fault"], first)
+            self.assertGreater(first["at_ms"], activation)
+            self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+        self.assertNotIn("first_fault", self.checkpoint())
+
+    def test_interrupted_paused_enrollment(self):
+        self.check_interrupted_pause()
+
+    def test_interrupted_paused_enrollment_offline(self):
+        self.check_interrupted_pause(offline=True)
+
+    def test_interrupted_paused_enrollment_lost_checkpoint(self):
+        self.check_interrupted_pause(replaced=True)
+
+    def test_interrupted_paused_enrollment_replaced_after_outage(self):
+        self.check_interrupted_pause(offline=True, replaced=True)
+
+    def test_newer_private_stop_fences_older_checkpoint_and_grant(self):
+        self.configure(generation=6)
+        self.activate()
+        ledger = self.private / "state.sqlite3"
+        prior = ledger.read_bytes()
+        self.configure(generation=7)
+        self.tick(None, stop="after_activation_save", metadata=True)
+        ledger.chmod(0o644)
+        self.queue.chmod(0o2770)
+        first = dict(code="unsafePath", at_ms=self.now + 100)
+        self.tick("unsafePath", metadata=True, offline_first=first)
+        self.queue.chmod(0o2750)
+        write(ledger, prior, 0o600)
+        self.append()
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assertEqual(self.checkpoint()["generation"], 7)
+        self.assertEqual(self.checkpoint()["first_fault"], first)
+        self.assertFalse(self.records())
+        self.configure(generation=8)
+        self.activate()
+
+    def test_unknown_fault_scope_stops_without_transplanting_a_diagnostic(self):
+        self.configure(generation=7)
+        self.activate()
+        self.append()
+        ledger = self.private / "state.sqlite3"
+        policy = self.private / "policy.json"
+        ledger.chmod(0o644)
+        policy.chmod(0o644)
+        self.queue.chmod(0o2770)
+        self.tick("unsafePath", metadata=True, offline_scope=0,
+                  offline_first=dict(code="unsafePath", at_ms=self.now + 100))
+        ledger.chmod(0o600)
+        policy.chmod(0o600)
+        self.queue.chmod(0o2750)
+        self.assertTrue(self.grant()["enabled"])
+        self.tick("staleConsent", metadata=True, disabled=True)
+        self.assert_stopped("staleConsent")
+
+    def test_old_health_does_not_reappear_during_busy_successor(self):
+        self.configure(generation=6, enabled=False)
+        self.tick("paused", metadata=True, disabled=True)
+        private = self.private / "status.json"
+        old = private.read_bytes()
+        self.configure(generation=7, enabled=True)
+        self.tick("activated", delta=0, metadata=True)
+        write(private, old, 0o600)
+        self.db.execute("BEGIN EXCLUSIVE")
+        try:
+            self.tick("busy", metadata=True)
+            self.assertTrue(self.grant()["enabled"])
+        finally:
+            self.db.rollback()
+        self.tick("ready")
+        self.assertNotIn("first_fault", self.checkpoint())
 
     def test_unavailable_ledger_prior_grant_without_a_fault_report(self):
         self.interrupt_enrollment().unlink()
@@ -1170,7 +1269,7 @@ class Intake(unittest.TestCase):
     def test_unavailable_ledger_rejects_arbitrary_diagnostics(self):
         self.activate()
         forged = dict(code=SECRET, at_ms=self.now)
-        write(self.private / "status.json", encoded(dict(first_fault=forged)), 0o600)
+        write(self.private / "status.json", encoded(dict(fault_generation=1, first_fault=forged)), 0o600)
         ledger = self.private / "state.sqlite3"
         ledger.chmod(0o644)
         first = dict(code="unsafePath", at_ms=self.now + 100)
