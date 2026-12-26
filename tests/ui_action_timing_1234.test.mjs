@@ -457,34 +457,83 @@ for (const mode of ['complete', 'failed', 'incomplete', 'frame-settle']) {
   });
 }
 
-test('Team opening times a shared read even when diagnostics arrive after it started', async () => {
-  const f = fixture(), context = deferred(), calls = [];
-  const api = new Api('secret', async (url, options) => {
-    calls.push(JSON.parse(options.body));
-    if (url.startsWith('/api/command')) return new Response('{}');
-    return context.promise;
+for (const mode of ['fresh', 'joined', 'retried']) {
+  test(`Team opening names the ${mode} shared Agents read in Health without tagging the URL`, async t => {
+    let now = 100;
+    t.mock.method(performance, 'now', () => now);
+    const f = fixture({ now: () => now }), calls = [], urls = [];
+    const attempts = mode === 'retried' ? 2 : 1;
+    const reached = Array.from({ length: attempts }, deferred);
+    const responses = Array.from({ length: attempts }, deferred);
+    const headers = { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' };
+    const api = new Api('secret', async (url, options) => {
+      calls.push(JSON.parse(options.body));
+      if (url === '/api/command') return new Response('{}');
+      const attempt = urls.push(url) - 1;
+      reached[attempt].resolve();
+      return responses[attempt].promise;
+    }, async () => { now += 29; });
+    const args = { workspace_id: 'room', directory_count: true };
+    const preexisting = mode === 'joined' ? api.view('workspace_team', args) : null;
+    if (preexisting) {
+      await reached[0].promise;
+      now += 50;
+    }
+
+    const timing = f.owner.begin('agents_open');
+    const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+    const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
+    page.grid.contains = page.additions.grid.contains = () => false;
+    const open = page.load(timing);
+    await reached[0].promise;
+
+    if (preexisting) await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
+    const likewise = preexisting ? api.view('workspace_team', args) : null;
+    if (mode === 'retried') {
+      now += 13;
+      responses[0].resolve(Response.json({ recorded: false, error: { code: 'SERVER_BUSY' } }, { status: 503, headers }));
+      await reached[1].promise;
+    }
+    now = mode === 'retried' ? now + 191 : 291;
+    responses.at(-1).resolve(Response.json({
+      workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
+      hosted_seats: { in_use: 0, limit: 8 },
+    }, { headers }));
+    await Promise.all([preexisting, likewise]);
+    assert.equal(await open, true, page.note.textContent);
+    assert.deepEqual(calls.map(call => call.name ?? call.kind), mode === 'joined'
+      ? ['workspace_team', 'performance.record'] : Array(attempts).fill('workspace_team'));
+    assert.deepEqual(urls, Array(attempts).fill('/api/view'));
+    now += 9; f.frame();
+    now += 9; f.frame();
+    await f.owner.flush();
+    assertObservation(f, 'agents_open', 'agents_grid_dom', attempts);
+
+    const [row] = f.sent[0].records;
+    const dispatches = row.phases.filter(phase => phase.name === 'fetch_dispatch');
+    const replies = row.phases.filter(phase => phase.name === 'response_headers');
+    assert.equal(dispatches.length, attempts);
+    assert.equal(new Set(dispatches.map(phase => phase.request)).size, attempts);
+    assert.deepEqual(dispatches.map(phase => phase.request), replies.map(phase => phase.request));
+    for (const phase of dispatches) {
+      assert.match(phase.request, /^[a-f0-9-]{36}$/);
+      assert.equal(phase.call, 'workspace_team');
+    }
+    assert.ok(replies.every(phase => !Object.hasOwn(phase, 'call')));
+    if (mode === 'joined') {
+      assert.equal(dispatches[0].at_ms, 0, 'a late observer clips the dispatch offset at its own start');
+      assert.equal(replies[0].at_ms, 141);
+    }
+    assert.deepEqual(replies.map(phase => phase.duration_ms), attempts === 1 ? [191] : [13, 191]);
+    assert.ok(Buffer.byteLength(JSON.stringify(row)) <= 4096 && row.phases.length <= 32);
+    const line = healthLines({ runner: {}, agents: [], tab_performance: {
+      retained: 1, window_start_ms: now, window_end_ms: now, record_limit: 256, retention_ms: 3600000,
+      counts: { complete: 1, failed: 0, incomplete: 0, running: 0 }, cap_dropped: 0, expired: 0,
+      local_lost: 0, report_failures: 0, slowest: [row], unfinished: [],
+    } }, { now }).find(line => line.key === 'action-timing');
+    assert.match(line.details[3], /agents_open: .* · complete · slowest call workspace_team 191 ms · loaded build/);
   });
-  const started = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  await flush();
-  assert.equal(calls.length, 1, 'the pre-existing view has reached the transport');
-  const timing = f.owner.begin('agents_open');
-  const doc = miniDocument(), host = Object.assign(doc.byId('team'), { ownerDocument: doc });
-  const page = new TeamPage({ host, workspace: 'room', read: (name, args, timing) => api.view(name, args, { timing }) });
-  page.grid.contains = page.additions.grid.contains = () => false;
-  const open = page.load(timing);
-  await api.command({ kind: 'performance.record', operation_id: 'earlier-batch' });
-  const likewise = api.view('workspace_team', { workspace_id: 'room', directory_count: true });
-  context.resolve(new Response(JSON.stringify({
-    workspace_id: 'room', items: [], retired_revision: '0', directory_agents: 0,
-    hosted_seats: { in_use: 0, limit: 8 },
-  }), { headers: { 'Server-Timing': 'aim_admission;dur=1.5, aim_store;dur=3.25' } }));
-  await Promise.all([started, likewise]);
-  assert.equal(await open, true, page.note.textContent);
-  assert.deepEqual(calls.map(call => call.name ?? call.kind), ['workspace_team', 'performance.record']);
-  f.advance(18); f.frame(); f.frame();
-  await f.owner.flush();
-  assertObservation(f, 'agents_open', 'agents_grid_dom', 1);
-});
+}
 
 test('a Wiki page switch times one existing pinned-facts read before painting the empty section', async () => {
   const f = fixture(), reads = [], urls = [];

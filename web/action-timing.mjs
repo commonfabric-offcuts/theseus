@@ -88,8 +88,19 @@ export function loadTimedModule(timing, load) {
 export class SharedReadTiming {
   constructor() { this.phases = []; this.counts = new Map(); }
 
+  requestId() { return id(); }
+  wantsResourceTag() { return false; }
+
   mark(name, fields) {
-    if (this.phases.length < 32) this.phases.push({ name, fields, at: performance.now() });
+    if (this.phases.length >= 32) return;
+    const at = performance.now();
+    if (name === 'response_headers' && fields?.request) {
+      // A later reader can join after dispatch. Keep the transport's full duration
+      // even when that reader's action-relative offsets begin at zero.
+      const dispatch = this.phases.find(phase => phase.name === 'fetch_dispatch' && phase.fields.request === fields.request);
+      if (dispatch) fields = { ...fields, duration_ms: at - dispatch.at };
+    }
+    this.phases.push({ name, fields, at });
   }
 
   count(name) { this.counts.set(name, (this.counts.get(name) ?? 0) + 1); }

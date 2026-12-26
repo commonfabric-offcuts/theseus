@@ -298,7 +298,7 @@ function slowestCall(phases) {
     } else if (phase.name === 'response_headers') {
       const start = dispatched.get(phase.request);
       if (!start || phase.call && start.call !== phase.call) continue;
-      const elapsed = phase.at_ms - start.at_ms;
+      const elapsed = phase.duration_ms ?? phase.at_ms - start.at_ms;
       if (elapsed >= 0 && (slowest === null || elapsed > slowest.elapsed)) slowest = { name: start.call, elapsed };
     }
   }

@@ -615,8 +615,11 @@ server's admission and store durations when supplied. Missing timings remain
 absent. Each view or command dispatch can carry one fixed call name,
 without URL, parameters or payload. Other milestones use the same request ID.
 Older samples can omit the name. Health shows the slowest named call with both
-dispatch and response headers observed on the same browser clock. The 4 KiB
-and 32-phase bounds still apply.
+dispatch and response headers observed on the same browser clock. Shared
+Agents reads assign a separate opaque ID per transport attempt without
+tagging the URL. A tab joining the read sees the whole transport duration,
+even when the request started before that tab's action. The 4 KiB and
+32-phase bounds still apply.
 
 Health shows the five slowest non-idle actions and then the latest completed
 send per loaded build by action start time. Both lists use the same capped
