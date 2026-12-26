@@ -3,7 +3,7 @@
 Refuses unless live is at the folder's SPEC base and the release record's last release is the one before this landing.
 Writes PRE-MERGE-BACKUP.json, BACKUP-SPACE.json and, last, BACKUP-VERIFIED.json into FOLDER."""
 from pathlib import Path
-import sys, json, datetime, sqlite3, subprocess, os
+import sys, json, datetime, subprocess, os
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 OUT = Path(sys.argv[1]).resolve()
@@ -12,6 +12,7 @@ LIVE = SETTINGS['live']
 sys.path.insert(0, LIVE)
 from aim_next.profile import load_profile  # noqa: E402
 from aim_next.backup import backup, inspect  # noqa: E402
+import sqlite3  # Live selects its native binding first.
 deploy_config = json.loads((Path(SETTINGS['coordinator']) / 'deploy-trains.json').read_text())
 instance = Path(deploy_config['instance'])
 assert instance.resolve() == Path(SETTINGS['instance']).resolve()

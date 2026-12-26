@@ -47,10 +47,10 @@ def person_snapshot(store, person, attention):
 class LiveFeed:
     """Announces each new commit to the browser streams that are open.
 
-    One thread waits on the database file. The store runs in rollback-journal
-    mode, so every commit writes that file under the writer's exclusive lock;
-    after each write the thread reads commit_seq, which it can read only once
-    that lock is released, and wakes every stream when the number moved. A
+    One thread waits on the database and its transient WAL. After a hint
+    the thread reads commit_seq and wakes streams when the number moved.
+    A write hint can arrive before commit. In WAL mode Core also signals
+    after the new snapshot becomes readable. A
     stream carries that number with the committed light, private reader
     counters and invalidation hints. Records still come from authorized views.
     Core keeps what is red with every commit (metadata health_light). The
@@ -134,8 +134,8 @@ class LiveFeed:
         from .owner_wait_notices import DUE_KEY as owner_wait_due_key
         from .wiki_dossiers import DONE_NOTICE_DUE
 
-        # A write event arrives while its writer still holds the lock; this
-        # read waits for the commit to finish rather than see the old number.
+        # A hint can precede commit. WAL permits the previous snapshot
+        # during the write. The post-commit hint prompts a fresh read.
         # The connection is the store's own (read-write, with its durability
         # settings), kept from SQL writes by query_only. It is not read-only:
         # Apple's SQLite fails a writer's lock with "disk I/O error" while a
@@ -169,7 +169,7 @@ class LiveFeed:
                 light, values.get(outcome_key, '0'), browser_versions, attention)
 
     def _settled_seq(self):
-        """The commit number, the running runner's pid and Core's next health moment once no writer holds the lock, or None if the feed is stopping.
+        """Read the current snapshot, or return None when stopping.
 
         The read waits on the writer's lock for as long as it is held, so the
         feed never ends, or fails to start, because a commit was slow.

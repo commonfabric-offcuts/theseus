@@ -352,8 +352,8 @@ class MarkCostCase(MarkCase):
     def measured(self, callback):
         original, count = store_module._connect, [0]
 
-        def connect(path):
-            db, settings = original(path)
+        def connect(path, **kwargs):
+            db, settings = original(path, **kwargs)
 
             def step():
                 count[0] += 1
