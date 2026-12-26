@@ -333,25 +333,63 @@ class NestedRunners(unittest.TestCase):
         lookup.assert_called_once()
         plan=json.loads(out.getvalue())
         jobs=[job for job in plan['shards'] if job.get('python_shard')]
-        self.assertEqual(len(jobs),7)
+        config = json.loads((ROOT / '.github/check-weights.json').read_text())['units']
+        self.assertEqual(len(jobs), config['python_shards'])
         self.assertTrue(all(job['weight_source']['run_id']==9 for job in jobs))
         self.assertEqual(sorted(p for job in jobs for p in job['files']),sh.test_files(ROOT))
 
 
 class RetainedMeasurements(unittest.TestCase):
-    def test_checked_in_table_is_refreshed_from_retained_complete_run(self):
-        sample=json.loads((ROOT/'tests/fixtures/python-times-1067.json').read_text())
-        config=json.loads((ROOT/'.github/check-weights.json').read_text())['units']
-        current=set(sh.test_files(ROOT));errors=[]
-        for name,seconds in sample['seconds'].items():
-            if name in current and not math.isclose(config['python_minutes'].get(name,-1),seconds/60,abs_tol=1e-9):errors.append(name)
-        self.assertEqual(errors, [], 'stored measurements must come from the retained source, not old hand weights')
+    def test_checked_in_table_matches_measured_and_scaled_inputs(self):
+        config = json.loads((ROOT / '.github/check-weights.json').read_text())['units']
+        source = config['python_source']
+        self.assertEqual(source['run_id'], 51871374803)
+        self.assertEqual(config['python_unmeasured'], {})
+        minutes = config['python_minutes'].copy()
+        self.assertEqual(len(minutes), 621)
+        self.assertEqual(source['no_tests'], ['tests/test_cover_783_builds.py', 'tests/test_posting_fixtures.py'])
+        for name in source['no_tests']:
+            self.assertEqual(minutes.pop(name), 0)
 
-    def test_actual_retained_times_predict_balanced_current_deal(self):
-        sample=json.loads((ROOT/'tests/fixtures/python-times-1067.json').read_text())
-        weights=json.loads((ROOT/'.github/check-weights.json').read_text())
-        minutes={p:s/60 for p,s in sample['seconds'].items()};fallback=sorted(minutes.values())[len(minutes)//2]
-        jobs=[j for j in sh.jobs(ROOT,weights) if j.get('python_shard')]
-        loads=[sum(minutes.get(p,fallback) for p in j['files']) for j in jobs]
-        print(json.dumps({'retained_run':sample['run_id'],'projected_minutes':loads}))
-        self.assertLessEqual(max(loads)/min(loads),1.5)
+        # Pin the raw timing.files samples from the archives independently of
+        # the checked-in conversion. Normalize seconds to integer nanoseconds.
+        def fingerprint(seconds):
+            nanos = {name: round(value * 1e9) for name, value in seconds.items()}
+            return hashlib.sha256(json.dumps(nanos, sort_keys=True).encode()).hexdigest()
+
+        scaled = source['scaled']
+        self.assertEqual((scaled['run_id'], scaled['factor']), (51813154878, 2))
+        self.assertEqual(fingerprint(scaled['hosted_seconds']),
+                         '3105037faab4067d827da7743cdc4d7566183e9a7188f17dd5f8f9b20562e55c')
+        self.assertEqual(scaled['local_seconds'], {'tests/test_for_you_live_1795.py': 0.9224967499999996})
+        for group in ('hosted_seconds', 'local_seconds'):
+            for name, seconds in scaled[group].items():
+                self.assertAlmostEqual(minutes.pop(name), seconds * scaled['factor'] / 60, msg=name)
+        self.assertEqual(len(minutes), 528)
+        self.assertEqual(fingerprint({name: value * 60 for name, value in minutes.items()}),
+                         '0572f358d774b43b1ec61747d1ff2fcc85796d1ab4157e91a8decd5452f3a44e')
+
+    def test_fallback_and_retained_hosted_timings_balance_the_current_inventory(self):
+        sample = json.loads((ROOT / 'tests/fixtures/python-times-1067.json').read_text())
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        self.assertEqual(weights['units']['python_shards'], 14)
+        hosted = {'minutes': {p: s / 60 for p, s in sample['seconds'].items()},
+                  'planned_files': sample['planned_files'],
+                  'source': {'kind': 'checks_push', 'run_id': sample['run_id']}}
+        for kind, lookup in [('checked_in', mock.Mock(side_effect=ValueError('lookup_timeout'))),
+                             ('checks_push', lambda: hosted)]:
+            with self.subTest(source=kind):
+                selected = sh.select_python_weights(ROOT, weights, lookup=lookup)
+                config = selected['units']
+                self.assertEqual(config['weight_source']['kind'], kind)
+                jobs = [j for j in sh.jobs(ROOT, selected) if j.get('python_shard')]
+                self.assertEqual(len(jobs), config['python_shards'])
+                self.assertEqual(sorted(p for job in jobs for p in job['files']), sh.test_files(ROOT))
+                loads = [sum(config['python_minutes'][p] for p in job['files']) for job in jobs]
+                # Whole files cannot be split. The old fixture's largest file
+                # alone exceeds 1.5 times the lightest of fourteen partitions.
+                self.assertGreater(min(loads), 0)
+                for job, load in zip(jobs, loads):
+                    if len(job['files']) > 1:
+                        self.assertLessEqual(load, 1.5 * min(loads))
+                self.assertLess(max(loads) + config['setup_minutes'], 15)
