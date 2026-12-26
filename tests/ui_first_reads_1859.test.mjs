@@ -127,3 +127,17 @@ test('1859 a cancelled page never sends a queued thumbnail, even during an ident
   await assert.rejects(thumb, { name: 'AbortError' });
   assert.deepEqual(sent, []);
 });
+
+test('1859 cancelling before the identity check ends drops the thumbnail but keeps a direct open', async () => {
+  const { api, sent } = fixture();
+  api.readMedia = async (_, attachment) => sent.push(attachment.id);
+  const hold = api.holdOpeningReads();
+  api.peopleChecking = true;
+  const thumb = api.media('instance', { id: 'stale' }, null, { readClass: 'background' });
+  const direct = api.media('instance', { id: 'opened' });
+  hold.finish(false);
+  api.peopleChecking = false;
+  await assert.rejects(thumb, { name: 'AbortError' });
+  await direct;
+  assert.deepEqual(sent, ['opened']);
+});

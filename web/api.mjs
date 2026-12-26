@@ -866,6 +866,11 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
+    // Capture this visit before an identity wait can outlive its cancellation.
+    // A new hold may also begin during that wait, so recheck at dispatch.
+    if (options?.readClass === 'background' && this.openingReadHolds?.size)
+      return new DeferredOpeningRead(this.openingReadHolds).resume(options)
+        .then(() => this.media(instanceId, attachment, sourceRef, options));
     const send = async reading => {
       if (this.peopleChecking) await this.waitForPeople(options?.signal);
       const answer = await attempted(this, () => {
