@@ -80,6 +80,13 @@ def _stage_asks(filter_sql="", *, columns="ask_message_id", scope="workspace_id=
     )
 
 
+_RECORD_STAGE_ROWS = _stage_asks("AND ask_message_id IS NOT NULL")
+_RECORD_TARGET_ROWS = (
+    "SELECT ask_message_id FROM outcome_target_revisions "
+    "WHERE workspace_id=:workspace AND ask_message_id IS NOT NULL"
+)
+
+
 class _RecordAskRead:
     def __init__(self, db):
         self.db = db
@@ -90,13 +97,12 @@ class _RecordAskRead:
         if workspace_id not in self.by_workspace:
             # Bound the Ask rows we retain, even when most of the history has no Ask.
             stages = self.db.execute(
-                _stage_asks("AND ask_message_id IS NOT NULL") + " LIMIT :limit",
+                _RECORD_STAGE_ROWS + " LIMIT :limit",
                 {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1},
             ).fetchall()
             targets = self.db.execute(
-                "SELECT ask_message_id FROM outcome_target_revisions "
-                "WHERE workspace_id=? AND ask_message_id IS NOT NULL LIMIT ?",
-                (workspace_id, _RECORD_TARGET_LIMIT + 1),
+                _RECORD_TARGET_ROWS + " LIMIT :limit",
+                {"workspace": workspace_id, "limit": _RECORD_TARGET_LIMIT + 1},
             ).fetchall()
             self.by_workspace[workspace_id] = (
                 {row[0] for row in stages + targets}
@@ -107,7 +113,11 @@ class _RecordAskRead:
 
 @contextmanager
 def record_asks_read(db):
-    """Share outcome receipt lookups inside one Team read transaction."""
+    """Share receipt and held Ask lookups only within this read phase."""
+    selected = _record_asks_read.get()
+    if selected is not None and selected.db is db:
+        yield
+        return
     token = _record_asks_read.set(_RecordAskRead(db))
     try:
         yield
