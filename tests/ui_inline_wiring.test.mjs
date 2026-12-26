@@ -9129,7 +9129,7 @@ test('923 B2 a star commit during More reads a fresh star page before settling',
 });
 
 for (const legacy of [false, true]) for (const conversation of [false, true])
-test(`923 actual app read trace reaches topics in bounded rounds (${legacy ? 'older Core' : 'snapshot'}, ${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
+test(`923 actual app read trace reaches topics in bounded rounds (${legacy ? 'older Core, ' : ''}${conversation ? 'Conversation' : 'no Conversation'})`, async t => {
   const { f } = scopedOutcome923({ conversation }), pending = [], trace = [];
   async function network(name, args) {
     if (name !== 'workspace_opening') return f.api.view(name, args);
