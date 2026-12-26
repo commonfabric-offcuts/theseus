@@ -941,6 +941,12 @@ export class OutlineRail {
   async load(dirty = null) {
     const handles = this.handles, run = this.run, outcomesKey = this.outcomesKey, mine = () => run === this.run;
     if (!handles) return true;
+    // Directory edits can arrive on their own while a switch retains the lists.
+    // Keep them independent of outcome reads, including any pending list error.
+    if (dirty?.size === 1 && dirty.has('people')) {
+      this.peopleRail?.refresh(handles);
+      return true;
+    }
     const openBefore = this.single?.open;
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values(), ...this.imageStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = this.here, max = handles.pageMax ?? PAGE;
@@ -1001,7 +1007,7 @@ export class OutlineRail {
       }
       this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
-    if (wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
+    if (wants('people') || wants('outcomes') || wants('counts') || wants('following')) this.peopleRail?.refresh(handles);
     this.listRead = true;
     this.restored = false;
     this.paint();

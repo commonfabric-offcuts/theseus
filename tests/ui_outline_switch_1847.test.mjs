@@ -409,7 +409,7 @@ async function withPeople() {
   const reads = [];
   const person = {id:'reader2', name:'Jordan', dm_topic_id:'dm', asks_waiting:1};
   const start = (options = {}) => {
-    const handles = f.begin('a',{...bootstrap,actor_kind:'human'});
+    const handles = f.begin(options.workspace ?? 'a',{...bootstrap,actor_kind:'human'});
     if (options.page) {
       handles.personPage = options.page;
       handles.route = options.page.dm ? {kind:'topic',id:'dm'} : {kind:'person',id:person.id};
@@ -419,7 +419,7 @@ async function withPeople() {
       if (name === 'changes') return view(name,...args);
       reads.push(name);
       if (options.hold === name) return options.gate.promise;
-      return Promise.resolve({instance_id:'fixture',items:[person],count:2});
+      return Promise.resolve({instance_id:'fixture',items:options.items ?? [person],count:2});
     };
     f.subject.ready(handles);
     return handles;
@@ -458,4 +458,31 @@ for (const hold of ['people','for_you']) test('a quiet switch retries an interru
   assert.deepEqual(f.people.items,[f.person]);
   assert.equal(f.people.dmWaiting,2);
   assert.deepEqual(f.loads,[]);
+});
+
+for (const mixed of [false,true]) test('a directory change removes a disabled teammate on switch ' +
+    (mixed ? 'alongside a targeted reorder' : 'without rereading any topic lists'), async () => {
+  const f = await withPeople(), lists = [];
+  Object.assign(f.subject,{pages:{loaded:f.outcomes,items:[...f.outcomes.values()],next:null},
+    restoreSnapshotScroll(){},refreshFolders(){},reload:dirty=>f.subject.load(dirty),
+    async loadTopics(outcome){lists.push(outcome.id);return true;}});
+  f.start();
+  await flush();
+  assert.deepEqual(f.people.items,[f.person]);
+  f.reads.length = 0;
+  for (const items of [[],[f.person],[]]) {
+    f.change('reader','actors',bootstrap.instance_id);
+    if (mixed) f.change('reader','topic_order','a');
+    const workspace = items.length ? 'a' : 'b';
+    f.start({workspace,items});
+    await flush();
+    assert.deepEqual(f.people.items,items);
+    assert.equal(f.people.dmWaiting,items.length ? 2 : 0);
+    assert.deepEqual(f.reads.splice(0),items.length ? ['people','for_you'] : ['people']);
+    assert.deepEqual(lists.splice(0),mixed ? ['a'] : []);
+    f.signal();
+    await flush();
+    assert.deepEqual(f.reads,[]);
+    assert.deepEqual(lists,[]);
+  }
 });
