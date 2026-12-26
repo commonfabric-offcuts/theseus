@@ -6,13 +6,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, mode = 'after', engine = 'chromium', look = 'paper'] = process.argv.slice(2);
+const [output, mode = 'after', engine = 'chromium', look = 'paper', summary = 'normal'] = process.argv.slice(2);
 assert.ok(output && ['before', 'after'].includes(mode));
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live',
   '--teardown-observations', output + '-cleanup.jsonl']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { mode, engine, look, head: execFileSync('git', ['rev-parse','HEAD'], { encoding: 'utf8' }).trim(), trials: [], errors: [] };
+const report = { mode, engine, look, summary, head: execFileSync('git', ['rev-parse','HEAD'], { encoding: 'utf8' }).trim(), trials: [], errors: [] };
 
 let browser, page;
 try {
@@ -47,7 +47,7 @@ try {
       reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
     page.setDefaultTimeout(9500);
     page.on('pageerror', error => report.errors.push(error.message));
-    await page.addInitScript(({ look, title, fail }) => {
+    await page.addInitScript(({ look, title, fail, summary }) => {
       localStorage.setItem('theseus-look', look);
       const original = window.fetch;
       window.fetch = function(input, init) {
@@ -59,6 +59,12 @@ try {
             if (record) sample.record = record;
           } else {
             sample.requests.push({ name: body.name || path, at: performance.now() });
+            // Keep the independently loaded summary out of the measurement.
+            if (summary === 'hold' && body.name === 'topic_pulse') {
+              return new Promise(resolve => {
+                window.releaseSummary = () => resolve(original.apply(this, arguments));
+              });
+            }
             if (fail && ['actors', 'attention', 'topic_open_dossiers'].includes(body.name)) {
               sample.failed.push(body.name);
               return new Promise(resolve => setTimeout(() => resolve(Response.json({
@@ -81,6 +87,7 @@ try {
           if (first) sample.frames.push({
             time, first: first.dataset.id, top: first.getBoundingClientRect().top,
             field: box?.height ? field.id : null, writing: box?.height ? box.top : null,
+            summary: !!document.getElementById('feed-wheelhouse')?.offsetHeight,
             notice: [...document.querySelectorAll('#page-notices .read-notice,#page-notices [role="alert"]')].some(visible),
           });
         }
@@ -90,7 +97,7 @@ try {
         window.sample = { start: performance.now(), requests: [], frames: [], failed: [] };
         requestAnimationFrame(observe);
       }, { once: true, capture: true });
-    }, { look, title: b.title, fail: step === 'failure' });
+    }, { look, title: b.title, summary, fail: step === 'failure' });
     await page.goto(origin + '/?topic=' + a.id);
     await page.locator('body[data-ready="true"] #topic-title').filter({ hasText: a.title }).waitFor();
     const press = el => phone ? el.tap() : el.click();
@@ -118,13 +125,17 @@ try {
       const ready = started_ms - performance.timeOrigin + ready_ms;
       const pre = sample.requests.filter(read => read.at < paint);
       const first = sample.frames[0];
-      const readyFrame = sample.frames.find(f => f.time >= Math.max(ready, paint));
+      // The double-rAF paint mark may land after ready. Keep that mark
+      // for the read count and use the independent ready time for layout.
+      const readyFrame = sample.frames.find(f => f.time >= ready);
       const writingFrame = sample.frames.find(f => f.field);
-      return { ...sample, paint, ready, pre, first, readyFrame, writingFrame };
+      const held = !!window.releaseSummary;
+      window.releaseSummary?.();
+      return { ...sample, paint, ready, pre, first, readyFrame, writingFrame, held };
     });
     report.trials.push({ width, step, ...trial });
     console.log(width, step, trial.pre.map(r => r.name).join(','), trial.requests.length,
-      trial.first?.top, trial.readyFrame?.top, trial.writingFrame?.writing, trial.readyFrame?.writing,
+      trial.first?.top, trial.readyFrame?.top, trial.first?.writing, trial.writingFrame?.writing, trial.readyFrame?.writing,
       trial.failed, trial.frames.some(frame => frame.notice));
     await page.close();
   }
@@ -134,13 +145,27 @@ try {
     assert.ok(trial.record.first_card_ms > 0);
     assert.deepEqual(trial.pre.map(r => r.name).sort(), ['/api/bootstrap', '/api/build', 'topic_opening']);
     assert.ok(trial.first && trial.readyFrame && trial.writingFrame);
-    assert.equal(trial.first.first, trial.readyFrame.first);
-    assert.equal(trial.first.top, trial.readyFrame.top);
+    if (summary === 'hold') {
+      assert.ok(trial.held);
+      assert.equal(trial.frames.some(f => f.summary), false);
+    }
+    for (const frame of trial.frames) {
+      if (frame.time > trial.readyFrame.time) break;
+      assert.equal(frame.first, trial.first.first);
+      assert.equal(frame.top, trial.first.top);
+      if (frame.time >= trial.writingFrame.time) {
+        assert.equal(frame.field, trial.writingFrame.field);
+        assert.equal(frame.writing, trial.writingFrame.writing);
+      }
+    }
     assert.equal(trial.readyFrame.field, trial.step === 'message' ? 'writing-body' : 'inline-writing-body');
     assert.equal(trial.writingFrame.field, trial.readyFrame.field);
     assert.equal(trial.writingFrame.writing, trial.readyFrame.writing);
     if (trial.step === 'failure') {
-      for (const name of ['actors', 'attention', 'topic_open_dossiers']) assert.ok(trial.failed.includes(name), name);
+      for (const name of ['actors', 'attention']) assert.ok(trial.failed.includes(name), name);
+      // The phone drawer is closed. Holding the summary also holds its
+      // dossier lookup, whereas desktop has a separate visible list.
+      if (trial.width === 1280 || summary !== 'hold') assert.ok(trial.failed.includes('topic_open_dossiers'));
       assert.equal(trial.frames.some(frame => frame.notice), false);
     }
   }
