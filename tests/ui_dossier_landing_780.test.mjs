@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { DraftWarnings } from '../web/app-session.mjs';
+import { DraftWarnings, EditorRegistry } from '../web/app-session.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { isKnowledgeRoute, parseRoute, routeHref, routeKey, TopicNavigation } from '../web/topic-navigation.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
@@ -81,7 +81,7 @@ function app({loaded=false, readerOpen=false}={}) {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
         const pickTopicAgents = false;
-        const linkedWriting = null;
+        const linkedWriting = shell.handles?.draftOpening && route.message ? async () => true : null;
         ${anchors}
         let arrivingMessage = openingMessageLink;
         ${notice}${arrival}
@@ -303,6 +303,60 @@ for (const [label, sourceRef, kind, topicId] of [
     assert.equal(move.options.draftOpening, draft);
     await scope.openDraft(draft, f.card);
     assert.deepEqual(opened, [[sourceRef, kind, topicId], [sourceRef, kind, topicId]]);
+  });
+}
+
+for (const moving of [true, false]) {
+  test('1864 delayed Conversation editor respects a later drawn dossier selection, switching topics = ' + moving, async () => {
+    for (const supersede of [false, true]) {
+      const f = app({ loaded: true }), { scope } = f, gate = deferred();
+      const sourceRef = { kind: 'message', id: 'original' };
+      const editor = { key: 'kept', dirty: true, context: { kind: 'reply', topicId: 'discussion', sourceRef } };
+      scope.draftWarnings.update({ editor, unsettledSave: () => ({ error: { code: 'CONNECTION_UNKNOWN' } }) },
+        () => 'Conversation', 't');
+      const draft = scope.draftWarnings.drafts.get(editor.key);
+      scope.shell.handles = { draftOpening: draft };
+      // Keep the real startup, Reader, registry and same-topic landing paths. Delay only
+      // the editor response, after the source and the topic's own writing have arrived.
+      vm.runInContext(between('async function openDraft(', 'function changed(editor)'), scope);
+      vm.runInContext(between('async function openSource(', '// Synchronous repaint owners'), scope);
+      const reads = [], presented = [], errors = [];
+      Object.assign(scope, {
+        opening: 0, holdCardReplyRestores: false, clearVisitNew() {}, authorityReviewPending: () => false,
+        status(value) { if (value) errors.push(value); },
+        marks: { open: (registry, ref, options) => EditorRegistry.prototype.open.call(registry, ref, options) },
+        drawnStarredRoot: id => id === 'root' && f.views.messages.has(id),
+      });
+      Object.assign(scope.reader, { showAdmittedSource() {}, paintOffer() {} });
+      scope.bootstrap.actor = 'fixture';
+      scope.api.view = async (name, args) => {
+        if (name === 'source') return { instance_id: 'i', source_ref: sourceRef, topic_id: 't' };
+        if (name !== 'editor_state') throw Error(name);
+        reads.push([copy(args.source_ref), args.topic_id]);
+        await gate.promise;
+        return { source_available: true, destination_available: true, submissions: [] };
+      };
+      Object.assign(scope.registry, {
+        api: scope.api, bootstrap: scope.bootstrap, runtime: { current: {} },
+        activity() {}, keepBeforeStep() {}, setPending() {}, validateState() {}, isCurrent: () => false,
+        register: async context => ({ context, read() {} }),
+        present(p) { presented.push([p.mode, p.editors.reply.context.topicId]); },
+      });
+      const pending = moving ? f.initial({ kind: 'topic', id: 't', message: sourceRef.id }) : scope.openDraft(draft, f.card);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(errors, []);
+      assert.deepEqual(reads, [[sourceRef, 'discussion']]);
+      assert.deepEqual(presented, []);
+      if (supersede) {
+        await f.open({ ...target(), land: 'dossier', drawnStarredDossier: () => true });
+        assert.equal(f.doc.activeElement, f.card);
+      }
+      gate.resolve();
+      await pending;
+      assert.deepEqual(errors, []);
+      assert.deepEqual(presented, supersede ? [] : [['reply', 'discussion']]);
+      if (supersede) assert.equal(f.doc.activeElement, f.card);
+    }
   });
 }
 

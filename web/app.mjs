@@ -1218,7 +1218,11 @@ async function openDraft(draft, opener) {
     return openDestination({ kind: 'topic', id: hostTopicId, ...(source.kind === 'message' ? { message: source.id } : {}) },
       title, opener, false, { draftOpening: draft });
   }
-  if (source.kind !== 'topic') return openSource(source, opener, null, kind, null, { replyTopicId: topicId });
+  if (source.kind !== 'topic') {
+    const serial = landingSerial;
+    return openSource(source, opener, null, kind, null, { replyTopicId: topicId,
+      still: () => serial === landingSerial && !retired && !topicUnavailable });
+  }
   if (reader?.dialog.open) await reader.close();
   if (retired || reader?.dialog.open) return;
   if (topicKnowledgeHost || topicNavigation?.current?.view === 'agents') await openFeedTab();
@@ -13975,7 +13979,7 @@ async function initialize() {
             if (!current()) return;
           }
           const shown = await openSource(draft?.source ?? { kind: 'message', id: anchored }, card || $('main'), null,
-            draft?.kind ?? 'reply', null, { land: true, replyTopicId: draft?.topicId,
+            draft?.kind ?? 'reply', null, { land: true, replyTopicId: draft?.topicId, still: draft ? still : undefined,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
               if (!arrivingMessage) return;
