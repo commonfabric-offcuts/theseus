@@ -82,16 +82,27 @@ def _instance(db):
                    bounded=False)
 
 
+def _record_count(db, workspace_id, history, select, limit):
+    # The Ask-only query can examine historical entries without an Ask.
+    # Bound that input too so a sparse outcome cannot hold Health open.
+    budget = 4 * limit
+    if _count(db, history, budget, workspace=workspace_id) > budget:
+        return None
+    return _count(db, select, limit, workspace=workspace_id)
+
+
 def measure(db, actor, workspace_id, topic):
     readings = list(_instance(db))
     if workspace_id is not None:
         scope = {"kind": "outcome", "id": workspace_id}
-        for name, label, select, limit in (
-            ("_RECORD_STAGE_LIMIT", "Stage entries", outcome_asks._stage_asks(), outcome_asks._RECORD_STAGE_LIMIT),
+        for name, label, history, select, limit in (
+            ("_RECORD_STAGE_LIMIT", "Stage entries", outcome_asks._stage_asks(column="1"),
+             outcome_asks._RECORD_STAGE_ROWS, outcome_asks._RECORD_STAGE_LIMIT),
             ("_RECORD_TARGET_LIMIT", "Target revisions",
-             "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace", outcome_asks._RECORD_TARGET_LIMIT),
+             "SELECT 1 FROM outcome_target_revisions WHERE workspace_id=:workspace",
+             outcome_asks._RECORD_TARGET_ROWS, outcome_asks._RECORD_TARGET_LIMIT),
         ):
-            count = _count(db, select, limit, workspace=workspace_id)
+            count = _record_count(db, workspace_id, history, select, limit)
             readings.append(_reading(name, label, scope, count, limit))
     if topic is not None:
         limit = dossier_feed._FRONT_PAGE_ROOT_LIMIT

@@ -94,6 +94,14 @@ class CoreCapacityCase(PipelineCase):
             foreign = self.health(topic=None, actor="other-reader")
             self.assertNotIn("_RECORD_TARGET_LIMIT", {row["name"] for row in foreign["core_capacity"]})
 
+    def test_outcome_history_is_bounded_before_the_matching_rows_are_counted(self):
+        for _ in range(5):
+            self.sql("INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,"
+                     "entered_ms,entered_by,left_ms) VALUES ('historical-piece','w1','build',1,1,'owner',2)")
+        with mock.patch.object(outcome_asks, "_RECORD_STAGE_LIMIT", 1):
+            row = self.by_name(self.health(), "_RECORD_STAGE_LIMIT")
+            self.assertEqual((row["count"], row["status"]), (None, "unavailable"))
+
     def test_default_uses_the_largest_public_summary_and_skips_an_unreadable_topic(self):
         self.committed(self.on(ships_in_releases=True))
         self.post("A second public message in the larger topic", actor="owner")

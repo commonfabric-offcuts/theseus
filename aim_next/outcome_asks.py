@@ -69,15 +69,19 @@ def _held_ask(db, topic_id, writer):
     return None
 
 
-def _stage_asks(filter_sql=""):
+def _stage_asks(filter_sql="", *, column="ask_message_id"):
     # Both existing indexes start with the stage entry's outcome. An entry
     # keeps the piece's outcome even if the dossier moves away from its Ask.
     return (
-        "SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY open_entries "
+        f"SELECT {column} FROM pipeline_stage_entries INDEXED BY open_entries "
         "WHERE workspace_id=:workspace AND left_ms IS NULL " + filter_sql +
-        " UNION ALL SELECT ask_message_id FROM pipeline_stage_entries INDEXED BY stage_history "
+        f" UNION ALL SELECT {column} FROM pipeline_stage_entries INDEXED BY stage_history "
         "WHERE workspace_id=:workspace AND left_ms IS NOT NULL " + filter_sql
     )
+
+
+_RECORD_STAGE_ROWS = _stage_asks()
+_RECORD_TARGET_ROWS = "SELECT ask_message_id FROM outcome_target_revisions WHERE workspace_id=:workspace"
 
 
 class _RecordAskRead:
@@ -88,11 +92,10 @@ class _RecordAskRead:
 
     def receipts(self, workspace_id):
         if workspace_id not in self.by_workspace:
-            stages = self.db.execute(_stage_asks() + " LIMIT :limit",
+            stages = self.db.execute(_RECORD_STAGE_ROWS + " LIMIT :limit",
                                      {"workspace": workspace_id, "limit": _RECORD_STAGE_LIMIT + 1}).fetchall()
             targets = self.db.execute(
-                "SELECT ask_message_id FROM outcome_target_revisions "
-                "WHERE workspace_id=? LIMIT ?", (workspace_id, _RECORD_TARGET_LIMIT + 1),
+                _RECORD_TARGET_ROWS + " LIMIT :limit", {"workspace": workspace_id, "limit": _RECORD_TARGET_LIMIT + 1},
             ).fetchall()
             self.by_workspace[workspace_id] = (
                 {row[0] for row in stages + targets if row[0] is not None}
