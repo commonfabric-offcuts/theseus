@@ -104,7 +104,9 @@ export class Marks {
     const start = ++this.epoch, listed = new Map();
     let cursor = null;
     do {
-      let page = cursor === null ? first : null;
+      // Match the ordinary read's asynchronous delivery. The dossier must
+      // take its landing position before the marks strip changes the layout.
+      let page = cursor === null && first ? await first : null;
       if (!validPage(page, this.instanceId, topicId, cursor) || page.items.length > PAGE) {
         page = await read({ topic_id: topicId, limit: PAGE, ...(cursor === null ? {} : { cursor }) });
         if (!validPage(page, this.instanceId, topicId, cursor)) throw Error('The marks page could not be confirmed.');

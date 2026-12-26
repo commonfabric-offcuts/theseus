@@ -166,6 +166,21 @@ test('marks continue from the opening cursor and a queued refresh starts from sc
   assert.deepEqual(marks.marked(id).map(m => m.seq), [8]);
 });
 
+test('opening marks let the dossier land before painting and respect receipts during that turn', async () => {
+  const marks = reader(page(3, 4)), events = [];
+  marks.listen(() => events.push('paint'));
+  const loading = marks.load(id, () => assert.fail('unneeded marks read'), true);
+  events.push('landing');
+  assert.deepEqual(events, ['landing']);
+  marks.learn('m3', 2, { topicId: id, seq: 3 }, true);
+  marks.learn('m5', 1, { topicId: id, seq: 5 }, true);
+  assert.equal(await loading, true);
+  assert.deepEqual(events, ['landing', 'paint']);
+  assert.equal(marks.isMarkedIn(id, 'm3'), false);
+  assert.equal(marks.isMarkedIn(id, 'm4'), true);
+  assert.equal(marks.isMarkedIn(id, 'm5'), true);
+});
+
 test('a receipt or live read ahead of the first draw retires old opening data', async () => {
   for (const receipt of [false, true]) {
     const marks = reader(page()), calls = [];
