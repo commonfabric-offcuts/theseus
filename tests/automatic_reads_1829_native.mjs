@@ -78,7 +78,9 @@ try {
       const show = async id => {
         const toggle = stack.locator(':scope > .stack-toggle');
         if (await toggle.getAttribute('data-state') !== 'open') await toggle.click();
-        await stack.locator('.message-card[data-id="' + id + '"] .message-preview').first().waitFor();
+        const preview = stack.locator('.message-card[data-id="' + id + '"] .message-preview').first();
+        await preview.waitFor();
+        await preview.scrollIntoViewIfNeeded();
       };
       await show(original);
       await failedTwice;
@@ -92,9 +94,7 @@ try {
       await show(next);
       const editor = page.locator('#inline-writing-body');
       await editor.fill('A draft for the workshop');
-      await page.locator('#rail-open:visible').count().then(async count => {
-        if (count) await page.locator('#rail-open').click();
-      });
+      if (await page.locator('#rail-open').isVisible()) await page.locator('#rail-open').click();
       await page.locator('#settings-open').click();
       await page.locator('#settings-dialog[open]').waitFor();
       await page.keyboard.press('Escape');
@@ -104,7 +104,13 @@ try {
       const messages = async () => (await control({ method: 'agent_view', actor, name: 'topic_messages',
         args: { topic_id: topic, limit: 50 } })).items;
       for (const id of [original, next]) {
-        const answer = result.confirmed.find(answer => answer.result?.seen_revisions?.[id] === 1);
+        // The old notice takes up enough phone space to push a reply offscreen.
+        // Wait for Core's receipt after actual exposure, independent of UI speed.
+        await show(id);
+        const receipt = () => result.confirmed.find(answer => answer.result?.seen_revisions?.[id] === 1);
+        if (!receipt()) await page.waitForResponse(response =>
+          response.url().includes('/api/command') && Boolean(receipt()));
+        const answer = receipt();
         assert.equal(answer?.status, 'committed', id);
         assert.notEqual(answer.operation_id, result.writes[0].operation_id);
         assert.equal((await messages()).find(item => item.id === id).unread, false);
